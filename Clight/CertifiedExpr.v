@@ -35,6 +35,21 @@ Proof.
   refine {| code := Econst_int (Int.repr z) tint |}; intros; [reflexivity|exact bound|constructor].
 Defined.
 
+Lemma signed_division_guard x y (X : fits_i32 x) (Y : fits_i32 y)
+    (nonzero : y <> 0) (safe : x <> Int.min_signed \/ y <> -1) :
+  (Int.eq (Int.repr y) Int.zero ||
+   Int.eq (Int.repr x) (Int.repr Int.min_signed) && Int.eq (Int.repr y) Int.mone)%bool = false.
+Proof.
+  assert (reps : forall a b, fits_i32 a -> fits_i32 b -> a <> b -> Int.eq (Int.repr a) (Int.repr b) = false).
+  { intros a b Ha Hb D. apply Int.eq_false. intro E. apply (f_equal Int.signed) in E.
+    rewrite !Int.signed_repr in E by assumption. contradiction. }
+  assert (nz : Int.eq (Int.repr y) Int.zero = false) by (apply reps; [exact Y|split; vm_compute; congruence|exact nonzero]).
+  rewrite nz. destruct safe as [L|R].
+  - rewrite (reps x Int.min_signed X) by (exact L || (split; vm_compute; congruence)). reflexivity.
+  - unfold Int.mone. rewrite (reps y (-1) Y) by (exact R || (split; vm_compute; congruence)).
+    apply Bool.andb_false_r.
+Qed.
+
 Lemma signed_rem ce x y m (X : fits_i32 x) (Y : fits_i32 y)
     (nonzero : y <> 0) (safe : x <> Int.min_signed \/ y <> -1) :
   sem_binary_operation ce Omod (Vint (Int.repr x)) tint (Vint (Int.repr y)) tint m =
@@ -43,15 +58,8 @@ Proof.
   change ((if (Int.eq (Int.repr y) Int.zero ||
     Int.eq (Int.repr x) (Int.repr Int.min_signed) && Int.eq (Int.repr y) Int.mone)%bool
     then None else Some (Vint (Int.mods (Int.repr x) (Int.repr y)))) = Some (Vint (Int.repr (Z.rem x y)))).
-  assert (reps : forall a b, fits_i32 a -> fits_i32 b -> a <> b -> Int.eq (Int.repr a) (Int.repr b) = false).
-  { intros a b Ha Hb D. apply Int.eq_false. intro E. apply (f_equal Int.signed) in E.
-    rewrite !Int.signed_repr in E by assumption. contradiction. }
-  assert (nz : Int.eq (Int.repr y) Int.zero = false) by (apply reps; [exact Y|split; vm_compute; congruence|exact nonzero]).
-  rewrite nz. destruct safe as [L|R].
-  - rewrite (reps x Int.min_signed X) by (exact L || (split; vm_compute; congruence)).
-    unfold Int.mods. rewrite !Int.signed_repr by assumption. reflexivity.
-  - unfold Int.mone. rewrite (reps y (-1) Y) by (exact R || (split; vm_compute; congruence)).
-    rewrite Bool.andb_false_r. unfold Int.mods. rewrite !Int.signed_repr by assumption. reflexivity.
+  rewrite (signed_division_guard x y X Y nonzero safe).
+  unfold Int.mods. rewrite !Int.signed_repr by assumption. reflexivity.
 Qed.
 
 Definition checked_rem {left right} (l : CheckedI32 P left) (r : CheckedI32 P right)

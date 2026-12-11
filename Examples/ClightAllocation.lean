@@ -27,9 +27,9 @@ def payload : CheckedI32 bindings (fun n => ((n.val % 127 : Nat) : Int)) :=
 def artifact : String := include_str "../Clight/AllocationProgram.v"
 
 private def declarations : String := String.intercalate "\n" [
-  s!"Definition count_expr : expr := {count.term.toClight}.",
-  s!"Definition byte_expr : expr := {payload.term.toClight}.",
-  "Definition prog : Clight.program := allocation_program count_expr byte_expr.", ""]
+  s!"Definition count_word := \"{count.term.tree.word}\"%string.",
+  s!"Definition byte_word := \"{payload.term.tree.word}\"%string.",
+  ""]
 
 set_option maxRecDepth 10000 in
 /-- The public program in the shared module uses precisely the operands of

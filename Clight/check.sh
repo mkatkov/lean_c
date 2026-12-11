@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 case "$#:${1-}" in
   0:) mode=proof ;;
-  2:--export) mode=export ;;
+  3:--export) mode=export ;;
   *) echo "Use sh Clight/check.sh to build the proof, or lake exe emitClightAllocation to export." >&2; exit 2 ;;
 esac
 
@@ -13,13 +13,17 @@ mkdir -p "$library"
 stage=$(mktemp -d "$library/build.XXXXXXXX")
 trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-units="AllocationProgram CertifiedExpr Execution AllocationProof"
+units="AllocationProgram I32Model CertifiedExpr Execution I32Lowering AllocationProof"
 for unit in $units; do cp "Clight/$unit.v" "$stage/"; done
 if [ "$mode" = export ]; then
   # The executable embeds the source used by the Lean kernel. Refuse a stale
   # executable before it can publish a different revision of the program.
   if ! printf '%s' "$2" | cmp -s - "$stage/AllocationProgram.v"; then
     echo "The Lean executable and the Rocq program source differ. Rebuild the Lean module." >&2
+    exit 1
+  fi
+  if ! printf '%s' "$3" | cmp -s - "$stage/I32Model.v"; then
+    echo "The Lean and Rocq signed-I32 models differ. Rebuild the Lean module." >&2
     exit 1
   fi
 fi

@@ -1,10 +1,31 @@
-# Machine-checked Clight allocation program
+# Machine-checked Clight arithmetic and allocation
 
 The verification target is CompCert’s own `Clight.program`. The Rocq constructor `checked_allocation` returns a dependent pair of type `{ p : Clight.program | AllocationCorrect output p }`. Its first projection is the AST. Its second projection proves the execution, memory lifetime, return value and transition-count contract for that same AST. The constructor accepts any certified count expression that computes the input and any certified payload whose specified value lies in 0 through 126 on the admissible inputs. [Constructor and contract](../Clight/AllocationProof.v)
 
-The checked expression interface covers signed-I32 temporaries, literals and remainder. Each constructor establishes its result for every environment satisfying its preconditions. A temporary needs an initialized binding. A literal needs a range proof. A remainder needs a nonzero divisor and a representable signed division. The constructor derives the remainder’s range. On the Rocq side the stored term is a CompCert expression and its proof uses `Clight.eval_expr` directly. On the Lean side the stored term has an `I32EvaluatesIn` proof. [Lean constructors](../LeanC/Clight.lean) · [CompCert constructors](../Clight/CertifiedExpr.v)
+## The signed-I32 theorem
 
-For this example, Lean checks that the operand declarations in the shared module agree with its certified terms. Rocq checks `published_correct` by definitional equality between the public program and the data projection of `certified_example`. Both checks use version-controlled inputs. A new Lean-to-Rocq translation for arbitrary `CExpr` terms would still need a general preservation theorem. [Lean correspondence](../Examples/ClightAllocation.lean) · [Standalone program](../Clight/AllocationProgram.v) · [Target certificate](../Clight/AllocationProof.v)
+Every expression built from initialized signed-I32 variables, in-range literals, negation, addition, subtraction, multiplication, division and remainder has a certified lowering on its defined inputs. Every intermediate must fit in signed I32. Division and remainder require a nonzero divisor and a representable quotient, and use truncation toward zero. These are obligations on the input domain. A client using `CheckedI32` supplies the obligations when constructing the expression. [Lean constructors and source theorem](../LeanC/Clight.lean)
+
+The two kernels check the following statements about the same ASCII word.
+
+| Kernel | Statement |
+|---|---|
+| Lean | `i32Word_correct` identifies the exact tree encoded by a source `CExpr` with an `I32EvaluatesIn` derivation. The same word works for every environment in which the expression is defined. `certifiedI32Word` returns that word with its all-input value proof. `decode_word` proves structural round-trip, including operand order, slot numbers and signs. [Source proof](../LeanC/Clight.lean) · [Encoding proof](../LeanC/Clight/Model.lean) |
+| Rocq | `compileWord_correct` proves that the decoded tree lowers to an expression of Clight type `tint`. For every matching temporary environment and every memory, if the shared evaluator gives `z`, the Clight expression evaluates to `Vint (Int.repr z)` and every evaluation gives that value. `certifyWord` packages the AST and this theorem before export. [Target proof](../Clight/I32Lowering.v) |
+
+The decoder and partial integer evaluator have one source. Lean reads and elaborates their Gallina function bodies, and Rocq compiles those same bodies. Each kernel supplies its native integers, options, lists and characters. The interchange uses ASCII bytes, zero-based slots, mathematical integers and truncating quotient and remainder. A matching Clight temporary environment represents source slot `i` at positive identifier `i + 1`. The proofs compose at this interface across two kernels. [Shared definitions](../Clight/I32Model.v) · [Lean elaborator](../LeanC/Clight/Shared.lean)
+
+In the checked toolchain, Lean reports `propext` and `Quot.sound` for the source result. Rocq reports the upstream assumptions `Classical_Prop.classic`, dependent functional extensionality, and the two `ClassicalDedekindReals` decision principles (`sig_not_dec` and `sig_forall_dec`) for `compileWord_correct`. The arithmetic modules introduce no project axioms. Use `#print axioms LeanC.Clight.i32Word_correct` in Lean and `Print Assumptions compileWord_correct.` in Rocq to inspect these dependencies.
+
+For example, the word `v1v-` denotes slot zero minus slot one. A Rocq client can construct its AST and conditional proof directly.
+
+```coq
+From Stdlib Require Import String.
+From LeanCProof Require Import I32Lowering.
+Definition difference := certifyWord "v1v-"%string.
+```
+
+An application claiming a result for *every* input in its own domain must also establish definedness throughout that domain. `CheckedI32.word_correct` supplies that fact on the Lean side. `checkedWord` accepts the corresponding binding and value contract for clients stating it in Rocq. The allocation program uses this constructor for its count and payload. Lean checks their exact words in the standalone module, and Rocq checks that the published AST is definitionally equal to the certified program. Casts, other widths, pointer reads and calls still require their own lowering proofs. [Lean allocation operands](../Examples/ClightAllocation.lean) · [Published program](../Clight/AllocationProgram.v) · [Allocation proof](../Clight/AllocationProof.v)
 
 ## Build the proofs
 
@@ -29,7 +50,7 @@ Definition guarantee : AllocationCorrect byte_value program := proj2_sig certifi
 lake -q exe emitClightAllocation
 ```
 
-Export copies the certified standalone module to `.lake/build/AllocationArtifact.v`. It reuses the library for the same proof sources and builds the static library on a cache miss. The executable checks that its embedded source matches the snapshot being exported. The published file still defines `prog` and imports only upstream libraries. [Build and export driver](../Clight/check.sh)
+Export copies the certified standalone module to `.lake/build/AllocationArtifact.v`. It reuses the library for the same proof sources and builds the static library on a cache miss. The executable checks both the embedded program and the shared arithmetic model against the proof snapshot. The published file still defines `prog` and imports only upstream libraries. [Build and export driver](../Clight/check.sh)
 
 ## Input and results
 

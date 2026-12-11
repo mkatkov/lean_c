@@ -1,0 +1,25 @@
+import Lean
+
+namespace LeanC.Clight
+open Lean Elab Term
+
+/-- Exact model source compiled into this Lean library. -/
+def modelSource := include_str "../../Clight/I32Model.v"
+
+/-- Read the complete body of a named Gallina definition in the model's common
+functional syntax. Rocq and Lean elaborate the body against their native
+integer, syntax-tree and option types. -/
+elab "i32_shared% " name:str : term <= expected => do
+  let candidates := ["Definition", "Fixpoint"].flatMap fun keyword =>
+    (modelSource.splitOn ("\n" ++ keyword ++ " " ++ name.getString ++ " ")).drop 1
+  let [tail] := candidates | throwError "expected one model declaration named {name}"
+  let decl :: _ :: _ := tail.splitOn ".\n" | throwError "unterminated declaration {name}"
+  let [_, body] := decl.splitOn ":=" | throwError "expected one definition body for {name}"
+  let source := body.trim
+  -- Gallina closes a top-level pattern match with an explicit end.
+  let source := if source.startsWith "match " && source.endsWith "end" then source.dropRight 3 else source
+  match Parser.runParserCategory (← getEnv) `term source with
+  | .ok stx => elabTerm stx expected
+  | .error message => throwError "could not parse shared definition {name}: {message}"
+
+end LeanC.Clight

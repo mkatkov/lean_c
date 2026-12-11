@@ -3,5 +3,5 @@ import Examples.ClightAllocation
 /-- Export the same module as the independently compiled program certificate. -/
 def main : IO Unit := do
   let result ← IO.Process.run { cmd := "sh", args := #["Clight/check.sh", "--export",
-    Examples.ClightAllocation.artifact] }
+    Examples.ClightAllocation.artifact, LeanC.Clight.modelSource] }
   IO.print result

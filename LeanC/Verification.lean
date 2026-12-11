@@ -61,7 +61,8 @@ theorem I32EvaluatesIn.inRange {e : CExpr Γ CInt32Type} {v} (evaluated : I32Eva
     case var => exact (env.valid _ _ ‹_›).2
   simpa [intFits, intMinMax] using fits
 
-private def checkedI32 (v : Int) : Option Int :=
+/-- Accept exactly the values representable as a signed 32-bit integer. -/
+def checkedI32 (v : Int) : Option Int :=
   if intFits .I32 true v then some v else none
 
 /-- Interpret the emitted arithmetic operators for the I32 fragment. The

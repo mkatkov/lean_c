@@ -1,4 +1,4 @@
-From Stdlib Require Import ZArith List.
+From Stdlib Require Import ZArith List String.
 From compcert Require Import AST Integers Ctypes Cop Clight Clightdefs.
 Import ListNotations.
 Local Open Scope Z_scope.
@@ -57,3 +57,6 @@ Definition allocation_program (n byte : expr) : Clight.program :=
 Definition count_expr : expr := (Etempvar 1%positive tint).
 Definition byte_expr : expr := (Ebinop Omod (Etempvar 1%positive tint) (Econst_int (Int.repr (127)%Z) tint) tint).
 Definition prog : Clight.program := allocation_program count_expr byte_expr.
+
+Definition count_word := "v"%string.
+Definition byte_word := "v1111111i%"%string.

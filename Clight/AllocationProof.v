@@ -1,7 +1,7 @@
 From Stdlib Require Import ZArith Lia List.
 From compcert Require Import Coqlib Maps Integers AST Values Memory Events Globalenvs
   Smallstep Ctypes Cop Clight Clightdefs.
-From LeanCProof Require Import AllocationProgram CertifiedExpr Execution.
+From LeanCProof Require Import AllocationProgram CertifiedExpr Execution I32Lowering.
 Import ListNotations.
 Local Open Scope Z_scope.
 
@@ -298,12 +298,21 @@ Proof.
   - exact (all_returns _ count payload bound).
 Defined.
 
+Import I32Model.
+
+Definition input_bindings (n : Z) (i : N) := match i with N0 => Some n | Npos _ => None end.
+Lemma input_matches n le : input_env n le -> matches (input_bindings n) le.
+Proof. intros [_ E] [|i] z H; inversion H; subst. exact E. Qed.
+
+Lemma checked_input n le : input_env n le -> checked n = Some n.
+Proof. intros [H _]. apply checked_some. split; [reflexivity|].
+  change (-2147483648 <= n <= 2147483647). change (0 <= n <= 2147483647) in H. lia.
+Qed.
+
 Definition input_count : CheckedI32 input_env (fun n => n).
 Proof.
-  apply (checked_temp count_id).
-  - intros n le [H _]. unfold fits_i32. change (-2147483648 <= n <= 2147483647).
-    change (0 <= n <= 2147483647) in H. lia.
-  - intros n le [_ lookup]. exact lookup.
+  refine (checkedWord count_word _ eq_refl input_bindings input_matches _).
+  intros n le H. exact (checked_input n le H).
 Defined.
 
 Definition byte_value n := n mod 127.
@@ -312,10 +321,17 @@ Proof. apply Z.mod_pos_bound; lia. Qed.
 
 Definition input_byte : CheckedI32 input_env byte_value.
 Proof.
-  pose (divisor := @checked_literal _ input_env 127 ltac:(split; vm_compute; congruence)).
-  refine (checked_as (checked_rem input_count divisor _) _).
-  - intros. split; [lia|right; lia].
-  - intros n le [H _]. apply Z.rem_mod_nonneg; lia.
+  refine (checkedWord byte_word _ eq_refl input_bindings input_matches _).
+  intros n le H. change (bind2 (applyOp remOp) (checked n) (Some 127) = Some (byte_value n)).
+  rewrite (checked_input n le H). change (division n 127 (Z.rem n 127) = Some (byte_value n)).
+  destruct H as [B _]. change (0 <= n <= 2147483647) in B.
+  unfold division. rewrite Z.quot_div_nonneg by lia.
+  assert (Q : checked (n / 127) = Some (n / 127)).
+  { apply checked_some. split; [reflexivity|]. change (-2147483648 <= n / 127 <= 2147483647).
+    split; [pose proof (Z.div_pos n 127 ltac:(lia) ltac:(lia)); lia|apply Z.div_le_upper_bound; lia]. }
+  rewrite Q. rewrite Z.rem_mod_nonneg by lia.
+  apply checked_some. split; [reflexivity|]. pose proof (byte_value_range n).
+  change (-2147483648 <= byte_value n <= 2147483647). lia.
 Defined.
 
 Definition certified_example := checked_allocation input_count input_byte (fun n _ => byte_value_range n).
