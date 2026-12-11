@@ -1,65 +1,26 @@
 # lean_c
 
-the goal of the project is to be able to produce C code from lean4 code with some guarantees. There are two main advantages to this:
- 1. C code is portable and can be compiled on many platforms, moreover the final binaries can be very small
- 2. C code can be proven to have certain properties, like runtime guarantees, memory safety, etc. using lean proofs.
+LeanC aims to generate portable C from Lean 4 with machine-checked guarantees about results, memory use and resource bounds. The current milestone on `expressions` is **expression verification**. The long-term goal is for a paper that describes a constructive algorithm to ship its formal statement, proofs and reproducible production code together.
 
-Program-is-proof: a `CProgram` value alone is data; the certificate is the
-separate `ProgramMeetsSpec p` proof (main resolves, bodies fit declarations,
-every call site resolves against the registry, with call sites computed by
-traversal of stored bodies — omission impossible). Emitters and budgets trust
-only `(p, ProgramMeetsSpec p)`: the proof is what gets emitted as C
-(see `doc/next_task.md` §0 and `doc/roadmap.md` Goals).
+Types and operators already use Lean instances to restrict construction. Integer literals and tables have range checks, static indexing uses a bounded index, and the resource library proves growth and composition results. The allocation model checks computed layouts and counts and tracks block generations through resize and free. Closed signed 32-bit arithmetic has a defined-evaluation certificate. The program prototype can emit and compile a small arithmetic example. General expression preservation, runtime allocation safety and target cost guarantees still need proofs. `emitProgram` requires a `ProgramMeetsSpec` proof covering its modeled costs and represented calls. The expression roadmap identifies the additional evidence required for correct C.
 
-# Current status
-The project is in its early stage. 
-we initially implement minimal subset of https://xavierleroy.org/publi/Clight.pdf or C99 that can produce running C program.
+## Project guide
 
-## Project layout
-
-Top-level directories and files added for the roadmap implementation:
-
-- `LeanC/` - Lean source modules (Types, Literals, Expr, Stmt, Func, Modules, Program, Memory, Verification).
- - `doc/modules.md` - Responsibilities of each Lean module.
- - `doc/roadmap.md` - Project roadmap and high-level milestones.
- - `doc/ideas.md` - Current understanding 
+- [Roadmap and acceptance criteria](doc/roadmap.md) covers all nine stages, their dependencies and the current milestone.
+- [Expression constructor inventory](doc/expression_hardening.md) lists what a client can construct today and the hardening cases for each public path.
+- [Allocation contract](doc/allocation_contract.md) explains how to allocate from computed expressions, handle failure and carry live blocks between states.
+- [Complexity and publication plan](doc/complexity_extensibility.md) evaluates the existing cost library and the extensions required for results across computational complexity.
+- [Module guide](doc/modules.md) maps these responsibilities to the source. [Design notes](doc/ideas.md) record the original motivations.
 
 ## Testing and examples
 
-This project uses a small Lean-based test runner rather than a conventional
-unit test framework. The top-level `test.lean` file imports modules under the
-`Tests/` directory and executes their `test : IO UInt32` entrypoints. Each
-test `test` should return `0` on success and a non-zero exit code on
-failure.
-
-The `Tests/` directory has a dual purpose:
-- Project test-suite: exercises internal code paths, checks correctness of the
-	code generator, and ensures changes don't regress behavior.
-- Usage examples / documentation: each test is a small, runnable example that
-	demonstrates how to use the package to generate C snippets.
-
-How to add a test/example:
-
-- Create `Tests/MyExample.lean` with `def test : IO UInt32 := ...`.
-- Add `import Tests.MyExample` to `test.lean` and include `MyExample.test` in
-	the `runAll` list.
-
-Running the test runner:
-
-1. Build the project:
+Build the default target and run all six suites from the repository root.
 
 ```bash
 lake build
-```
-
-2. Run the compiled test binary (built from `test.lean`):
-
-```bash
 ./.lake/build/bin/test
 ```
 
-The runner executes each example/test in sequence and returns a non-zero
-exit code on the first failure. Tests are intentionally small programs that
-can generate C code for manual inspection or be extended with automated
-checks (for example, writing the generated C to a temporary file and invoking
-`gcc`/`clang` as part of the test).
+The runner stops at the first failure. The tests under `Tests/` also serve as usage examples. `TestEmit` invokes a system C compiler and runs the generated arithmetic demo. A second C99 harness checks observable arithmetic, cast and table-index results. [Runner](test.lean) · [C smoke test](Tests/TestEmit.lean)
+
+To add a suite, define `test : IO UInt32` in its namespace in `Tests/MyExample.lean`, import the module in `test.lean`, and add `MyExample.test` to the list passed to `runAll`. Return zero for success.

@@ -16,6 +16,12 @@ closed type forces `binop : CBinOp → Expr α → Expr α → Expr α`
   int*" — is inexpressible without `if op = .add then …` hypotheses
   threaded through every lemma.
 
+The instances below specify the draft DSL result indices. For small C
+integer operands, promotions and the usual arithmetic conversions can
+change the result type. An extension to the certified language must relate
+its typing and spelling to the target semantics. The acceptance cases are
+in `doc/expression_hardening.md`.
+
 Design (same pattern as `CTypes`: one type per case, classes for groups):
 - Each operator is its own singleton type (`CAddOp`, `CLtOp`, …) with
   one constructor (kept named `.add`, `.lt`, … so `.add` syntax keeps

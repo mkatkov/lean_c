@@ -1,5 +1,7 @@
 # stdlib friction log — Literals + Expressions draft
 
+This log records the September 2026 prototype. A closed item here refers to that iteration’s acceptance criteria. Target byte accounting (F2) and typed call arguments (F5) still require semantic evidence. See the [current inventory](expression_hardening.md) and [roadmap](roadmap.md).
+
 Goal of this task was friction discovery, not coverage (`doc/next_task.md`
 §1). Every place where typing, pool threading, or bound rules hurt is logged
 below with a concrete next step. All items verified by `lake build` +

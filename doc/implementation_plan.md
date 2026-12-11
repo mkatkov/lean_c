@@ -12,8 +12,7 @@
 > `HasQuantRep` for `Zero`), `StrictQuantBelow` diagonals, memory
 > `log`/`poly` via the open path, and `graphInclusion` preorder are
 > documented in `LeanC/Complexity.lean` (facade) + `doc/next_task.md` §8.
-> Kept for history only; new work starts at `doc/next_task.md` +
-> `doc/implementation_plan_literals_expr.md`.
+> See the [current roadmap](roadmap.md) and [complexity research plan](complexity_extensibility.md) for active work.
 
 Self-contained execution plan for implementing the complexity-class system.
 An agent with only this document + a checkout of the repo must be able to

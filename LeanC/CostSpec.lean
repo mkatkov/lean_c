@@ -175,11 +175,8 @@ theorem poolCells_cons (e : LiteralPoolEntry) (es : List LiteralPoolEntry) :
     poolCells (e :: es) = e.cells + poolCells es := by
   simp [poolCells]
 
-/-- Table footprint with explicit element width (Fix 2, F2 closed):
-`cellSize * n`. `CTypeSize.size_of` needs a *value*; `tableLit` only
-carries types + lengths, so the width is an explicit parameter the
-producer states (char tables: `1`). The old `cells = n` below is the
-`cellSize = 1` specialization, now named as such. -/
+/-- Table footprint in the caller's resource units. The literal records
+the integer width. This helper uses an explicit cell count per element. -/
 def tableMemCells (cellSize n : Nat) : Nat :=
   cellSize * n
 
@@ -385,7 +382,7 @@ def exprTimeFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => fun n => exprTimeFn e n + 1
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => fun n => exprTimeFn e n + 1
   | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 1
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => fun n => exprTimeFn base n + 1
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => fun n => exprTimeFn base n + 1
   | @CExpr.field _ _ _ _ _ _ base _ _ => fun n => exprTimeFn base n + 1
   | .tern g t e => fun n => exprTimeFn g n + Nat.max (exprTimeFn t n) (exprTimeFn e n) + 1
   | .call _ _ argTime _ declaredTime _ => fun n => argTime n + declaredTime n + 1
@@ -402,7 +399,7 @@ def exprMemFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMemFn e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprMemFn e
   | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 0
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprMemFn base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMemFn base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprMemFn base
   | .tern g t e => fun n => Nat.max (exprMemFn g n) (Nat.max (exprMemFn t n) (exprMemFn e n))
   | .call _ _ _ argMem _ declaredMem => fun n => Nat.max (argMem n) (declaredMem n)
@@ -423,7 +420,7 @@ def exprTimeBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => fun n => exprTimeBound e n + 1
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => fun n => exprTimeBound e n + 1
   | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 1
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => fun n => exprTimeBound base n + 1
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => fun n => exprTimeBound base n + 1
   | @CExpr.field _ _ _ _ _ _ base _ _ => fun n => exprTimeBound base n + 1
   | .tern g t e => fun n => exprTimeBound g n + Nat.max (exprTimeBound t n) (exprTimeBound e n) + 1
   | .call _ _ argTime _ declaredTime _ => fun n => argTime n + declaredTime n + 1
@@ -437,7 +434,7 @@ def exprMemBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMemBound e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprMemBound e
   | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 0
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprMemBound base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMemBound base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprMemBound base
   | .tern g t e => fun n => Nat.max (exprMemBound g n) (Nat.max (exprMemBound t n) (exprMemBound e n))
   | .call _ _ _ argMem _ declaredMem => fun n => Nat.max (argMem n) (declaredMem n)
@@ -479,7 +476,7 @@ theorem exprTime_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprTimeFn, exprTimeBound]
     omega
   | @CExpr.addr _ _ _ _ _ _ _ _ => Nat.le_refl _
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => by
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => by
     have ih := exprTime_le_bound base n
     simp only [exprTimeFn, exprTimeBound]
     omega
@@ -509,7 +506,7 @@ theorem exprMem_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMem_le_bound e n
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprMem_le_bound e n
   | @CExpr.addr _ _ _ _ _ _ _ _ => Nat.le_refl _
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprMem_le_bound base n
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMem_le_bound base n
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprMem_le_bound base n
   | .tern g t e =>
     max_mono (exprMem_le_bound g n)
@@ -530,7 +527,7 @@ def exprCallsO1Time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCallsO1Time e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprCallsO1Time e
   | @CExpr.addr _ _ _ _ _ _ _ _ => True
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Time base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Time base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprCallsO1Time base
   | .tern g t e => exprCallsO1Time g ∧ exprCallsO1Time t ∧ exprCallsO1Time e
   | .call _ _ argTime _ declaredTime _ => BigO argTime g1 ∧ BigO declaredTime g1
@@ -545,7 +542,7 @@ def exprCallsO1Mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCallsO1Mem e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprCallsO1Mem e
   | @CExpr.addr _ _ _ _ _ _ _ _ => True
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Mem base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Mem base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprCallsO1Mem base
   | .tern g t e => exprCallsO1Mem g ∧ exprCallsO1Mem t ∧ exprCallsO1Mem e
   | .call _ _ _ argMem _ declaredMem => BigO argMem g1 ∧ BigO declaredMem g1
@@ -648,7 +645,7 @@ theorem exprTime_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
   | @CExpr.addr _ _ _ _ _ _ _ _ =>
     simp only [exprTimeFn]
     exact BigO.refl _
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ =>
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ =>
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn] at *
     exact o1_add_one (exprTime_in_o1 base h)
@@ -694,7 +691,7 @@ theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
   | @CExpr.addr _ _ _ _ _ _ _ _ =>
     simp only [exprMemFn]
     exact bigO_zero_le_one
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ =>
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ =>
     simp only [exprCallsO1Mem] at h
     simp only [exprMemFn] at *
     exact exprMem_in_o1 base h

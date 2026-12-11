@@ -1,47 +1,10 @@
-# Next Step — P2 Deep certificates (enforcing, not culture)
+# P2 implementation record
 
-Status: landed (2026-09-30). P2 enforcing (`CFunc` inductive, first-order gate,
-var/cast/field/lit proofs landed). P1 landed 2026-09-29 (`doc/next_task.md` §§0–7):
-traversal collectors + `mkFuncWithBody`/`mkLeafFunc` + computed
-`programCalls/NestedComputed` + `emitProgram` demanding the proof +
-`Tests/TestEmit.lean` `cc`-green. `lake build` + `./.lake/build/bin/test`
-green at plan time.
-Related: `doc/next_task.md` §0 (binding intent, §0 here restates it
-strictly); `doc/roadmap.md` §§5,7,9-M2; `doc/stdlib_friction.md`
-F1–F14; `LeanC/Expr.lean`, `LeanC/Func.lean`, `LeanC/Modules.lean`,
-`LeanC/Program.lean`, `LeanC/Emit.lean`, `LeanC/Variables.lean`,
-`LeanC/Literals.lean`, `LeanC/Stmt.lean`, `LeanC/Context.lean`,
-`LeanC/CostSpec.lean`.
+The September 2026 P2 work added the function-body inductive, a first-order argument helper, literal and cast witnesses, and scope and field predicates. The draft scope still ignores declared types, the field predicate contains only `True`, and the direct call constructor still accepts strings. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
 
-## 0. Ideology (binding, corrects P1 culture drift)
+## 0. Intent of this iteration
 
-**Compile → correct.** A Lean `def` that typechecks IS the certificate.
-There is no separate “please follow the discipline” step. If the docs
-say “don’t do X” but `lake build` accepts X, that is a bug in the
-types, not in the producer. P2 converts every such “don’t” into a
-kernel rejection.
-
-**Program is proof of specifications (statement of theorem).**
-Formally:
-
-```lean
-Spec p : Prop := ProgramMeetsSpec p
-Cert := Σ p : CProgram, Spec p
-emit : Cert → String   -- LeanC/Emit.lean:34 emitProgram (p) (_ : Spec p)
-```
-
-`CProgram` alone is data. `Spec p` is the theorem statement
-(main resolves, every body fits, every computed call site resolves,
-every nested name exists, worst covers). The proof term IS what gets
-emitted. Budgets and emitters trust only `Cert`, never a bare program.
-
-Enforcement rule for P2: **store the body, compute everything.**
-Any value that can be computed from a stored body MUST be a `def`
-by pattern-matching, never a structure field with a default that a
-producer can forge. Any obligation that must hold for correctness
-MUST be a constructor argument (no default), never a `Prop := True`
-field, never a doc comment. Where older text conflicts with this
-section, this section wins.
+The design aimed to derive program obligations from the expression body and require construction evidence for every advertised guarantee. The emitter takes program data and its certificate. The meaning of that certificate is determined by its actual fields.
 
 ## 1. Goal
 

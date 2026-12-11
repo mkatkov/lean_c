@@ -1,34 +1,10 @@
-# Next Task — P1 Traversal-closed certificate + thin emission slice
+# P0/P1 implementation record
 
-Status: P1 landed (2026-09-29): A1 collectors (rawCallFnames/exprCalls/exprNested in Func.lean), A2 CFunc stores calls/nested/bodySrc + mkLeafFunc, A3 program computes (no stored list) + ProgramNestedResolve, A4 first-order-only nested rule + bogus-in-body rejection, B emitProgram from proof + TestEmit cc-green — `lake build` + `./.lake/build/bin/test` green. P0 landed 2026-09-28 (see §8 archive).
-Related: `doc/roadmap.md` §§2–3, §7, §9 M2; `doc/complexity_proposal.md`;
-`LeanC/CostSpec.lean`, `LeanC/Expr.lean`, `LeanC/Func.lean`,
-`LeanC/Program.lean`, `LeanC/Loop.lean`, `LeanC/Complexity/Bridge.lean`;
-`doc/stdlib_friction.md` F1–F12.
+The September 2026 P1 work added traversal over stored expression bodies and a certificate-gated emitter. The generated arithmetic demo compiles. Traversal covers represented call nodes, while argument strings can contain additional syntax. Budget queries still accept a bare program. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
 
-## 0. Project intent (binding, corrects earlier drift)
+## 0. Intent of this iteration
 
-A `CProgram` value alone is data. The claim "this program meets its spec"
-is the separate `ProgramMeetsSpec p` proof. **The program IS the proof of
-specs, and the proof is what gets emitted** — emitters and budgets trust
-only `(p, ProgramMeetsSpec p)`, never a bare `CProgram`. Concretely:
-
-- Every `CExpr.call` carries its assumed callee spec
-  (`declaredTime/Mem : Nat → Nat`); that assumption is discharged only by
-  `Program.callResolves` against the registry.
-- Every function body is measured (`bodyTime/Mem = exprTimeBound/MemBound
-  body` via `mkFuncWithBody`), not trusted.
-- P1 closes the remaining gap (§2): call sites are **computed by traversal
-  of stored bodies**, not producer-listed. Omission is then impossible by
-  construction — there is no list to omit from.
-- P1-B checks the loop is closed end to end: a certified program emits
-  compilable C (via `emitProgram (p, _)`, which demands the proof), compiled
-  with the system C compiler in `Tests/`.
-
-Earlier docs described "unresolved call fails program proof" as if enforced;
-it was discipline (producer-supplied `CProgram.callSites`, `Func` bodies not
-stored). This file corrects that: from P1 on, enforcement is by traversal
-(P1-A). Where older text conflicts with this section, this section wins.
+The design aimed to derive program obligations from the expression body and require construction evidence for every advertised guarantee. The emitter takes program data and its certificate. The meaning of that certificate is determined by its actual fields.
 
 ## 1. Goal
 

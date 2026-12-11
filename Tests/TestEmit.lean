@@ -1,4 +1,6 @@
 import LeanC.Emit
+import Tests.TestAllocation
+import Tests.TestLiteralsExpr
 import LeanC.Context
 import LeanC.Literals
 import LeanC.Variables
@@ -71,12 +73,26 @@ def demoProof : ProgramMeetsSpec demoProg :=
 /-- Emitted source (from the proof, D11). -/
 def demoC : String := emitProgram demoProg demoProof
 
-def cPath := "/tmp/lean_c_emit_test.c"
-def binPath := "/tmp/lean_c_emit_test"
+/-- Evaluate the emitted expressions in C and observe their values. -/
+private def expressionChecks : String :=
+  let minusOne := TestAllocation.literal (-1) rfl
+  let minusTwo := TestAllocation.literal (-2) rfl
+  let negate : CExpr DraftCtx CInt32Type := .unop CNegOp.neg minusOne
+  let quotient : CExpr DraftCtx CInt32Type := .binop CDivOp.div (TestAllocation.literal 7 rfl) minusTwo
+  let remainder : CExpr DraftCtx CInt32Type := .binop CModOp.mod (TestAllocation.literal 7 rfl) minusTwo
+  let widen := TestLiteralsExpr.i16FromI8
+  let checks := [(emitExpr widen, "1"), (emitExpr (.cast widen .widen16_32), "1"),
+    (emitExpr (.cast minusOne .widen32_64), "-1"), (emitExpr (.cast minusOne .toUnsigned32), "UINT32_MAX"),
+    (emitExpr (.cast minusOne .toFloat32), "-1.0f"), (emitExpr negate, "1"),
+    (emitExpr quotient, "-3"), (emitExpr remainder, "1"), (emitExpr TestLiteralsExpr.agetExpr, "30"),
+    (emitExpr TestAllocation.selector, "1"), (emitExpr TestAllocation.count, "4")]
+  "#include <stdint.h>\nint main(void) {\n" ++
+    String.join (checks.map fun (expr, expected) => s!"  if (({expr}) != {expected}) return 1;\n") ++
+    "  return 0;\n}\n"
 
 /-- Try `cc`, fallback `gcc` (probe at runtime, fail loudly if absent). -/
 def compileC (cPath binPath : String) : IO Bool := do
-  let args := #["-o", binPath, cPath]
+  let args := #["-std=c99", "-pedantic-errors", "-o", binPath, cPath]
   let ccOut ← try
     IO.Process.output { cmd := "cc", args := args }
   catch _ =>
@@ -95,10 +111,10 @@ def compileC (cPath binPath : String) : IO Bool := do
       IO.eprintln s!"FAIL: C compile failed: {gccOut.stderr}"
       pure false
 
-def test : IO UInt32 := do
-  IO.FS.writeFile cPath demoC
-  IO.println s!"emitted {cPath}:"
-  IO.println demoC
+private def compileAndRun (dir : System.FilePath) (name source : String) : IO UInt32 := do
+  let cPath := (dir / (name ++ ".c")).toString
+  let binPath := (dir / name).toString
+  IO.FS.writeFile cPath source
   let compiled ← compileC cPath binPath
   if !compiled then
     return 1
@@ -111,5 +127,11 @@ def test : IO UInt32 := do
     IO.println s!"OK: {binPath} exited 0" *> pure 0
   else
     IO.eprintln s!"FAIL: {binPath} exited {runOut.exitCode}: {runOut.stderr}" *> pure 1
+
+def test : IO UInt32 :=
+  IO.FS.withTempDir fun dir => do
+    let result ← compileAndRun dir "demo" demoC
+    if result != 0 then return result
+    compileAndRun dir "expressions" expressionChecks
 
 end TestEmit

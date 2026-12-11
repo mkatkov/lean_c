@@ -27,19 +27,8 @@ structure CallSite where
   (declaredTime : Nat → Nat)
   (declaredMem : Nat → Nat)
 
-/-- P1-A1 traversal collectors (home: `Func.lean`, agent's choice —
-`Calls.lean` rejected to keep import closure small; never in `Expr.lean`
-which would need `CallSite`, violating D8 if it stayed in `Program`).
-Rules mirror `exprTimeFn`'s `match`-recursion, not `induction … with`
-(GADT motives defeat the tactic, cf. `CostSpec`).
-
-`exprCalls`: `.call fname … dt dm → [⟨fname, dt, dm⟩]`; all other ctors
-recurse and append. `exprNested`: flatMap `rawCallFnames` over call args
-where available — `CExpr.call` stores only erased `argStrs`
-(`List String`), so the `.call` case is `[]` by construction; nested
-`callRaw` in `mkCallWithRaw` args is forbidden by discipline
-(`rawArgsFirstOrder`, see P1-A4 first-order-only choice in `Expr.lean`
-+ F13). All other ctors recurse and append. -/
+/-- Collect explicit call nodes and their declared cost functions from a
+stored body. Arguments of a call are already strings at this point. -/
 def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → List CallSite
   | .lit _ _ => []
@@ -49,16 +38,13 @@ def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCalls e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprCalls e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprCalls base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCalls base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprCalls base
   | .tern g t e => exprCalls g ++ exprCalls t ++ exprCalls e
   | .call fname _ _ _ dt dm => [{ fname := fname, declaredTime := dt, declaredMem := dm }]
 
-/-- Nested name-obligations (D12 existence-only): `RawExpr.callRaw` carries
-no specs, so inner fnames resolve by name-existence
-(`ProgramNestedResolve`). Under the first-order-only restriction
-(P1-A4) the `.call` case is `[]` (erased `argStrs` carry no hidden calls);
-other ctors recurse. -/
+/-- Recurse through the expression tree. Calls store argument strings, so
+every call contributes an empty nested-name list. -/
 def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → List String
   | .lit _ _ => []
@@ -68,7 +54,7 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.cast _ _ _ _ _ _ e _ => exprNested e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprNested e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []
-  | @CExpr.index _ _ _ _ _ _ _ _ _ base _ _ _ _ => exprNested base
+  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprNested base
   | @CExpr.field _ _ _ _ _ _ base _ _ => exprNested base
   | .tern g t e => exprNested g ++ exprNested t ++ exprNested e
   | .call _ _ _ _ _ _ => []
@@ -79,9 +65,7 @@ N1 parametric + N2 measured + P1-A2 traversal-closed + P2 enforcing).
 P2 E1: `CFunc` is an inductive with 2 constructors only. `calls`/`nested`/
 `bodyTime`/`bodyMem`/`bodySrc`/`fname`/`declared` are `def`s by matching,
 never structure fields with defaults a producer can forge. Forged
-empty-call list is unrepresentable (no field to set). Only
-`mkFuncWithBody` / `mkLeafFunc` are reachable (no structure-literal
-syntax remains).
+empty-call list is unrepresentable (no field to set). `mkFuncWithBody` and `mkLeafFunc` wrap the two public constructors.
 
 A `CFunc` carries its declared envelope (`declaredTime/Mem : Nat → Nat`,
 what callers assume in `CExpr.call`) together with either a measured body

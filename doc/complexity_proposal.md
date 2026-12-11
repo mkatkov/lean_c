@@ -1,8 +1,6 @@
-# Complexity Classes Proposal — Time & Memory Bounds
+# Historical proposal for time and memory bounds
 
-Parent task: `doc/next_task.md`.
-Current code: `LeanC/Complexity.lean:9-87`, `LeanC/Context.lean:18-20`,
-`LeanC/Processes.lean:23-58`.
+The text below records the initial design against an earlier checkout. The implemented resource and growth interfaces and the proposed broader theory are described in the [complexity and publication plan](complexity_extensibility.md) and [roadmap](roadmap.md).
 
 ## 1. Problem
 

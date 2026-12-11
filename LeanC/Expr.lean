@@ -7,57 +7,23 @@ import LeanC.Variables
 import LeanC.Ops
 
 /-!
-# Expressions — intrinsically typed C expressions (T4)
+# Expression syntax and emission
 
-Stages (D3): A (`lit/var/unop/binop/cast`) lands first; B adds
-`deref/addr/index/field` (proof-carrying memory access); C adds `tern`
-+ `call` (`call` takes `fname + argStrs`, never a `Func` body, breaking
-the `call ↔ Func` cycle — `Expr` never imports `Func`).
+`CExpr Γ α` records a result type and construction evidence. The built-in
+operator instances describe the draft DSL rules. Agreement with C integer
+promotions, defined evaluation and emission belongs to the expression
+verification milestone in `doc/expression_hardening.md`.
 
-Operator typing (see `Ops.lean`): `unop`/`binop` are polymorphic over
-the operator type `Op` with `[IsCUnOp/IsCBinOp Op]` + `[UnOpSig/BinOpSig
-Op In Out]`. Arithmetic/bitwise/shift preserve (`In = Out`);
-comparison/logic/logical-not return signed `I32`.
+The static index constructor checks a bound at a constant index. The
+variable and field constructors use extensible membership predicates.
+The draft scope checks an index limit and the field predicate contains
+`True`. Expression result types live in `Type 0`, which accommodates
+the static-block pilot but excludes the current `CStructType` family.
 
-Costs (if any) are assigned per resource type via `CContext.setResource`
-+ `CResource` instances in the caller's file — no hardwired bounds here.
-
-Universe note: `α : Type` (`Type 0`), not `Type u` — concrete C types live
-in `Type 0` (see `Literals.lean`). `index` uses `CGlobalStaticMemoryBlock`
-(`Type 0`), NOT `CArrayType` (`Type 1`): `CArrayType α n` needs
-`n : Type (u+1)`, which would force `CExpr` into `Type 1` for all `α` and
-break `lit` (`CLiteral : Type 0`). See friction F3. `field` is a stub
-(`base + idx + True` proof). `addr` carries an equality proof
-`β = CPointerType α` (like `CLiteral`) so `emitExpr` matches without
-refining the fixed result index.
-
-`within_bounds` note: `CConstIndex/CFixedIndex/CVarIndex` all live in
-`Type (u+1)`, but `CArray.within_bounds (β : Type)` expects `Type 0` —
-so they cannot be used as access indices (see friction F4). This file
-provides `CNatIndex : Type 0` for the pilot; `CConstIndex` remains the
-size descriptor for `CArrayType` (unused here).
-
-`call` args note: spec writes `List (Σ α, CExpr Γ α)`, but `Sigma`
-nesting with local `Γ` is rejected by the kernel, and a mutual
-`CExpr`/`CExprArg` wrapper breaks dependent elimination for `deref`/
-`index` (input index computed from result index — supported singly,
-not mutually). Fix (F5 closed, N1 parametric): `call` takes `argStrs`
-for emission PLUS explicit cost functions `argTime/argMem`
-(summed arg costs, computed via `mkCallWithRaw`, not trusted) and
-`declaredTime/declaredMem : Nat → Nat` (callee's declared spec as a
-cost function of input size `n`, discharged at `Func`/`Program` level
-— see `LeanC/Func.lean`, `LeanC/Program.lean`: a program is a proof of
-specs, so every `call` must resolve to a registered `CFunc` with
-matching bounds, otherwise the program proof fails). Typed args are
-threaded via the non-mutual `RawExpr` below (untyped syntax +
-`rawTimeBound`/`rawMemBound` + `mkCallWithRaw`, which computes the arg
-fns by construction): `RawExpr` never mentions `Γ`/`CExpr`, so no
-kernel nesting rejection and no mutual block. Direct `call` with
-explicit `fun _ => K` remains for leaf/external calls (e.g. `puts`);
-`Program.callResolves` must still discharge them. Parametric `n`
-threads through calls: `exprTimeFn (call …) n = argTime n +
-declaredTime n + 1`, `exprMemFn … n = max (argMem n) (declaredMem n)`
-(see `LeanC/CostSpec.lean`).
+`CExpr.call` stores argument strings and caller-supplied cost functions.
+`mkCallWithRaw` checks first-order raw syntax and computes its argument
+costs before rendering it. Program traversal sees the outer call node.
+Typed argument traversal and signature checking are planned.
 -/
 
 namespace LeanC
@@ -85,6 +51,14 @@ inductive ValidCast : (α β : Type) → Type where
 | toUnsigned32 : ValidCast (CIntType .I32 true) (CIntType .I32 false)
 | toFloat32 : ValidCast (CIntType .I32 true) (CFloatType .F32)
 
+/-- The target type is determined by the cast witness. -/
+def ValidCast.targetName {α β} : ValidCast α β → String
+  | .widen8_16 => "int16_t"
+  | .widen16_32 => "int32_t"
+  | .widen32_64 => "int64_t"
+  | .toUnsigned32 => "uint32_t"
+  | .toFloat32 => "float"
+
 /-- P2 E3c struct-field membership (home: `Expr.lean`). `HasStructField`
 is a `Prop`-valued class: only types with an instance can form `field`.
 No core instances (test struct instance lives in `Tests/`). Emits same
@@ -92,16 +66,10 @@ No core instances (test struct instance lives in `Tests/`). Emits same
 class HasStructField (S : Type) (idx : Nat) (α : Type) : Prop where
   ok : True
 
-/-- Intrinsically typed C expression. `Γ` is the context type, `α` the C
-type (`Type 0`). Memory safety by proof args (`isAllocated`/
-`within_bounds` — no proof = no term). `deref`/`index`/`addr` carry
-equality proofs (like `CLiteral`) so `emitExpr` matches without
-refining indices — required for dependent elimination with multiple
-GADT ctors (see friction F5b). `unop`/`binop` carry their operator type
-`Op` plus `UnOpSig`/`BinOpSig` typing (see `Ops.lean`) — illegal
-`lt`-returns-pointer terms are unrepresentable.
-P2 E3: `lit` takes `litFitsType = true`, `cast` takes `ValidCast`,
-`field` takes `HasStructField` (no `True`). -/
+/-- Expression syntax indexed by its draft C result type. The equality
+witnesses guide dependent elimination. The other premises use
+`litFitsType`, operator signatures, `ValidCast`, scope, array and field
+instances. Their definitions determine the strength of each check. -/
 inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → Type 1 where
 | lit   {α : Type} [IsCType α] : (l : CLiteral α) → litFitsType l = true → CExpr Γ α
 | var   {α : Type} [IsCType α] : CVarRef Γ α → CExpr Γ α
@@ -115,9 +83,8 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     CExpr Γ γ → γ = CPointerType β → CArray.isAllocated γ → CExpr Γ β
 | addr  {α β : Type} [IsCType α] [IsCType β] :
     CVarRef Γ α → β = CPointerType α → CExpr Γ β
-| index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] [CArray γ] :
-    CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → (ι : Type) → [CIndex ι] →
-    CArray.within_bounds γ ι → CExpr Γ β
+| index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] :
+    CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → Fin n → CExpr Γ β
 | field {S α : Type} [IsCType S] [IsCType α] :
     CExpr Γ S → (idx : Nat) → [HasStructField S idx α] → CExpr Γ α
 | tern  {α : Type} [IsCType α] :
@@ -126,17 +93,9 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     (fname : String) → (argStrs : List String) →
     (argTime argMem declaredTime declaredMem : Nat → Nat) → CExpr Γ α
 
-/-- Untyped call-arg syntax (F5 fallback implemented, not deferred).
-
-`RawExpr` never mentions `Γ` or `CExpr`, so `List RawExpr` as a `call`
-payload causes no kernel nesting rejection and no mutual-elimination
-block. `rawTimeBound`/`rawMemBound` give the summed arg costs by
-recursion (closed `Nat`s, lifted via `rawArgsTimeFn`/`rawArgsMemFn`);
-`mkCallWithRaw` builds a `CExpr.call` with `argTime/argMem` computed
-(not trusted). `declaredTime/declaredMem : Nat → Nat` still come from
-the callee's `CFunc` spec and are discharged by
-`Program.callResolves` — a program is a proof that every call's
-declared bounds match the registry. -/
+/-- Untyped argument syntax used by `mkCallWithRaw` to render arguments and
+compute their modeled costs. Direct `CExpr.call` construction accepts the
+rendered strings and functions independently. -/
 inductive RawExpr where
 | intLit (v : Int) : RawExpr
 | strLit (s : String) : RawExpr
@@ -155,7 +114,7 @@ def rawTimeBound : RawExpr → Nat
 | .callRaw _ args => (args.map rawTimeBound).sum + 1
 
 /-- Closed memory bound of untyped syntax: high-water `max`
-(`strLit` = byte length, others `0` except `add` max; `callRaw` maxes
+(`strLit` = Lean character count, others `0` except `add` max; `callRaw` maxes
 over args — callee mem added at `CExpr` level via `declaredMem`,
 so nested `puts(f(x))` keeps the inner high-water, not `0`). -/
 def rawMemBound : RawExpr → Nat
@@ -189,22 +148,15 @@ def rawArgsTimeFn (args : List RawExpr) : Nat → Nat :=
 def rawArgsMemFn (args : List RawExpr) : Nat → Nat :=
   fun _ => rawArgsMem args
 
-/-- Collect all `callRaw` fnames in untyped syntax (P1-A1): `callRaw`
-conses its fname plus flatMap over args; `add` appends; leaves `[]`.
-Used by `Func.exprNested` for nested obligations (D12) and by the
-first-order restriction (`rawIsFirstOrder`) below. -/
+/-- Collect the callee names in a raw argument tree for the first-order
+check before the helper renders that tree. -/
 def rawCallFnames : RawExpr → List String
   | .callRaw f args => f :: (args.flatMap rawCallFnames)
   | .add l r => rawCallFnames l ++ rawCallFnames r
   | _ => []
 
-/-- First-order restriction (P1-A4, agent's choice): `RawExpr` args lifted
-to `CExpr` via `mkCallWithRaw` must contain no nested `callRaw`
-(`rawCallFnames = []`). `nestedRaw` stays a `rawMemBound`-only example,
-never lifted. Nested `fname`s that *are* lifted become `exprNested`
-obligations discharged by `ProgramNestedResolve`; this predicate documents
-the discipline that `CExpr.call`'s erased `argStrs` carry no hidden calls.
-See `doc/stdlib_friction.md` F13. -/
+/-- First-order raw arguments contain no `callRaw` nodes. The list form
+of this check is a premise of `mkCallWithRaw`. -/
 def rawIsFirstOrder : RawExpr → Prop
   | r => rawCallFnames r = []
 
@@ -232,13 +184,13 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | .lit l _ => emitLit l
 | .var (@CVarRef.mk _ _ _ _ idx _ _) => s!"x{idx}"
 | @CExpr.unop _ _ Op In _ _ _ _ _ op e =>
-    s!"({emitUnOp (Op := Op) op}{emitExpr (α := In) e})"
+    s!"({emitUnOp (Op := Op) op}({emitExpr (α := In) e}))"
 | @CExpr.binop _ _ Op In _ _ _ _ _ op l r =>
     s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := In) r})"
-| @CExpr.cast _ _ _ _ _ _ e _ => s!"((cast){emitExpr e})"
+| @CExpr.cast _ _ _ _ _ _ e cast => s!"(({cast.targetName})({emitExpr e}))"
 | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
-| @CExpr.index _ _ _ _ _ _ _ _ _ base _ ι _ _ => s!"{emitExpr base}[{CIndex.value ι}]"
+| @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
 | @CExpr.field _ _ _ _ _ _ base idx _ => s!"{emitExpr base}.f{idx}"
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"

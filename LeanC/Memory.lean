@@ -1,12 +1,6 @@
 import LeanC.Arrays
 
 /-!
-# Memory — re-export of array/global-static blocks (T5 stub)
-
-No new model: the draft reuses `Arrays.lean` (`CGlobalStaticMemoryBlock` /
-`CArrayType` + `isAllocated`/`within_bounds`). Full block memory model
-(allocation, load/store, aliasing) is future work (`doc/roadmap.md` §8).
+Static arrays and heap allocation metadata. See `LeanC.Allocation` for
+checked requests, state-indexed handles, allocation, resize and release.
 -/
-
-namespace LeanC
-end LeanC

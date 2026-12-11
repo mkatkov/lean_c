@@ -8,17 +8,9 @@ Currently, the idea is to have all C language concepts as Lean types, and restri
 
 ## Program is a proof of specs
 
-The program IS the proof of specs, and the proof is what gets emitted (say,
-in C). A `CProgram` value alone is data; `ProgramMeetsSpec p` is the
-certificate (main resolves, every body fits its declaration, every call site
-resolves). From P1 on, call sites are computed by traversal of stored bodies
-(`CFunc.calls`/`nested` set by `mkFuncWithBody`, program lists are `flatMap`
-defs) — there is no producer-supplied list to omit from, so an unresolved
-call has no certificate by construction. The emitter takes the proof
-(`emitProgram (p) (_ : ProgramMeetsSpec p)`), so uncertified programs are
-unemittable by type. See `doc/next_task.md` §0 (binding where older text
-conflicts).
+The intent is for construction in Lean to establish the stated guarantees. Each instance used for typing must carry or derive the semantic fact its users rely on. A certified program pairs executable data with a proof about that data. The emitter reads the data. The proof justifies what the target program will do under the stated assumptions.
 
+Today `ProgramMeetsSpec` proves properties of the entry name, represented calls and declared costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
 
 ## Scopes and types
 

@@ -24,12 +24,10 @@ one constructor; the meaning lives in the representative (`g1`,
 is set to `True` on every instance (`isComplexity := True`), matching
 the marker-field style of the other typeclasses in this codebase.
 
-The three non-quantitative time classes sit *outside* Big-O, wrapping it:
-- `HALTS`: `∃ g computable, BigO cost g` — some finite bound exists,
-  unnamed. Every quantitative class refines it by instantiation.
-- `UNBOUND`: proven divergence (no finite `g` exists *plus* an
-  infinite-trace witness) — hence incomparable with the finite chain.
-- `UNDECIDABLE`: no claim at all — the unique top both forget to. -/
+The qualitative tags record positions in the prototype order.
+`Bridge.IsFiniteCost` holds for every total cost function. Termination,
+infinite executions and language undecidability require separate
+execution or problem semantics. -/
 class CComplexity (axis : ResourceAxis) (α : Type u) where
   isComplexity : Prop
 
@@ -38,10 +36,9 @@ class CComplexity (axis : ResourceAxis) (α : Type u) where
 -- `O1` = constant-bounded fragment (single op, guarded dereference).
 -- `log` / `poly k` = quantitative insertions (halving loops, nested
 --   fixed loops); further degrees slot into the `poly` chain.
--- `HALTS` = terminates, bound unnamed (ceiling of all quantitative).
--- `UNBOUND` = provably diverges (server loop); incomparable with the
---   finite chain, since divergence is neither cheaper nor pricier.
--- `UNDECIDABLE` = unknown, default for unanalysed code, unique top.
+-- `HALTS` is the unnamed-envelope marker.
+-- `UNBOUND` has an empty value predicate for total cost functions.
+-- `UNDECIDABLE` is the tag for an unspecified bound.
 inductive ZeroTimeComplexity where | mk
 inductive TimeComplexity_O1 where | mk
 inductive TimeComplexity_HALTS where | mk

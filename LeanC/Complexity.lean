@@ -9,22 +9,15 @@ import LeanC.Complexity.Bridge
 /-!
 # Complexity classes — worst-case time & memory bounds
 
-**What this module is:** a Lean vocabulary for stating and checking
-worst-case resource bounds of programs that will be emitted as C.
-Every fragment has a *cost function* `cost : Nat → Nat` (input size →
-step count for time, peak live cells for memory). A *complexity class*
-is the set of cost functions inside one Big-O envelope. A closed
-program yields one provable `(timeClass, memClass)` pair.
+The quantitative interface classifies modeled resource functions
+`Nat → Nat` by eventual growth. A resource can satisfy several upper
+bounds. A proof connecting the model to executions gives such a bound
+meaning for a particular algorithm. Language classes, reductions and
+machine models are proposed in `doc/complexity_extensibility.md`.
 
-**Why Big-O (not a hand-rolled lattice):** ordering classes then means
-proving standard growth facts (`1 =O log =O n^k`), reusing one small
-lemma kit (`refl/trans/add/max`). Inserting a new class reduces to
-exhibiting Big-O inclusions plus strictness diagonals — no new
-metatheory per class.
-The local `BigO` (`Complexity/BigO.lean`) is the `Nat → Nat` analogue of
-`Asymptotics.IsBigO Filter.atTop`: interface-compatible in spirit only
-(Mathlib is norm-based over general types, so migration would rework
-proofs via `Nat → ℝ` coercions; only the kit interface is stable).
+The local `BigO` guards its comparison function below by one. Its
+composition lemmas and the separate exact-zero predicate are used by
+`CostSpec` and the resource examples.
 
 **The two axes:** time (`Zero < O1 < log < poly < HALTS`, plus
 `UNBOUND` on the side, all below `UNDECIDABLE`) and memory (mirror:
@@ -33,8 +26,7 @@ memory quantitative classes live in the open `HasQuantRep` world, base
 tags stay closed). Either axis
 may independently be unknown. `O1` means "bounded by *some fixed
 constant* (`≤ K`), never "exactly 1 step" — one Lean op may become
-several C ops, and `=O` absorbs constants, which is what keeps
-codegen sound. `Zero` is separated from `BigO` by stipulation AND by
+several C ops, and a proved constant-factor overhead preserves a Big-O bound. `Zero` is separated from `BigO` by stipulation AND by
 construction: `BigO`
 with the `max · 1` guard equates `0` and `1` (both `bigO_zero_le_one`
 and `bigO_one_le_zero` hold), so `TagLE` stores every `Zero` edge as
@@ -96,15 +88,14 @@ core; new resources add a type + instances + preservation lemmas.
   diagonal (`StrictQuantBelow` — tag-level `≠` is syntactic freshness
   only). Base equalities are `poly 0 = O1` on both axes.
 - `CComplexityGraph` (`Complexity/Graph.lean`) is just the knowledge base
-  (list of known class types). `LE` on same-list graphs is intra-list
-  equivalence (`True`); knowledge growth across lists is `graphInclusion`
+  (list of known class types). `graphEquiv` gives intra-list equivalence
+  (`True`). Knowledge growth across lists is `graphInclusion`
   (`refl`/`trans`/`cons`); the real class order lives on tags/reps.
   `can_insert_complexity_class_to_graph` (spelled `graph`; the old
   `grapth` spelling remains as a deprecated alias) is the closed predicate
-  for the base tags; new classes (including memory quantitative classes)
-  are inserted via the open
-  predicate `can_insert_quant_to_list` (`Complexity/Quant.lean`: same
-  memberships, `BigO` evidence on explicit reps, no tags) instead.
+  for the base tags. Open classes use `can_insert_quant_memberships_to_list`
+  for registration checks and the `can_insert_quant_sound_*` predicates
+  for growth evidence about explicit endpoints.
 - `costInClass` / `costInZero` / `IsFiniteCost` (`Complexity/Bridge.lean`)
   bridge resource *values* to classes (`BigO (cost v) rep`, mono along
   `QuantLE`; `Zero` pointwise; finite existential).

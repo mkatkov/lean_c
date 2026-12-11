@@ -4,22 +4,14 @@ import LeanC.Modules
 import LeanC.CostSpec
 
 /-!
-# Programs — top level: modules + `main` + pool, AS PROOF OF SPECS
+# Program data and modeled obligations
 
-A `CProgram` value alone is data. The claim "this program meets its
-spec" is the SEPARATE `ProgramMeetsSpec p` proof below: main resolves,
-every func body fits its declaration (N1 parametric pointwise), every
-`call` site's stored `declaredTime/Mem` functions match the registry
-(P1-A3 `ProgramCallsResolve` over the COMPUTED `programCallsComputed`
-list — `flatMap` over stored bodies, never producer-listed), every nested
-`RawExpr` fname exists (`ProgramNestedResolve`), and the worst envelope +
-pool are explicit (`worstTime/worstMem/poolCells` as `Nat → Nat` at input
-size `n`). Build a `CProgram`, then prove `ProgramMeetsSpec` — that proof
-IS the spec certificate budgets and emitters trust, never the bare value.
-Unresolved call ⇒ no proof: the `callsResolve` field demands
-`callResolves` per computed site, so a body containing `call "bogus" …`
-has no `ProgramMeetsSpec` proof even if the producer "forgets" to list it
-(omission impossible — there is no list to omit from, D9).
+`ProgramMeetsSpec p` certifies the entry name, modeled body bounds, resolution
+of represented call sites by name and cost, and the declared-cost envelope.
+Traversal sees each explicit `CExpr.call` in a stored body. Its argument
+strings are opaque and the nested-name list is currently empty.
+`emitProgram` requires the certificate. `programFitsDevice` separately
+compares numeric budgets using the program and a supplied stack size.
 -/
 
 namespace LeanC
@@ -61,12 +53,8 @@ def callResolves (p : CProgram) (fname : String)
     (dt dm : Nat → Nat) : Prop :=
   ∃ f ∈ programFuncs p, f.fname = fname ∧ f.declaredTime = dt ∧ f.declaredMem = dm
 
-/-- P1-A3: program call sites COMPUTED, never stored (D9): `flatMap`
-over stored `CFunc.calls` (themselves computed by `exprCalls` traversal
-at `mkFuncWithBody`). Omission impossible by construction.
-Transitivity note (P2 E4): `flatMap` over ALL funcs already covers
-multi-hop bogus (B's direct `calls` include `bogus` even if A calls B) —
-no fixpoint needed. -/
+/-- Collect the explicit call nodes in every stored function body. This
+also visits a callee's body when it appears elsewhere in the registry. -/
 def programCallsComputed (p : CProgram) : List CallSite :=
   (programFuncs p).flatMap (fun f => f.calls)
 
@@ -83,10 +71,8 @@ fails for bogus `fname` or mismatched spec fns). A body containing
 def ProgramCallsResolve (p : CProgram) : Prop :=
   ∀ s ∈ programCallsComputed p, callResolves p s.fname s.declaredTime s.declaredMem
 
-/-- P1-A3/D12 nested resolution (existence only): every nested `RawExpr`
-`fname` names a registered func (`== true`). Under the first-order-only
-restriction (P1-A4) computed lists are `[]` and this holds vacuously;
-it still closes the hole if traversal ever populates `nested`. -/
+/-- Require each collected nested name to exist in the registry. With
+the current string arguments `exprNested` returns an empty list. -/
 def ProgramNestedResolve (p : CProgram) : Prop :=
   ∀ fname ∈ programNestedComputed p, ∃ f ∈ programFuncs p, (f.fname == fname) = true
 
@@ -162,11 +148,8 @@ theorem programWorstCovers (p : CProgram) :
   · show f.declaredMem n ≤ (programFuncs p).foldl _ 0
     exact mem_le_foldl_max_mem hf
 
-/-- Closed-program budget certificate (Fix 2 + program-as-proof + N1
-parametric): worst envelope at `n` + pool + stack all fit `d`.
-`stackCells` is `0` for the loop-free fragment (checked, not ignored).
-Combine with `ProgramMeetsSpec` for the full certificate: specs hold
-AND the device accepts. -/
+/-- Compare the declared cost maxima, supplied pool footprint and supplied
+stack usage with the device limits at input size `n`. -/
 def programFitsDevice (p : CProgram) (d : DeviceSpec) (n stackCells : Nat) : Bool :=
   fitsBudget d (programWorstTime p n) (programWorstMem p n)
     (programPoolCells p) stackCells

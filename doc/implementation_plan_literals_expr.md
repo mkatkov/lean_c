@@ -2,10 +2,9 @@
 
 > HISTORICAL — DO NOT BUILD FROM (Fix 5, 2026-09-27). This plan executed
 > (T1–T8 done, `Tests/TestLiteralsExpr.lean` green, frictions F1–F10 logged
-> in `doc/stdlib_friction.md`). It is retained for history only. Current
-> truth: `doc/next_task.md` (summary + frozen D1–D4 + acceptance) and the
-> code (`LeanC/Literals.lean`, `LeanC/Expr.lean`, `LeanC/CostSpec.lean`,
-> `LeanC/Func.lean`, `LeanC/Program.lean`). Stale names in §1–§2 below
+> in `doc/stdlib_friction.md`). The [roadmap](roadmap.md) and [constructor inventory](expression_hardening.md) track active work.
+> The prototype code is in `LeanC/Literals.lean`, `LeanC/Expr.lean`, `LeanC/CostSpec.lean`,
+> `LeanC/Func.lean` and `LeanC/Program.lean`. Stale names in §1–§2 below
 > (`ResourceBound`, `litBound`/`varBound`/`poolBound`/`exprBound`,
 > `stmtBound`, `CStatement{…, stmtBound}`, `DraftCtx{…, acc}`,
 > `CContext.extend`, `call : List (Σ …) + declaredCost : ResourceBound`)

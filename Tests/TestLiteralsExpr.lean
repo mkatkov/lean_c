@@ -21,10 +21,7 @@ See friction F7.
 Pilot (friction discovery, not coverage):
 - `add2`: pure `binop` (`1 + 2`).
 - `hello`: `strLit` in pool + `puts` call.
-- `aget`: guarded `index` with `within_bounds` proof (`CNatIndex`, not
-  `CConstIndex` — universe `Type (u+1)` vs `Type 0`, see friction F4).
-  No proof = no term (documented below; Lean rejects the missing-arg
-  application at elaboration).
+- `aget`: table access with an index in `Fin 4`.
 - `map_step`: single-iteration body `y = x + 1` via `emitAssign`.
 - Per-op typing: unsigned `add` preserves, `lt` returns signed `I32`.
 
@@ -93,7 +90,7 @@ def i8One : CExpr DraftCtx (CIntType .I8 true) :=
 def i16FromI8 : CExpr DraftCtx (CIntType .I16 true) :=
   CExpr.cast i8One .widen8_16
 
-example : emitExpr i16FromI8 = "((cast)1)" := rfl
+example : emitExpr i16FromI8 = "((int16_t)(((int8_t)1)))" := rfl
 
 /-- P2 E3c minimal test struct (agent's choice, one place, recorded F18):
 `PairI32` with field `0 : I32`. No other `HasStructField` instances exist
@@ -147,25 +144,17 @@ def helloCallChecked : CExpr DraftCtx (CIntType .I32 true) :=
 def agetBase : CExpr DraftCtx
     (CGlobalStaticMemoryBlock (CIntType .I32 true) 4) :=
   CExpr.lit (α := CGlobalStaticMemoryBlock (CIntType .I32 true) 4)
-    (@CLiteral.tableLit _ _ (CIntType .I32 true) _ 4
-      ⟨#[10, 20, 30, 40], by decide⟩ rfl) rfl
+    (.tableLit .I32 true 4 ⟨#[10, 20, 30, 40], by decide⟩ rfl) rfl
 
-/-- Index proof: `2 < 4` via `CNatIndex` (Type 0). NOTE: spec says
-`CConstIndex`, but `CConstIndex : Type (u+1)` cannot inhabit
-`within_bounds (β : Type 0)` — see friction F4. `CNatIndex` is the
-Type-0 replacement; the proof obligation (no proof = no term) is
-unchanged: omitting the last arg fails to elaborate (documented, not
-compiled — Lean rejects `CExpr.index base rfl (CNatIndex 2)`). -/
-def agetProof :
-    CArray.within_bounds
-      (CGlobalStaticMemoryBlock (CIntType .I32 true) 4) (CNatIndex 2) := by
-  show (2 < 4)
-  decide
+def agetExpr : CExpr DraftCtx CInt32Type :=
+  CExpr.index agetBase rfl ⟨2, by decide⟩
 
-/-- `aget` expr: `base[2]`. -/
-def agetExpr : CExpr DraftCtx (CIntType .I32 true) :=
-  @CExpr.index DraftCtx _ _ _ _ _ _ _ _
-    agetBase rfl (CNatIndex 2) _ agetProof
+-- Reject a non-representable table element and the C99 empty initializer.
+example : litFitsType (α := CGlobalStaticMemoryBlock CUInt8Type 1)
+    (.tableLit .I8 false 1 ⟨#[300], rfl⟩ rfl) = false := rfl
+example : litFitsType (α := CGlobalStaticMemoryBlock CInt32Type 0)
+    (.tableLit .I32 true 0 ⟨#[], rfl⟩ rfl) = false := rfl
+example (i : Fin 4) : i.val ≠ 4 := Nat.ne_of_lt i.isLt
 
 /-! ## Pilot: map_step (single-iteration body `y = x + 1`) -/
 
@@ -208,7 +197,7 @@ def test : IO UInt32 := do
   ok := (← assertEq "(1 + 2)" (emitExpr add2Expr)) && ok
   ok := (← assertEq "puts(\"hello\")" (emitExpr helloCall)) && ok
   ok := (← assertEq "puts(\"hello\")" (emitExpr helloCallChecked)) && ok
-  ok := (← assertEq "{10, 20, 30, 40}[2]" (emitExpr agetExpr)) && ok
+  ok := (← assertEq "(((int32_t[]){10, 20, 30, 40}))[2]" (emitExpr agetExpr)) && ok
   ok := (← assertEq "(1 ? 2 : 3)" (emitExpr ternEx)) && ok
   ok := (← assertEq "x1 = (x0 + 1);" mapStepStmt) && ok
   -- pool accounting
@@ -217,7 +206,7 @@ def test : IO UInt32 := do
   IO.println "OK: expr emitters (binop/tern/call/index)"
   IO.println "OK: per-op typing (unsigned add preserves, lt returns I32)"
   IO.println "OK: pool has 1 entry"
-  IO.println "OK: aget with within_bounds proof (CNatIndex; CConstIndex unusable, see friction F4)"
+  IO.println "OK: aget with Fin 4 index"
   if ok then
     IO.println "All literals+expr tests passed." *> pure 0
   else
