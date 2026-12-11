@@ -1,4 +1,6 @@
-# Certified C99 allocation example
+# Hosted C99 interpreter experiment
+
+This historical experiment specifies a restricted interpreter defined in Lean. The project’s verification target is CompCert Clight. The two models have separate startup, allocator and cost rules. [Current Clight milestone](clight.md)
 
 This complete program uses the hosted C argument count `n` as an allocation size. On success it writes `n % 127` to the first byte, reads it back into an `int`, frees the block and returns the value. A specification covers every admissible input and every allocator reply. [Program and proofs](../Examples/ScopedAllocation.lean)
 

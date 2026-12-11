@@ -1,6 +1,6 @@
 name = "lean_c"
 version = "0.1.0"
-defaultTargets = ["test", "emitScopedAllocation"]
+defaultTargets = ["test", "emitClightAllocation"]
 
 [[lean_lib]]
 name = "LeanC"
@@ -21,3 +21,7 @@ globs = ["test.*"]
 [[lean_exe]]
 name = "emitScopedAllocation"
 root = "Examples.EmitScopedAllocation"
+
+[[lean_exe]]
+name = "emitClightAllocation"
+root = "Examples.EmitClightAllocation"

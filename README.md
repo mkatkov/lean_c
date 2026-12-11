@@ -1,17 +1,14 @@
 # lean_c
 
-LeanC aims to generate portable C from Lean 4 with machine-checked guarantees about results, memory use and resource bounds. The current milestone on `expressions` is **expression verification**. The long-term goal is for a paper that describes a constructive algorithm to ship its formal statement, proofs and reproducible production code together.
+LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
-One input-dependent program now has a Lean proof across types, expressions, allocation, complexity and whole-program emission. It allocates one byte per command-line argument, writes and reads the first byte, and frees the block. The proof covers zero arguments and allocator failure. It validates the actual C text, the value returned by `main`, an eight-instruction upper bound and zero live payload bytes at return. [Program, assumptions and proof](doc/scoped_allocation.md)
-
-These commands check the theorem and print the certified C.
+The allocation example lowers its scoped count and signed remainder expression to Clight. Its proof target is one fixed `main(void)` with observable inputs, allocation, a byte store and load, and release. The checker builds the AST from the Lean terms and imports CompCert’s semantics. [Clight program and contract](doc/clight.md)
 
 ```bash
-lake build Examples.ScopedAllocation
-lake -q exe emitScopedAllocation
+lake -q exe emitClightAllocation
 ```
 
-The wider language remains at the expression-verification milestone. The certified entry point for this fragment is `C99.emitCertifiedMain`. The prototype `emitProgram` checks its existing program-structure and modeled-cost obligations. [Module guide](doc/modules.md)
+The previous hosted C99 experiment has Lean proofs about a local interpreter. Its instruction counts and allocator replies belong to that model. [C99 experiment](doc/scoped_allocation.md)
 
 ## Project guide
 

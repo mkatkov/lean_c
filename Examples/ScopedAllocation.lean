@@ -1,4 +1,5 @@
 import LeanC.Emit
+import LeanC.Clight
 import LeanC.Verification
 import LeanC.Complexity.BigO
 
@@ -15,7 +16,7 @@ open LeanC LeanC.C99
 def argcRef : CVarRef MainScope CInt32Type := ⟨0, rfl⟩
 def argcExpr : CExpr MainScope CInt32Type := .var argcRef
 def byteExpr : CExpr MainScope CInt32Type :=
-  .binop CModOp.mod argcExpr (.lit (.intLit .I32 true 127 rfl) rfl)
+  (Clight.allocationByte (.temp argcRef)).toExpr
 
 def body : List MainStmt :=
   [.ignoreArgv, .ifNonpositiveReturn argcExpr 0, .mallocBytes argcExpr, .ifNullReturn 127,
@@ -33,9 +34,7 @@ theorem reads_argc (n : Nat) (hn : n ≤ intMax) :
 
 theorem evaluates_byte (n : Nat) (hn : n ≤ intMax) :
     I32EvaluatesIn (bindings n hn) byteExpr (n % 127 : Nat) := by
-  have divFits := argFits (n / 127) (Nat.le_trans (Nat.div_le_self ..) hn)
-  have remFits := argFits (n % 127) (Nat.le_trans (Nat.mod_le ..) hn)
-  exact .rem (reads_argc n hn) (.literal rfl) ⟨by decide, divFits⟩ remFits
+  exact Clight.allocationByte_evaluates (.temp argcRef) (reads_argc n hn)
 
 def byteTarget : CAllocationTarget Unit where
   sizeMax := intMax

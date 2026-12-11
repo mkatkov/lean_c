@@ -43,7 +43,7 @@ These are proposed extensions. Each row has a different mathematical object or q
 
 ## A paper that ships code
 
-The hosted allocation example already proves resource bounds of the exact C source for one input-dependent program. It counts the executed statements and peak live payload, and accounts for allocation failure. It provides a working publication artifact pattern for finite source costs. [Checked artifact and cost model](scoped_allocation.md)
+The hosted C99 experiment counts instructions and peak payload in a local Lean interpreter. The Clight milestone uses CompCert transitions and memory permissions. Each published bound must identify its model and the execution to which it applies. [Clight cost model](clight.md) [Checked artifact and cost model](scoped_allocation.md)
 
 A proposed first publication-sized example is a linear scan for the first matching byte in a valid input buffer. The statement specifies the smallest matching index, or absence. Prove functional correctness, absence of invalid reads, at most `n` byte comparisons and constant auxiliary space in a named model. Bind `n` to the live buffer length and target integer representation. Show that the emitted C preserves the result and state which abstract costs survive translation. Empty input, first/last match and absence have observable outcomes. The mathematical theorem can quantify over all finite inputs. An implementation for a fixed ABI must state its representable lengths and available memory, or provide an encoding that lifts that limit. This example exercises scopes, array certificates, loops, result encoding and resources together.
 
@@ -51,7 +51,7 @@ A proposed first publication-sized example is a linear scan for the first matchi
 |---|---|
 | Formal statement | A versioned Lean theorem corresponding to each principal claim, with domain, encoding, model, resources, assumptions and dependencies. Conditional, existential and nonconstructive results keep those qualifications. |
 | Executable witness | An explicit computable implementation with data and control flow in the supported subset. A proof in `Prop` may be erased. A classical existence proof by itself supplies no runnable witness. |
-| Translation | The emitted artifact is built from that same witness. A checked refinement theorem relates source inputs, outputs, effects and failure modes to C. Include a cost-transfer theorem for each advertised target bound. Distinguish source-to-C assurance from any downstream compiler guarantee. [CompCert semantic preservation](https://compcert.org/man/manual001.html) |
+| Translation | The emitted artifact is built from that same witness. A checked refinement theorem relates source inputs, outputs, effects and failure modes to the generated CompCert Clight AST. Include a cost-transfer theorem for each advertised target bound. Distinguish source-to-C assurance from any downstream compiler guarantee. [CompCert semantic preservation](https://compcert.org/man/manual001.html) |
 | Production delivery | Pin the sources, proof checker, emitter, compiler/flags, target ABI and runtime contracts. Provide a build entry point and the certified C with its calling and ownership interface. Include instructions for reproducing any tests or benchmarks reported for the installed target. Publish limitations, benchmark conditions and artifact revision with the paper. |
 | Theorem-only publication | Publish the checked theorem and definitions. Release any constructive reduction, generator or checker it contains as its own artifact. |
 
