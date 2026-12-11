@@ -1,17 +1,7 @@
-import LeanC.Clight
+import Examples.ClightAllocation
 
-open LeanC LeanC.Clight
-
-private abbrev InputScope := ScopedDraft [CInt32Type]
-private def count : I32 InputScope := .temp ⟨0, rfl⟩
-
-private def operands : String := String.intercalate "\n" [
-  "(* Typed operands emitted by Lean. *)",
-  s!"Definition count_expr : expr := {count.toClight}.",
-  s!"Definition byte_expr : expr := {(allocationByte count).toClight}.",
-  "Definition prog : Clight.program := allocation_program count_expr byte_expr."]
-
-/-- Publish the Clight module only after Rocq checks its target contract. -/
+/-- Export the same module as the independently compiled program certificate. -/
 def main : IO Unit := do
-  let checked ← IO.Process.run { cmd := "sh", args := #["Clight/check.sh", operands] }
-  IO.print checked
+  let result ← IO.Process.run { cmd := "sh", args := #["Clight/check.sh", "--export",
+    Examples.ClightAllocation.artifact] }
+  IO.print result

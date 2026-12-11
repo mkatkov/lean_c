@@ -13,6 +13,11 @@ globs = ["Tests.*"]
 [[lean_lib]]
 name = "Examples"
 globs = ["Examples.*"]
+needs = ["@/clightProgramSource"]
+
+[[input_file]]
+name = "clightProgramSource"
+path = "Clight/AllocationProgram.v"
 
 [[lean_exe]]
 name = "test"

@@ -1,25 +1,61 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-if [ "$#" -ne 1 ]; then
-  echo "Generate and check the program with lake -q exe emitClightAllocation." >&2
-  exit 2
-fi
+case "$#:${1-}" in
+  0:) mode=proof ;;
+  2:--export) mode=export ;;
+  *) echo "Use sh Clight/check.sh to build the proof, or lake exe emitClightAllocation to export." >&2; exit 2 ;;
+esac
+
 out=.lake/build
-mkdir -p "$out"
-stage=$(mktemp -d "$out/clight-check.XXXXXX")
-trap 'rm -rf "$stage"' EXIT
+library="$out/clight-library"
+mkdir -p "$library"
+stage=$(mktemp -d "$library/build.XXXXXXXX")
+trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-cp Clight/Execution.v Clight/AllocationProof.v "$stage/"
-cat Clight/AllocationProgram.v > "$stage/AllocationArtifact.v"
-printf '%s\n' "$1" >> "$stage/AllocationArtifact.v"
-(
-  cd "$stage"
-  for unit in AllocationArtifact Execution AllocationProof; do
-    rocq compile -q -Q . LeanCProof "$unit.v"
+units="AllocationProgram CertifiedExpr Execution AllocationProof"
+for unit in $units; do cp "Clight/$unit.v" "$stage/"; done
+if [ "$mode" = export ]; then
+  # The executable embeds the source used by the Lean kernel. Refuse a stale
+  # executable before it can publish a different revision of the program.
+  if ! printf '%s' "$2" | cmp -s - "$stage/AllocationProgram.v"; then
+    echo "The Lean executable and the Rocq program source differ. Rebuild the Lean module." >&2
+    exit 1
+  fi
+fi
+
+# Snapshot the complete proof sources, including the specification. The index
+# names a completed immutable build, so concurrent exporters see one library.
+(cd "$stage" && shasum -a 256 ./*.v) > "$stage/sources.sha256"
+digest=$(shasum -a 256 "$stage/sources.sha256")
+index="$library/${digest%% *}"
+checked=
+if [ -f "$index" ]; then checked="$library/$(cat "$index")"; fi
+if [ "$mode" = proof ] || [ -z "$checked" ] || [ ! -f "$checked/AllocationProof.vo" ]; then
+  (
+    cd "$stage"
+    for unit in $units; do rocq compile -q -Q . LeanCProof "$unit.v"; done
+  )
+  # An explicit proof build always uses the active Rocq installation. Reuse
+  # the existing directory if its checked modules (including import digests)
+  # agree. Keep earlier directories usable by clients that imported them.
+  for unit in $units; do
+    if [ -z "$checked" ] || ! cmp -s "$stage/$unit.vo" "$checked/$unit.vo"; then
+      basename "$stage" > "$stage/location"
+      checked=$stage
+      stage=
+      if ! mv -f "$checked/location" "$index"; then stage=$checked; exit 1; fi
+      break
+    fi
   done
-)
-# Publish the term only after the target proof has checked. Parallel checks
-# have separate build directories and replace the artifact atomically.
-mv -f "$stage/AllocationArtifact.v" "$out/AllocationArtifact.v"
-echo "Checked CompCert Clight program: $out/AllocationArtifact.v"
+fi
+
+if [ "$mode" = proof ]; then
+  echo "Checked Clight library: $checked"
+else
+  published=$(mktemp "$out/AllocationArtifact.XXXXXXXX")
+  trap 'rm -f "$published"; if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
+  cp "$checked/AllocationProgram.v" "$published"
+  mv -f "$published" "$out/AllocationArtifact.v"
+  echo "Exported certified Clight program: $out/AllocationArtifact.v"
+fi

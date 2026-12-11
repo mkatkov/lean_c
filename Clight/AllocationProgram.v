@@ -53,3 +53,7 @@ Definition allocation_program (n byte : expr) : Clight.program :=
                 (malloc_id, Gfun malloc_fn); (free_id, Gfun free_fn);
                 (main_id, Gfun (Internal (allocation_main n byte)))]
     [count_port; grant_port; main_id] main_id I.
+
+Definition count_expr : expr := (Etempvar 1%positive tint).
+Definition byte_expr : expr := (Ebinop Omod (Etempvar 1%positive tint) (Econst_int (Int.repr (127)%Z) tint) tint).
+Definition prog : Clight.program := allocation_program count_expr byte_expr.

@@ -2,11 +2,14 @@
 
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
-The allocation example lowers its scoped count and signed remainder expression to Clight. Its proof target is one fixed `main(void)` with observable inputs, allocation, a byte store and load, and release. The checker builds the AST from the Lean terms and imports CompCert’s semantics. [Clight program and contract](doc/clight.md)
+The allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The Lean and Rocq proofs can be built before export. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
 
 ```bash
-lake -q exe emitClightAllocation
+lake build Examples.ClightAllocation
+sh Clight/check.sh
 ```
+
+To export the checked module, run `lake -q exe emitClightAllocation`.
 
 The previous hosted C99 experiment has Lean proofs about a local interpreter. Its instruction counts and allocator replies belong to that model. [C99 experiment](doc/scoped_allocation.md)
 

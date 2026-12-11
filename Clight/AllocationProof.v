@@ -1,37 +1,41 @@
 From Stdlib Require Import ZArith Lia List.
 From compcert Require Import Coqlib Maps Integers AST Values Memory Events Globalenvs
   Smallstep Ctypes Cop Clight Clightdefs.
-From LeanCProof Require Import AllocationArtifact Execution.
+From LeanCProof Require Import AllocationProgram CertifiedExpr Execution.
 Import ListNotations.
 Local Open Scope Z_scope.
 
-Local Notation ge := (Clight.globalenv prog).
-Local Notation f := (allocation_main count_expr byte_expr).
 Local Notation iv n := (Vint (Int.repr n)).
-Local Notation byte n := (n mod 127).
+Definition input_env (n : Z) (le : temp_env) :=
+  0 <= n <= Int.max_signed /\ PTree.get count_id le = Some (iv n).
 
+Section Construction.
+Variable output : Z -> Z.
+Variable count : CheckedI32 input_env (fun n => n).
+Variable payload : CheckedI32 input_env output.
+Hypothesis output_range : forall n, 0 <= n <= Int.max_signed -> 0 <= output n < 127.
+
+Local Notation count_ast := (code count).
+Local Notation byte_ast := (code payload).
+Local Notation program := (allocation_program count_ast byte_ast).
+Local Notation ge := (Clight.globalenv program).
+Local Notation f := (allocation_main count_ast byte_ast).
 Lemma signed_input n (H : 0 <= n <= Int.max_signed) : Int.signed (Int.repr n) = n.
 Proof. apply Int.signed_repr. change (-2147483648 <= n <= 2147483647).
   change (0 <= n <= 2147483647) in H. lia. Qed.
 
 Theorem eval_byte n e le m (H : 0 <= n <= Int.max_signed)
     (input : PTree.get count_id le = Some (iv n)) :
-  eval_expr ge e le m byte_expr (iv (byte n)).
-Proof.
-  eapply eval_Ebinop; [apply eval_Etempvar; exact input | constructor |].
-  change ((if (Int.eq (Int.repr n) (Int.repr Int.min_signed) && false)%bool
-           then None else Some (Vint (Int.mods (Int.repr n) (Int.repr 127)))) = Some (iv (byte n))).
-  rewrite Bool.andb_false_r. unfold Int.mods. rewrite signed_input by exact H.
-  change (Some (iv (Z.rem n 127)) = Some (iv (byte n))).
-  rewrite Z.rem_mod_nonneg by lia. reflexivity.
-Qed.
+  eval_expr ge e le m byte_ast (iv (output n)).
+Proof. exact (evaluates payload n le (conj H input) ge e m). Qed.
 
-Lemma byte_repr n : Int.zero_ext 8 (Int.repr (byte n)) = Int.repr (byte n).
+Lemma byte_repr n (H : 0 <= n <= Int.max_signed) :
+    Int.zero_ext 8 (Int.repr (output n)) = Int.repr (output n).
 Proof.
-  pose proof (Z.mod_pos_bound n 127 ltac:(lia)) as B.
+  pose proof (output_range n H) as B.
   rewrite <- (Int.repr_unsigned (Int.zero_ext _ _)), Int.zero_ext_mod by (change (0 <= 8 < 32); lia).
-  rewrite Int.unsigned_repr by (change (0 <= byte n <= 4294967295); lia).
-  change (Int.repr (byte n mod 256) = Int.repr (byte n)). rewrite Z.mod_small by lia. reflexivity.
+  rewrite Int.unsigned_repr by (change (0 <= output n <= 4294967295); lia).
+  change (Int.repr (output n mod 256) = Int.repr (output n)). rewrite Z.mod_small by lia. reflexivity.
 Qed.
 
 (* Keep the actual CompCert memory operations in the witness. The extent
@@ -40,8 +44,8 @@ Record byte_lifetime (n : Z) (before after : mem) (b : block) : Prop := {
   lifetime_steps : exists fresh allocated written,
     Mem.alloc before (- size_chunk Mptr) n = (fresh, b) /\
     Mem.store Mptr fresh b (- size_chunk Mptr) (Vptrofs (Ptrofs.repr n)) = Some allocated /\
-    Mem.store Mint8unsigned allocated b 0 (iv (byte n)) = Some written /\
-    Mem.load Mint8unsigned written b 0 = Some (iv (byte n)) /\
+    Mem.store Mint8unsigned allocated b 0 (iv (output n)) = Some written /\
+    Mem.load Mint8unsigned written b 0 = Some (iv (output n)) /\
     Mem.free written b (- size_chunk Mptr) n = Some after;
   released : forall i, 0 <= i < n -> ~Mem.perm after b i Cur Nonempty
 }.
@@ -70,8 +74,8 @@ Proof. apply Ptrofs.unsigned_repr. change (0 <= n <= 2147483647) in H.
 Lemma heap_operations n m (H : 0 < n <= Int.max_signed) :
   exists b allocated written after,
     external_call EF_malloc ge [Vptrofs (Ptrofs.repr n)] m E0 (Vptr b Ptrofs.zero) allocated /\
-    Mem.store Mint8unsigned allocated b 0 (iv (byte n)) = Some written /\
-    Mem.load Mint8unsigned written b 0 = Some (iv (byte n)) /\
+    Mem.store Mint8unsigned allocated b 0 (iv (output n)) = Some written /\
+    Mem.load Mint8unsigned written b 0 = Some (iv (output n)) /\
     external_call EF_free ge [Vptr b Ptrofs.zero] written E0 Vundef after /\
     byte_lifetime n m after b.
 Proof.
@@ -81,13 +85,13 @@ Proof.
     exists (-1). reflexivity. }
   destruct (Mem.valid_access_store _ _ _ _ (Vptrofs (Ptrofs.repr n)) header)
     as [allocated S].
-  assert (payload : Mem.valid_access allocated Mint8unsigned b 0 Writable).
+  assert (payload_access : Mem.valid_access allocated Mint8unsigned b 0 Writable).
   { eapply Mem.store_valid_access_1; [exact S|]. apply Mem.valid_access_freeable_any.
     eapply Mem.valid_access_alloc_same; [exact A| | |exists 0; reflexivity];
       change (-8 <= 0) || change (0 + 1 <= n); lia. }
-  destruct (Mem.valid_access_store _ _ _ _ (iv (byte n)) payload) as [written W].
-  assert (load_byte : Mem.load Mint8unsigned written b 0 = Some (iv (byte n))).
-  { rewrite (Mem.load_store_same _ _ _ _ _ _ W). simpl. rewrite byte_repr. reflexivity. }
+  destruct (Mem.valid_access_store _ _ _ _ (iv (output n)) payload_access) as [written W].
+  assert (load_byte : Mem.load Mint8unsigned written b 0 = Some (iv (output n))).
+  { rewrite (Mem.load_store_same _ _ _ _ _ _ W). simpl. rewrite byte_repr by lia. reflexivity. }
   destruct (Mem.range_perm_free written b (-size_chunk Mptr) n) as [after F].
   { intros i I. eapply Mem.perm_store_1; [exact W|]. eapply Mem.perm_store_1; [exact S|].
     eapply Mem.perm_alloc_2; eauto. }
@@ -110,7 +114,7 @@ Definition grant_value (granted : bool) : Z := if granted then 1 else 0.
 Definition input_trace n granted :=
   input_event count_port n :: (if Z.eq_dec n 0 then [] else [input_event grant_port (grant_value granted)]).
 Definition result n granted :=
-  if Z.eq_dec n 0 then 0 else if granted : bool then byte n else 127.
+  if Z.eq_dec n 0 then 0 else if granted : bool then output n else 127.
 Definition steps n granted : nat :=
   if Z.eq_dec n 0 then 6%nat else if granted : bool then 26%nat else 10%nat.
 
@@ -145,23 +149,25 @@ Definition temps n g := PTree.set grant_id (iv g) (PTree.set count_id (iv n)
 Lemma success_execution n m (H : 0 < n <= Int.max_signed) :
   exists after b, byte_lifetime n m after b /\
     starN step1 ge 17
-      (State f (success count_expr byte_expr) Kstop empty_env (temps n 1) m) E0
-      (Returnstate (iv (byte n)) Kstop after).
+      (State f (success count_ast byte_ast) Kstop empty_env (temps n 1) m) E0
+      (Returnstate (iv (output n)) Kstop after).
 Proof.
   destruct (heap_operations n m H) as (b & allocated & written & after & malloc & store & load & free & life).
   exists after, b. split; [exact life|].
   transition step_seq.
   advance step_call; [reflexivity|global_fn| |reflexivity|reflexivity|].
-  { eapply eval_Econs with (v2 := Vptrofs (Ptrofs.repr n)); [temp_value| |constructor].
+  { eapply eval_Econs with (v2 := Vptrofs (Ptrofs.repr n));
+      [apply (evaluates count n); split; [lia|reflexivity] | |constructor].
+    rewrite code_type.
     change (Some (Vlong (Int64.repr (Int.signed (Int.repr n)))) = Some (Vptrofs (Ptrofs.repr n))).
     rewrite signed_input by lia. change (Some (Vlong (Int64.repr n)) = Some (Vlong (Int64.repr (Ptrofs.unsigned (Ptrofs.repr n))))). rewrite ptr_unsigned by lia. reflexivity. }
   silent_call; [exact malloc|].
   transition step_returnstate. transition step_skip_seq. transition step_seq.
-  eapply starN_step; [eapply step_assign with (v := iv (byte n))| |reflexivity].
+  eapply starN_step; [eapply step_assign with (v := iv (output n))| |reflexivity].
   - apply eval_Ederef. temp_value.
   - apply (eval_byte n); [lia|reflexivity].
-  - change (Some (Vint (Int.zero_ext 8 (Int.repr (byte n)))) = Some (iv (byte n))).
-    rewrite byte_repr. reflexivity.
+  - rewrite code_type. change (Some (Vint (Int.zero_ext 8 (Int.repr (output n)))) = Some (iv (output n))).
+    rewrite byte_repr by lia. reflexivity.
   - eapply assign_loc_value; [reflexivity|exact store].
   - transition step_skip_seq. transition step_seq.
     advance step_set.
@@ -187,25 +193,25 @@ Qed.
    The step count includes entry, calls, their returns, and control flow. *)
 Theorem program_execution n granted (H : 0 <= n <= Int.max_signed) :
   exists initial final,
-    initial_state prog (Callstate (Internal f) [] Kstop initial) /\
+    initial_state program (Callstate (Internal f) [] Kstop initial) /\
     starN step1 ge (steps n granted) (Callstate (Internal f) [] Kstop initial)
       (input_trace n granted) (Returnstate (iv (result n granted)) Kstop final) /\
     final_state (Returnstate (iv (result n granted)) Kstop final) (Int.repr (result n granted)) /\
     (if Z.eq_dec n 0 then final = initial else
        if granted then exists b, byte_lifetime n initial final b else final = initial).
 Proof.
-  assert (init : exists m, Genv.init_mem prog = Some m).
+  assert (init : exists m, Genv.init_mem program = Some m).
   { apply Genv.init_mem_exists. intros id v member. simpl in member.
     destruct member as [E|[E|[E|[E|[E|[]]]]]]; inversion E; subst.
     all: split; [simpl; repeat split; exists 0; reflexivity | intros i o [bad|[]]; discriminate]. }
   destruct init as [m I].
-  assert (start : initial_state prog (Callstate (Internal f) [] Kstop m)).
+  assert (start : initial_state program (Callstate (Internal f) [] Kstop m)).
   { eapply initial_state_intro; [exact I|reflexivity|reflexivity|reflexivity]. }
   unfold input_trace, result, steps. destruct (Z.eq_dec n 0) as [->|NZ].
   - exists m, m. split; [exact start|]. split; [|split; constructor].
     advance step_internal_function; [econstructor; [constructor|constructor|constructor|reflexivity]|].
     transition step_seq. advance read_input; [reflexivity|reflexivity|].
-    transition step_skip_seq. advance step_ifthenelse; [temp_value|reflexivity|].
+    transition step_skip_seq. advance step_ifthenelse; [apply (evaluates count 0); split; [exact H|reflexivity]|rewrite code_type; reflexivity|].
     done_return.
   - assert (P : 0 < n <= Int.max_signed) by lia.
     destruct granted.
@@ -213,20 +219,20 @@ Proof.
       exists m, after. split; [exact start|]. split; [|split; [constructor|eauto]].
       advance step_internal_function; [econstructor; [constructor|constructor|constructor|reflexivity]|].
       transition step_seq. advance read_input; [reflexivity|reflexivity|].
-      transition step_skip_seq. advance step_ifthenelse; [temp_value|apply count_truth; exact P|].
+      transition step_skip_seq. advance step_ifthenelse; [apply (evaluates count n); split; [exact H|reflexivity]|rewrite code_type; apply count_truth; exact P|].
       transition step_seq. advance read_input; [reflexivity|reflexivity|].
       transition step_skip_seq. advance step_ifthenelse; [temp_value|reflexivity|]. exact run.
     + exists m, m. split; [exact start|]. split; [|split; constructor].
       advance step_internal_function; [econstructor; [constructor|constructor|constructor|reflexivity]|].
       transition step_seq. advance read_input; [reflexivity|reflexivity|].
-      transition step_skip_seq. advance step_ifthenelse; [temp_value|apply count_truth; exact P|].
+      transition step_skip_seq. advance step_ifthenelse; [apply (evaluates count n); split; [exact H|reflexivity]|rewrite code_type; apply count_truth; exact P|].
       transition step_seq. advance read_input; [reflexivity|reflexivity|].
       transition step_skip_seq. advance step_ifthenelse; [temp_value|reflexivity|].
       done_return.
 Qed.
 
 Theorem all_prefixes n granted (H : 0 <= n <= Int.max_signed) k initial reached consumed rest
-    (start : initial_state prog initial)
+    (start : initial_state program initial)
     (prefix : starN step1 ge k initial consumed reached)
     (inputs : consumed ++ rest = input_trace n granted) :
   exists remaining final,
@@ -240,7 +246,7 @@ Proof.
 Qed.
 
 Theorem all_returns n granted (H : 0 <= n <= Int.max_signed) k initial last code
-    (start : initial_state prog initial)
+    (start : initial_state program initial)
     (run : starN step1 ge k initial (input_trace n granted) last)
     (ends : final_state last code) :
   code = Int.repr (result n granted) /\ k = steps n granted.
@@ -254,3 +260,67 @@ Qed.
 
 Theorem transition_bound n granted : (steps n granted <= 26)%nat.
 Proof. unfold steps. destruct (Z.eq_dec n 0), granted; lia. Qed.
+
+End Construction.
+
+(* Clients can project the Clight program or any of its guarantees from one
+   value. The contract mentions only the program and its mathematical output. *)
+Record AllocationCorrect (output : Z -> Z) (p : Clight.program) : Prop := {
+  complete_run : forall n g, 0 <= n <= Int.max_signed ->
+    exists fd initial final,
+      let start := Callstate fd [] Kstop initial in
+      let finish := Returnstate (iv (result output n g)) Kstop final in
+      initial_state p start /\
+      starN step1 (Clight.globalenv p) (steps n g) start (input_trace n g) finish /\
+      final_state finish (Int.repr (result output n g)) /\
+      (if Z.eq_dec n 0 then final = initial else
+       if g then exists b, byte_lifetime output n initial final b else final = initial);
+  every_prefix : forall n g, 0 <= n <= Int.max_signed -> forall k start reached consumed rest,
+    initial_state p start -> starN step1 (Clight.globalenv p) k start consumed reached ->
+    consumed ++ rest = input_trace n g ->
+    exists remaining final, (steps n g = k + remaining)%nat /\
+      starN step1 (Clight.globalenv p) remaining reached rest
+        (Returnstate (iv (result output n g)) Kstop final);
+  every_return : forall n g, 0 <= n <= Int.max_signed -> forall k start last r,
+    initial_state p start -> starN step1 (Clight.globalenv p) k start (input_trace n g) last ->
+    final_state last r -> r = Int.repr (result output n g) /\ k = steps n g
+}.
+
+Definition checked_allocation {output} (count : CheckedI32 input_env (fun n => n))
+    (payload : CheckedI32 input_env output)
+    (bound : forall n, 0 <= n <= Int.max_signed -> 0 <= output n < 127) :
+    { p : Clight.program | AllocationCorrect output p }.
+Proof.
+  exists (allocation_program (code count) (code payload)). constructor.
+  - intros n g H. destruct (program_execution _ count payload bound n g H) as (m & m' & run).
+    exists (Internal (allocation_main (code count) (code payload))), m, m'. exact run.
+  - exact (all_prefixes _ count payload bound).
+  - exact (all_returns _ count payload bound).
+Defined.
+
+Definition input_count : CheckedI32 input_env (fun n => n).
+Proof.
+  apply (checked_temp count_id).
+  - intros n le [H _]. unfold fits_i32. change (-2147483648 <= n <= 2147483647).
+    change (0 <= n <= 2147483647) in H. lia.
+  - intros n le [_ lookup]. exact lookup.
+Defined.
+
+Definition byte_value n := n mod 127.
+Lemma byte_value_range n : 0 <= byte_value n < 127.
+Proof. apply Z.mod_pos_bound; lia. Qed.
+
+Definition input_byte : CheckedI32 input_env byte_value.
+Proof.
+  pose (divisor := @checked_literal _ input_env 127 ltac:(split; vm_compute; congruence)).
+  refine (checked_as (checked_rem input_count divisor _) _).
+  - intros. split; [lia|right; lia].
+  - intros n le [H _]. apply Z.rem_mod_nonneg; lia.
+Defined.
+
+Definition certified_example := checked_allocation input_count input_byte (fun n _ => byte_value_range n).
+
+(* Definitional equality ties the standalone public AST to the data projection
+   of the certified constructor. This proof has no printer or generated input. *)
+Theorem published_correct : AllocationCorrect byte_value AllocationProgram.prog.
+Proof. exact (proj2_sig certified_example). Qed.
