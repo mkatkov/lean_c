@@ -15,9 +15,8 @@ promotions, defined evaluation and emission belongs to the expression
 verification milestone in `doc/expression_hardening.md`.
 
 The static index constructor checks a bound at a constant index. The
-variable and field constructors use extensible membership predicates.
-The draft scope checks an index limit and the field predicate contains
-`True`. Expression result types live in `Type 0`, which accommodates
+variable constructor requires the declared type at its actual binding index.
+The draft field predicate contains `True`. Expression result types live in `Type 0`, which accommodates
 the static-block pilot but excludes the current `CStructType` family.
 
 `CExpr.call` stores argument strings and caller-supplied cost functions.
@@ -182,7 +181,7 @@ are erased — they have no runtime content). Operators emit via their
 def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → String
 | .lit l _ => emitLit l
-| .var (@CVarRef.mk _ _ _ _ idx _ _) => s!"x{idx}"
+| .var ref => s!"x{ref.toNat}"
 | @CExpr.unop _ _ Op In _ _ _ _ _ op e =>
     s!"({emitUnOp (Op := Op) op}({emitExpr (α := In) e}))"
 | @CExpr.binop _ _ Op In _ _ _ _ _ op l r =>

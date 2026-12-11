@@ -100,9 +100,11 @@ inductive PairI32 where
 instance : IsCType PairI32 where isCType := True
 instance : HasStructField PairI32 0 (CIntType .I32 true) where ok := trivial
 
-def pairBase : CVarRef DraftCtx PairI32 := CVarRef.mk 0 (by decide)
-def pairVar : CExpr DraftCtx PairI32 := CExpr.var pairBase
-def pairField0 : CExpr DraftCtx (CIntType .I32 true) :=
+abbrev PairCtx := ScopedDraft [PairI32]
+
+def pairBase : CVarRef PairCtx PairI32 := ⟨0, rfl⟩
+def pairVar : CExpr PairCtx PairI32 := CExpr.var pairBase
+def pairField0 : CExpr PairCtx (CIntType .I32 true) :=
   CExpr.field pairVar 0
 
 example : emitExpr pairField0 = "x0.f0" := rfl
@@ -158,13 +160,20 @@ example (i : Fin 4) : i.val ≠ 4 := Nat.ne_of_lt i.isLt
 
 /-! ## Pilot: map_step (single-iteration body `y = x + 1`) -/
 
--- P2 E3a: `CVarRef.mk` requires membership proof (`idx < 2` for `DraftCtx`);
--- `CVarRef.mk 999` without proof does not elaborate (see friction F15).
-def mapX : CVarRef DraftCtx (CIntType .I32 true) := CVarRef.mk 0 (by decide)
-def mapY : CVarRef DraftCtx (CIntType .I32 true) := CVarRef.mk 1 (by decide)
+abbrev MapCtx := ScopedDraft [CInt32Type, CInt32Type]
+def mapX : CVarRef MapCtx CInt32Type := ⟨0, rfl⟩
+def mapY : CVarRef MapCtx CInt32Type := ⟨1, rfl⟩
+
+-- Ordinary elaboration must reject both a missing slot and a type mismatch.
+example : True := by
+  fail_if_success have _ : CVarRef DraftCtx CInt32Type := ⟨0, rfl⟩
+  fail_if_success have _ : CVarRef (ScopedDraft [CUInt8Type]) CInt32Type := ⟨0, rfl⟩
+  trivial
+
+example : (mapX.weaken (β := CUInt8Type)).toNat = 1 := rfl
 
 /-- `x + 1` expr. -/
-def mapIncr : CExpr DraftCtx (CIntType .I32 true) :=
+def mapIncr : CExpr MapCtx (CIntType .I32 true) :=
   CExpr.binop CAddOp.add (CExpr.var mapX)
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
 

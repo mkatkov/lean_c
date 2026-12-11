@@ -71,6 +71,8 @@ needs its witness `h` and returns the correct type `R` (no `Option`);
 `setResource` conses (old entries shadowed, still reachable via `tail`
 witnesses). -/
 class CContext (Γ : Type v) where
+  /-- Declared object types in positional (de Bruijn) order. -/
+  bindings : List Type := []
   isCContext : Prop
   resourceExists : {R : Type 0} → [CResourceType R] → Γ → Type 1
   getResource : {R : Type 0} → [CResourceType R] → (ctx : Γ) →
@@ -85,34 +87,31 @@ structure LiteralPoolEntry where
   [h : IsCType ty]
   (cells : Nat)
 
-/-- WHAT `DraftCtx` is: minimal context — `scope` (types in scope,
-producer-maintained uniqueness), `pool` (live statics), `rs`/`store`
-(generic type-keyed resources, empty by default; new resources cons via
-`setResource` without touching this file). No hardwired axes. -/
-structure DraftCtx where
-  (scope : List Type)
-  (pool : List LiteralPoolEntry)
-  (rs : List (Type 0))
-  (store : RStore rs)
+/-- The scope is part of the context type. Updating the pool or resources
+preserves all variable references in that scope. -/
+structure ScopedDraft (bindings : List Type) where
+  pool : List LiteralPoolEntry
+  rs : List Type
+  store : RStore rs
 
-/-- Empty draft context: no scope, no pool, no resources. -/
-def emptyDraft : DraftCtx :=
-  { scope := [], pool := [], rs := [], store := .nil }
+abbrev DraftCtx := ScopedDraft []
 
-/-- `CContext DraftCtx`: existence is `ResMem` witness; retrieval
-delegates to `RStore.get`; assignment conses. -/
-instance : CContext DraftCtx where
+def ScopedDraft.scope {bindings} (_ : ScopedDraft bindings) := bindings
+
+def ScopedDraft.empty (bindings : List Type) : ScopedDraft bindings := ⟨[], [], .nil⟩
+
+def emptyDraft : DraftCtx := ScopedDraft.empty []
+
+instance {bindings : List Type} : CContext (ScopedDraft bindings) where
+  bindings := bindings
   isCContext := True
   resourceExists := (fun {R} [_] ctx => ResMem ctx.rs R)
   getResource := (fun {_R} [_] ctx h => ctx.store.get h)
   setResource := (fun {R} [_] ctx v =>
-    { scope := ctx.scope, pool := ctx.pool, rs := R :: ctx.rs,
-      store := .cons v ctx.store })
+    { ctx with rs := R :: ctx.rs, store := .cons v ctx.store })
 
-/-- WHAT `extendWithLit` does: records one more live static (cons `pool`).
-Leaves `scope`/`rs`/`store` untouched. -/
-def extendWithLit (ctx : DraftCtx) (e : LiteralPoolEntry) : DraftCtx :=
-  { scope := ctx.scope, pool := e :: ctx.pool, rs := ctx.rs, store := ctx.store }
+def extendWithLit {bindings} (ctx : ScopedDraft bindings) (e : LiteralPoolEntry) :
+    ScopedDraft bindings := { ctx with pool := e :: ctx.pool }
 
 /-- Set-then-get with the head witness returns what was set (by `rfl`). -/
 theorem draft_get_set_same (ctx : DraftCtx) (R : Type 0) [CResourceType R]

@@ -2,7 +2,16 @@
 
 LeanC aims to generate portable C from Lean 4 with machine-checked guarantees about results, memory use and resource bounds. The current milestone on `expressions` is **expression verification**. The long-term goal is for a paper that describes a constructive algorithm to ship its formal statement, proofs and reproducible production code together.
 
-Types and operators already use Lean instances to restrict construction. Integer literals and tables have range checks, static indexing uses a bounded index, and the resource library proves growth and composition results. The allocation model checks computed layouts and counts and tracks block generations through resize and free. Closed signed 32-bit arithmetic has a defined-evaluation certificate. The program prototype can emit and compile a small arithmetic example. General expression preservation, runtime allocation safety and target cost guarantees still need proofs. `emitProgram` requires a `ProgramMeetsSpec` proof covering its modeled costs and represented calls. The expression roadmap identifies the additional evidence required for correct C.
+One input-dependent program now has a Lean proof across types, expressions, allocation, complexity and whole-program emission. It allocates one byte per command-line argument, writes and reads the first byte, and frees the block. The proof covers zero arguments and allocator failure. It validates the actual C text, the value returned by `main`, an eight-instruction upper bound and zero live payload bytes at return. [Program, assumptions and proof](doc/scoped_allocation.md)
+
+These commands check the theorem and print the certified C.
+
+```bash
+lake build Examples.ScopedAllocation
+lake -q exe emitScopedAllocation
+```
+
+The wider language remains at the expression-verification milestone. The certified entry point for this fragment is `C99.emitCertifiedMain`. The prototype `emitProgram` checks its existing program-structure and modeled-cost obligations. [Module guide](doc/modules.md)
 
 ## Project guide
 

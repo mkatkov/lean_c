@@ -2,14 +2,14 @@
 
 **The current milestone is expression verification.** LeanC defines a restricted C language in Lean. Each certified constructor should establish the properties promised for that construct. For a chosen target and an environment satisfying the hypotheses, a certified expression must evaluate with its declared type and defined behavior. Emission must preserve its value and observable effects. A resource guarantee additionally names the machine model, input size, units and bound. A successful Lean build checks the propositions actually encoded.
 
-This is the current implementation plan for all stages. Status includes the allocation and arithmetic hardening on `expressions`. The P0–P2 documents record how the prototype was built. Later stages below describe goals and acceptance criteria.
+This is the current implementation plan for all stages. One input-dependent program meets the five milestones for its supported fragment. Its certificate covers the exact emitted C, its return value and resource bounds for all inputs and allocation outcomes. The P0–P2 documents record how the prototype was built. Later stages below describe goals and acceptance criteria. [Completed program](scoped_allocation.md)
 
 ## Dependencies and present priority
 
 1. Fix a small source fragment, its typing rules, target assumptions and observations. Keep the per-type Lean representation and instance-based rules. For user extensions, require evidence connecting a new rule to the same semantics.
 2. Declare typed scopes, object layout and the allocation contract independently of expression syntax. Develop the finite resource algebra alongside them. Static blocks and pure integer expressions give the first test cases.
-3. Extend the checked arithmetic and allocation bridge to scoped variables and target layouts. Add state-indexed access, followed by calls and other effects with explicit sequencing. The constructor inventory gives individual acceptance cases. [Expression hardening](expression_hardening.md) · [Allocation contract](allocation_contract.md)
-4. Use those results in statements, functions, modules and programs. An end-to-end smoke test can exercise these stages early. Stage completion requires the corresponding theorem and observable test.
+3. Extend the scoped I32 and byte-allocation implementation to additional target layouts and expression families. Add state-indexed access, followed by calls and other effects with explicit sequencing. The constructor inventory gives individual acceptance cases. [Expression hardening](expression_hardening.md) · [Allocation contract](allocation_contract.md)
+4. Use those results in statements, functions, modules and programs. Each stage needs a Lean theorem connecting its implementation to the specified behavior. Once checked, that theorem suffices for certified generation under its stated assumptions. Integration tests exercise the installed compiler and runtime.
 5. Carry a constructive algorithm from a publication through the supported fragment to reproducible code. Grow the mathematical library in parallel, including theorems whose deliverable is a proof. [Complexity and publication plan](complexity_extensibility.md)
 
 ## 1. Types
@@ -26,13 +26,13 @@ This is the current implementation plan for all stages. Status includes the allo
 
 ## 3. Expressions
 
-**Present.** Typed operators distinguish arithmetic and comparisons, `ValidCast` restricts type pairs, and a constant index into a static block requires a bounds proof. `CExpr` also exposes provisional constructors for variables, fields and calls. `I32Evaluates` certifies an in-range, unique value for closed signed 32-bit arithmetic and agrees with the executable arithmetic evaluator. Casts and immediate static table indexing have observable strict-C99 tests. [Expression syntax](../LeanC/Expr.lean) · [Verification](../LeanC/Verification.lean)
+**Present.** Typed operators distinguish arithmetic and comparisons, `ValidCast` restricts type pairs, and a constant index into a static block requires a bounds proof. `CExpr.var` requires exact scope membership. Fields and calls still have provisional constructors. `I32EvaluatesIn` certifies an in-range, unique value for signed 32-bit arithmetic over initialized bindings. Casts and immediate static table indexing have observable strict-C99 tests. [Expression syntax](../LeanC/Expr.lean) · [Verification](../LeanC/Verification.lean)
 
 **Deliver and check.** Establish scope and field membership, defined operations under path hypotheses, and evaluation and emission in the chosen fragment. The proposed baseline uses C promotions for ordinary operators and explicit conversions for wrapping or narrowing. Clight can serve as a semantic target for pure expressions. Source-level calls require a lowering rule that preserves effects and the chosen evaluation order. Start with integer arithmetic and an observable result, then add casts, static indexing, fields and effectful expressions. [Constructor inventory and tests](expression_hardening.md) · [Clight definition](https://compcert.org/doc/html/compcert.cfrontend.Clight.html)
 
 ## 4. Statements
 
-**Present.** Assignment, declaration and return are markers and string sketches. Abstract sequences, branches, counted loops and fuel-indexed cost lemmas exercise composition. [Statements](../LeanC/Stmt.lean) · [Processes](../LeanC/Processes.lean) · [Loop costs](../LeanC/Loop.lean)
+**Present.** The certified C99 fragment executes guards, byte allocation, a store, a load, release and return. In the general statement API, assignment, declaration and return are markers and string sketches. Abstract sequences, branches, counted loops and fuel-indexed cost lemmas exercise composition. [Certified fragment](../LeanC/C99.lean) [Statements](../LeanC/Stmt.lean) · [Processes](../LeanC/Processes.lean) · [Loop costs](../LeanC/Loop.lean)
 
 **Deliver and check.** Store typed operands and derive effects on environments, live storage and resources. Implement sequencing, scope entry/exit, guarded branches, assignment and return first. Add loops with invariants and, for total-correctness claims, termination evidence. Check initialization on both branch paths, scope exit, short-circuiting, legal control transfers, and stack/heap accounting across a loop. Demonstrate a guarded array read using the guard's actual index value.
 
@@ -50,19 +50,19 @@ This is the current implementation plan for all stages. Status includes the allo
 
 ## 7. Programs and emission
 
-**Present.** `emitProgram` requires `ProgramMeetsSpec`. The certificate covers entry-name existence, modeled body bounds, represented call sites and the declared-cost envelope. Raw call argument text escapes traversal. `programFitsDevice` accepts a bare program and caller-supplied stack usage. The arithmetic demo compiles and exits zero with its arithmetic result discarded. [Program obligations](../LeanC/Program.lean) · [Integration test](../Tests/TestEmit.lean)
+**Present.** `emitProgram` requires `ProgramMeetsSpec`. The certificate covers entry-name existence, modeled body bounds, represented call sites and the declared-cost envelope. Raw call argument text escapes traversal. `programFitsDevice` accepts a bare program and caller-supplied stack usage. The arithmetic demo compiles and exits zero with its arithmetic result discarded. The separate `emitCertifiedMain` interface validates exact source and all-input behavior for the hosted allocation example. [Program obligations](../LeanC/Program.lean) · [Integration test](../Tests/TestEmit.lean)
 
 **Deliver and check.** Validate the entry point, derive all call sites and static data from typed syntax, join linked contracts and derive reachable peak resource use. Distinguish an arithmetic budget query from a proof that a certified execution fits a device. Emit target types, prototypes, declarations and initialization. Compile and run a program whose output depends on its input, and relate that observable result to the Lean specification.
 
 ## 8. Allocation and memory semantics
 
-**Present.** Static indexing uses `Fin n`. Dynamic allocation checks target layout, signed count and representable byte extent, and tracks success, failure, resize and free in the heap. Two certified arithmetic expressions can select the element type and count. [Arrays](../LeanC/Arrays.lean) · [Memory](../LeanC/Memory.lean)
+**Present.** Static indexing uses `Fin n`. Dynamic allocation checks target layout, signed count and representable byte extent, and tracks success, failure, resize and free in the heap. Two certified arithmetic expressions can select the element type and count from scoped bindings. The hosted byte example uses the real input count in its checked allocation and free path. [Arrays](../LeanC/Arrays.lean) · [Memory](../LeanC/Memory.lean)
 
-**Deliver and check.** Connect the metadata transitions to native allocator calls and variable-dependent expression evaluation. Implement contents, load/store, initialization, bounded pointer arithmetic, prefix preservation across resize and lifetime-sensitive peak memory. The current regression suite covers different extents, failure and stale generations. Treat stack capacity, static image layout and external allocator behavior as distinct contracts. [Implemented contract and backend obligations](allocation_contract.md)
+**Deliver and check.** Generalize the single-byte-element malloc/free proof to other element layouts, allocator calls and pointer operations. Implement contents, load/store, initialization, bounded pointer arithmetic, prefix preservation across resize and lifetime-sensitive peak memory. The current regression suite covers different extents, failure and stale generations. Treat stack capacity, static image layout and external allocator behavior as distinct contracts. [Implemented contract and backend obligations](allocation_contract.md)
 
 ## 9. Verification, resources and publication
 
-**Present.** Finite resource functions have machine-checked composition and growth proofs. A counted loop with a uniformly bounded body has a linear time upper bound. A target execution theorem, a compiler cost simulation, and general language-level complexity classes are future work. [Resource bridge](../LeanC/Complexity/Bridge.lean) · [Counted loops](../LeanC/Loop.lean)
+**Present.** Finite resource functions have machine-checked composition and growth proofs. A counted loop with a uniformly bounded body has a linear time upper bound. For the hosted byte example, source execution takes at most eight modeled instructions and uses at most one live payload byte per argument. A general target execution theorem, compiler cost simulation, and language-level complexity classes remain open. [Resource bridge](../LeanC/Complexity/Bridge.lean) · [Counted loops](../LeanC/Loop.lean)
 
 **Deliver and check.** First prove expression evaluation and emission agree on the restricted fragment, then lift the theorem through statements, linking and startup. State compiler, ABI, library and device assumptions at each boundary. For finite costs, connect observed runs to the abstract measure and distinguish modeled steps, cycles, live bytes, static image and stack. Benchmark generated C against native Lean on the same inputs and report code size, target, compiler options and measurements separately from proved bounds. The research goal is a paper whose executable construction, proof and reproducible production artifact are released together. [Complexity coverage and publication acceptance](complexity_extensibility.md)
 

@@ -1,4 +1,5 @@
 import LeanC.Emit
+import Examples.ScopedAllocation
 import Tests.TestAllocation
 import Tests.TestLiteralsExpr
 import LeanC.Context
@@ -24,6 +25,20 @@ D11), the test compiles it with the system C compiler (`cc`, fallback
 namespace TestEmit
 
 open LeanC
+
+section
+open Examples.ScopedAllocation LeanC.C99
+
+-- Translation validation covers trailing text, even unreachable declarations,
+-- and observable behavior on paths where malloc succeeds.
+example : decode (renderMain body ++ "extra") = none := rfl
+example : decode (renderMain (body ++ [.mallocBytes argcExpr])) = none := rfl
+example : ¬ Meets spec (renderMain [.mallocBytes argcExpr, .loadFirst, .returnAnswer]) := by
+  intro h
+  have observed := h.observes (n := 1) (by decide) (fun _ _ => true)
+  change none = some _ at observed
+  contradiction
+end
 
 /-- Demo body: `1 + 2` (signed I32), same shape as `TestCostSpec.add2`. -/
 def demoBody : CExpr DraftCtx (CIntType .I32 true) :=
