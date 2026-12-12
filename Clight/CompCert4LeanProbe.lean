@@ -2,6 +2,7 @@
 import Examples.NativeAllowed
 import Examples.SourceComplexity
 import Examples.NativeResize
+import Examples.NativeStore
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1021,3 +1022,50 @@ end LeanCPortCheck
 #print axioms Examples.NativeResize.growing_rejected
 #print axioms Examples.NativeResize.monitored
 #print axioms Examples.NativeResize.same_code
+#print axioms LeanC.Clight.ScalarDecl.stored_range
+#print axioms LeanC.CExpr.ResourceProof.seq
+#print axioms LeanC.CExpr.SequenceProof.bounds
+#print axioms LeanC.CExpr.SequenceProof.transfer
+#print axioms LeanC.CExpr.ResourceProof.seqConstant
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareStore
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareStoreConstant
+#print axioms LeanC.Native.Aggregate.FieldAccess.plain_observe
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedStore.readback
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedStore.reload
+#print axioms LeanC.Native.Aggregate.FieldAccess.fresh_writable
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedStore.assign
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedStore.covered
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedStore.storeReload
+#print axioms LeanC.Native.Heap.Pointer.StoreContract.written
+#print axioms LeanC.Native.Heap.Pointer.prepareScalarStore
+#print axioms LeanC.Native.Heap.Pointer.prepareScalarStoreConstant
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.written
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.updated
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.reload
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.assign
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.covered
+#print axioms LeanC.Native.Heap.Pointer.PreparedScalarStore.storeReload
+#print axioms LeanC.Native.Resource.scalar_stored
+#print axioms LeanC.Native.Resource.Certified.sequence
+#print axioms Examples.MemberStore.selects
+#print axioms Examples.MemberStore.selected
+#print axioms Examples.MemberStore.offset
+#print axioms Examples.MemberStore.ready
+#print axioms Examples.MemberStore.result
+#print axioms Examples.MemberStore.both
+#print axioms Examples.MemberStore.separate
+#print axioms Examples.MemberStore.pair_fits_iff
+#print axioms Examples.MemberStore.rejected
+#print axioms Examples.MemberStore.delivered
+#print axioms Examples.MemberStore.monitored
+#print axioms Examples.MemberStore.together
+#print axioms Examples.MemberStore.checkedPair
+#print axioms Examples.MemberStore.same_code
+#print axioms Examples.MemberStore.run
+#print axioms Examples.FloatStore.atIndex
+#print axioms Examples.FloatStore.ready
+#print axioms Examples.FloatStore.readback
+#print axioms Examples.FloatStore.rounded_tie
+#print axioms Examples.FloatStore.both
+#print axioms Examples.FloatStore.delivered
+#print axioms Examples.FloatStore.run

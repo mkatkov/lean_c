@@ -15,6 +15,7 @@ import LeanC.Native.ArrayConstruction
 import LeanC.Native.EffectfulIndex
 import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldConstruction
+import LeanC.Native.StoreReload
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic
 import LeanC.Native.CertifiedComputedIndex

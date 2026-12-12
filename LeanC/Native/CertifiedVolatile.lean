@@ -1,3 +1,4 @@
+import LeanC.Native.ScalarStorage
 import LeanC.Native.VolatileGlobal
 import LeanC.Native.VolatileResources
 import LeanC.Native.EffectfulBranch
@@ -126,35 +127,6 @@ def certifyVolatileIntegerStoreIn {src dst : IntegerDecl}
     scalar_unqualified (.integer dst)] at cast
   exact Volatile.execute_write (ctx := ctx) (extras := extras) (x := convertInt dst.kind (value i))
     (bound.ready visible le) (convert_range _ _) (ev init ge e m) cast xi fn c (size i)
-
-theorem scalar_result {v} {obs}
-    (h : ScalarResult d obs v) :
-    ∃ x, scalarRange d.kind x ∧ v = scalarDatum d.kind x := by
-  cases d with
-  | integer i =>
-    cases obs with
-    | integerResult z => exact ⟨z,h.1,h.2.1⟩
-    | floatResult => exact False.elim h
-  | floating f =>
-    cases obs with
-    | integerResult => exact False.elim h
-    | floatResult z =>
-      obtain ⟨bits,_,eq⟩ := h
-      refine ⟨bits.toNat, ?_, ?_⟩
-      · cases f <;> exact ⟨Int.natCast_nonneg _,Int.ofNat_lt.mpr bits.isLt⟩
-      · rw [ScalarDecl.kind, scalarDatum, BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
-        exact observe_float.mp eq
-
-theorem scalar_cast (d : ScalarDecl) {x : Int} (h : scalarRange d.kind x) (m) :
-    CompCert4Lean.Cfrontend.Cop.sem_cast (scalarDatum d.kind x) (scalarExprType d)
-      (qualifiedScalar d.kind false) m = some (scalarDatum d.kind x) := by
-  rw [scalar_unqualified]
-  cases d with
-  | floating f => cases f <;> rfl
-  | integer i =>
-    have cast := int_cast i.kind i.kind (x := x) h m
-    rw [convert_preserves (show InRange i.kind x from h)] at cast
-    exact cast
 
 /-- For a checked scalar already converted to the destination type,
 store its exact representation. Floating events preserve the full payload. -/

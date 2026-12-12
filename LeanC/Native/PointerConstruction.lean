@@ -1,3 +1,4 @@
+import LeanC.Native.ScalarStorage
 import LeanC.Native.HeapCoverage
 import LeanC.Native.CertifiedOffset
 import LeanC.Native.Coverage
@@ -114,6 +115,65 @@ theorem PreparedStore.covered (h : PreparedStore ctx path out first element cont
     (size : I → Nat) (extras : Rules ctx.rs)
     [Supports (guardedStoreHistory path.testsBound) extras ctx.store]
     (initial : mem := Mem.empty) :
+    (h.assign size extras (fun _ => frameBlock initial.nextblock)).Covered := by
+  refine ⟨h.defined.domain,?_⟩
+  intro i
+  obtain ⟨m,world,agree⟩ :=
+    (contents_iff (Genv.to_senv witnessGlobals.genv_genv) initial).mp (h.valid i)
+  obtain ⟨le,ready⟩ := h.defined.ready i world
+  exact ⟨Main.noProviders,witnessGlobals,empty_env,le,m,ready,agree⟩
+
+open LeanC.Native.Aggregate
+open CompCert4Lean.Common.Events (E0)
+
+variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u} {d : ScalarDecl}
+    {env : I → IntegerBindings} {value : I → d.Value}
+    {rhs : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64}
+variable {dest : CExpr (ScopedDraft scope) (CPointerType d.type)} {path : Pointer d dest}
+    {heap : I → CHeap scalarTarget} {len : I → Int}
+    {out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩} {first : I → Nat}
+    {element : ∀ i, Fin (len i).toNat} {contents : I → Contents}
+
+/-- Source assignment through an arbitrarily nested checked displacement.
+Selection, operand evaluation and assignment all use the original inputs. -/
+def PreparedScalarStore.assign (h : PreparedScalarStore ctx path out first element contents rhs)
+    (size : I → Nat) (extras : Rules ctx.rs)
+    [Supports (guardedStoreHistory path.testsBound) extras ctx.store] (ids : I → Blocks) :
+    Certified ctx extras (.deref dest) (write := storeRhs rhs.term.expr)
+      (fun src code => src = .deref dest ∧
+        (∃ arg, ScalarExprCorrect d rhs.term.expr (fun i => (env i).inScope scope) value arg ∧
+          code = path.storeCode arg) ∧
+        ∀ i, ∃ n, EvalIn ((env i).inScope scope) (len i).toNat (first i) path (element i).val n)
+      size
+      (fun i _ _ _ le m => Ready path ((env i).inScope scope) (ids i) (out i) (first i) le m ∧
+        Agrees (heap i) (contents i) (ids i) m)
+      (fun i le m tr le' after =>
+        let z := d.stored (value i)
+        tr = E0 ∧ le' = le ∧ ScalarResult d (d.observe (value i)) (scalarDatum d.kind z) ∧
+        Store (ids i) m (out i) (element i) z after ∧
+        Ready path ((env i).inScope scope) (ids i) (out i) (first i) le' after ∧
+        Agrees (heap i) (h.updated i).contents (ids i) after ∧
+        read? (h.updated i).contents (out i) (element i).val = some z) := by
+  let arg := certifyScalarExpr rhs.inScope
+  refine ⟨h.resources.transfer rfl,path.storeCode arg.val,testedCosts path.testsBound,
+    ⟨rfl,⟨_,arg.property,rfl⟩,fun i => ⟨_,evaluation h.defined i⟩⟩,?_⟩
+  rintro i xi ge fn k e le m ⟨ready,agree⟩
+  obtain ⟨_,rep,eval⟩ := (arg.property.evaluate i).result
+  cases scalar_stored rep
+  have range := d.stored_range (value i)
+  have cast := scalar_cast d range m
+  rw [← arg.property.type_correct,scalar_unqualified] at cast
+  have ev := evaluation h.defined i
+  let target : Destination d := ⟨heap i,len i,out i,element i,contents i,ids i⟩
+  obtain ⟨after,_,stored,kept,updated,_,_,steps,step⟩ :=
+    Pointer.assign (dest := target) (z := d.stored (value i)) ev ready agree range
+      (eval ready.ints ge e m) cast xi fn k
+  exact Executes.guardedStore (ctx := ctx) (extras := extras) steps ev.bounds.2.2 stored step
+    ⟨rfl,rfl,rep,stored,kept,updated,(h.written i).2⟩ _
+
+theorem PreparedScalarStore.covered (h : PreparedScalarStore ctx path out first element contents rhs)
+    (size : I → Nat) (extras : Rules ctx.rs)
+    [Supports (guardedStoreHistory path.testsBound) extras ctx.store] (initial : mem := Mem.empty) :
     (h.assign size extras (fun _ => frameBlock initial.nextblock)).Covered := by
   refine ⟨h.defined.domain,?_⟩
   intro i

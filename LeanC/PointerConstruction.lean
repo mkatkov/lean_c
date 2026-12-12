@@ -128,6 +128,29 @@ theorem prepareReadConstant (p : Pointer d ptr) (input : I → Input d)
   ⟨defined,valid,CExpr.constantResources fun n =>
     ⟨congrArg Nat.succ (p.constant n).1,(p.constant n).2⟩⟩
 
+/-- Every scalar write needs the same proof for the destination and
+the original right operand. This covers both implicit integer conversion
+and checked scalar expressions converted to the destination type. -/
+structure StoreContract (ctx : ScopedDraft scope) (path : Pointer d ptr)
+    {heap : I → CHeap scalarTarget} {len : I → Int}
+    (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩)
+    (first : I → Nat) (element : ∀ i, Fin (len i).toNat)
+    (contents : I → Contents) (env : I → IntegerBindings)
+    {α : Type} [IsCType α] (term : CExpr (ScopedDraft scope) α) : Prop where
+  defined : Defined path env out first (fun i => (element i).val)
+  valid : ∀ i, ValidContents (heap i) (contents i)
+  resources : CExpr.ResourceProof ctx (.deref ptr) (storeRhs term)
+
+theorem StoreContract.written {path : Pointer d ptr}
+    {out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩}
+    {element : ∀ i, Fin (len i).toNat} {contents : I → Contents}
+    {α : Type} [IsCType α] {term : CExpr (ScopedDraft scope) α}
+    (h : StoreContract ctx path out first element contents env term) (i : I)
+    {x : Int} (range : Aggregate.scalarRange d.kind x) :
+    let updated := write (contents i) (out i) (element i) x
+    ValidContents (heap i) updated ∧ read? updated (out i) (element i).val = some x :=
+  ⟨ValidContents.write (h.valid i) (out i) (element i) range,read_write _ _ _ _⟩
+
 variable {src dst : IntegerDecl} {z : I → Int}
     {dest : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer dst).type)}
     {path : Pointer (.integer dst) dest}
@@ -137,14 +160,12 @@ variable {src dst : IntegerDecl} {z : I → Int}
 
 /-- A store needs a live destination and an in-bounds index. The old
 cell can be unknown. The proof charges both operands and the write. -/
-structure PreparedStore (ctx : ScopedDraft scope) (path : Pointer (.integer dst) dest)
+abbrev PreparedStore (ctx : ScopedDraft scope) (path : Pointer (.integer dst) dest)
     {heap : I → CHeap scalarTarget} {len : I → Int}
     (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer dst,len i⟩)
     (first : I → Nat) (element : ∀ i, Fin (len i).toNat)
-    (contents : I → Contents) (rhs : CheckedInteger (ScopedDraft scope) env src z) : Prop where
-  defined : Defined path env out first (fun i => (element i).val)
-  valid : ∀ i, ValidContents (heap i) (contents i)
-  resources : CExpr.ResourceProof ctx (.deref dest) (storeRhs rhs.term.expr)
+    (contents : I → Contents) (rhs : CheckedInteger (ScopedDraft scope) env src z) : Prop :=
+  StoreContract ctx path out first element contents env rhs.term.expr
 
 theorem prepareStore (ctx : ScopedDraft scope)
     (defined : Defined path env out first (fun i => (element i).val))
@@ -166,7 +187,7 @@ theorem PreparedStore.written (h : PreparedStore ctx path out first element cont
     let v := convertInt dst.kind (z i)
     let next := write (contents i) (out i) (element i) v
     ValidContents (heap i) next ∧ read? next (out i) (element i).val = some v :=
-  ⟨ValidContents.write (h.valid i) (out i) (element i) (convert_range _ _),read_write _ _ _ _⟩
+  StoreContract.written h i (convert_range dst.kind (z i))
 
 end Pointer
 end LeanC.Native.Heap

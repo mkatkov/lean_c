@@ -30,6 +30,8 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyComputedIndexIn`](LeanC/Native/CertifiedComputedIndex.lean) also accepts a runtime integer index with a proof of bounds for every admitted input. The index may include conditional and short-circuit evaluation. [The guarded table example](Examples/NativeIndex.lean) proves `table[n && (n / n)]` reads the first element at zero in two Clight transitions and the second otherwise in three.
 
+[Scalar assignments](doc/clight.md#ordinary-scalar-stores-and-reloads) cover nonvolatile fields and computed heap pointers. A first write can initialize an unknown cell. LeanC checks the two operands, the write and the combined budget for a later read. The [source proof](Examples/SourceStore.lean) gives the exact work threshold for a nested byte assignment followed by a reload. The [Clight proof](Examples/NativeStore.lean) also covers an input-dependent binary32 store and reload.
+
 [Allocation, resize and release](doc/allocation_contract.md#resource-proofs-before-lowering) have source proofs of work and live storage for fixed scalar layouts. [The source example](Examples/SourceAllocation.lean) proves a constant memory requirement when all granted requests fit 32 cells. [The Clight statements](LeanC/Native/AllocationConstruction.lean) come with reusable correctness proofs for the prepared requests.
 
 [`certifyHeapReadIn`](LeanC/Native/CertifiedPointer.lean) and [`certifyHeapStoreIn`](LeanC/Native/HeapAssignment.lean) cover initialized scalar reads and checked integer assignments through live pointer variables. The [heap example](Examples/NativeHeap.lean) allocates `n` unsigned 16-bit elements, stores the converted count, reads it back and frees the block. Lean proves at most 14 Clight transitions, at most `2n + 8` new live bytes, zero retained bytes and zero events. A [closed program for each positive signed 64-bit count](Examples/NativeHeapMain.lean) supplies the input as a literal and returns `n % 65536` within 21 transitions. [Scope and assumptions](doc/clight.md#dynamic-storage-and-pointer-access)
@@ -57,7 +59,7 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation +Examples.SourceStore +Examples.NativeStore
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
