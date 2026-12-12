@@ -1,3 +1,4 @@
+import LeanC.Clight.SharedFloat
 import LeanC.Clight.ScalarExpr
 
 namespace LeanC.Clight

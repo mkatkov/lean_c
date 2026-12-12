@@ -1,4 +1,4 @@
-import LeanC.Clight.Shared
+import LeanC.Clight.Float
 import LeanC.Clight.Integer
 
 namespace LeanC.Clight
@@ -18,12 +18,20 @@ private abbrev magnitudeLog (z : Int) : Int := z.natAbs.log2
 private abbrev Some {α} := @Option.some α
 private abbrev None {α} := @Option.none α
 
-def floatPrecision (fmt : BinaryFloatFormat) : Int := float_shared% "floatPrecision"
-def spacingExponent (fmt : BinaryFloatFormat) (z : Int) : Int := float_shared% "spacingExponent"
-def nearestQuotient (q r d : Int) : Int := float_shared% "nearestQuotient"
-def roundMultiple (z d : Int) : Int := float_shared% "roundMultiple"
+def floatPrecision (fmt : BinaryFloatFormat) : Int :=
+  match fmt with | binary32 => 24 | binary64 => 53
+def spacingExponent (fmt : BinaryFloatFormat) (z : Int) : Int :=
+  zsub (zadd (magnitudeLog z) 1) (floatPrecision fmt)
+def nearestQuotient (q r d : Int) : Int :=
+  if lessZ (zadd r r) d then q else
+  if lessZ d (zadd r r) then zadd q 1 else
+  if sameZ (zmod q 2) 0 then q else zadd q 1
+def roundMultiple (z d : Int) : Int :=
+  zmul (nearestQuotient (floorDiv z d) (zmod z d) d) d
 /-- Exact mathematical value of converting a machine integer with round-to-nearest, ties-to-even. -/
-def roundInteger (fmt : BinaryFloatFormat) (z : Int) : Int := float_shared% "roundInteger"
+def roundInteger (fmt : BinaryFloatFormat) (z : Int) : Int :=
+  if leZ (spacingExponent fmt z) 0 then z else
+  roundMultiple z (shiftScale (spacingExponent fmt z))
 
 /-- Evaluate rounding from bounds on the magnitude, including immediately below a power of two. -/
 theorem roundInteger_of_binade (fmt : BinaryFloatFormat) {z : Int} (e : Nat)
@@ -46,20 +54,32 @@ inductive FloatObservation where
   deriving DecidableEq
 open FloatTree FloatObservation
 
-def floatKind (t : FloatTree) : BinaryFloatFormat := float_shared% "floatKind"
+def floatKind (t : FloatTree) : BinaryFloatFormat :=
+  match t with | floatBitsNode fmt _ => fmt | floatIntNode fmt _ => fmt
 def integerObservation (fmt : BinaryFloatFormat) (z : Int) : FloatObservation :=
-  float_shared% "integerObservation"
+  roundedValue (roundInteger fmt z) (lessZ z 0)
 def floatMeaning (lookup : IntegerBindings) (t : FloatTree) : Option FloatObservation :=
-  float_shared% "floatMeaning"
+  match t with
+  | floatBitsNode fmt z => bind1 (fun u => Some (bitPattern u)) (checkInt (floatBitsKind fmt) z)
+  | floatIntNode fmt t => bind1 (fun u => Some (integerObservation fmt u)) (intMeaning lookup t)
 
 private abbrev letters := String.toList
 private abbrev byteCode := Char.toNat
 private abbrev fromLetters := String.ofList
 
-def readFloatNode (c : Nat) (t : IntTree) : Option FloatTree := float_shared% "readFloatNode"
-def decodeFloat (w : String) : Option FloatTree := float_shared% "decodeFloat"
+def readFloatNode (c : Nat) (t : IntTree) : Option FloatTree :=
+  match c with
+  | 102 => bind1 (fun z => Some (floatBitsNode binary32 z)) (readFloatBits binary32 t)
+  | 100 => bind1 (fun z => Some (floatBitsNode binary64 z)) (readFloatBits binary64 t)
+  | 70 => Some (floatIntNode binary32 t)
+  | 68 => Some (floatIntNode binary64 t)
+  | _ => None
+def decodeFloat (w : String) : Option FloatTree :=
+  match letters w with
+  | c :: rest => bind1 (readFloatNode (byteCode c)) (decodeInt (fromLetters rest))
+  | nil => None
 def floatWordValue (lookup : IntegerBindings) (w : String) : Option FloatObservation :=
-  float_shared% "floatWordValue"
+  bind1 (floatMeaning lookup) (decodeFloat w)
 end FloatModel
 
 open FloatModel

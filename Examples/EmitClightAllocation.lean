@@ -1,4 +1,4 @@
-import LeanC.Clight.Shared
+import LeanC.Clight.SharedFloat
 import Examples.ClightAllocation
 
 /-- Export the same module as the independently compiled program certificate. -/
