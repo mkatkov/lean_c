@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeUpdates
+import Examples.NativeIndex
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -259,3 +259,25 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Resource.certifyBitUpdateIn
 #print axioms Examples.NativeUpdates.costs
 #print axioms Examples.NativeUpdates.write_read
+#print axioms LeanC.boundedIndex?_some
+#print axioms LeanC.boundedIndex?_domain
+#print axioms LeanC.Native.Control.emitted
+#print axioms LeanC.Native.Resource.maxTests_sound
+#print axioms LeanC.Native.Resource.consume_resources
+#print axioms LeanC.Native.Resource.static_frame
+#print axioms LeanC.Native.Static.lookup_domain
+#print axioms LeanC.Native.Static.lookup_iff
+#print axioms LeanC.Native.Static.lookup_range
+#print axioms LeanC.Native.Static.lookup_selects
+#print axioms LeanC.Native.Static.computed_load
+#print axioms LeanC.Native.Static.reads_domain
+#print axioms LeanC.Native.Static.reads_result
+#print axioms LeanC.Native.Static.computed_correct
+#print axioms LeanC.Native.Resource.certifyComputedIndexIn
+#print axioms LeanC.Native.Resource.certifyIntegerIndexIn
+#print axioms LeanC.Native.Resource.computed_index_in_frame
+#print axioms Examples.NativeIndex.limits
+#print axioms Examples.NativeIndex.invalid
+#print axioms Examples.NativeIndex.read_value
+#print axioms Examples.NativeIndex.guarded_exact
+#print axioms Examples.NativeIndex.guarded_read

@@ -11,7 +11,7 @@
 | Valid positive request | Consult the supplied allocator reply with exactly `count × object size` bytes and the required alignment. A declined request preserves the input heap. |
 | Granted allocation | Install the request at a fresh generation. `block?` provides a `CDynamicMemoryBlock` whose ID resolves to that exact request in the new heap. |
 | Granted resize | Remove the old generation and install a fresh one. Aliases of the old generation cannot satisfy its lookup in the resulting heap. `preserves_other` transports unrelated live blocks through the transition. |
-| Index and release | `atIndex?` takes a live handle and signed index. Success gives a `Fin` bounded by the evaluated count. `element_range` proves its last byte is within the requested extent and its offset respects alignment. `free` requires a live handle in the current heap. |
+| Index and release | `atIndex?` takes a live handle and signed index. It shares `boundedIndex?` with [computed static indexing](clight.md#computed-indexing). Success gives a `Fin` bounded by the evaluated count. `element_range` proves its last byte is within the requested extent and its offset respects alignment. `free` requires a live handle in the current heap. |
 
 A heap is an immutable model state. The caller threads the resulting heap through one execution. Theorems about earlier states keep their original meaning. `fresh_generation`, `resize_retires_old` and `free_dead` state the corresponding lifetime guarantees. [Transition proofs](../LeanC/Allocation.lean)
 

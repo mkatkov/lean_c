@@ -18,12 +18,14 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyStaticIn` and `certifyStaticIndexIn`](LeanC/Native/CertifiedStatic.lean) cover UTF-8 strings and all eight fixed-width integer table types. Lean proves the global byte count, initialized contents, lifetime across local frames and the unique result of a fixed-index read. [Examples with a signed table and an embedded zero](Examples/NativeStatic.lean)
 
+[`certifyComputedIndexIn`](LeanC/Native/CertifiedComputedIndex.lean) also accepts a runtime integer index with a proof of bounds for every admitted input. The index may include conditional and short-circuit evaluation. [The guarded table example](Examples/NativeIndex.lean) proves `table[n && (n / n)]` reads the first element at zero in two Clight transitions and the second otherwise in three.
+
 **Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. General call construction and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeUpdates
+lake build +Examples.NativeIndex
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

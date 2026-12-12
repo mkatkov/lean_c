@@ -34,7 +34,8 @@ def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .lit _ _ => []
   | .var _ => []
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprCalls e
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r => exprCalls l ++ exprCalls r
+  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => exprCalls l ++ exprCalls r
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCalls e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprCalls e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []
@@ -50,7 +51,8 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .lit _ _ => []
   | .var _ => []
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprNested e
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r => exprNested l ++ exprNested r
+  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => exprNested l ++ exprNested r
   | @CExpr.cast _ _ _ _ _ _ e _ => exprNested e
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprNested e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []

@@ -35,6 +35,7 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 - [`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean) returns the actual `Sset` statement and proves the value of every admitted nonvolatile nested scalar or bit-field read, including read-back from the temporary. [Initialization and execution](#reading-initialized-fields)
 - [`certifyBitUpdateIn`](../LeanC/Native/CertifiedUpdate.lean) proves the actual `Sassign` statement for a checked integer and a writable nonvolatile packed field. [Assignment and readback](#writing-a-packed-field)
 - [`certifyStaticIn` and `certifyStaticIndexIn`](../LeanC/Native/CertifiedStatic.lean) use the original static literal and index. Lean proves global memory contents, exact reads, the initializer size and the additional cost of evaluation. [Static strings and integer tables](#static-strings-and-integer-tables)
+- [`certifyComputedIndexIn`](../LeanC/Native/CertifiedComputedIndex.lean) consumes an input-dependent integer expression in the array load. [Computed indexing](#computed-indexing)
 - [Certified expression resources](../LeanC/Native/CertifiedExpression.lean) include transition count, peak and retained bytes, and every additional resource selected by the context. [Scope and extension requirements](complexity_extensibility.md#resources-at-expression-construction)
 
 The [assumption check](../Clight/CompCert4LeanProbe.lean) reports only `propext`, `Classical.choice` and `Quot.sound` for the native certificates, their coverage and execution theorems and their example clients. The normalization certificates used by the port’s Clight relation are supplied by proved instances. All the native proofs above build without the Rocq sources. No proof in this chain assumes that an external evaluator interprets a serialized word correctly.
@@ -254,7 +255,15 @@ A string occupies its UTF-8 byte length plus one. The initializer preserves ever
 
 Install [`Static.global`](../LeanC/Native/StaticLayout.lean) under the identifier supplied to the certificate. [`global_initialized`](../LeanC/Native/StaticStorage.lean) derives validity, permissions and all element loads from CompCert's definition map and initial memory. Strings start read-only and integer tables start writable. The [load proof](../LeanC/Native/StaticLoads.lean) relates signed byte and halfword loads to CompCert's unsigned initializer facts. `init_exists` proves existence of initial memory for programs in which every variable definition is such a literal. Functions are unrestricted. For other programs the theorem needs successful initialization of the surrounding program. [Frame entry and release](../LeanC/Native/StaticLifetime.lean) preserve contents and permissions. A later write to a table requires a proof reflecting its current contents.
 
-[The index theorem](../LeanC/Native/StaticIndex.lean) uses the actual Clight array-to-pointer conversion, pointer addition and dereference. It covers a U64 Clight index with a proved value. Lean proves a one-past address is representable and cannot be read. The public source index is a `Fin` constant. [`static_index_in_frame`](../LeanC/Native/CertifiedStatic.lean) starts at global initialization, allocates any duplicate-free frame whose names leave the global visible and proves the result for all Clight executions of the assignment. The assignment leaves memory unchanged, takes one transition and adds zero live bytes. The theorem also proves the global survives frame release. `globalBytes_exact` separately identifies the initializer's byte extent.
+[The index theorem](../LeanC/Native/StaticIndex.lean) uses the actual Clight array-to-pointer conversion, pointer addition and dereference. It covers a U64 Clight index with a proved value. Lean proves a one-past address is representable and cannot be read. `CExpr.index` holds a `Fin` constant. [`static_index_in_frame`](../LeanC/Native/CertifiedStatic.lean) starts at global initialization, allocates any duplicate-free frame whose names leave the global visible and proves the result for all Clight executions of the assignment. The assignment leaves memory unchanged, takes one transition and adds zero live bytes. The theorem also proves the global survives frame release. `globalBytes_exact` separately identifies the initializer's byte extent.
+
+#### Computed indexing
+
+`CExpr.indexAt` retains both the original static array expression and a fixed-width integer subexpression. [`boundedIndex?`](../LeanC/Allocation.lean) implements the signed check shared with dynamic allocation. [`Static.reads_domain`](../LeanC/Native/ComputedIndex.lean) characterizes when the source read has a result. The selected path must evaluate to a mathematical integer `x` satisfying `0 ≤ x < count`. Negative indices, one-past indices and larger values are excluded. The certified constructor requires this proof for every admitted input. It emits no runtime bounds check.
+
+[`certifyIntegerIndexIn` and `certifyComputedIndexIn`](../LeanC/Native/CertifiedComputedIndex.lean) accept a checked integer and a proved `Control` computation respectively. Both consume the chosen operand directly inside the final assignment. Lean proves that conversion to U64 preserves the in-bounds value, that the scaled offset fits the pointer, and that the dereference selects the original global and the expected element. The symbol must remain visible, the global must still have its initialized contents, and the destination must be fresh for the input bindings. The execution preserves those bindings and memory, emits no events, and satisfies the context's resource rules. A plain arithmetic index costs one Clight transition. A control index additionally charges for every test on the executed path.
+
+[The example](../Examples/NativeIndex.lean) uses the signed I16 table `[-32768, 0, 32767]`. Its six bytes exist before expression evaluation. For every U64 input `n`, `table[n && (n / n)]` returns −32768 in two transitions when `n = 0` and zero in three transitions otherwise. It adds zero live bytes. The proof covers global initialization, the exact evaluation and preservation through frame release. Index expressions containing calls or other effects still need separate lowering rules.
 
 ### Earlier Rocq proof on AArch64
 
@@ -264,10 +273,10 @@ Install [`Static.global`](../LeanC/Native/StaticLayout.lean) under the identifie
 
 ## Build the proofs
 
-For the native target, the first command checks the library and both examples. The second prints their assumptions.
+For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeUpdates
+lake build +Examples.NativeIndex
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

@@ -76,6 +76,25 @@ def certifyStaticIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
   erw [PTree.gss, Option.bind_some]
   exact observe_int cert.range
 
+/-- Both constant and computed reads use the same initialized global
+throughout a frame that leaves its symbol visible. -/
+theorem static_frame {id : ident} {s : StaticLiteral} {prog : Clight.program} {m : mem}
+    (installed : Installed prog id s) (init : Genv.init_mem (image prog) = some m)
+    (vars : List (ident × Ctypes.type)) (unique : (vars.map Prod.fst).Nodup)
+    (fresh : id ∉ vars.map Prod.fst) :
+    let ge := Clight.globalenv prog
+    ∃ e entered b after,
+      alloc_variables ge empty_env m vars e entered ∧
+      Mem.free_list entered (blocks_of_env ge e) = some after ∧
+      Static.Initialized ge id s after b ∧ Static.Initialized ge id s entered b ∧
+      PTree.get id e = none := by
+  intro ge
+  obtain ⟨b, ready⟩ := global_initialized installed init
+  obtain ⟨e, entered, run⟩ := allocate_frame ge empty_env m vars
+  obtain ⟨after, released⟩ := allocated_frame_releases run unique
+  have live := ready.enter run
+  exact ⟨e, entered, b, after, run, released, live.release released, live, unshadowed run fresh⟩
+
 /-- From global initialization through an arbitrary fresh local frame.
 The budget is for consuming the expression, and the same global contents
 are available when the frame is released. -/
@@ -98,13 +117,11 @@ theorem static_index_in_frame (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
             (element lit.source i)) le) entered ∧ events xs = E0 ∧ Budget start xs last 1 0 0 ∧
           extras.Holds ctx.store (globalBytes lit.source) start xs last := by
   intro ge c
-  obtain ⟨b, ready⟩ := global_initialized installed init
-  obtain ⟨e, entered, run⟩ := allocate_frame ge empty_env m vars
-  obtain ⟨after, released⟩ := allocated_frame_releases run unique
-  have live := ready.enter run
-  refine ⟨e, entered, b, after, run, released, live.release released, ?_⟩
+  obtain ⟨e, entered, b, after, run, released, kept, live, visible⟩ :=
+    static_frame installed init vars unique fresh
+  refine ⟨e, entered, b, after, run, released, kept, ?_⟩
   intro xi fn k le start
-  apply (c.guarantees b xi ge fn k e le entered ⟨live, unshadowed run fresh⟩).weaken
+  apply (c.guarantees b xi ge fn k e le entered ⟨live, visible⟩).weaken
   intro xs last h
   obtain ⟨⟨le',m',lastEq,silent,memEq,out,_⟩, budget, extra⟩ := h
   exact ⟨by rw [lastEq, memEq, out], silent, budget, extra⟩

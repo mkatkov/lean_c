@@ -97,7 +97,9 @@ variable {b : IntegerBindings} {sz : CIntSize} {sg : Bool} {a : CExpr Γ (CIntTy
   {xi : ExternalCalls} {ge : genv} {e : env} {le : temp_env} {mem₀ : mem}
   {fn : function} {k : cont} {last : state}
 
-private def Accept (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env)
+/-- A consumer takes a typed value of the chosen branch and proves the
+remaining Clight steps. It may perform a load before storing the result. -/
+def Accept (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env)
     (le : temp_env) (mem₀ : mem) (last : state) (use : expr → statement) (kind : IntKind) (x : Int) (q : Nat) :=
   ∀ v, typeof v = intType kind → InRange kind x → ExactValue ge e le mem₀ v (intValue kind x) →
     Silent xi ge q (.State fn (use v) k e le mem₀) last
@@ -118,7 +120,8 @@ private theorem signed_range {x} (fit : Fits x) : InRange .s32 x := by
   unfold Fits at fit
   omega
 
-private theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
+/-- Pass the chosen expression directly to a verified consumer. -/
+theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
     {use : expr → statement} {q : Nat} (post : Accept xi ge fn k e le mem₀ last use (.ofCType sz sg) x q) :
     Silent xi ge (n + q) (.State fn (p.emit use) k e le mem₀) last := by
   induction h generalizing use q with

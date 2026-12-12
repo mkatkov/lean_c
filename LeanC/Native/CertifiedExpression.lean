@@ -177,7 +177,7 @@ def certifyControlIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i) le' ∧
         le' = PTree.set dst (intValue (.ofCType sz sg) (answer i)) le) := by
-  refine ⟨(p.certify dst).val, controlCosts a, ⟨p, (p.certify dst).property, run⟩, ?_⟩
+  refine ⟨(p.certify dst).val, controlCosts p, ⟨p, (p.certify dst).property, run⟩, ?_⟩
   intro i xi ge fn k e le m init
   have kept := ((p.certify dst).property.executeIn (run i) (fresh i) init).2.1
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)

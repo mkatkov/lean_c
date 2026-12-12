@@ -12,3 +12,4 @@ import LeanC.Native.CertifiedField
 import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic
+import LeanC.Native.CertifiedComputedIndex

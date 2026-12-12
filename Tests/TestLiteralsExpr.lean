@@ -599,6 +599,20 @@ def agetBase : CExpr DraftCtx
 def agetExpr : CExpr DraftCtx CInt32Type :=
   CExpr.index agetBase rfl ⟨2, by decide⟩
 
+-- Runtime index operands participate in every traversal, even for a raw
+-- call that still needs a callee contract before native certification.
+example (n : Nat) (i : CExpr DraftCtx CUInt64Type) :
+    let read : CExpr DraftCtx CInt32Type := .indexAt agetBase rfl i
+    exprTimeFn read n = exprTimeFn agetBase n + exprTimeFn i n + 1 ∧
+    exprMemFn read n = max (exprMemFn agetBase n) (exprMemFn i n) ∧
+    exprCalls read = exprCalls i ∧ exprNested read = exprNested i ∧
+    emitExpr read = s!"({emitExpr agetBase})[{emitExpr i}]" := ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+example : True := by
+  fail_if_success have _ : CExpr DraftCtx CUInt8Type := .indexAt agetBase rfl agetExpr
+  fail_if_success have _ : CExpr DraftCtx CInt32Type := .indexAt agetBase rfl agetBase
+  trivial
+
 -- Reject a non-representable table element and the C99 empty initializer.
 example : litFitsType (α := CGlobalStaticMemoryBlock CUInt8Type 1)
     (.tableLit .I8 false 1 ⟨#[300], rfl⟩ rfl) = false := rfl

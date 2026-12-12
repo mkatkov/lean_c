@@ -74,19 +74,48 @@ def oneStepCosts : RStore [StepCost, Storage] :=
 
 abbrev pureCosts := oneStepCosts
 
-def controlCosts (a : CExpr Γ (CIntType sz sg)) : RStore [StepCost, Storage] :=
-  costs ⟨fun size => 2 * exprTimeFn a size + 1⟩ CResource.zero CResource.zero
+/-- Count the largest number of tests in the emitted control tree.
+An integer leaf requires no tests even when it contains arithmetic. -/
+def maxTests {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) : Nat :=
+  match sz, sg, a, p with
+  | _, _, _, .leaf _ => 0
+  | _, _, _, @Control.integer _ _ _kind _t => 0
+  | _, _, _, .cast _ p => maxTests p
+  | _, _, _, .tern c t f _ => maxTests c + (max (maxTests t) (maxTests f) + 1)
+  | _, _, _, .land l r | _, _, _, .lor l r => maxTests l + (maxTests r + 2)
+
+theorem maxTests_sound (run : Control.EvalIn b ctrl x n) : n ≤ maxTests ctrl := by
+  induction run with
+  | i32 | integer => exact Nat.zero_le _
+  | cast _ _ ih => exact ih
+  | yes _ _ _ guard arm =>
+    rw [maxTests]
+    exact Nat.add_le_add guard (Nat.succ_le_succ (Nat.le_trans arm (Nat.le_max_left _ _)))
+  | no _ _ guard arm =>
+    rw [maxTests]
+    exact Nat.add_le_add guard (Nat.succ_le_succ (Nat.le_trans arm (Nat.le_max_right _ _)))
+  | andSkip | orSkip | andRight | orRight => rw [maxTests]; omega
+
+def controlCosts (p : Control a) : RStore [StepCost, Storage] :=
+  costs ⟨fun _ => maxTests p + 1⟩ CResource.zero CResource.zero
+
+/-- The final transition consumes the selected value. It may also load an
+array element at that index, without a separate temporary for the index. -/
+theorem consume_resources (run : Control.EvalIn b ctrl x n) {start finish : state}
+    (silent : Silent xi ge (n+1) start finish) (size : Nat) :
+    standard.Guarantees (controlCosts ctrl) size xi ge start (Pure start (n+1) finish) :=
+  (pure_steps silent).weaken fun _ _ h =>
+    ⟨h, standard_iff.mpr (h.budget.relax (Nat.succ_le_succ (maxTests_sound run))
+      (Nat.le_refl _) (Nat.le_refl _))⟩
 
 theorem control_resources (run : Control.EvalIn b ctrl x n) {dst : ident}
     (fresh : Control.FreshFor dst b) {le : temp_env} (init : IntegerMatches b le)
     (size : Nat) (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) (m : mem) :
     let start := state.State fn (ctrl.certify dst).val k e le m
     let finish := state.State fn .Sskip k e (PTree.set dst (intValue (.ofCType sz sg) x) le) m
-    standard.Guarantees (controlCosts a) size xi ge start (Pure start (n+1) finish) := by
+    standard.Guarantees (controlCosts ctrl) size xi ge start (Pure start (n+1) finish) := by
   have result := (ctrl.certify dst).property.executeIn run fresh init
-  exact (pure_steps (result.2.2.2 xi ge fn k e m)).weaken fun _ _ h =>
-    ⟨h, standard_iff.mpr (h.budget.relax (Nat.succ_le_succ (tests_bound run size))
-      (Nat.le_refl _) (Nat.le_refl _))⟩
+  exact consume_resources run (result.2.2.2 xi ge fn k e m) size
 
 theorem value_resources {le : temp_env} {e : env} {m : mem} {code : expr} {v : val}
     (run : ExactValue ge e le m code v) (size : Nat) (xi : ExternalCalls) (fn : function) (dst : ident) (k : cont) :

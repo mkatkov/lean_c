@@ -15,6 +15,8 @@ promotions, defined evaluation and emission belongs to the expression
 verification milestone in `doc/expression_hardening.md`.
 
 The static index constructor checks a bound at a constant index. The
+computed form retains its integer operand. Its certified use requires
+bounds on that operand for every input in the declared domain. The
 variable constructor requires the declared type at its actual binding index.
 A field projection requires the selected slot in the aggregate schema to have its result type.
 Expression result types live in `Type 0`.
@@ -111,6 +113,9 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     CVarRef Γ α → β = CPointerType α → CExpr Γ β
 | index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] :
     CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → Fin n → CExpr Γ β
+| indexAt {γ β : Type} {n : Nat} {sz : CIntSize} {signed : Bool}
+    [IsCType γ] [IsCType β] [IsPointedCType β] :
+    CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → CExpr Γ (CIntType sz signed) → CExpr Γ β
 | field {S α : Type} [IsCType S] [IsCType α] [CFieldTypes S] :
     CExpr Γ S → (idx : Nat) → (member : Type := α) → [HasStructField S idx member] →
     [CFieldResult member α] → CExpr Γ α
@@ -243,6 +248,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
 | @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
+| @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{emitExpr i}]"
 | @CExpr.field _ _ _ _ _ _ _ base idx _ _ _ => s!"{emitExpr base}.f{idx}"
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"

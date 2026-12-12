@@ -175,10 +175,32 @@ theorem CAllocationResult.preserves_other {heap after : CHeap target}
   cases result <;> try exact block.live
   cases action <;> simp_all [CAllocationAction.base, CHeap.reserve, CHeap.free, block.live]
 
+/-- Static and dynamic objects use the same signed index check. A
+negative value must be rejected before converting it to a natural. -/
+def boundedIndex? (count : Nat) (i : Int) : Option (Fin count) :=
+  if h : 0 ≤ i ∧ i.toNat < count then some ⟨i.toNat, h.2⟩ else none
+
+theorem boundedIndex?_some {count : Nat} {i : Int} {j : Fin count} :
+    boundedIndex? count i = some j ↔ i = (j.val : Int) := by
+  unfold boundedIndex?
+  split
+  · rename_i ok
+    rw [Option.some.injEq, Fin.ext_iff]
+    simp only
+    omega
+  · rename_i bad
+    simp only [reduceCtorEq, false_iff]
+    omega
+
+theorem boundedIndex?_domain (count : Nat) (i : Int) :
+    (boundedIndex? count i).isSome ↔ 0 ≤ i ∧ i < (count : Int) := by
+  unfold boundedIndex?
+  split <;> simp only [Option.isSome_some, Option.isSome_none, Bool.false_eq_true, true_iff, false_iff] <;> omega
+
 /-- An evaluated signed index becomes a bounded element position in this live block. -/
 def CDynamicMemoryBlock.atIndex? {heap : CHeap target} {r}
     (_ : CDynamicMemoryBlock heap r) (i : Int) : Option (Fin r.count.toNat) :=
-  if h : 0 ≤ i ∧ i.toNat < r.count.toNat then some ⟨i.toNat, h.2⟩ else none
+  boundedIndex? r.count.toNat i
 
 /-- The element occupies whole, aligned bytes inside the prepared extent. -/
 theorem CPreparedAllocation.element_range {r} (p : CPreparedAllocation target r)
