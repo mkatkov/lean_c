@@ -4,13 +4,12 @@ open IntegerModel FloatModel
 open Model (bind1 bind2)
 
 namespace FloatModel
+open LeanC.Clight.Model (floorDiv zmod)
 open BinaryFloatFormat IntKind FloatObservation
 private abbrev zadd (x y : Int) := x + y
 private abbrev zsub (x y : Int) := x - y
 private abbrev zmul (x y : Int) := x * y
 private abbrev zneg (x : Int) := -x
-private abbrev floorDiv (x y : Int) := x / y
-private abbrev zmod (x y : Int) := x % y
 private abbrev lessZ (x y : Int) := decide (x < y)
 private abbrev leZ (x y : Int) := decide (x ≤ y)
 private abbrev sameZ (x y : Int) := decide (x = y)

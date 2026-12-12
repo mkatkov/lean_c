@@ -4,6 +4,7 @@ namespace LeanC.Clight
 open IntegerModel FloatModel ScalarModel
 
 namespace ObjectModel
+open LeanC.Clight.Model (floorDiv)
 open Model (bind1)
 open IntTree IntKind ScalarKind BinaryFloatFormat List
 @[match_pattern] private abbrev Some {α} := @Option.some α
@@ -11,7 +12,6 @@ open IntTree IntKind ScalarKind BinaryFloatFormat List
 private abbrev sameN (a b : Nat) := decide (a = b)
 private abbrev byteCode := Char.toNat
 private abbrev letters := String.toList
-private abbrev floorDiv (a b : Int) := a / b
 private abbrev nextOrdinal := Nat.succ
 
 inductive FrameEntry where | localObject (k : ScalarKind) | temporaryValue (k : ScalarKind)

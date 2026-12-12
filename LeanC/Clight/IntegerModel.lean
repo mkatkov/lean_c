@@ -1,6 +1,7 @@
 import LeanC.Clight.Model
 
 namespace LeanC.Clight.IntegerModel
+open LeanC.Clight.Model (zmod floorDiv)
 
 inductive IntKind where | s8 | u8 | s16 | u16 | s32 | u32 | s64 | u64
   deriving DecidableEq
@@ -9,7 +10,6 @@ open IntKind
 private abbrev zadd (x y : Int) := x + y
 private abbrev zsub (x y : Int) := x - y
 private abbrev zneg (x : Int) := -x
-private abbrev zmod (x y : Int) := x % y
 private abbrev leZ (a b : Int) := decide (a ≤ b)
 private abbrev toZ := Int.ofNat
 private abbrev sameN (a b : Nat) := decide (a = b)
@@ -72,7 +72,21 @@ inductive ShiftOp where | shiftLeft | shiftRight
 open ShiftOp
 def width (k : IntKind) : Int := integer_shared% "width"
 private abbrev powerTwo (n : Nat) : Nat := 2 ^ n
-private abbrev floorDiv (x y : Int) := x / y
+def floorPair (x y q r : Int) : Bool := integer_shared% "floorPair"
+
+theorem floorPair_exact (x y q r : Int) :
+    floorPair x y q r = true ↔ floorDiv x y = q ∧ zmod x y = r := by
+  by_cases zero : y = 0
+  · subst y
+    simp only [floorPair, zeroZ, sameZ, both, decide_true, if_true, Bool.and_eq_true,
+      decide_eq_true_eq, floorDiv, zmod, Int.fdiv_zero, Int.fmod_zero]
+    exact ⟨fun ⟨a, b⟩ => ⟨a.symm, b.symm⟩, fun ⟨a, b⟩ => ⟨a.symm, b.symm⟩⟩
+  · by_cases pos : 0 < y
+    · simpa [floorPair, zeroZ, sameZ, lessZ, leZ, both, zadd, zmul, zero, pos] using
+        (Int.fdiv_fmod_unique (a := x) (q := q) (r := r) pos).symm
+    · simpa [floorPair, zeroZ, sameZ, lessZ, leZ, both, zadd, zmul, zero, pos] using
+        (Int.fdiv_fmod_unique' (a := x) (q := q) (r := r) (by omega : y < 0)).symm
+
 def shiftScale (n : Int) : Int := integer_shared% "shiftScale"
 def countOK (k : IntKind) (n : Int) : Bool := integer_shared% "countOK"
 
@@ -123,8 +137,8 @@ theorem readDeclared_self k z : readDeclared k (k, z) = checkInt k z := by
 
 theorem convert_range k z : InRange k (convertInt k z) := by
   have h : 0 < span k := by cases k <;> decide
-  have lo := Int.emod_nonneg (z - lowerBound k) (Int.ne_of_gt h)
-  have hi := Int.emod_lt_of_pos (z - lowerBound k) h
+  have lo := Int.fmod_nonneg_of_pos (z - lowerBound k) h
+  have hi := Int.fmod_lt_of_pos (z - lowerBound k) h
   refine ⟨Int.le_add_of_nonneg_left lo, ?_⟩
   rw [Int.add_comm (lowerBound k)]
   exact Int.add_lt_add_right hi _
@@ -137,7 +151,7 @@ theorem finish_range {k x z} (h : finishInt k x = some z) : InRange k z := by
 theorem convert_preserves {k z} (h : InRange k z) : convertInt k z = z := by
   obtain ⟨lo, hi⟩ := h
   unfold convertInt zsub zadd zmod
-  rw [Int.emod_eq_of_lt (by omega) (by omega)]
+  rw [Int.fmod_eq_of_lt (by omega) (by omega)]
   omega
 
 theorem convert_idem (k : IntKind) (z : Int) : convertInt k (convertInt k z) = convertInt k z :=

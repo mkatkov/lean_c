@@ -118,6 +118,44 @@ private theorem I32.meaning_agrees {Γ} [CContext Γ] (env : I32Bindings Γ) (t 
           rw [Model.division_eq]
           cases checkedI32 (x.tdiv y) <;> rfl
 
+private theorem checked_result {x z : Int} :
+    checkedI32 x = some z ↔ x = z ∧ intFits .I32 true x = true := by
+  unfold checkedI32
+  split <;> simp_all
+
+private theorem I32.evaluates_of_eval {Γ} [CContext Γ] (t : I32 Γ) (env : I32Bindings Γ) {z : Int}
+    (h : evalI32In? env t.toExpr = some z) : I32EvaluatesIn env t.toExpr z := by
+  induction t generalizing z with
+  | temp ref => exact .var ref h
+  | literal v fits =>
+    have eq := (checked_result.mp h).1
+    subst z
+    exact .literal fits
+  | neg a ih =>
+    change (evalI32In? env a.toExpr).bind (fun x => checkedI32 (-x)) = some z at h
+    obtain ⟨x, hx, hv⟩ := Option.bind_eq_some_iff.mp h
+    obtain ⟨rfl, fits⟩ := checked_result.mp hv
+    exact .neg (ih hx) fits
+  | add l r hl hr | sub l r hl hr | mul l r hl hr | div l r hl hr | rem l r hl hr =>
+    simp only [toExpr, evalI32In?, emitBinOp, IsCBinOp.emitBin, Bind.bind, Option.bind_eq_some_iff] at h
+    obtain ⟨x, hx, y, hy, hv⟩ := h
+    first
+    | obtain ⟨rfl, fits⟩ := checked_result.mp hv
+      first | exact .add (hl hx) (hr hy) fits | exact .sub (hl hx) (hr hy) fits | exact .mul (hl hx) (hr hy) fits
+    | change (if y = 0 then none else checkedI32 (x.tdiv y)) = some z at hv
+      split at hv
+      · contradiction
+      · rename_i nz
+        obtain ⟨rfl, fits⟩ := checked_result.mp hv
+        exact .div (hl hx) (hr hy) ⟨nz, fits⟩
+    | change (if y = 0 then none else (checkedI32 (x.tdiv y)).bind (fun _ => checkedI32 (x.tmod y))) = some z at hv
+      split at hv
+      · contradiction
+      · rename_i nz
+        obtain ⟨_, hq, hm⟩ := Option.bind_eq_some_iff.mp hv
+        obtain ⟨rfl, fits⟩ := checked_result.mp hm
+        exact .rem (hl hx) (hr hy) ⟨nz, (checked_result.mp hq).2⟩ fits
+
 /-- Universal source half of the Clight refinement. The same word denotes the
 specified value on every input on which this CExpr has a defined derivation. -/
 theorem I32.word_correct {Γ} [CContext Γ] (t : I32 Γ) {env : I32Bindings Γ} {z}
@@ -126,41 +164,51 @@ theorem I32.word_correct {Γ} [CContext Γ] (t : I32 Γ) {env : I32Bindings Γ} 
   rw [Model.wordValue, Model.decode_word]
   exact (t.meaning_agrees env).trans h.agrees
 
-/-- The word is computed from the original CExpr alone. One derivation
-establishes membership; the conclusion applies to all its defined inputs. -/
-private theorem reification_correct {Γ} [CContext Γ] {e : CExpr Γ CInt32Type} {env₀ z₀}
-    (member : I32EvaluatesIn env₀ e z₀) :
-    ∃ t : I32 Γ, t.toExpr = e ∧ i32Word? e = some t.tree.word ∧
-      Model.decode t.tree.word = some t.tree ∧
-      ∀ env z, I32EvaluatesIn env e z →
-        Model.wordValue env.lookup t.tree.word = some z := by
-  obtain ⟨t, rfl⟩ := I32.covers member
-  exact ⟨t, rfl, by simp [i32Word?, t.read_toExpr], Model.decode_word _,
-    fun _ _ => t.word_correct⟩
+/-- Membership in the signed-I32 syntax depends on the original expression alone. -/
+def I32.Admitted {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) : Prop :=
+  ∃ t : I32 Γ, t.toExpr = e
 
-/-- Executable construction from a raw CExpr with an existing evaluation
-derivation. Its data projection is independent of the input used as evidence. -/
+/-- On the built-in syntax, decoding and evaluation recover exactly the native
+source derivations, including their definedness domain. -/
+theorem I32.word_iff {Γ} [CContext Γ] (t : I32 Γ) (env : I32Bindings Γ) (z : Int) :
+    Model.wordValue env.lookup t.tree.word = some z ↔ I32EvaluatesIn env t.toExpr z := by
+  constructor
+  · intro h
+    rw [Model.wordValue, Model.decode_word] at h
+    exact t.evaluates_of_eval env ((t.meaning_agrees env).symm.trans h)
+  · exact t.word_correct
+
+/-- Encode once, before any inputs are available. The data comes from the
+original public expression. Its certificate covers every environment and value. -/
+def I32.encode {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) (h : Admitted e) :
+    { w : String // ∀ env z, Model.wordValue env.lookup w = some z ↔ I32EvaluatesIn env e z } := by
+  have present : (i32Word? e).isSome := by
+    obtain ⟨t, rfl⟩ := h
+    simp [i32Word?, t.read_toExpr]
+  refine ⟨(i32Word? e).get present, ?_⟩
+  obtain ⟨t, rfl⟩ := h
+  simpa only [i32Word?, t.read_toExpr, Option.map_some, Option.get_some] using t.word_iff
+
+theorem I32.encode_exact {Γ} [CContext Γ] {e : CExpr Γ CInt32Type} (h : Admitted e) :
+    ∃ t : I32 Γ, t.toExpr = e ∧ (encode e h).val = t.tree.word ∧
+      Model.decode (encode e h).val = some t.tree := by
+  obtain ⟨t, rfl⟩ := h
+  have word : (encode t.toExpr ⟨t, rfl⟩).val = t.tree.word := by
+    simp [encode, i32Word?, t.read_toExpr]
+  exact ⟨t, rfl, word, word.symm ▸ Model.decode_word _⟩
+
+/-- Compatibility entry point for callers with a defined source run. -/
 def certifiedI32Word {Γ} [CContext Γ] {e : CExpr Γ CInt32Type} {env₀ z₀}
     (member : I32EvaluatesIn env₀ e z₀) :
-    { w : String // ∀ env z, I32EvaluatesIn env e z → Model.wordValue env.lookup w = some z } := by
-  have existsWord := reification_correct member
-  have present : (i32Word? e).isSome := by
-    obtain ⟨_, _, encoded, _⟩ := existsWord
-    simp [encoded]
-  refine ⟨(i32Word? e).get present, ?_⟩
-  obtain ⟨_, _, encoded, _, sound⟩ := existsWord
-  simpa only [encoded, Option.get_some] using sound
+    { w : String // ∀ env z, I32EvaluatesIn env e z → Model.wordValue env.lookup w = some z } :=
+  let checked := I32.encode e (I32.covers member)
+  ⟨checked.val, fun env z => (checked.property env z).mpr⟩
 
-/-- The data projection of the public constructor encodes the exact original
-tree. Its proof projection covers every defined input. -/
 theorem i32Word_correct {Γ} [CContext Γ] {e : CExpr Γ CInt32Type} {env₀ z₀}
     (member : I32EvaluatesIn env₀ e z₀) :
     ∃ t : I32 Γ, t.toExpr = e ∧ (certifiedI32Word member).val = t.tree.word ∧
-      Model.decode (certifiedI32Word member).val = some t.tree := by
-  obtain ⟨t, same, encoded, decoded, _⟩ := reification_correct member
-  have exactWord : (certifiedI32Word member).val = t.tree.word := by
-    simp [certifiedI32Word, encoded]
-  exact ⟨t, same, exactWord, exactWord.symm ▸ decoded⟩
+      Model.decode (certifiedI32Word member).val = some t.tree :=
+  I32.encode_exact (I32.covers member)
 
 /-- Construction establishes the signed result for every input in the declared
 environment family. A path precondition can be expressed in the input type. -/

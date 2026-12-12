@@ -4,6 +4,7 @@ namespace LeanC.Clight
 open IntegerModel ScalarModel
 
 namespace ObjectModel
+open LeanC.Clight.Model (floorDiv zmod)
 open Model (bind1)
 open List
 @[match_pattern] private abbrev Some {α} := @Option.some α
@@ -11,11 +12,9 @@ open List
 private abbrev sameN (a b : Nat) := decide (a = b)
 private abbrev letters := String.toList
 private abbrev byteCode := Char.toNat
-private abbrev floorDiv (a b : Int) := a / b
 private abbrev zadd := Int.add
 private abbrev zsub := Int.sub
 private abbrev zmul := Int.mul
-private abbrev zmod := Int.emod
 private abbrev maxZ := @max Int _
 private abbrev both := Bool.and
 private abbrev either := Bool.or

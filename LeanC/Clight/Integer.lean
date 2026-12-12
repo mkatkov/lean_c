@@ -386,7 +386,8 @@ def shift (op : ShiftOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ 
     change (if decide (0 ≤ f x) then finishInt k (f x * shiftScale (g x)) else none) = _
     rw [if_pos (decide_eq_true nonneg)]
     exact finish_result k _ fits
-  | shiftRight => rfl
+  | shiftRight =>
+    exact congrArg some (Int.fdiv_eq_ediv_of_nonneg (f x) (Int.le_of_lt (scale_pos (g x))))
 
 end CheckedInteger
 end LeanC.Clight

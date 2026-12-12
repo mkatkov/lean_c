@@ -3,6 +3,27 @@ From compcert Require Import Coqlib Maps Zbits Integers Values Memory Ctypes Cop
 From LeanCProof Require Import I32Model IntegerModel Execution.
 Local Open Scope Z_scope.
 
+Theorem floorPair_exact x y q r :
+  floorPair x y q r = true <-> floorDiv x y = q /\ zmod x y = r.
+Proof.
+  unfold floorPair, floorDiv, zmod, zeroZ, sameZ, lessZ, leZ, both, zadd, zmul.
+  destruct (y =? 0) eqn:Y.
+  - apply Z.eqb_eq in Y. subst y. rewrite Bool.andb_true_iff, !Z.eqb_eq.
+    rewrite Zdiv_0_r, Zmod_0_r. intuition congruence.
+  - apply Z.eqb_neq in Y.
+    assert (B : (if 0 <? y then (0 <=? r) && (r <? y) else (y <? r) && (r <=? 0))%bool = true <->
+      (0 <= r < y \/ y < r <= 0)).
+    { destruct (0 <? y) eqn:P; rewrite Bool.andb_true_iff, Z.leb_le, Z.ltb_lt;
+        [apply Z.ltb_lt in P|apply Z.ltb_ge in P]; lia. }
+    rewrite Bool.andb_true_iff, Z.eqb_eq, B. split.
+    + intros [E Bound]. split; symmetry.
+      * apply (Z.div_unique x y q r); [exact Bound|lia].
+      * apply (Z.mod_unique x y q r); [exact Bound|lia].
+    + intros [<- <-]. split.
+      * pose proof (Z.div_mod x y Y). lia.
+      * destruct (Z_lt_ge_dec 0 y); [left; apply Z.mod_pos_bound|right; apply Z.mod_neg_bound]; lia.
+Qed.
+
 Definition intType (k : IntKind) :=
   match k with
   | s8 => tschar | u8 => tuchar | s16 => tshort | u16 => tushort

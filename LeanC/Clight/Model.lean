@@ -46,7 +46,6 @@ theorem division_eq (x y result : Int) : division x y result =
 def chooseOp (op : Op) (a s m q r : α) : α := i32_shared% "chooseOp"
 def applyOp (op : Op) (x y : Int) : Option Int := i32_shared% "applyOp"
 def checkedNeg (z : Int) := i32_shared% "checkedNeg"
-private abbrev zmod := Int.emod
 def checkedByte (z : Int) : Option Int := i32_shared% "checkedByte"
 def byteValue (z : Int) : Int := i32_shared% "byteValue"
 def resultKind (t : Tree) : Kind := i32_shared% "resultKind"

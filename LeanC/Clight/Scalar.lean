@@ -80,7 +80,9 @@ theorem ScalarEval.correct {Γ} [CContext Γ] {e : CExpr Γ (ScalarType k)}
   | byteTemp ref init range => exact ⟨rfl, by simp [Model.meaning, init, Model.bind1, Model.checkedByte_eq, range]⟩
   | byteLit n => exact ⟨rfl, by simp [Model.meaning, Model.checkedByte_eq, byteLiteral_range n]⟩
   | promote _ ih => exact ⟨rfl, ih.2⟩
-  | narrow _ ih => exact ⟨rfl, by simp [Model.meaning, ih.2, Model.bind1]; rfl⟩
+  | narrow _ ih =>
+    exact ⟨rfl, by simp [Model.meaning, ih.2, Model.bind1, Model.byteValue, Model.zmod,
+      Int.fmod_eq_emod_of_nonneg _ (by decide : (0 : Int) ≤ 256)]⟩
   | byteAdd left right hl hr =>
     refine ⟨rfl, ?_⟩
     simp only [Model.meaning, hl.2, hr.2, Model.bind2]

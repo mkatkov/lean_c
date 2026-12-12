@@ -5,13 +5,12 @@ namespace LeanC.Clight
 open IntegerModel BinaryFloatFormat
 
 namespace FloatModel
+open LeanC.Clight.Model (zmod floorDiv)
 open Model (bind1)
 open List
 private abbrev zsub (a b : Int) := a - b
 private abbrev zadd (a b : Int) := a + b
 private abbrev zmul (a b : Int) := a * b
-private abbrev zmod (a b : Int) := a % b
-private abbrev floorDiv (a b : Int) := a / b
 private abbrev sameZ (a b : Int) := decide (a = b)
 private abbrev lessZ (a b : Int) := decide (a < b)
 private abbrev leZ (a b : Int) := decide (a ≤ b)

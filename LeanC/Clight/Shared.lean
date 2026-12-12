@@ -3,6 +3,13 @@ import Lean
 namespace LeanC.Clight
 open Lean Elab Term
 
+/- Interpret the shared models' Rocq `Z.div` and `Z.modulo` with floor
+division, including negative divisors. The source C operators use tdiv/tmod. -/
+namespace Model
+abbrev floorDiv := Int.fdiv
+abbrev zmod := Int.fmod
+end Model
+
 /-- Exact model source compiled into this Lean library. -/
 def modelSource := include_str "../../Clight/I32Model.v"
 

@@ -92,6 +92,12 @@ Inductive ShiftOp := shiftLeft | shiftRight.
 Definition width (k : IntKind) : Z :=
   match k with | s8 | u8 => 8 | s16 | u16 => 16 | s32 | u32 => 32 | s64 | u64 => 64 end.
 Definition powerTwo := N.pow 2. Definition floorDiv := Z.div.
+(* This arithmetic specification contains no division or remainder operation.
+   Its two kernel interpretations characterize the primitive pair at all signs. *)
+Definition floorPair (x y q r : Z) :=
+  if zeroZ y then both (zeroZ q) (sameZ r x) else
+    both (sameZ (zadd r (zmul y q)) x)
+      (if lessZ 0 y then both (leZ 0 r) (lessZ r y) else both (lessZ y r) (leZ r 0)).
 Definition shiftScale (n : Z) := toZ (powerTwo (naturalBits n)).
 Definition countOK (k : IntKind) (n : Z) := both (leZ 0 n) (lessZ n (width k)).
 Definition shiftValues (op : ShiftOp) (k : IntKind) (x n : Z) :=

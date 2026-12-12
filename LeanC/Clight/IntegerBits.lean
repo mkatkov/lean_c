@@ -30,6 +30,10 @@ theorem shift_range {op k x n z} (hx : InRange k x) (defined : shiftAt op k x n 
   | shiftLeft =>
     change (if decide (0 ≤ x) then finishInt k (x * shiftScale n) else none) = some z at defined
     split at defined <;> first | exact finish_range defined | contradiction
-  | shiftRight => cases Option.some.inj defined; exact shift_right_range hx n
+  | shiftRight =>
+    cases Option.some.inj defined
+    change InRange k (Int.fdiv x (shiftScale n))
+    rw [Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt (scale_pos n))]
+    exact shift_right_range hx n
 
 end LeanC.Clight.IntegerModel
