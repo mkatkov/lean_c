@@ -19,4 +19,5 @@ import LeanC.Native.CertifiedBranch
 import LeanC.Native.AllocationBranch
 import LeanC.Native.CertifiedVolatile
 import LeanC.Native.EffectfulBranch
+import LeanC.Native.ShortCircuit
 import LeanC.Native.Main

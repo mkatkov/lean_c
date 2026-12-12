@@ -73,6 +73,40 @@ private theorem lift_seq {Rs : List Type} (rules : Rules Rs)
   cases tail'
   rfl
 
+
+/-- The guard computes a value in a temporary. For each actual result
+and intermediate state, prove the selected continuation, including its
+contribution to the whole trace and to every required resource. -/
+theorem Executes.conditional {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
+    [SupportsPure extras ctx.store] {gc yc nc : RStore ctx.rs}
+    {g y n : RStore [StepCost, Storage]} {size : Nat}
+    {xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls} {ge : genv}
+    {fn : function} {c : cont} {e : env} {le : temp_env} {m : mem}
+    {guard yes no : statement} {slot : ident} {kind : IntKind} {P Q : Post}
+    (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) size)
+    (test : Executes (required extras) (withExtras g gc) size xi ge fn
+      (.Kseq (.Sifthenelse (.Etempvar slot (intType kind)) yes no) c) e le m guard P)
+    (tested : ∀ tr mid mem', P tr mid mem' → ∃ x, HoldsInt mid slot kind x)
+    (positive : ∀ first mid mem' x, P first mid mem' → HoldsInt mid slot kind x → x ≠ 0 →
+      Executes (required extras) (withExtras y yc) size xi ge fn c e mid mem' yes
+        (fun rest => Q (Eapp first rest)))
+    (negative : ∀ first mid mem' x, P first mid mem' → HoldsInt mid slot kind x → x = 0 →
+      Executes (required extras) (withExtras n nc) size xi ge fn c e mid mem' no
+        (fun rest => Q (Eapp first rest))) :
+    Executes (required extras)
+      (withExtras (conditionalBounds g y n) (conditionalContext ctx extras gc yc nc).store)
+      size xi ge fn c e le m (conditionalCode guard yes no slot kind) Q := by
+  unfold conditionalContext estimates conditionalBounds
+  dsimp only
+  rw [lift_seq]
+  apply Executes.seq tick test
+  intro first mid mem' guardPost
+  obtain ⟨x,held⟩ := tested _ _ _ guardPost
+  have flag := temp_exact (ge := ge) (e := e) (m := mem') (intType kind) held.2
+  exact Executes.selected (guardCost := ctx.store) (yesCost := yc) (noCost := nc)
+    (.next (flag.step_if rfl held.1 xi fn yes no c) rfl (.done _)) (Nat.le_refl 1)
+    (positive first mid mem' x guardPost held) (negative first mid mem' x guardPost held)
+
 /-- Run the guard once. For each of its possible outcomes only the
 chosen arm must be ready, in the memory and temporaries left by the
 guard. The trace records the two computations in order. -/
@@ -112,17 +146,10 @@ def certifyEffectfulBranchIn {gs gb sz sg}
     conditionalBounds test.bounds left.bounds right.bounds,
     ⟨rfl,rfl,wide,test.original,left.original,right.original⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨start,ready⟩
-  unfold conditionalContext estimates conditionalBounds
-  dsimp only
-  rw [lift_seq]
-  apply Executes.seq (tick i) (test.execute i xi ge fn _ e le m start)
-  intro first mid mem' guardPost
-  obtain ⟨x,held⟩ := tested i _ _ _ _ _ guardPost
-  have flag := temp_exact (ge := ge) (e := e) (m := mem') (intType (.ofCType gs gb)) held.2
-  have choices := ready _ _ _ x guardPost held
-  apply Executes.selected (guardCost := ctx.store) (yesCost := yc) (noCost := nc)
-    (.next (flag.step_if rfl held.1 xi fn left.code right.code c) rfl (.done _)) (Nat.le_refl 1)
-  · intro nz
+  apply Executes.conditional (ctx := ctx) (gc := gc) (yc := yc) (nc := nc) (tick i)
+    (test.execute i xi ge fn _ e le m start) (tested i le m)
+  · intro first mid mem' x guardPost held nz
+    have choices := ready _ _ _ x guardPost held
     rw [ite_eq_left nz] at choices
     obtain ⟨j,eq,init⟩ := choices
     have run := left.execute j xi ge fn c e mid mem' init
@@ -132,7 +159,8 @@ def certifyEffectfulBranchIn {gs gb sz sg}
     refine ⟨⟨le',m',done,positive j _ _ _ _ _ out,first,mid,mem',x,events xs,guardPost,held,rfl,?_⟩,cost⟩
     rw [ite_eq_left nz]
     exact ⟨j,eq,out⟩
-  · intro off
+  · intro first mid mem' x guardPost held off
+    have choices := ready _ _ _ x guardPost held
     rw [ite_eq_right (fun nz => nz off)] at choices
     obtain ⟨j,eq,init⟩ := choices
     have run := right.execute j xi ge fn c e mid mem' init

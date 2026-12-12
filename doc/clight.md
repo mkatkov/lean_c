@@ -321,6 +321,8 @@ The [U16 example](../Examples/NativeAdmission.lean) starts with a signed 64-bit 
 
 [The conditional example](../Examples/NativeVolatile.lean) reads `flag ? data : -1` using signed 32-bit inputs and writes the result converted to U8. With a zero flag it emits just the flag input and the output byte 255. Otherwise it emits the flag, the data input and the low byte of the data. The [fixed program](../Examples/NativeVolatileMain.lean) returns the signed result. Its three globals already exist at entry. Every initial state has total correctness, every prefix can finish, every final path has the specified trace and value, and the run takes at most 12 Clight transitions with unchanged memory and at most three events. [`every_input` and `observations_iff`](../Examples/NativeVolatileRuns.lean) construct a 12-step run for every allowed input sequence and establish equality of the two sets of observable outcomes. The theorems are parametric in CompCert's external provider. These builtins need no user-supplied replies from a provider.
 
+[Effectful logical operators](../LeanC/Native/ShortCircuit.lean) reuse the original `CExpr.binop` and its integer signatures. In [the volatile example](../Examples/NativeShortCircuit.lean), `flag && data` reads the second input only for nonzero flags. `flag || data` reads it only for zero flags. The proof relates the selected trace to the normalized signed I32 result and checks both operators against a nine-step, two-event bound with no new live bytes. The skipped global in `-1 || data` needs no lookup or storage evidence.
+
 Volatile aggregate fields, bit-field access strategies and general source calls still require proofs.
 
 ## Build the proofs
@@ -328,7 +330,7 @@ Volatile aggregate fields, bit-field access strategies and general source calls 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeVolatileRuns
+lake build +Examples.NativeShortCircuit
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeVolatileRuns
+import Examples.NativeShortCircuit
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -440,3 +440,16 @@ end LeanCPortCheck
 #print axioms Examples.NativeVolatile.all_returns
 #print axioms Examples.NativeVolatile.every_input
 #print axioms Examples.NativeVolatile.observations_iff
+#print axioms LeanC.Native.Resource.Executes.conditional
+#print axioms LeanC.Native.Resource.Logic.constant
+#print axioms LeanC.Native.Resource.Logic.normalized
+#print axioms LeanC.Native.Resource.Logic.time
+#print axioms LeanC.Native.Resource.Logic.space
+#print axioms LeanC.Native.Resource.Logic.delivers
+#print axioms LeanC.Native.Resource.certifyShortCircuitIn
+#print axioms Examples.NativeVolatile.logical
+#print axioms Examples.NativeVolatile.logical_cost
+#print axioms Examples.NativeVolatile.logical_run
+#print axioms Examples.NativeVolatile.alwaysTrue
+#print axioms Examples.NativeVolatile.no_global_needed
+#print axioms Examples.NativeVolatile.skip_exact
