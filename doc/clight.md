@@ -77,22 +77,28 @@ Both shifts require a nonnegative count below the promoted left width. Unsigned 
 
 `FloatLiteral` takes a 32- or 64-bit vector. Lean proves that its typed `CExpr` and its encoded word carry the same format and payload. Rocq’s `certifyFloatLiteral` decodes the word and returns a Clight constant together with its type and evaluation proof. For every environment and memory, the constant evaluates and its unique result has exactly the input bits. This observation distinguishes signed zeros and retains every NaN sign and payload, including signaling NaNs. The certificate also covers subnormals, finite extrema and infinities. F16 has no literal in this certified interface. [Lean constructor](../LeanC/Clight/Float.lean) · [Shared decoder](../Clight/FloatModel.v) · [Clight literal theorem](../Clight/FloatLiteral.v)
 
-The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Floating-to-integer and floating-to-floating casts, arithmetic and comparisons have further obligations for rounding, NaN results and partial conversions. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
+The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Conversions between floating formats, arithmetic and comparisons have further obligations for rounding and NaN results. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
 
 ## Integer-to-floating casts
 
-`CheckedInteger.toFloat` converts any admitted integer expression or character byte to binary32 or binary64. The shared evaluator computes the mathematical integer that the floating result represents. It rounds to the nearest representable value and chooses the even significand at a tie. For example, binary32 represents 16,777,217 as 16,777,216 and 16,777,219 as 16,777,220. Converting the largest unsigned I64 to binary64 gives exactly 2⁶⁴. Every conversion in this direction produces a finite result, and integer zero gives positive zero. [Lean constructors](../LeanC/Clight/FloatExpr.lean) · [Shared rounding rule](../Clight/FloatModel.v)
+`CheckedInteger.toFloat` converts any admitted integer expression or character byte to binary32 or binary64. The shared evaluator computes the mathematical integer that the floating result represents. It rounds to the nearest representable value and chooses the even significand at a tie. For example, binary32 represents 16,777,217 as 16,777,216 and 16,777,219 as 16,777,220. Converting the largest U64 to binary64 gives exactly 2⁶⁴. Every conversion in this direction produces a finite result, and integer zero gives positive zero. [Lean constructors](../LeanC/Clight/FloatExpr.lean) · [Shared rounding rule](../Clight/FloatModel.v)
 
 Lean proves that the word identifies the expression tree and its value on every admitted input. Rocq proves the integer rule agrees with Flocq’s round-to-nearest-even and CompCert’s actual `Ecast` for each of the eight integer types and both destination formats. The `checkedFloat` constructor packages the AST with a proof of its type and its unique evaluation in matching environments. For literals its observation is the complete bit pattern. For converted integers the exact numerical value, finiteness and sign determine one IEEE value. [Rounding and cast theorems](../Clight/FloatInteger.v) · [Expression certificate](../Clight/FloatExpr.v)
 
 Lean reports `propext` and `Quot.sound` for `CheckedFloat.word_correct`. Rocq reports its standard library’s `sig_not_dec`, `sig_forall_dec`, dependent functional extensionality and classical excluded middle for `checkedFloat`. They enter through the imported real-number and target libraries. [Source theorem](../LeanC/Clight/FloatExpr.lean) · [Target theorem](../Clight/FloatExpr.v)
+
+## Floating-to-integer casts
+
+`a.scalar.toInteger k` requires evidence that the cast is defined on every admitted input. For a finite operand, CompCert first truncates toward zero and checks the conversion register for the destination signedness. I8 and I16 use a 32-bit register, as do U8 and U16. A successful cast then narrows the register value to the destination width. For example, binary32 300.75 casts to U8 44, and −0.5 casts to U32 zero. A NaN, an infinity, or a truncated value outside the register range gives no Clight evaluation. When an application requires the exact truncated integer, `toIntegerExact` accepts a destination-range proof and returns that integer directly. [Source constructors](../LeanC/Clight/ScalarExpr.lean) · [Exact target domain](../Clight/FloatToInteger.v)
+
+The shared evaluator decodes every IEEE bit pattern into signed zero, a finite dyadic, signed infinity, or a NaN with sign and payload. Rocq proves that this decomposition agrees with CompCert’s representation, and that the integer result and failure cases agree with its actual `Ecast`. A single word can describe an arbitrary chain of the checked integer and floating casts over initialized integer expressions and floating literals. For any admitted input, `checkedScalarExpr` returns the exact Clight AST with its type and evaluation proof. In the converse direction, `scalarWord_domain_exact` proves that once the embedded operands have values, Clight evaluates a decoded chain exactly on the domain of the shared evaluator. A failure at an inner cast therefore rules out evaluation of the entire chain. [Shared semantics](../Clight/FloatModel.v) · [Lean word theorem](../LeanC/Clight/ScalarExpr.lean) · [Rocq certificate](../Clight/ScalarExpr.v)
 
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)
 
 ```bash
-lake build LeanC.Clight.Integer LeanC.Clight.FloatExpr Examples.ClightAllocation
+lake build LeanC.Clight.Integer LeanC.Clight.ScalarExpr Examples.ClightAllocation
 sh Clight/check.sh
 ```
 

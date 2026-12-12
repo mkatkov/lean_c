@@ -8,7 +8,7 @@ import LeanC.Ops
 import LeanC.Expr
 import LeanC.Clight.Scalar
 import LeanC.Clight.Integer
-import LeanC.Clight.FloatExpr
+import LeanC.Clight.ScalarExpr
 import LeanC.Stmt
 import LeanC.Func
 
@@ -169,6 +169,37 @@ example (input : Input) : floatWordValue (env input)
     rw [CheckedFloat.word_correct _ |>.2.2 input]
     change some (FloatObservation.roundedValue (roundInteger .binary32 16777219) false) = _
     rw [roundInteger_of_binade _ 24 (by decide) (by decide)]; rfl
+
+-- Subnormals, negative zero, negative fractions and nonfinite inputs.
+example : truncateFloat .binary32 (.bitPattern 1) = some 0 := rfl
+example : truncateFloat .binary64 (.bitPattern 0x8000000000000000) = some 0 := rfl
+example : floatToInt .binary32 .u32 (.bitPattern 0xbf000000) = some 0 := rfl
+example : floatToInt .binary32 .u8 (.bitPattern 0xbf800000) = none := rfl
+example : floatToInt .binary64 .s64 (.bitPattern 0x7ff0000000000001) = none := rfl
+example : floatToInt .binary32 .s32 (.bitPattern 0xff800000) = none := rfl
+example : floatToInt .binary32 .s32 (.bitPattern 0x4f000000) = none := rfl
+example : floatToInt .binary32 .u32 (.bitPattern 0x4f000000) = some 2147483648 := rfl
+
+-- The real Clight cast converts 300.75 to U32 300 before narrowing it to U8 44.
+private def fractional : CheckedFloat Γ env .binary32 (fun _ => .bitPattern 0x43966000) :=
+  (FloatLiteral.mk (fmt := .binary32) 0x43966000).checked
+
+example (x : Input) : ScalarModel.scalarWordValue (env x)
+    (((fractional (Γ := Γ) (env := env)).scalar.toInteger .u8).toFloat .binary64).term.word =
+      some (.floatResult (.roundedValue 44 false)) := by
+  rw [CheckedScalarExpr.word_correct _ |>.2.2 x]
+  change some (ScalarModel.ScalarObservation.floatResult (.roundedValue (roundInteger .binary64 44) false)) = _
+  rw [roundInteger_of_binade _ 5 (by decide) (by decide)]; rfl
+
+example (a : CheckedFloat Γ env fmt f) (proof : ∀ x, (floatToInt fmt .s64 (f x)).isSome) (x : Input) :
+    ScalarModel.scalarWordValue (env x) (a.scalar.toInteger .s64 proof).term.word =
+      some (.integerResult ((floatToInt fmt .s64 (f x)).get (proof x))) :=
+  (a.scalar.toInteger .s64 proof).word_correct.2.2 x
+example (a : CheckedFloat Γ env fmt f) (g : Input → Int)
+    (truncates : ∀ x, truncateFloat fmt (f x) = some (g x)) (fits : ∀ x, InRange .s8 (g x)) (x : Input) :
+    ScalarModel.scalarWordValue (env x) (a.scalar.toIntegerExact .s8 g truncates fits).term.word =
+      some (.integerResult (g x)) :=
+  (a.scalar.toIntegerExact .s8 g truncates fits).word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

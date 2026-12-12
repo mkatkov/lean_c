@@ -73,7 +73,7 @@ inductive FloatTerm (Γ : Type u) [CContext Γ] : BinaryFloatFormat → Type (u+
 namespace FloatTerm
 variable {Γ : Type u} [CContext Γ]
 
-private def castWitness : (d : IntegerDecl) → (fmt : BinaryFloatFormat) → ValidCast d.type (CFloatType fmt.size)
+def castWitness : (d : IntegerDecl) → (fmt : BinaryFloatFormat) → ValidCast d.type (CFloatType fmt.size)
   | .fixed .s32, .binary32 => .toFloat32
   | .fixed _, fmt => .integerToFloat fmt
   | .character, fmt => .charToFloat fmt

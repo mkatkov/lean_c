@@ -57,7 +57,7 @@ Proof.
   eapply Z.le_trans; [exact B|]. destruct fmt; vm_compute; discriminate.
 Qed.
 
-Local Lemma spacing_power e (H : 0 <= e) :
+Lemma shiftScale_power e (H : 0 <= e) :
     shiftScale e = 2 ^ e.
 Proof. unfold shiftScale, toZ, powerTwo, naturalBits. rewrite N2Z.inj_pow, Z2N.id by assumption. reflexivity. Qed.
 
@@ -83,7 +83,7 @@ Proof.
       apply Z.max_l. unfold emin. destruct fmt; cbn [floatMaxExponent floatPrecision]; lia. }
     unfold round, scaled_mantissa, F2R. cbn [Fnum Fexp]. rewrite C, bpow_opp.
     rewrite <- IZR_Zpower by lia. unfold roundMultiple, zmul, floorDiv, zmod.
-    rewrite spacing_power by lia. rewrite mult_IZR. f_equal.
+    rewrite shiftScale_power by lia. rewrite mult_IZR. f_equal.
     f_equal. apply nearest_division. apply Z.pow_pos_nonneg; lia.
 Qed.
 

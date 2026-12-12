@@ -42,6 +42,8 @@ inductive ValidCast : (α β : Type) → Type where
 | integer {src : CIntSize} {signed : Bool} (dst : CIntSize) (dstSigned : Bool) :
     ValidCast (CIntType src signed) (CIntType dst dstSigned)
 | charToInt (dst : CIntSize) (signed : Bool) : ValidCast (CCharType Unit) (CIntType dst signed)
+| floatToInteger (fmt : BinaryFloatFormat) (sz : CIntSize) (signed : Bool) :
+    ValidCast (CFloatType fmt.size) (CIntType sz signed)
 | integerToFloat {sz : CIntSize} {signed : Bool} (fmt : BinaryFloatFormat) :
     ValidCast (CIntType sz signed) (CFloatType fmt.size)
 | charToFloat (fmt : BinaryFloatFormat) : ValidCast (CCharType Unit) (CFloatType fmt.size)
@@ -55,7 +57,7 @@ inductive ValidCast : (α β : Type) → Type where
 
 /-- The target type is determined by the cast witness. -/
 def ValidCast.targetName {α β} : ValidCast α β → String
-  | .integer sz s | .charToInt sz s => sz.cName s
+  | .integer sz s | .charToInt sz s | .floatToInteger _ sz s => sz.cName s
   | .promoteU8 => "int32_t"
   | .narrowU8 => "uint8_t"
   | .widen8_16 => "int16_t"

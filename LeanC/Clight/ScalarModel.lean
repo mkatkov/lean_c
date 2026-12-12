@@ -1,0 +1,96 @@
+import LeanC.Clight.FloatExpr
+namespace LeanC.Clight
+open IntegerModel FloatModel
+open Model (bind1)
+
+namespace FloatModel
+open BinaryFloatFormat IntKind FloatObservation
+private abbrev zadd (x y : Int) := x + y
+private abbrev zsub (x y : Int) := x - y
+private abbrev zmul (x y : Int) := x * y
+private abbrev zneg (x : Int) := -x
+private abbrev floorDiv (x y : Int) := x / y
+private abbrev zmod (x y : Int) := x % y
+private abbrev lessZ (x y : Int) := decide (x < y)
+private abbrev leZ (x y : Int) := decide (x ≤ y)
+private abbrev sameZ (x y : Int) := decide (x = y)
+private abbrev zeroZ (x : Int) := decide (x = 0)
+@[match_pattern] private abbrev Some {α} := @Option.some α
+@[match_pattern] private abbrev None {α} := @Option.none α
+
+inductive FloatClass where
+  | ieeeZero (negative : Bool)
+  | ieeeFinite (negative : Bool) (mantissa exponent : Int)
+  | ieeeInfinity (negative : Bool)
+  | ieeeNaN (negative : Bool) (payload : Int)
+  deriving DecidableEq
+open FloatClass
+
+def fractionSpan (fmt : BinaryFloatFormat) : Int := float_shared% "fractionSpan"
+def exponentSpan (fmt : BinaryFloatFormat) : Int := float_shared% "exponentSpan"
+def leastExponent (fmt : BinaryFloatFormat) : Int := float_shared% "leastExponent"
+def decodeFields (fmt : BinaryFloatFormat) (s : Bool) (m e : Int) : FloatClass := float_shared% "decodeFields"
+def decodeBits (fmt : BinaryFloatFormat) (bits : Int) : FloatClass := float_shared% "decodeBits"
+def truncatedMagnitude (m e : Int) : Int := float_shared% "truncatedMagnitude"
+def signMagnitude (s : Bool) (m : Int) : Int := float_shared% "signMagnitude"
+def truncateClass (c : FloatClass) : Option Int := float_shared% "truncateClass"
+def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int := float_shared% "truncateFloat"
+def castRegister (k : IntKind) : IntKind := float_shared% "castRegister"
+def narrowTruncated (k : IntKind) (z : Int) : Option Int := float_shared% "narrowTruncated"
+def floatToInt (fmt : BinaryFloatFormat) (k : IntKind) (obs : FloatObservation) : Option Int :=
+  float_shared% "floatToInt"
+
+theorem floatToInt_some {fmt k v n} : floatToInt fmt k v = some n ↔
+    ∃ z, truncateFloat fmt v = some z ∧ InRange (castRegister k) z ∧ convertInt k z = n := by
+  unfold floatToInt
+  cases h : truncateFloat fmt v with
+  | none => simp [Model.bind1]
+  | some z =>
+    simp only [Model.bind1, Option.some.injEq, exists_eq_left']
+    unfold narrowTruncated
+    cases c : checkInt (castRegister k) z with
+    | none =>
+      have no : ¬ InRange (castRegister k) z := fun r => by
+        have := checkInt_some.mpr ⟨rfl, r⟩
+        rw [c] at this
+        contradiction
+      simp [Model.bind1, no]
+    | some u =>
+      obtain ⟨rfl, r⟩ := checkInt_some.mp c
+      simp [Model.bind1, r]
+theorem floatToInt_exact {fmt k v z} (truncated : truncateFloat fmt v = some z) (fits : InRange k z) :
+    floatToInt fmt k v = some z := by
+  refine floatToInt_some.mpr ⟨z, truncated, ?_, convert_preserves fits⟩
+  have lo : lowerBound (castRegister k) ≤ lowerBound k := by cases k <;> decide
+  have hi : lowerBound k + span k ≤ lowerBound (castRegister k) + span (castRegister k) := by cases k <;> decide
+  exact ⟨Int.le_trans lo fits.1, Int.lt_of_lt_of_le fits.2 hi⟩
+end FloatModel
+
+namespace ScalarModel
+open IntKind BinaryFloatFormat List FloatObservation
+@[match_pattern] private abbrev Some {α} := @Option.some α
+@[match_pattern] private abbrev None {α} := @Option.none α
+private abbrev sameN (a b : Nat) := decide (a = b)
+private abbrev byteCode := Char.toNat
+private abbrev fromLetters := String.mk
+private abbrev letters := String.toList
+
+inductive ScalarKind where | scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat)
+inductive ScalarTree where
+  | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree) | scalarCast (dst : ScalarKind) (a : ScalarTree)
+inductive ScalarObservation where | integerResult (z : Int) | floatResult (v : FloatObservation)
+open ScalarKind ScalarTree ScalarObservation
+
+def scalarKind (t : ScalarTree) : ScalarKind := float_shared% "scalarKind"
+def castObservation (src dst : ScalarKind) (v : ScalarObservation) : Option ScalarObservation :=
+  float_shared% "castObservation"
+def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation := float_shared% "scalarMeaning"
+def addFloatCast (fmt : BinaryFloatFormat) (a : ScalarTree) : Option ScalarTree := float_shared% "addFloatCast"
+def scalarCastTag (c : Nat) : Option ScalarKind := float_shared% "scalarCastTag"
+def addScalarCast (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarCast"
+def decodeScalarChars (w : List Char) : Option ScalarTree := float_shared% "decodeScalarChars"
+def decodeScalar (w : String) : Option ScalarTree := float_shared% "decodeScalar"
+def scalarWordValue (lookup : IntegerBindings) (w : String) : Option ScalarObservation :=
+  float_shared% "scalarWordValue"
+end ScalarModel
+end LeanC.Clight
