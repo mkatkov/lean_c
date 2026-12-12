@@ -37,8 +37,8 @@ theorem moduleAllBodiesFit_of (m : CModule)
       (∀ n, f.bodyMem n ≤ f.declaredMem n)) :
     moduleAllBodiesFit m := h
 
-/-- Lookup by name (call resolution within one module). -/
-def moduleFindFunc (m : CModule) (fname : String) : Option CFunc :=
-  m.funcs.find? (fun f => f.fname == fname)
+/-- Module positions are local to the function list. -/
+def moduleFindFunc (m : CModule) (slot : Nat) : Option CFunc :=
+  m.funcs[slot]?
 
 end LeanC

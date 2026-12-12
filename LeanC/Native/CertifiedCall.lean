@@ -14,20 +14,22 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 
 variable {scope : List Type} {I : Type u} {sz : CIntSize} {sg : Bool}
 
-/-- The resolved name is unique at this identifier. Function signatures
+/-- The resolved slot is unique at this identifier. Function signatures
 use the original argument scope, return type and variadic flag. -/
-def Names (symbols : String → Option ident) (name : String) (id : ident) :=
-  symbols name = some id ∧ ∀ other, symbols other = some id → other = name
+def MapsSlot (symbols : Nat → Option ident) (slot : Nat) (id : ident) :=
+  symbols slot = some id ∧ ∀ other, symbols other = some id → other = slot
 
 def nullarySource (scope : List Type) (f : CFunc)
-    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) :
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)))
+    (agrees : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) :
     CExpr (ScopedDraft scope) (CIntType sz sg) :=
-  f.invoke decl (fun i => Fin.elim0 i)
+  f.invoke callee agrees (fun i => Fin.elim0 i)
 
 /-- Source work includes the callee contract and one dispatch. -/
 theorem nullary_costs (scope : List Type) (f : CFunc)
-    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) (n : Nat) :
-    let src := nullarySource scope f decl
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)))
+    (agrees : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) (n : Nat) :
+    let src := nullarySource scope f callee agrees
     exprTimeFn src n = f.declaredTime n + 1 ∧ exprMemFn src n = f.declaredMem n := by
   change 0 + f.declaredTime n + 1 = _ ∧ f.declaredMem n = _
   rw [Nat.zero_add]
@@ -60,10 +62,11 @@ theorem returned.delivers (kind : IntKind) (dst : ident) (post : I → mem → R
 /-- A nonvariadic call with no arguments. Both the declaration and the
 actual function resolved by Clight must agree on the signature. -/
 def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → Nat)
-    (symbols : String → Option ident) (f : CFunc) (id dst : ident)
-    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
-    (resources : CExpr.ResourceProof ctx (nullarySource scope f decl))
-    (fd : fundef) (named : Names symbols f.fname id)
+    (symbols : Nat → Option ident) (f : CFunc) (id dst : ident)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)))
+    (agrees : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
+    (resources : CExpr.ResourceProof ctx (nullarySource scope f callee agrees))
+    (fd : fundef) (named : MapsSlot symbols callee.toNat id)
     (signature : type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
     (pre : I → ExternalCalls → genv → mem → Prop) (post : I → mem → ReturnPost)
@@ -72,8 +75,8 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
       Returns (required extras) (withExtras base extra) (size i) xi ge fd [] m (post i m))
     (result : ∀ i m tr v after, post i m tr v after →
       ∃ z, InRange (.ofCType sz sg) z ∧ v = intValue (.ofCType sz sg) z) :
-    Certified (invocationContext ctx extras extra) extras (nullarySource scope f decl)
-      (fun src code => src = nullarySource scope f decl ∧ Names symbols f.fname id ∧
+    Certified (invocationContext ctx extras extra) extras (nullarySource scope f callee agrees)
+      (fun src code => src = nullarySource scope f callee agrees ∧ MapsSlot symbols callee.toNat id ∧
         type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default ∧
         code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
       size (fun i xi ge e _ m => Resolves ge e id fd [] (intType (.ofCType sz sg)) ∧ pre i xi ge m)

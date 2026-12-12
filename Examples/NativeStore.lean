@@ -44,7 +44,7 @@ theorem run (i : Input) (initial : mem) :
       Total xi selected.globals start fun xs last =>
         (∃ after, Mem.store .Mint8unsigned m initial.nextblock (zOfInt 8) (intValue .u8 z) =
           some after ∧ last = .State fn .Sskip k e
-            (PTree.set (tempId 2) (intValue .u8 z) (temps i)) after) ∧
+            (PTree.set (tempId slots.length) (intValue .u8 z) (temps i)) after) ∧
         Budget start xs last 4 0 0 ∧ (events xs).length = 0 := by
   obtain ⟨e,m,writable⟩ := selected.fresh_writable initial
   refine ⟨e,m,?_⟩

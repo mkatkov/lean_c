@@ -47,24 +47,24 @@ def I32.tree {Γ} [CContext Γ] : I32 Γ → Model.Tree
   | .div l r => .binary .quotOp l.tree r.tree
   | .rem l r => .binary .remOp l.tree r.tree
 
-/-- Recover the arithmetic tree from legacy syntax. Spelling identifies a
-candidate. A source evaluation derivation certifies the operator instances. -/
+/-- Recover the arithmetic tree from typed operator cases. A source
+evaluation derivation certifies the operator instances. -/
 private def readTree {Γ} [CContext Γ] {α} [IsCType α] : CExpr Γ α → Option Model.Tree
   | .var ref => some (.slot ref.toNat)
   | .lit (.intLit .I32 true z _) _ => some (.literal z)
   | @CExpr.unop _ _ _ In _ _ _ _ _ op a =>
-    if emitUnOp op = "-" then Model.Tree.neg <$> readTree (α := In) a else none
+    if unaryOperation op = .neg then Model.Tree.neg <$> readTree (α := In) a else none
   | @CExpr.binop _ _ _ In _ _ _ _ _ op l r => do
-    let operation : Model.Op ← match emitBinOp op with
-      | "+" => some .plusOp | "-" => some .minusOp | "*" => some .timesOp
-      | "/" => some .quotOp | "%" => some .remOp | _ => none
+    let operation : Model.Op ← match binaryOperation op with
+      | .add => some .plusOp | .sub => some .minusOp | .mul => some .timesOp
+      | .div => some .quotOp | .mod => some .remOp | _ => none
     return .binary operation (← readTree (α := In) l) (← readTree (α := In) r)
   | _ => none
 
 private theorem I32.read_toExpr {Γ} [CContext Γ] (t : I32 Γ) :
     readTree t.toExpr = some t.tree := by
-  induction t <;> simp_all [toExpr, readTree, tree, emitUnOp, emitBinOp,
-    IsCUnOp.emitUn, IsCBinOp.emitBin]
+  induction t <;> simp_all [toExpr, readTree, tree, unaryOperation, binaryOperation,
+    IsCUnOp.operation, IsCBinOp.operation]
 
 /-- Every existing derivation on a CExpr has an exact representative in the
 scoped syntax, even if the client built the CExpr directly. -/
@@ -92,14 +92,14 @@ private theorem I32.meaning_agrees {Γ} [CContext Γ] (env : I32Bindings Γ) (t 
   | neg a ih =>
     change Model.bind1 Model.checkedNeg (Model.meaning env.lookup a.tree) = _
     rw [ih]
-    simp only [I32.toExpr, evalI32In?, emitUnOp, IsCUnOp.emitUn]
+    simp only [I32.toExpr, evalI32In?, unaryOperation, IsCUnOp.operation]
     cases evalI32In? env a.toExpr with
     | none => rfl
     | some x => exact Model.checked_eq (-x)
   | add l r hl hr | sub l r hl hr | mul l r hl hr | div l r hl hr | rem l r hl hr =>
     change Model.bind2 _ (Model.meaning env.lookup l.tree) (Model.meaning env.lookup r.tree) = _
     rw [hl, hr]
-    simp only [I32.toExpr, evalI32In?, emitBinOp, IsCBinOp.emitBin]
+    simp only [I32.toExpr, evalI32In?, binaryOperation, IsCBinOp.operation]
     cases evalI32In? env l.toExpr with
     | none => rfl
     | some x =>
@@ -132,7 +132,7 @@ private theorem I32.evaluates_of_eval {Γ} [CContext Γ] (t : I32 Γ) (env : I32
     obtain ⟨rfl, fits⟩ := checked_result.mp hv
     exact .neg (ih hx) fits
   | add l r hl hr | sub l r hl hr | mul l r hl hr | div l r hl hr | rem l r hl hr =>
-    simp only [toExpr, evalI32In?, emitBinOp, IsCBinOp.emitBin, Bind.bind, Option.bind_eq_some_iff] at h
+    simp only [toExpr, evalI32In?, binaryOperation, IsCBinOp.operation, Bind.bind, Option.bind_eq_some_iff] at h
     obtain ⟨x, hx, y, hy, hv⟩ := h
     first
     | obtain ⟨rfl, fits⟩ := checked_result.mp hv

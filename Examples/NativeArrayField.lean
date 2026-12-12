@@ -101,7 +101,7 @@ theorem all_inputs (vs : Values) (initial : mem) :
       (∀ x xi fn k, let start := state.State fn (read vs).code k e (temps x) next
         Total xi ge start fun xs last =>
           last = .State fn .Sskip k e
-            (PTree.set (tempId 2) (intValue .u16 (data vs (index x))) (temps x)) next ∧
+            (PTree.set (tempId slots.length) (intValue .u16 (data vs (index x))) (temps x)) next ∧
           Budget start xs last 2 0 0 ∧ (events xs).length = 0) ∧
       (∀ (i : Fin 3) le (v : val),
         ¬eval_expr ge e le after (indexedField element checked.val.2.2 (integerLiteral .u64 i.val)) v) := by

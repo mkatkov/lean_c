@@ -1,3 +1,4 @@
+import LeanC.Printer
 import LeanC.Clight.SharedAggregates
 import LeanC.Types
 import LeanC.TypeClasses
@@ -24,7 +25,7 @@ See friction F7.
 
 Pilot (friction discovery, not coverage):
 - `add2`: pure `binop` (`1 + 2`).
-- `hello`: `strLit` in pool + `puts` call.
+- `hello`: `strLit` in pool + a typed call.
 - `aget`: table access with an index in `Fin 4`.
 - `map_step`: single-iteration body `y = x + 1` via `emitAssign`.
 - Per-op typing: U32 `add` preserves, `lt` returns signed `I32`.
@@ -306,13 +307,8 @@ def add2Expr : CExpr DraftCtx (CIntType .I32 true) :=
 proof IS the spec certificate). P1-A2: built via `mkFuncWithBody`
 (`calls/nested/bodySrc` computed, not listed). -/
 def add2Func : CFunc :=
-  mkFuncWithBody "add2" add2Expr (fun _ => 1) (fun _ => 0)
+  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type) add2Expr (fun _ => 1) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
-
-/-- `puts` external spec used by `helloCall` (`declared 10/0`, N1
-`fun _ => K`). P1-A2: leaf via `mkLeafFunc`. -/
-def putsFunc : CFunc :=
-  mkLeafFunc "puts" (fun _ => 10) (fun _ => 0)
 
 /-! ## Per-op typing: U32 `add` preserves, `lt` returns signed `I32` -/
 
@@ -557,7 +553,7 @@ example : CExpr DraftCtx CInt16Type := table.indexExpr DraftCtx ⟨0, by decide�
 
 end StaticLiteralStorage
 
-/-! ## Pilot: hello (str literal in pool + puts call) -/
+/-! ## Pilot: hello (str literal in pool + a typed call) -/
 
 /-- `hello` literal: `"hello"` (5 chars). -/
 def helloLit : CLiteral (CGlobalStaticMemoryBlock (CCharType Unit) 6) :=
@@ -572,21 +568,19 @@ def helloPool : List LiteralPoolEntry := [helloEntry]
 
 example : helloPool.length = 1 := rfl
 
-/-- `hello` call: `puts("hello")` returning I32.
+/-- The argument remains a typed literal. Its data is independent of
+the printed identifier of the external function. -/
+abbrev HelloBlock := CGlobalStaticMemoryBlock (CCharType Unit) 6
+abbrev HelloType := CFunctionType (CVarScope.cons HelloBlock .nil) false CInt32Type
+abbrev HelloScope := ScopedDraft [HelloType]
+def helloRef : CVarRef HelloScope HelloType := ⟨0,rfl⟩
+def helloContract : CFunc.{1} := mkLeafFunc (CFunctionType.mk : HelloType) (fun _ => 10) (fun _ => 0)
 
-N1 parametric: `call` stores `argTime/argMem` + `declaredTime/declaredMem`
-as `Nat → Nat` (here const `fun _ => 1`/`6` for the single `"hello"` arg
-+ external `puts` spec `fun _ => 10`/`fun _ => 0`, discharged by
-`Program.callResolves`). Emission unchanged. Checked construction via
-`mkCallWithRaw` computes `1`/`6` from `[.strLit "hello"]`; the explicit
-form below is the leaf/external spelling (`fun _ => K`). -/
-def helloCall : CExpr DraftCtx (CIntType .I32 true) :=
-  CExpr.call "puts" ["\"hello\""] (fun _ => 1) (fun _ => 6) (fun _ => 10) (fun _ => 0)
+def helloCall : CExpr HelloScope CInt32Type :=
+  helloContract.invoke helloRef rfl fun
+    | ⟨0,_⟩ => (.lit helloLit rfl : CExpr HelloScope HelloBlock)
 
-/-- Same call via the checked `RawExpr` path (sums by construction, N1
-`declared : Nat → Nat`, P2 E2 first-order proof `by simp`). -/
-def helloCallChecked : CExpr DraftCtx (CIntType .I32 true) :=
-  mkCallWithRaw "puts" [.strLit "hello"] (by simp [rawArgsFirstOrder, rawCallFnames]) (fun _ => 10) (fun _ => 0)
+example (n : Nat) : exprTimeBound helloCall n = 12 ∧ exprMemBound helloCall n = 6 := ⟨rfl,rfl⟩
 
 /-! ## Pilot: aget (guarded index, proof-required) -/
 
@@ -666,8 +660,7 @@ def test : IO UInt32 := do
   ok := (← assertEq "\"hello\"" (emitLit helloLit)) && ok
   -- expr emitters (Stage A→C sketches)
   ok := (← assertEq "(1 + 2)" (emitExpr add2Expr)) && ok
-  ok := (← assertEq "puts(\"hello\")" (emitExpr helloCall)) && ok
-  ok := (← assertEq "puts(\"hello\")" (emitExpr helloCallChecked)) && ok
+  ok := (← assertEq "fn_0(\"hello\")" (emitExpr helloCall)) && ok
   ok := (← assertEq "(((int32_t[]){10, 20, 30, 40}))[2]" (emitExpr agetExpr)) && ok
   ok := (← assertEq "(1 ? 2 : 3)" (emitExpr ternEx)) && ok
   ok := (← assertEq "x1 = (x0 + 1);" mapStepStmt) && ok

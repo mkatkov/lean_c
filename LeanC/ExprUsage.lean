@@ -92,10 +92,10 @@ end Usage
 
 variable {Γ : Type u} [CContext Γ]
 
-/-- Use the same operator token as the source evaluator. -/
+/-- The operation determines which operands may be skipped. -/
 def shortCircuit {Op : Type} [IsCBinOp Op] (op : Op) : Bool :=
-  match emitBinOp op with
-  | "&&" | "||" => true
+  match binaryOperation op with
+  | .land | .lor => true
   | _ => false
 
 /-- Only logical binary operations can skip the right operand.
@@ -116,14 +116,12 @@ def usage {α : Type} [IsCType α] (n : Nat) : CExpr Γ α → Usage
   | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ a b _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ a _ b => ((usage n a).seq (usage n b)).seq .unit
   | .tern g a b => (usage n g).seq ((usage n a).branch (usage n b))
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt dm =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt dm =>
     (List.ofFn fun i => @usage (ts.get i) (params.witnessAt i) n (args i)).foldr
       Usage.seq (.call (dt n) (dm n))
-  | .call _ _ atime am dt dm =>
-    (Usage.exactCost (atime n) (am n)).seq (.call (dt n) (dm n))
 
-/-- Both costs bound the same path. Contracts for callees and for
-opaque raw argument strings remain assumptions of this source model. -/
+/-- Both costs bound the same path. External callee contracts
+remain assumptions of this source model. -/
 theorem usage_fits {α : Type} [IsCType α] (e : CExpr Γ α) (n : Nat) :
     (e.usage n).Fits (exprTimeFn e n) (exprMemFn e n) := by
   match e with
@@ -143,14 +141,11 @@ theorem usage_fits {α : Type} [IsCType α] (e : CExpr Γ α) (n : Nat) :
   | .tern g a b =>
     simp only [usage,exprTimeFn,exprMemFn,Nat.add_assoc]
     exact (usage_fits g n).seq ((usage_fits a n).branch (usage_fits b n))
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt dm =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt dm =>
     exact Usage.arguments (fun i => @usage Γ _ (ts.get i) (params.witnessAt i) n (args i))
       (fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i) n)
       (fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i) n)
       (fun i => @usage_fits (ts.get i) (params.witnessAt i) (args i) n) (dt n) (dm n)
-  | .call _ _ atime am dt dm =>
-    simp only [usage,exprTimeFn,exprMemFn,Nat.add_assoc]
-    exact (Usage.exact_fits (atime n) (am n)).seq (Usage.call_fits (dt n) (dm n))
 
 variable {α : Type} [IsCType α]
 

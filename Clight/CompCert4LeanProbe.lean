@@ -6,6 +6,7 @@ import Examples.NativeStore
 import Examples.NativeCallIndex
 import Examples.NativeCallStore
 import Examples.NativeDoubleCall
+import LeanC.Program
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1197,3 +1198,13 @@ end LeanCPortCheck
 #print axioms Examples.DoubleCall.delivered
 #print axioms Examples.DoubleCall.costs
 #print axioms Examples.DoubleCall.run
+#print axioms LeanC.CVarRef.no_empty
+#print axioms LeanC.CVarRef.same_slot_type
+#print axioms LeanC.CFunc.signature
+#print axioms LeanC.CFunc.invoke
+#print axioms LeanC.programFindFunc_unique
+#print axioms LeanC.exprCalls_declared
+#print axioms LeanC.ProgramMeetsSpec.call_binding
+#print axioms LeanC.ProgramMeetsSpec.same_slot
+#print axioms LeanC.callResolves.ref
+#print axioms LeanC.callResolves.signature_eq

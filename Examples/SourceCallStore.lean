@@ -7,6 +7,8 @@ open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Inte
 namespace Examples.MemberCall
 open Examples.NativeComposite Examples.NativeUpdates Examples.MemberStore
 
+def negateRef : Callee slots .u8 .s32 := ⟨2,rfl⟩
+
 def low (i : Input) := convertInt .u8 i.2.val
 
 def param : Body .u8 .u8 (fun i : Input => i.2.val) low :=
@@ -19,11 +21,11 @@ def negate : Body .u8 .s32 (fun i : Input => i.2.val) (fun i => -low i) :=
     change -2147483648 ≤ -low i ∧ -low i < 2147483648
     omega)
 
-theorem call : Prepared limits (.integer rhs.term) bindings (fun i => i.2.val) "negate" negate :=
-  prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked rhs i⟩) "negate" negate
+theorem call : Prepared limits (.integer rhs.term) bindings (fun i => i.2.val) negateRef negate :=
+  prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked rhs i⟩) negateRef negate
 
 theorem store : selected.PreparedCallStore limits (.integer rhs.term) bindings
-    (fun i => i.2.val) "negate" negate := selected.prepareCallStoreConstant call
+    (fun i => i.2.val) negateRef negate := selected.prepareCallStoreConstant call
 
 theorem both : store.resources.ThenRead :=
   store.resources.seqConstant (CExpr.constantResources selected.constant)
@@ -38,6 +40,9 @@ namespace Examples.HeapCall
 open Examples.NativeHeap Examples.NativeOffset
 open LeanC.Native.Heap.Pointer
 
+def negateRef : Callee slots .s64 .s64 := ⟨2,rfl⟩
+def lengthRef : Callee slots .s64 .s64 := ⟨3,rfl⟩
+
 def param : Body .s64 .s64 (fun n : Input => n.val) (fun n => n.val) :=
   .temp _ ⟨0,rfl⟩ (fun n => by
     change some (IntKind.s64,convertInt .s64 n.val) = some (IntKind.s64,n.val)
@@ -51,12 +56,12 @@ def negate : Body .s64 .s64 (fun n : Input => n.val) (fun n => -n.val) :=
     omega)
 
 theorem call : IntegerCall.Prepared limits (.integer count.term) bindings
-    (fun n => n.val) "negate" negate :=
-  IntegerCall.prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked count i⟩) "negate" negate
+    (fun n => n.val) negateRef negate :=
+  IntegerCall.prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked count i⟩) negateRef negate
 
 /-- Use the call as data, converting the signed result to the U16 cell. -/
 theorem store : PreparedCallStore limits writeAt handle (fun _ => 0) index unknown
-    (.integer count.term) bindings (fun n => n.val) "negate" negate :=
+    (.integer count.term) bindings (fun n => n.val) negateRef negate :=
   prepareCallStoreConstant call storeReady.defined storeReady.valid
 
 theorem both : store.store.resources.ThenRead :=
@@ -69,7 +74,7 @@ def first (n : Input) : Fin n.val.toNat := ⟨0,by omega⟩
 past the end, then the result of the call moves back to element zero. -/
 theorem backToStart :
     CallOffset limits past handle (fun _ => 0) (fun n => n.val.toNat) (fun n => (first n).val)
-      (.integer count.term) bindings (fun n => n.val) "negate" negate :=
+      (.integer count.term) bindings (fun n => n.val) negateRef negate :=
   CallOffset.prepareConstant pastReady.defined call
     (by intro n; simp only [first]; omega) (fun n => Nat.le_of_lt (first n).isLt)
 
@@ -80,7 +85,7 @@ theorem writeFirst : backToStart.StoreAt unknown narrow :=
 
 theorem again : writeFirst.resources.ThenRead :=
   writeFirst.resources.seqConstant
-    (CExpr.fixedResources (CallOffset.memberFixed past (.integer count.term) "negate" negate))
+    (CExpr.fixedResources (CallOffset.memberFixed past (.integer count.term) negateRef negate))
 
 theorem readFirst : backToStart.Read
     (fun i => Heap.write (unknown i) (handle i) (first i) (element.stored (convertInt .u16 i.val)))
@@ -92,15 +97,15 @@ theorem observed (n : Input) :
 
 theorem endAddress :
     CallOffset limits base handle (fun _ => 0) (fun _ => 0) (fun n => n.val.toNat)
-      (.integer count.term) bindings (fun n => n.val) "length" param :=
+      (.integer count.term) bindings (fun n => n.val) lengthRef param :=
   CallOffset.prepareConstant
     (base.defineAt handle (fun _ => ⟨_,.var (Nat.zero_le _)⟩))
-    (IntegerCall.prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked count i⟩) "length" param)
+    (IntegerCall.prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked count i⟩) lengthRef param)
     (by intro n; omega) (fun _ => Nat.le_refl _)
 
 theorem noCellAtEnd (cell : ∀ n : Input, Fin n.val.toNat) :
     ¬CallOffset limits base handle (fun _ => 0) (fun _ => 0) (fun n => (cell n).val)
-      (.integer count.term) bindings (fun n => n.val) "length" param := by
+      (.integer count.term) bindings (fun n => n.val) lengthRef param := by
   intro h
   let n : Input := ⟨1,by decide⟩
   have eq := h.step n
@@ -112,7 +117,7 @@ abbrev budget (work cells : Nat) :=
 
 abbrev Pair (work cells : Nat) :=
   ∃ h : CallOffset (budget work cells) past handle (fun _ => 0) (fun n => n.val.toNat)
-      (fun n => (first n).val) (.integer count.term) bindings (fun n => n.val) "negate" negate,
+      (fun n => (first n).val) (.integer count.term) bindings (fun n => n.val) negateRef negate,
     ∃ s : h.StoreAt unknown narrow, s.resources.ThenRead
 
 /-- Fifteen units suffice for the store alone. The reload recomputes
@@ -124,7 +129,7 @@ theorem pair_fits_iff (work cells : Nat) :
     exact s.accepted.2 0
   · rintro ⟨w,c⟩
     have allowed : IntegerCall.Prepared (budget work cells) (.integer count.term) bindings
-        (fun n => n.val) "negate" negate :=
+        (fun n => n.val) negateRef negate :=
       ⟨⟨.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,Nat.zero_le _⟩⟩,
           call.arg.domain,call.arg.defined⟩,
         .derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩⟩

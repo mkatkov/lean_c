@@ -66,24 +66,23 @@ theorem I32EvaluatesIn.inRange {e : CExpr Γ CInt32Type} {v} (evaluated : I32Eva
 def checkedI32 (v : Int) : Option Int :=
   if intFits .I32 true v then some v else none
 
-/-- Interpret the emitted arithmetic operators for the I32 fragment. The
-`I32Evaluates` derivation establishes which operand and operator instances
-were used. A matching operator string alone does not certify a term. -/
+/-- Interpret I32 operations by their typed cases. The derivation identifies
+the actual operand and operator instances. -/
 def evalI32In? (env : I32Bindings Γ) {α} [IsCType α] : CExpr Γ α → Option Int
   | .var ref => env.lookup ref.toNat
   | .lit (.intLit .I32 true v _) _ => checkedI32 v
   | @CExpr.unop _ _ _ In _ _ _ _ _ op e => do
     let x ← evalI32In? env (α := In) e
-    if emitUnOp op == "-" then checkedI32 (-x) else none
+    if unaryOperation op = .neg then checkedI32 (-x) else none
   | @CExpr.binop _ _ _ In _ _ _ _ _ op l r => do
     let x ← evalI32In? env (α := In) l
     let y ← evalI32In? env (α := In) r
-    match emitBinOp op with
-    | "+" => checkedI32 (x + y)
-    | "-" => checkedI32 (x - y)
-    | "*" => checkedI32 (x * y)
-    | "/" => if y = 0 then none else checkedI32 (x.tdiv y)
-    | "%" =>
+    match binaryOperation op with
+    | .add => checkedI32 (x + y)
+    | .sub => checkedI32 (x - y)
+    | .mul => checkedI32 (x * y)
+    | .div => if y = 0 then none else checkedI32 (x.tdiv y)
+    | .mod =>
       if y = 0 then none else do
         let _ ← checkedI32 (x.tdiv y)
         checkedI32 (x.tmod y)
@@ -95,8 +94,8 @@ theorem I32EvaluatesIn.agrees {e : CExpr Γ CInt32Type} {v} (h : I32EvaluatesIn 
   induction h with
   | div _ _ domain ih₁ ih₂ | rem _ _ domain _ ih₁ ih₂ =>
     obtain ⟨nonzero, fits⟩ := domain
-    simp_all [evalI32In?, emitBinOp, IsCBinOp.emitBin, checkedI32]
-  | _ => simp_all [evalI32In?, emitUnOp, emitBinOp, IsCUnOp.emitUn, IsCBinOp.emitBin, checkedI32]
+    simp_all [evalI32In?, binaryOperation, IsCBinOp.operation, checkedI32]
+  | _ => simp_all [evalI32In?, unaryOperation, binaryOperation, IsCUnOp.operation, IsCBinOp.operation, checkedI32]
 
 theorem I32EvaluatesIn.unique {e : CExpr Γ CInt32Type} {x y}
     (hx : I32EvaluatesIn env e x) (hy : I32EvaluatesIn env e y) : x = y :=

@@ -30,14 +30,6 @@ theorem stringBytes_length (s : String) : (stringBytes s).length = stringExtent 
   simp only [stringBytes, stringExtent, List.length_append, Array.length_toList, List.length_cons, List.length_nil]
   rfl
 
-/-- Fixed-width octal escapes cannot consume a digit from the following byte. -/
-private def stringByteChars (b : UInt8) : List Char :=
-  let n := b.toNat
-  if 32 ≤ n && n ≤ 126 && n != 34 && n != 92 && n != 63 then [Char.ofNat n]
-  else ['\\', Char.ofNat (48 + n / 64), Char.ofNat (48 + n / 8 % 8), Char.ofNat (48 + n % 8)]
-
-def emitString (s : String) : String := String.ofList ('"' :: s.toUTF8.data.toList.flatMap stringByteChars ++ ['"'])
-
 /-- Intrinsically typed C literal. Equality proofs are trailing `α = …` args
 so `rfl` discharges them at use sites.
 NOTE (universe): `α : Type` (i.e. `Type 0`), not `Type u` — the scalar and static-block
@@ -71,37 +63,6 @@ def litFitsType {α} [IsCType α] : CLiteral α → Bool
 | .intLit sz signed v _ => intFits sz signed v
 | .charLit _ _ | .floatLit _ _ _ | .floatBits _ _ _ | .strLit _ _ => true
 | .tableLit sz signed n elems _ => n != 0 && elems.toList.all (intFits sz signed)
-
-def CIntSize.cName (sz : CIntSize) (signed : Bool) : String :=
-  (if signed then "int" else "uint") ++
-    (match sz with | .I8 => "8" | .I16 => "16" | .I32 => "32" | .I64 => "64") ++ "_t"
-
-/-- Render validated integer values on targets with 32-bit int and the C99 exact-width types. -/
-def emitInt (sz : CIntSize) (signed : Bool) (v : Int) : String :=
-  match sz with
-  | .I8 | .I16 => s!"(({sz.cName signed}){v})"
-  | .I32 =>
-    if signed then (if v == -2147483648 then "INT32_MIN" else toString v)
-    else s!"{v}u"
-  | .I64 =>
-    if !signed then s!"UINT64_C({v})"
-    else if v == -9223372036854775808 then "INT64_MIN"
-    else if v < 0 then s!"(-INT64_C({v.natAbs}))"
-    else s!"INT64_C({v})"
-
-def emitLit {α} [IsCType α] : CLiteral α → String
-| .intLit sz signed v _ => emitInt sz signed v
-| .charLit v _ => "'" ++ toString (Char.ofNat v.toNat) ++ "'"
-| .floatLit _ v _ => toString v
-| .floatBits fmt bits _ =>
-    let (size, ty) := match fmt with
-      | .binary32 => (CIntSize.I32, "float") | .binary64 => (.I64, "double")
-    let payload := emitInt size false bits.toNat
-    "((union { " ++ size.cName false ++ " bits; " ++ ty ++ " value; }){ .bits = " ++ payload ++ " }).value"
-| .strLit s _ => emitString s
-| .tableLit sz signed _ elems _ =>
-    "((" ++ sz.cName signed ++ "[]){" ++
-      String.intercalate ", " (elems.toList.map (emitInt sz signed)) ++ "})"
 
 /-- `intLit` example: 42 fits in signed I32. -/
 example : litFitsType (α := CIntType .I32 true) (.intLit .I32 true 42 rfl) = true := by

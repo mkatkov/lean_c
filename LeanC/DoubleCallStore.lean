@@ -9,7 +9,7 @@ variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
     {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {b : CExpr (ScopedDraft scope) (CIntType sz' sg')}
     {l : Control a} {t : Control b} {k r j s dst : IntKind}
-    {x y w v : I → Int} {f g : String} {left : Body k r x y} {right : Body j s w v}
+    {x y w v : I → Int} {f : IntegerCall.Callee scope k r} {g : IntegerCall.Callee scope j s} {left : Body k r x y} {right : Body j s w v}
     {one : IntegerCall.Prepared ctx l bindings x f left}
     {ptr : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer (.fixed dst)).type)}
     {p : Pointer (.integer (.fixed dst)) ptr} {heap : I → CHeap scalarTarget} {len : I → Int}

@@ -9,7 +9,9 @@ abbrev Choice := CUnionType [Record,CUInt16Type] (some 2)
 abbrev Members := [CUInt32Type,Choice]
 abbrev Container := CStructType Members (some 3)
 abbrev fields := (inferInstance : MemberEncodings Members)
-abbrev slots := [Container,CInt32Type]
+abbrev slots := [Container,CInt32Type,
+  CFunctionType (CVarScope.cons CUInt8Type .nil) false CInt64Type,
+  CFunctionType (CVarScope.cons CInt32Type .nil) false CInt32Type]
 abbrev element := ScalarDecl.integer (.fixed .u16)
 def base : CVarRef (ScopedDraft slots) Container := ⟨0,rfl⟩
 

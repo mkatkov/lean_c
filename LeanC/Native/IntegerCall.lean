@@ -20,7 +20,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {I : Type u} {scope : List Type} {sz : CIntSize} {sg : Bool}
     {a : CExpr (ScopedDraft scope) (CIntType sz sg)} {tree : Control a}
     {k r : IntKind} {x y : I → Int} {bindings : I → IntegerBindings}
-    {ctx : ScopedDraft scope} {name : String} {body : Body k r x y}
+    {ctx : ScopedDraft scope} {callee : IntegerCall.Callee scope k r} {body : Body k r x y}
 
 def slot (_ : Nat) (t : IntKind) := localPlace (tempId 0) (intType t)
 def bodyCode (body : Body k r x y) := lowerIntegerWith slot body.term.tree
@@ -67,16 +67,16 @@ theorem returns [Supports (frameHistory (bytes k)) extras ctx.store]
     (out := intValue r (y i)) (post := post r y i _ m) amount read cast
     ⟨rfl,frame.preserves,rfl⟩ (size i) xi
 
-def symbols (key : String) (id : ident) (other : String) :=
+def symbols (key : Nat) (id : ident) (other : Nat) :=
   if other = key then some id else none
 
-theorem named (key : String) (id : ident) : Names (symbols key id) key id := by
-  simp [Names,symbols]
+theorem named (key : Nat) (id : ident) : MapsSlot (symbols key id) key id := by
+  simp [MapsSlot,symbols]
 
 namespace Prepared
-variable (h : Prepared ctx tree bindings x name body) [SupportsPure extras ctx.store]
+variable (h : Prepared ctx tree bindings x callee body) [SupportsPure extras ctx.store]
 
-def args (h : Prepared ctx tree bindings x name body) : Arguments ctx extras size (params k) :=
+def args (h : Prepared ctx tree bindings x callee body) : Arguments ctx extras size (params k) :=
   .cons (Argument.integer (ctx := ctx) (extra := ctx.store) (extras := extras)
     (size := size) k (tempId scope.length) (h.arg.assign size extras) (by
       rintro i _ _ _ _ _ ⟨_,_,_,rfl⟩
@@ -84,13 +84,13 @@ def args (h : Prepared ctx tree bindings x name body) : Arguments ctx extras siz
       exact ⟨_,run.range,PTree.gss _ _ _⟩)) .nil
 
 theorem original :
-    (h.args size extras).source (d := .integer (.fixed r)) (contract name body) (prototype k r) =
-      invoke name a body := by
+    (h.args size extras).source (d := .integer (.fixed r)) (contract body) callee rfl =
+      invoke callee a body := by
   have eq : (h.args size extras).terms = terms k a := by
     funext i
     match i with
     | ⟨0,_⟩ => rfl
-  exact congrArg ((contract name body).invoke (prototype k r)) eq
+  exact congrArg ((contract body).invoke callee rfl) eq
 
 theorem eval {i le m tr last after vs}
     (run : (h.args size extras).Eval i le m tr last after vs) :
@@ -106,12 +106,12 @@ theorem eval {i le m tr last after vs}
 variable [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
 
-def call (h : Prepared ctx tree bindings x name body) (id dst : ident)
+def call (h : Prepared ctx tree bindings x callee body) (id dst : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
-  certifyCallIn (d := .integer (.fixed r)) ctx extras size (symbols name id)
-    (contract name body) id dst (prototype k r) (h.args size extras)
+  certifyCallIn (d := .integer (.fixed r)) ctx extras size (symbols callee.toNat id)
+    (contract body) id dst callee rfl (h.args size extras)
     (by rw [h.original size extras]; exact h.resources)
-    (.Internal (fn body)) (named name id) rfl (costsFor (bytes k)) ctx.store (pre k x) (post r y)
+    (.Internal (fn body)) (named callee.toNat id) rfl (costsFor (bytes k)) ctx.store (pre k x) (post r y)
     (fun _ => tick _) (returns size extras body)
     (by rintro i _ _ _ _ _ ⟨_,_,rfl⟩; exact ⟨_,(body.evaluates i).range,rfl⟩)
 
@@ -138,12 +138,12 @@ def saved (r : IntKind) (scope : List Type) (offset : Nat) (bindings : I → Int
 /-- A saved call result may need to survive evaluation of another operand.
 Place it above the caller's input slots. Only the scratch slot and this
 destination may be modified. -/
-def assignAt (h : Prepared ctx tree bindings x name body) (id : ident) (offset : Nat)
+def assignAt (h : Prepared ctx tree bindings x callee body) (id : ident) (offset : Nat)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
-    Certified ((h.args size extras).context ctx.store) extras (invoke name a body)
+    Certified ((h.args size extras).context ctx.store) extras (invoke callee a body)
       (fun src code => src = (h.args size extras).source (d := .integer (.fixed r))
-        (contract name body) (prototype k r) ∧ (h.args size extras).origins ∧
-        Names (symbols name id) name id ∧
+        (contract body) callee rfl ∧ (h.args size extras).origins ∧
+        MapsSlot (symbols callee.toNat id) callee.toNat id ∧
         code = (h.args size extras).wrap (callCode (some (tempId (scope.length + offset))) id
           [intType k] (intType r) (h.args size extras).registers))
       size (entry body scope bindings id) (saved r scope offset bindings y) := by
@@ -173,12 +173,12 @@ def assignAt (h : Prepared ctx tree bindings x name body) (id : ident) (offset :
 
 /-- The code uses the first fresh slot for the argument and overwrites it
 only on return. The caller needs just its own bindings and the linked function. -/
-def assign (h : Prepared ctx tree bindings x name body) (id : ident)
+def assign (h : Prepared ctx tree bindings x callee body) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
-    Certified ((h.args size extras).context ctx.store) extras (invoke name a body)
+    Certified ((h.args size extras).context ctx.store) extras (invoke callee a body)
       (fun src code => src = (h.args size extras).source (d := .integer (.fixed r))
-        (contract name body) (prototype k r) ∧ (h.args size extras).origins ∧
-        Names (symbols name id) name id ∧
+        (contract body) callee rfl ∧ (h.args size extras).origins ∧
+        MapsSlot (symbols callee.toNat id) callee.toNat id ∧
         code = (h.args size extras).wrap (callCode (some (tempId scope.length)) id
           [intType k] (intType r) (h.args size extras).registers))
       size (entry body scope bindings id) (result r scope bindings y) := by
@@ -186,7 +186,7 @@ def assign (h : Prepared ctx tree bindings x name body) (id : ident)
     fun _ _ _ _ _ _ out =>
       ⟨out.1,out.2.1,out.2.2.1,fun j ne => out.2.2.2.1 j ne ne,out.2.2.2.2⟩
 
-def operand (h : Prepared ctx tree bindings x name body) (id : ident)
+def operand (h : Prepared ctx tree bindings x callee body) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
   Argument.scalar (d := .integer (.fixed r)) (ctx := ctx) (extras := extras) (size := size)
     (extra := ((h.args size extras).context ctx.store).store)
@@ -225,7 +225,7 @@ def initial (body : Body k r x y) (id : ident) (layouts : program) :=
   (Genv.init_mem (Static.image (linked body id layouts))).get
     (Option.isSome_iff_exists.mpr (initialized body id layouts))
 
-theorem Prepared.covered (h : Prepared ctx tree bindings x name body) (id : ident)
+theorem Prepared.covered (h : Prepared ctx tree bindings x callee body) (id : ident)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
     (h.assign size extras id tick).Covered := by

@@ -217,9 +217,9 @@ example : ComplexityLE MemoryComplexity_GROWING MemoryComplexity_UNKNOWN :=
 /-- Bounded recursion with `Nat` fuel = counted loop (reduces to N4).
 `recWithFuel fuel body` runs `body` at most `fuel` times; `fuel = 0`
 is base case (`Zero`), `fuel = n` (input size) is linear diagonal.
-Self-`call` via registry: recursive `fname` resolves like any `call`
-(`Program.callResolves` with `f.fname = fname`); fuel (or a
-well-founded variant — N6 picks fuel, one example) ensures termination.
+A recursive invocation must use the same declared slot, signature and
+cost contract as any other call. Resolution alone proves no termination
+claim. This combinator supplies an explicit fuel bound.
 Unbounded recursion (no fuel) reduces to N5 (`whileTrue` marker). No
 fixpoint semantics. -/
 def recWithFuelTime (fuel : Nat) (body : Nat → StepCost) : StepCost :=

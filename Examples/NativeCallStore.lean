@@ -18,7 +18,7 @@ open Examples.NativeComposite Examples.NativeUpdates Examples.MemberStore
 def delivered := store.storeReload (fun _ => 64) .nil both
 
 theorem monitored : selected.PreparedCallStore quiet (.integer rhs.term) bindings
-    (fun i => i.2.val) "negate" negate :=
+    (fun i => i.2.val) negateRef negate :=
   ⟨⟨⟨call.arg.resources.transfer rfl,call.arg.domain,call.arg.defined⟩,
     call.resources.transfer rfl⟩,store.resources.transfer rfl⟩
 

@@ -20,16 +20,18 @@ namespace Arguments
 variable {d : ScalarDecl}
 
 def source (as : Arguments ctx extras size params) (f : CFunc)
-    (decl : CFunctionType params false d.type) : CExpr (ScopedDraft scope) d.type :=
-  f.invoke decl as.terms
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType params false d.type))
+    (agrees : f.signature = CFunctionType params false d.type) : CExpr (ScopedDraft scope) d.type :=
+  f.invoke callee agrees as.terms
 
 @[instance_reducible] def context (as : Arguments ctx extras size params) (body : RStore ctx.rs) :=
   estimates ctx (as.extra (invocationContext ctx extras body).store)
 
 /-- These projections only inspect the LeanC argument terms and contract. -/
 theorem projections (as : Arguments ctx extras size params) (f : CFunc)
-    (decl : CFunctionType params false d.type) (n : Nat) :
-    let src := as.source (d := d) f decl
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType params false d.type))
+    (agrees : f.signature = CFunctionType params false d.type) (n : Nat) :
+    let src := as.source (d := d) f callee agrees
     let times := List.ofFn fun i => @exprTimeFn _ _ (ts.get i) (params.witnessAt i) (as.terms i) n
     let cells := List.ofFn fun i => @exprMemFn _ _ (ts.get i) (params.witnessAt i) (as.terms i) n
     exprTimeFn src n = times.sum + f.declaredTime n + 1 ∧
@@ -38,11 +40,12 @@ theorem projections (as : Arguments ctx extras size params) (f : CFunc)
 /-- The older program traversal can now inspect every nested call,
 including calls hidden inside converted arguments. -/
 theorem nested (as : Arguments ctx extras size params) (f : CFunc)
-    (decl : CFunctionType params false d.type)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType params false d.type))
+    (agrees : f.signature = CFunctionType params false d.type)
     (i : Fin ts.length) (site : CallSite)
     (found : site ∈ @exprCalls _ _ (ts.get i) (params.witnessAt i) (as.terms i)) :
-    site ∈ exprCalls (as.source (d := d) f decl) ∧
-    site.fname ∈ exprNested (as.source (d := d) f decl) := by
+    site ∈ exprCalls (as.source (d := d) f callee agrees) ∧
+    site.slot ∈ exprNested (as.source (d := d) f callee agrees) := by
   let calls := List.ofFn fun j => @exprCalls _ _ (ts.get j) (params.witnessAt j) (as.terms j)
   have mem : site ∈ calls.flatten :=
     List.mem_flatten.mpr ⟨_,List.mem_ofFn.mpr ⟨i,rfl⟩,found⟩
@@ -69,10 +72,11 @@ end Arguments
 run the operands left to right, convert the saved results according to
 the parameter list and feed those exact values to the callee proof. -/
 def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
-    (size : I → Nat) (symbols : String → Option ident) (f : CFunc) (id dst : ident)
-    (decl : CFunctionType params false d.type) (as : Arguments ctx extras size params)
-    (resources : CExpr.ResourceProof ctx (as.source (d := d) f decl))
-    (fd : fundef) (named : Names symbols f.fname id)
+    (size : I → Nat) (symbols : Nat → Option ident) (f : CFunc) (id dst : ident)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType params false d.type))
+    (agrees : f.signature = CFunctionType params false d.type) (as : Arguments ctx extras size params)
+    (resources : CExpr.ResourceProof ctx (as.source (d := d) f callee agrees))
+    (fd : fundef) (named : MapsSlot symbols callee.toNat id)
     (signature : type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
     (pre : Arguments.Requires I) (post : Arguments.Ensures I)
@@ -81,8 +85,8 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
       Returns (required extras) (withExtras base extra) (size i) xi g fd vs m (post i vs m))
     (result : ∀ i vs m tr v after, post i vs m tr v after →
       ∃ z, scalarRange d.kind z ∧ v = scalarDatum d.kind z) :
-    Certified (as.context extra) extras (as.source (d := d) f decl)
-      (fun src code => src = as.source (d := d) f decl ∧ as.origins ∧ Names symbols f.fname id ∧
+    Certified (as.context extra) extras (as.source (d := d) f callee agrees)
+      (fun src code => src = as.source (d := d) f callee agrees ∧ as.origins ∧ MapsSlot symbols callee.toNat id ∧
         type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default ∧
         code = as.wrap (callCode (some dst) id as.types (scalarExprType d) as.registers))
       size (fun i xi g e le m => Resolves g e id fd as.types (scalarExprType d) ∧

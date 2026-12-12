@@ -28,7 +28,7 @@ abbrev rules : Rules quiet.rs := .cons observable .nil
 
 theorem monitored (vs : Values) :
     selectedArray.PreparedCall quiet (fun _ j => some (data vs j)) guardIndex
-      bindings clipped "reverse" reverseBody reversed (fun i => data vs (reversed i)) := by
+      bindings clipped reverseRef reverseBody reversed (fun i => data vs (reversed i)) := by
   have h := ready vs
   exact ⟨⟨⟨h.call.arg.resources.transfer rfl,h.call.arg.domain,h.call.arg.defined⟩,
     h.call.resources.transfer rfl⟩,h.selected,h.read,h.resources.transfer rfl⟩

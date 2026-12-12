@@ -7,7 +7,7 @@ import LeanC.Variables
 import LeanC.Ops
 
 /-!
-# Expression syntax and emission
+# Expression syntax
 
 `CExpr Γ α` records a result type and construction evidence. The built-in
 operator instances describe the draft DSL rules. Agreement with C integer
@@ -21,11 +21,9 @@ variable constructor requires the declared type at its actual binding index.
 A field projection requires the selected slot in the aggregate schema to have its result type.
 Expression result types live in `Type 0`.
 
-`CExpr.call` stores argument strings and caller-supplied cost functions.
-`mkCallWithRaw` checks first-order raw syntax and computes its argument
-costs before rendering it. Program traversal sees the outer call node.
-`CExpr.invoke` retains the nonvariadic prototype and every converted
-argument tree. Source costs follow these trees and the callee contract.
+Every call uses the same positional declaration evidence as an object.
+`CExpr.invoke` retains the prototype and typed argument trees.
+Argument charges are derived from these trees. Only the printer spells identifiers.
 -/
 
 namespace LeanC
@@ -65,22 +63,6 @@ unqualified value to its consumer. -/
 | widen32_64 : ValidCast (CIntType .I32 true) (CIntType .I64 true)
 | toUnsigned32 : ValidCast (CIntType .I32 true) (CIntType .I32 false)
 | toFloat32 : ValidCast (CIntType .I32 true) (CFloatType .F32)
-
-/-- The target type is determined by the cast witness. -/
-def ValidCast.targetName {α β} : ValidCast α β → String
-  | .integer sz s | .charToInt sz s | .floatToInteger _ sz s => sz.cName s
-  | .readInteger sz s => sz.cName s
-  | .readChar => "unsigned char"
-  | .readFloat .binary32 => "float"
-  | .readFloat .binary64 => "double"
-  | .promoteU8 => "int32_t"
-  | .narrowU8 => "uint8_t"
-  | .widen8_16 => "int16_t"
-  | .widen16_32 => "int32_t"
-  | .widen32_64 => "int64_t"
-  | .toUnsigned32 => "uint32_t"
-  | .floatFormat _ .binary32 | .toFloat32 | .integerToFloat .binary32 | .charToFloat .binary32 => "float"
-  | .floatFormat _ .binary64 | .integerToFloat .binary64 | .charToFloat .binary64 => "double"
 
 /-- Field lookup in the aggregate declaration used by an expression. -/
 class CFieldTypes (S : Type) where
@@ -144,12 +126,9 @@ on the individual pointer and the current memory at evaluation. -/
 Keep the embedded trees, including calls inside other calls. Only the
 callee contract is stored. LeanC computes argument costs recursively. -/
 | invoke {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts} :
-    (fname : String) → CFunctionType params false α →
+    (callee : CVarRef Γ (CFunctionType params false α)) →
     ((i : Fin ts.length) → @CExpr Γ _ (ts.get i) (params.witnessAt i)) →
     (declaredTime declaredMem : Nat → Nat) → CExpr Γ α
-| call  {α : Type} [IsCType α] :
-    (fname : String) → (argStrs : List String) →
-    (argTime argMem declaredTime declaredMem : Nat → Nat) → CExpr Γ α
 
 /-- Project an ordinary field using the member list of the original declaration. -/
 def CStructType.field {ts : List Type} {tag : Option Nat} (_ : CStructType ts tag) {Γ : Type v} [CContext Γ]
@@ -173,115 +152,6 @@ def CExpr.bitfield {Γ : Type v} [CContext Γ] {S : Type} [IsCType S] [CFieldTyp
   letI : HasStructField S i (CBitfield α n false valid) := ⟨member⟩
   letI := CFieldResult.bitfield c n valid
   .field base i (CBitfield α n false valid)
-
-/-- Untyped argument syntax used by `mkCallWithRaw` to render arguments and
-compute their modeled costs. Direct `CExpr.call` construction accepts the
-rendered strings and functions independently. -/
-inductive RawExpr where
-| intLit (v : Int) : RawExpr
-| strLit (s : String) : RawExpr
-| var (idx : Nat) : RawExpr
-| add (l r : RawExpr) : RawExpr
-| callRaw (fname : String) (args : List RawExpr) : RawExpr
-
-/-- Closed time bound of untyped syntax: `+1` per node, call adds
-dispatch `+1` on top of summed args (callee body excluded — counted
-via `declaredTime` at `CExpr.call`). -/
-def rawTimeBound : RawExpr → Nat
-| .intLit _ => 0
-| .strLit _ => 1
-| .var _ => 1
-| .add l r => rawTimeBound l + rawTimeBound r + 1
-| .callRaw _ args => (args.map rawTimeBound).sum + 1
-
-/-- Closed memory bound of untyped syntax: high-water `max`
-(`strLit` = UTF-8 byte extent including the terminator, others `0` except `add` max; `callRaw` maxes
-over args — callee mem added at `CExpr` level via `declaredMem`,
-so nested `puts(f(x))` keeps the inner high-water, not `0`). -/
-def rawMemBound : RawExpr → Nat
-| .intLit _ => 0
-| .strLit s => stringExtent s
-| .var _ => 0
-| .add l r => Nat.max (rawMemBound l) (rawMemBound r)
-| .callRaw _ args => (args.map rawMemBound).foldl (fun acc m => Nat.max acc m) 0
-
-/-- Emit untyped syntax (proof-free, for `argStrs` construction). -/
-def emitRaw : RawExpr → String
-| .intLit v => toString v
-| .strLit s => emitString s
-| .var idx => s!"x{idx}"
-| .add l r => s!"({emitRaw l} + {emitRaw r})"
-| .callRaw f args => s!"{f}({String.intercalate ", " (args.map emitRaw)})"
-
-/-- Summed arg costs for a `List RawExpr` (what `CExpr.call` stores
-as `argTime/argMem`, lifted to cost functions — args are closed syntax
-so the fn is const; `n`-variation enters via `declaredTime/Mem`). -/
-def rawArgsTime (args : List RawExpr) : Nat :=
-  (args.map rawTimeBound).sum
-
-def rawArgsMem (args : List RawExpr) : Nat :=
-  args.foldl (fun acc a => Nat.max acc (rawMemBound a)) 0
-
-/-- Lifted arg-cost functions (N1): closed sums as `Nat → Nat`. -/
-def rawArgsTimeFn (args : List RawExpr) : Nat → Nat :=
-  fun _ => rawArgsTime args
-
-def rawArgsMemFn (args : List RawExpr) : Nat → Nat :=
-  fun _ => rawArgsMem args
-
-/-- Collect the callee names in a raw argument tree for the first-order
-check before the helper renders that tree. -/
-def rawCallFnames : RawExpr → List String
-  | .callRaw f args => f :: (args.flatMap rawCallFnames)
-  | .add l r => rawCallFnames l ++ rawCallFnames r
-  | _ => []
-
-/-- First-order raw arguments contain no `callRaw` nodes. The list form
-of this check is a premise of `mkCallWithRaw`. -/
-def rawIsFirstOrder : RawExpr → Prop
-  | r => rawCallFnames r = []
-
-/-- List version: all args first-order (no nested `callRaw`). -/
-def rawArgsFirstOrder (args : List RawExpr) : Prop :=
-  args.flatMap rawCallFnames = []
-
-/-- Checked `call` constructor: `argTime/argMem` by computation from
-`args` (as const fns), `argStrs` by emission. P2 E2: takes
-`(h : rawArgsFirstOrder args)` — nested lift fails to typecheck.
-Only `declaredTime/declaredMem : Nat → Nat` remain as explicit assumptions
-(discharged by `Program`). -/
-def mkCallWithRaw {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (fname : String) (args : List RawExpr)
-    (_h : rawArgsFirstOrder args)
-    (declaredTime declaredMem : Nat → Nat) : CExpr Γ α :=
-  CExpr.call fname (args.map emitRaw)
-    (rawArgsTimeFn args) (rawArgsMemFn args) declaredTime declaredMem
-
-/-- WHAT `emitExpr` produces: minimal C syntax for every ctor (proof args
-are erased — they have no runtime content). Operators emit via their
-`IsCUnOp`/`IsCBinOp` instances — no closed match on all ops. -/
-def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
-    CExpr Γ α → String
-| .lit l _ => emitLit l
-| .var ref => s!"x{ref.toNat}"
-| @CExpr.unop _ _ Op In _ _ _ _ _ op e =>
-    s!"({emitUnOp (Op := Op) op}({emitExpr (α := In) e}))"
-| @CExpr.binop _ _ Op In _ _ _ _ _ op l r =>
-    s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := In) r})"
-| @CExpr.shift _ _ Op In Count _ _ _ _ _ _ _ _ op l r =>
-    s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := Count) r})"
-| @CExpr.cast _ _ _ _ _ _ e cast => s!"(({cast.targetName})({emitExpr e}))"
-| @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ base i _ => s!"({emitExpr base} + {emitExpr i})"
-| @CExpr.deref _ _ _ _ _ e => s!"(*{emitExpr e})"
-| @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
-| @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
-| @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{emitExpr i}]"
-| @CExpr.field _ _ _ _ _ _ _ base idx _ _ _ => s!"{emitExpr base}.f{idx}"
-| .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
-| @CExpr.invoke _ _ _ _ ts params fname _ args _ _ =>
-    let actuals := List.ofFn fun i => @emitExpr Γ _ (ts.get i) (params.witnessAt i) (args i)
-    s!"{fname}({String.intercalate ", " actuals})"
-| .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"
 
 /-- Same-type addition requires a signature whose result really is the input type. -/
 theorem add_preserves_type {Γ : Type v} [CContext Γ]

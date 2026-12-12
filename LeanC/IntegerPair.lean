@@ -10,13 +10,13 @@ variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
     {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {b : CExpr (ScopedDraft scope) (CIntType sz' sg')}
     {l : Control a} {t : Control b} {k r j s d : IntKind}
-    {x y w v z : I → Int} {f g : String} {left : Body k r x y} {right : Body j s w v}
+    {x y w v z : I → Int} {f : IntegerCall.Callee scope k r} {g : IntegerCall.Callee scope j s} {left : Body k r x y} {right : Body j s w v}
     {one : Prepared ctx l bindings x f left} {two : Prepared ctx t bindings w g right}
 
-/-- One symbol denotes one signature, body and cost contract. The proofs
+/-- One context slot denotes one signature, body and cost contract. The proofs
 of definedness can concern different inputs to the same function. -/
-def Compatible (f : String) (left : Body k r x y) (g : String) (right : Body j s w v) :=
-  f ≠ g ∨ (k = j ∧ r = s ∧ left.term.tree = right.term.tree ∧ contract f left = contract g right)
+def Compatible (f : Callee scope k r) (left : Body k r x y) (g : Callee scope j s) (right : Body j s w v) :=
+  f.toNat ≠ g.toNat ∨ (k = j ∧ r = s ∧ left.term.tree = right.term.tree ∧ contract left = contract right)
 
 def Together (_one : Prepared ctx l bindings x f left) (_two : Prepared ctx t bindings w g right) :=
   Compatible f left g right

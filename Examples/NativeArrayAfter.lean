@@ -43,10 +43,10 @@ theorem returns (x : Input) (xi : ExternalCalls) (g : genv) (vs : List val) (m :
     (out := intValue .s32 (index x).val) (post := post x _ m) rfl read rfl
     ⟨rfl,frame.preserves,rfl⟩ 32 xi
 
-def symbols (name : String) : Option ident :=
-  if name = "identity" then some (tempId 9) else none
+def symbols (slot : Nat) : Option ident :=
+  if slot = 3 then some (tempId 9) else none
 
-theorem named : Names symbols "identity" (tempId 9) := by
+theorem named : MapsSlot symbols 3 (tempId 9) := by
   refine ⟨rfl,?_⟩
   intro other h
   unfold symbols at h
@@ -69,11 +69,11 @@ def args : Arguments ctx rules size params := .cons actual .nil
 def prototype : CFunctionType params false CInt32Type := .mk
 def identityContract :=
   let value : CExpr (ScopedDraft [CInt32Type]) CInt32Type := .var ⟨0,rfl⟩
-  mkFuncWithBody "identity" value (returnTime (exprTimeCost value)).val (fun _ => 1)
+  mkFuncWithBody prototype value (returnTime (exprTimeCost value)).val (fun _ => 1)
     ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
 
 def call := certifyCallIn (resources := sourceResources) (d := signed) ctx rules size symbols identityContract (tempId 9) (tempId 4)
-  prototype args (.Internal identityFn) named rfl (costsFor 4) ctx.store pre post
+  ⟨3,rfl⟩ rfl args (.Internal identityFn) named rfl (costsFor 4) ctx.store pre post
   (fun _ => tick) returns (by rintro x _ _ _ _ _ ⟨_,_,rfl⟩; exact ⟨_,(selected x).range,rfl⟩)
 
 def arg := Argument.integer (ctx := ctx) (extras := rules) (extra := (args.context ctx.store).store)

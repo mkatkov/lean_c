@@ -19,7 +19,7 @@ abbrev ctx := CContext.setResource (ScopedDraft.empty slots) (EventLimit.mk 0)
 abbrev rules : Rules ctx.rs := .cons observable .nil
 
 def store := certifyHeapStoreIn (resources := sourceResources) ctx rules (dst := .fixed .u16) ptr count
-def read := certifyHeapReadIn (resources := sourceResources) ctx rules (d := element) ptr (tempId 2) (by decide)
+def read := certifyHeapReadIn (resources := sourceResources) ctx rules (d := element) ptr (tempId slots.length) (by decide)
 
 instance (cap : EventLimit) (ef) : HistoryLaw (callHistory ef) observable cap where
   sound _ _ h := by
@@ -34,7 +34,7 @@ def body := statement.Ssequence allocate (.Ssequence store.code (.Ssequence read
 
 def locals := [(tempId 0, intType .s64),
   (tempId 1, CompCert4Lean.Cfrontend.Ctypes.type.Tpointer (intType .u16) CompCert4Lean.Cfrontend.Ctypes.noattr),
-  (tempId 2, intType .u16)]
+  (tempId slots.length, intType .u16)]
 
 def startTemps (n : Input) := PTree.set (tempId 0) (intValue .s64 n.val) (create_undef_temps locals)
 
@@ -62,7 +62,7 @@ private theorem tick (n : Input) : Tick (required rules) charge (size n) := by
 def result (n : Input) := intValue .u16 (convertInt .u16 n.val)
 
 def finalTemps (n : Input) (b : block) :=
-  PTree.set (tempId 2) (result n) (PTree.set (tempId 1) (.Vptr b Ptrofs.zero) (startTemps n))
+  PTree.set (tempId slots.length) (result n) (PTree.set (tempId 1) (.Vptr b Ptrofs.zero) (startTemps n))
 
 instance (cap : EventLimit) (limit : Nat) : HistoryLaw (guardedStoreHistory limit) observable cap where
   sound _ _ h := by
@@ -74,7 +74,7 @@ variable {left right : CExpr (ScopedDraft slots) (CPointerType element.type)}
 
 def bodyAt (writeAt : Heap.Pointer element left) (readAt : Heap.Pointer element right) :=
   statement.Ssequence allocate (.Ssequence (writeAt.storeCode (certifyInteger count).val)
-    (.Ssequence (readAt.readCode (tempId 2)) release))
+    (.Ssequence (readAt.readCode (tempId slots.length)) release))
 
 abbrev tested (limit : Nat) := withExtras (testedCosts limit) ctx.store
 abbrev bodyCosts (l r : Nat) :=
@@ -122,7 +122,7 @@ theorem runAt {ge : genv} {e : env}
   have selected : Heap.Pointer.EvalIn (bindings n) written.count.toNat 0 readAt written.index.toNat r := by
     simp only [written, Heap.Destination.written, Int.toNat_natCast]
     exact readPath
-  have fresh : readAt.Fresh (tempId 2) (bindings n) := by
+  have fresh : readAt.Fresh (tempId slots.length) (bindings n) := by
     constructor
     · rw [readRoot]; decide
     intro j kind z found
@@ -130,7 +130,7 @@ theorem runAt {ge : genv} {e : env}
     split at found
     · subst j; decide
     · contradiction
-  let reload := certifyPointerReadIn (resources := sourceResources) ctx rules (fun _ : Unit => size n) readAt (tempId 2) (fun _ => written)
+  let reload := certifyPointerReadIn (resources := sourceResources) ctx rules (fun _ : Unit => size n) readAt (tempId slots.length) (fun _ => written)
     (bindings := fun _ => bindings n) (start := fun _ => 0) (tests := fun _ => r)
     (fun _ => selected) (fun _ => fresh)
   have execution : Executes (required rules) (bodyCosts writeAt.testsBound readAt.testsBound)
@@ -155,10 +155,10 @@ theorem runAt {ge : genv} {e : env}
       ⟨⟨kept,init,base⟩,updated⟩)
     rintro _ le₃ same ⟨rfl,rfl,rfl,_⟩
     have bound : PTree.get (tempId 1)
-        (PTree.set (tempId 2) (result n)
+        (PTree.set (tempId slots.length) (result n)
           (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n))) =
         some (.Vptr (mapped ref.id) Ptrofs.zero) :=
-      (PTree.gso _ _ (show tempId 1 ≠ tempId 2 by decide)).trans (PTree.gss _ _ _)
+      (PTree.gso _ _ (show tempId 1 ≠ tempId slots.length by decide)).trans (PTree.gss _ _ _)
     apply Total.weaken (releasedCode.property dest.ref kept updated free bound)
     rintro xs last ⟨⟨le, after, eq, _, rfl, _, _, gone, zero, _⟩, cost⟩
     refine ⟨⟨_, _, eq, ?_, ?_, Heap.no_retained other (Extra.store stored) zero gone⟩, cost⟩

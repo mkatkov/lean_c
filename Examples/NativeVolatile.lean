@@ -16,7 +16,9 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 abbrev signed := ScalarDecl.integer (.fixed .s32)
 abbrev byte := ScalarDecl.integer (.fixed .u8)
 abbrev slots := [CTypeQualificationVolatile CInt32Type, CTypeQualificationVolatile CInt32Type,
-  CTypeQualificationVolatile CUInt8Type, CInt32Type, CInt32Type]
+  CTypeQualificationVolatile CUInt8Type, CInt32Type, CInt32Type,
+  CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type,
+  CFunctionType (CVarScope.cons CUInt8Type (.cons CUInt16Type .nil)) false CInt32Type]
 abbrev Scope := ScopedDraft slots
 def flag : CVarRef Scope (CTypeQualificationVolatile signed.type) := ⟨0,rfl⟩
 def data : CVarRef Scope (CTypeQualificationVolatile signed.type) := ⟨1,rfl⟩

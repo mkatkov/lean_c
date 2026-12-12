@@ -102,10 +102,10 @@ theorem combine_returns (xi : ExternalCalls) (g : genv) (vs : List val) (m : mem
   rfl
 
 
-def symbols (name : String) : Option ident :=
-  if name = "sample" then some (tempId 5) else if name = "combine" then some (tempId 9) else none
+def symbols (slot : Nat) : Option ident :=
+  if slot = 5 then some (tempId 5) else if slot = 6 then some (tempId 9) else none
 
-theorem namedSample : Names symbols "sample" (tempId 5) := by
+theorem namedSample : MapsSlot symbols 5 (tempId 5) := by
   refine ⟨rfl,?_⟩
   intro other h
   unfold symbols at h
@@ -115,7 +115,7 @@ theorem namedSample : Names symbols "sample" (tempId 5) := by
   · exact False.elim ((show tempId 9 ≠ tempId 5 by decide) (Option.some.inj h))
   · contradiction
 
-theorem namedCombine : Names symbols "combine" (tempId 9) := by
+theorem namedCombine : MapsSlot symbols 6 (tempId 9) := by
   refine ⟨rfl,?_⟩
   intro other h
   unfold symbols at h
@@ -140,18 +140,18 @@ def combineExpression : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CInt32Type
 /-- Two parameter cells. The expression reads and promotes both inputs,
 adds them and returns the result. -/
 def combineContract :=
-  mkFuncWithBody "combine" combineExpression (returnTime (exprTimeCost combineExpression)).val
+  mkFuncWithBody prototype combineExpression (returnTime (exprTimeCost combineExpression)).val
     (fun _ => 2) ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
 
-def src := args.source (d := signed) combineContract prototype
+def src := args.source (d := signed) combineContract ⟨6,rfl⟩ rfl
 
 def call := certifyCallIn (resources := sourceResources) (d := signed) (ctx 0) rules size symbols combineContract (tempId 9) (tempId 8)
-  prototype args (.Internal combine) namedCombine rfl (costsFor 3) (ctx 0).store pre post
+  ⟨6,rfl⟩ rfl args (.Internal combine) namedCombine rfl (costsFor 3) (ctx 0).store pre post
   (fun _ => tick) (fun _ xi g vs m ok => combine_returns xi g vs m ok)
   (by rintro _ _ _ _ _ _ ⟨_,_,z,range,rfl,_⟩; exact ⟨z,range,rfl⟩)
 
-theorem traversal : (exprCalls src).map CallSite.fname = ["combine","sample","sample"] ∧
-    exprNested src = ["sample","sample"] := ⟨rfl,rfl⟩
+theorem traversal : (exprCalls src).map CallSite.slot = [6,5,5] ∧
+    exprNested src = [5,5] := ⟨rfl,rfl⟩
 
 theorem costs : call.steps.val 32 = 36 ∧ call.space.peak.val 32 = 3 ∧
     call.space.retained.val 32 = 0 ∧ ((args.context (ctx 0).store).store.get .head).count = 6 ∧

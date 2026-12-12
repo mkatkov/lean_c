@@ -16,7 +16,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 /-- A closed harness supplies the input as a literal. The allocation,
 store, read and free sequence itself is identical for all counts. -/
 def setup (n : Input) := statement.Sset (tempId 0) (integerLiteral .s64 n.val)
-def finish := statement.Sreturn (some (.Etempvar (tempId 2) (intType .u16)))
+def finish := statement.Sreturn (some (.Etempvar (tempId slots.length) (intType .u16)))
 
 def mainFn (n : Input) (code : statement := body) : function :=
   Main.functionOf locals (.Ssequence (setup n) (.Ssequence code finish))
@@ -66,7 +66,7 @@ private theorem return_value (n : Input) (b : block) (m : mem) (xi : ExternalCal
     step1 xi (envOf n code) (.State (mainFn n code) finish .Kstop empty_env (finalTemps n b) m) tr t ↔
     tr = E0 ∧ t = .Returnstate (.Vint (answer n)) .Kstop m := by
   have read : ExactValue (envOf n code) empty_env (finalTemps n b) m
-      (.Etempvar (tempId 2) (intType .u16)) (result n) := temp_exact _ (PTree.gss _ _ _)
+      (.Etempvar (tempId slots.length) (intType .u16)) (result n) := temp_exact _ (PTree.gss _ _ _)
   have widen : InRange .s32 (convertInt .u16 n.val) := by
     have range := convert_range .u16 n.val
     change 0 ≤ convertInt .u16 n.val ∧ convertInt .u16 n.val < 65536 at range

@@ -88,7 +88,7 @@ theorem no_nested_code {I : Type u} {size : I → Nat}
     {origin : CExpr Examples.SourceComplexity.Scope CInt32Type → statement → Prop}
     {pre : Entry I} {post : I → temp_env → CompCert4Lean.Common.Memory.mem → Post} :
     ¬ Nonempty (Certified Examples.SourceComplexity.fast .nil
-      (applyOne linear (applyOne linear x)) origin size pre post) := by
+      (applyOne linearRef linear rfl (applyOne linearRef linear rfl x)) origin size pre post) := by
   rintro ⟨c⟩
   exact nested_rejected c.resources.accepted
 
@@ -133,7 +133,7 @@ theorem nested_read (ge : genv) (envEq : ge.genv_cenv = checked.val.1)
       Mem.store .Mint16unsigned m initial.nextblock (zOfInt 10) (represent (raw x)) = some after ∧
       ∀ xi fn k le, let start := state.State fn read.code k e le after
         Total xi ge start fun xs last =>
-          last = .State fn .Sskip k e (PTree.set (tempId 2) (represent (raw x % 32)) le) after ∧
+          last = .State fn .Sskip k e (PTree.set (tempId slots.length) (represent (raw x % 32)) le) after ∧
           Budget start xs last 1 0 0 ∧ (events xs).length = 0 := by
   intro vars
   obtain ⟨e,m,alloc⟩ := allocate_frame ge empty_env initial vars

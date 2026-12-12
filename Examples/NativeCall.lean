@@ -12,9 +12,9 @@ open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 def prototype : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type := .mk
-def symbols (name : String) := if name = "sample" then some (tempId 5) else none
+def symbols (slot : Nat) := if slot = 5 then some (tempId 5) else none
 
-theorem named : Names symbols "sample" (tempId 5) := by
+theorem named : MapsSlot symbols 5 (tempId 5) := by
   refine ⟨rfl,?_⟩
   intro other h
   unfold symbols at h
@@ -37,11 +37,11 @@ def sampleContract : CFunc.{0} :=
     (CResource.seqCombine write.time (returnTime (exprTimeCost result)))
   let cells := CResource.seqCombine choose.cells
     (CResource.seqCombine write.cells (returnMem (exprMemCost result)))
-  mkLeafFunc "sample" work.val cells.val
+  mkLeafFunc prototype work.val cells.val
 
-def sampleWith (symbols : String → Option CompCert4Lean.Common.AST.ident)
-    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (resources := sourceResources) (ctx 0) rules size symbols sampleContract
-  (tempId 5) (tempId dst) prototype (.Internal fn) named rfl fnCost (ctx 3).store
+def sampleWith (symbols : Nat → Option CompCert4Lean.Common.AST.ident)
+    (named : MapsSlot symbols 5 (tempId 5)) (dst : Nat) := certifyNullaryIn (resources := sourceResources) (ctx 0) rules size symbols sampleContract
+  (tempId 5) (tempId dst) ⟨5,rfl⟩ rfl (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
   (by rintro _ _ _ _ _ ⟨_,z,obs,rfl⟩; exact ⟨z,obs.range,rfl⟩)

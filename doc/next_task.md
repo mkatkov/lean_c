@@ -1,6 +1,6 @@
 # P0/P1 implementation record
 
-The September 2026 P1 work added traversal over stored expression bodies and a certificate-gated emitter. The generated arithmetic demo compiles. Traversal covers represented call nodes, while argument strings can contain additional syntax. Budget queries still accept a bare program. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
+The September 2026 P1 work added traversal over stored expression bodies and a certificate-gated emitter. The generated arithmetic demo compiles. Traversal originally missed calls embedded in text. The current interface retains typed arguments and positional references throughout. Budget queries still accept a bare program. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
 
 ## 0. Intent of this iteration
 

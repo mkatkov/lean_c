@@ -21,10 +21,10 @@ variable {scope : List Type} {S : Type} [IsCType S] {d : ScalarDecl} {n : Nat}
     {ctx : ScopedDraft scope} {I : Type u} {values : I → Fin n → Option Int} {value : I → Int}
     {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {tree : Control a} {bindings : I → IntegerBindings} {k r : IntKind}
-    {x y : I → Int} {name : String} {body : Body k r x y} {index : I → Fin n}
+    {x y : I → Int} {callee : IntegerCall.Callee scope k r} {body : Body k r x y} {index : I → Fin n}
     {access : ArrayAccess d base source path u' tag v ds}
 
-def assign (h : access.PreparedCall ctx values tree bindings x name body index value)
+def assign (h : access.PreparedCall ctx values tree bindings x callee body index value)
     (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
@@ -35,7 +35,7 @@ def assign (h : access.PreparedCall ctx values tree bindings x name body index v
       IntegerMatches ((bindings i).inScope scope) mid ∧ j = index i ∧ z = value i)
     (fun _ => tick _) access.small access.selected
 
-variable (h : access.PreparedCall ctx values tree bindings x name body index value)
+variable (h : access.PreparedCall ctx values tree bindings x callee body index value)
     (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
 

@@ -48,12 +48,12 @@ def demoBody : CExpr DraftCtx (CIntType .I32 true) :=
 
 /-- Demo func via `mkFuncWithBody` (calls/nested/bodySrc computed). -/
 def demoFunc : CFunc :=
-  mkFuncWithBody "demo" demoBody (fun _ => 1) (fun _ => 0)
+  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type) demoBody (fun _ => 1) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 def demoProg : CProgram :=
   { mods := [{ funcs := [demoFunc], pool := [] }],
-    main := "demo", pool := [], requiresCost := fun t m =>
+    main := 0, pool := [], requiresCost := fun t m =>
       SourceRequirement.time TimeComplexity_O1 t m ∧
       SourceRequirement.memory MemoryComplexity_O1 t m }
 
@@ -68,7 +68,7 @@ example : programNestedComputed demoProg = [] := by
 /-- Certified demo program (the proof the emitter trusts). -/
 theorem demoProof : ProgramMeetsSpec demoProg :=
   mkProgramMeetsSpec demoProg
-    ⟨demoFunc, by simp [programFuncs, demoProg], rfl⟩
+    ⟨demoFunc, rfl⟩
     (by intro f hf
         simp only [programFuncs, demoProg] at hf
         cases hf with
@@ -80,7 +80,7 @@ theorem demoProof : ProgramMeetsSpec demoProg :=
             demoBody, mkFuncWithBody, exprCalls, CFunc.calls]
         rw [hempty] at hs
         cases hs)
-    (by intro fname hf
+    (by intro slot hf
         have hempty : programNestedComputed demoProg = [] := by
           simp [programNestedComputed, programFuncs, demoProg, demoFunc,
             demoBody, mkFuncWithBody, exprNested, CFunc.nested]

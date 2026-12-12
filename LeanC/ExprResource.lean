@@ -13,11 +13,11 @@ variable {Γ : Type u} [CContext Γ] {R : Type} [CResourceType R] [CResource R]
 
 /-- Charge each operation once after its operands. The branch rule
 accounts for the decision. The charge for an invocation covers dispatch
-and its callee. Raw calls expose only their stored argument contract. -/
+and its callee. -/
 def resource (charge : {β : Type} → [IsCType β] → CExpr Γ β → R)
     {α : Type} [IsCType α] (e : CExpr Γ α) : R :=
   match e with
-  | .lit _ _ | .var _ | @CExpr.addr _ _ _ _ _ _ _ _ | .call _ _ _ _ _ _ => charge e
+  | .lit _ _ | .var _ | @CExpr.addr _ _ _ _ _ _ _ _ => charge e
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ a
   | @CExpr.cast _ _ _ _ _ _ a _
   | @CExpr.deref _ _ _ _ _ a
@@ -30,20 +30,18 @@ def resource (charge : {β : Type} → [IsCType β] → CExpr Γ β → R)
     CResource.seqCombine (CResource.seqCombine (resource charge a) (resource charge b)) (charge e)
   | .tern g a b => CResource.seqCombine (resource charge g)
       (CResource.branchCombine (resource charge a) (resource charge b))
-  | @CExpr.invoke _ _ _ _ ts params _ _ args _ _ =>
+  | @CExpr.invoke _ _ _ _ ts params _ args _ _ =>
     (List.ofFn fun i => @resource charge (ts.get i) (params.witnessAt i) (args i)).foldr
       CResource.seqCombine (charge e)
 
 def work {α : Type} [IsCType α] : CExpr Γ α → StepCost
   | .lit l _ => litTimeCost l
-  | .invoke _ _ _ dt _ => ⟨fun n => dt n + 1⟩
-  | .call _ _ atime _ dt _ => ⟨fun n => atime n + dt n + 1⟩
+  | .invoke _ _ dt _ => ⟨fun n => dt n + 1⟩
   | _ => ⟨fun _ => 1⟩
 
 def scratch {α : Type} [IsCType α] : CExpr Γ α → CellCost
   | .lit l _ => litMemCost l
-  | .invoke _ _ _ _ dm => ⟨dm⟩
-  | .call _ _ _ am _ dm => ⟨fun n => max (am n) (dm n)⟩
+  | .invoke _ _ _ dm => ⟨dm⟩
   | _ => CResource.zero
 
 private theorem fold_work {k : Nat} (a : Fin k → StepCost) (last : StepCost) (n : Nat) :
@@ -82,7 +80,7 @@ theorem standard {α : Type} [IsCType α] (e : CExpr Γ α) (n : Nat) :
     (e.resource work).val n = exprTimeFn e n ∧
     (e.resource scratch).val n = exprMemFn e n := by
   match e with
-  | .lit _ _ | .var _ | @CExpr.addr _ _ _ _ _ _ _ _ | .call _ _ _ _ _ _ => exact ⟨rfl,rfl⟩
+  | .lit _ _ | .var _ | @CExpr.addr _ _ _ _ _ _ _ _ => exact ⟨rfl,rfl⟩
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ a
   | @CExpr.cast _ _ _ _ _ _ a _
   | @CExpr.deref _ _ _ _ _ a
@@ -105,7 +103,7 @@ theorem standard {α : Type} [IsCType α] (e : CExpr Γ α) (n : Nat) :
     obtain ⟨tb,mb⟩ := standard b n
     simp only [resource,work_seq,work_choice,cells_seq,cells_choice,exprTimeFn,exprMemFn,
       tg,mg,ta,ma,tb,mb,Nat.add_assoc, and_self]
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt dm =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt dm =>
     have ih := fun i => @standard (ts.get i) (params.witnessAt i) (args i) n
     simp only [resource,work,scratch,fold_work,fold_cells,exprTimeFn,exprMemFn,
       fun i => (ih i).1,fun i => (ih i).2,Nat.add_assoc, and_self]

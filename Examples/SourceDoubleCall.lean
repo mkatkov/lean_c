@@ -22,7 +22,7 @@ theorem sum : pair.Binary (.ring .sumOp rfl) (fun _ => 0) := by
   rw [Int.add_right_neg]
   rfl
 
-theorem differentBodies : ¬ Compatible "negate" param "negate" negate := by
+theorem differentBodies : ¬ Compatible negateRef param negateRef negate := by
   rintro (ne | ⟨_,_,eq,_⟩)
   · exact ne rfl
   · cases eq
@@ -44,9 +44,9 @@ theorem saved (i : Input) :
 
 abbrev Fits (work cells : Nat) :=
   ∃ h : CallOffset (budget work cells) past handle (fun _ => 0) (fun n => n.val.toNat)
-      (fun n => (first n).val) (.integer count.term) bindings (fun n => n.val) "negate" negate,
+      (fun n => (first n).val) (.integer count.term) bindings (fun n => n.val) negateRef negate,
     ∃ value : IntegerCall.Prepared (budget work cells) (.integer count.term) bindings
-        (fun n => n.val) "length" param,
+        (fun n => n.val) lengthRef param,
       ∃ op : h.StoreCall unknown value, op.resources.ThenRead
 
 /-- The store costs 19, the reload 12. Each of the three calls frees
@@ -60,9 +60,9 @@ theorem fits_iff (work cells : Nat) : Fits work cells ↔ 31 ≤ work ∧ 1 ≤ 
         (fun n => n.val) :=
       ⟨.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,Nat.zero_le _⟩⟩,
         call.arg.domain,call.arg.defined⟩
-    have data := IntegerCall.prepare arg "length" param
+    have data := IntegerCall.prepare arg lengthRef param
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩)
-    have offset := IntegerCall.prepare arg "negate" negate
+    have offset := IntegerCall.prepare arg negateRef negate
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩)
     have dest := CallOffset.prepare pastReady.defined offset backToStart.step backToStart.inside
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩)

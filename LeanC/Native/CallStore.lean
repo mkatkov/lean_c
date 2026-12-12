@@ -18,7 +18,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {tree : Control a} {bindings : I → IntegerBindings} {k r dst : IntKind}
-    {x y : I → Int} {name : String} {body : Body k r x y}
+    {x y : I → Int} {callee : IntegerCall.Callee scope k r} {body : Body k r x y}
 
 namespace IntegerCall
 
@@ -27,7 +27,7 @@ variable (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
 
 /-- Use the saved result of the call for the assignment conversion. -/
-def asRhs (h : Prepared ctx tree bindings x name body) (dst : IntKind)
+def asRhs (h : Prepared ctx tree bindings x callee body) (dst : IntKind)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
   Argument.integer (sz := r.size) (sg := r.signed) (ctx := ctx) (extras := extras)
     (size := size) (extra := ((h.args size extras).context ctx.store).store)
@@ -37,7 +37,7 @@ def asRhs (h : Prepared ctx tree bindings x name body) (dst : IntKind)
       rintro i _ _ _ _ _ ⟨_,_,_,_,held⟩
       exact ⟨_,held⟩)
 
-theorem assigned (h : Prepared ctx tree bindings x name body)
+theorem assigned (h : Prepared ctx tree bindings x callee body)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     {i le m tr mid after z} (out : (h.asRhs size extras dst tick).post i le m tr mid after z) :
     tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
@@ -59,14 +59,14 @@ variable {S α : Type} [IsCType S] [IsCType α]
     {field : FieldAccess base source path u' tag v ds (.plainRead (.scalarInt dst))}
 
 namespace PreparedCallStore
-variable (h : field.PreparedCallStore ctx tree bindings x name body)
+variable (h : field.PreparedCallStore ctx tree bindings x callee body)
     (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
     [Supports storeHistory extras ctx.store]
 
 /-- A call can initialize an ordinary integer member of a nested object.
 Use the returned value in its destination representation. -/
-def assign (h : field.PreparedCallStore ctx tree bindings x name body)
+def assign (h : field.PreparedCallStore ctx tree bindings x callee body)
     (blocks : I → block)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.asRhs size extras dst tick).KeepsLimits := by intro _ _ _ _ ok; exact ok) :=
@@ -104,7 +104,7 @@ theorem covered
     field.writable_in rfl alloc⟩⟩
 
 
-def storeReload (h : field.PreparedCallStore ctx tree bindings x name body)
+def storeReload (h : field.PreparedCallStore ctx tree bindings x callee body)
     (checked : h.resources.ThenRead)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.asRhs size extras dst tick).KeepsLimits := by intro _ _ _ _ ok; exact ok)

@@ -50,7 +50,7 @@ private theorem tick : Tick (required rules) (withExtras oneStepCosts ctx.store)
 
 def program := statement.Ssequence deliveredWrite.val deliveredRead.val
 
-theorem actual : program = .Ssequence update.code (.Sset (tempId 2) checked.val.2.2) := rfl
+theorem actual : program = .Ssequence update.code (.Sset (tempId slots.length) checked.val.2.2) := rfl
 
 
 /-- Every U64 and every initial 16-bit carrier. The two sequencing steps,
@@ -63,7 +63,7 @@ theorem write_read (ge : genv) (envEq : ge.genv_cenv = checked.val.1)
       ∀ xi fn c, let start := state.State fn program c e (temps i) ready
         Total xi ge start fun xs last =>
           (∃ v after, Mem.store .Mint16unsigned ready initial.nextblock (zOfInt 10) v = some after ∧
-            last = .State fn .Sskip c e (PTree.set (tempId 2) (represent (i.2.val % 32)) (temps i)) after) ∧
+            last = .State fn .Sskip c e (PTree.set (tempId slots.length) (represent (i.2.val % 32)) (temps i)) after) ∧
           Budget start xs last 4 0 0 ∧ (events xs).length = 0 := by
   intro vars
   obtain ⟨e,m,alloc⟩ := allocate_frame ge empty_env initial vars
@@ -75,10 +75,10 @@ theorem write_read (ge : genv) (envEq : ge.genv_cenv = checked.val.1)
   intro xi fn c start
   let Q : Post := fun _ le' after =>
     (∃ v, Mem.store .Mint16unsigned ready initial.nextblock (zOfInt 10) v = some after) ∧
-    le' = PTree.set (tempId 2) (represent (i.2.val % 32)) (temps i)
+    le' = PTree.set (tempId slots.length) (represent (i.2.val % 32)) (temps i)
   let operation := monitoredWrite.assign (fun _ => 80) rules (fun _ => initial.nextblock)
   have first := operation.execute i xi ge fn
-    (.Kseq (.Sset (tempId 2) checked.val.2.2) c) e (temps i) ready
+    (.Kseq (.Sset (tempId slots.length) checked.val.2.2) c) e (temps i) ready
     ⟨matched i, _, _, pre, access⟩
   let charge := withExtras oneStepCosts ctx.store
   have run : Executes (required rules) (sequenceCost (required rules) charge charge charge)

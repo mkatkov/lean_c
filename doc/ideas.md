@@ -54,16 +54,22 @@ For a fixed expression built entirely from constant-cost operations, the number 
 
 ## Proofs
 
-Represent C concepts with Lean types. Express restrictions through typeclass instances and proofs that refer to the actual operands and declarations. For example, selecting a field must establish that its declaration exists in the chosen aggregate and that its type matches the selection. A named interface also needs a uniqueness proof for names within the scope. A typeclass instance should carry enough evidence to justify the operation it enables.
+Represent C concepts with Lean types. Express restrictions through typeclass instances and proofs that refer to the actual operands and declarations. For example, selecting a field must establish that its declaration exists in the chosen aggregate and that its type matches the selection. A typeclass instance should carry enough evidence to justify the operation it enables.
 
 ## Program is a proof of specs
 
 The intent is for construction in Lean to establish the stated guarantees. Each instance used for typing must carry or derive the semantic fact its users rely on. A certified program pairs executable data with a proof about that data. The emitter lowers the data to CompCert Clight. Target theorems refer to that AST and CompCert’s evaluation and memory rules under the stated assumptions. A C printer is an optional interface.
 
-Today `ProgramMeetsSpec` checks the entry name, represented calls and the program’s source requirements on the declared function costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
+Today `ProgramMeetsSpec` checks the entry position, signatures and declared bounds of all calls in stored bodies and the program’s source requirements on the declared function costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
 
 ## Scopes and types
 
-A scope contains an ordered list of declarations. A reference identifies a position and proves that the declared type at that position matches its expected type. Preserve that identity when a context gains resources or an expression is lowered. A printer may assign names such as `id_3` or use meaningful names with evidence that they resolve unambiguously.
+**The context is an ordered enumeration of typed entries. Only the printer chooses identifier spellings.** Reuse [`CVarRef Γ α`](../LeanC/Variables.lean) for both objects and functions. A reference carries its position and the proof `(CContext.bindings Γ)[toNat]? = some α`. Two references to the same slot have equal types. Adding resource requirements leaves those bindings unchanged.
 
-The original proposal uses a `CScope Flavor` class so that each flavor can choose how to store auxiliary information and produce names.
+For a call, `α` is the existing `CFunctionType params false result`. `exprCalls_declared` proves this lookup for every call collected anywhere inside any `CExpr`. The argument at position `i` must have the type selected by the parameter scope at `i`. The body or external contract supplies a signature and resource bounds. [`CFunc.invoke`](../LeanC/Func.lean) requires that signature to agree with the reference. [Program resolution](../LeanC/Program.lean) checks the signature and both costs at the same global slot. `ProgramMeetsSpec.same_slot` proves that two call sites at the same position agree on all three, even in different bodies. The prototype registry uses a flat list of functions. A function referring to that list must preserve the relevant positions in its own scope. General linking across different scopes still needs a proved mapping.
+
+A slot proves identity within its context. It does not establish the behavior of a function. A checked call also needs defined arguments, a justified body or an explicit external contract, and a proof that the Clight identifier resolves to the correct implementation. [Paired calls](../LeanC/IntegerPair.lean) to the same slot must agree on the body and contract.
+
+Evaluate and charge [operators](../LeanC/Ops.lean) by their typed cases. Never classify an operation by parsing its printed token. A change to the [printer](../LeanC/Printer.lean) must leave declaration lookup, evaluation, resource proofs and Clight lowering unchanged. A verified text exporter will also have to prove that its spelling choices preserve binding and avoid capture.
+
+Literal contents are program data. A string literal contributes its UTF-8 bytes and terminator to the initialized object. The older Rocq interchange codecs and experimental C99 parser also handle text at their respective boundaries. None of these strings identifies a LeanC binding.

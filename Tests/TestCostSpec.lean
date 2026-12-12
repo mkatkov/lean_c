@@ -83,129 +83,79 @@ example (h : fitsExprAt attiny add2 0 0 0 = true) :
       (0 : Nat) ≤ attiny.flash ∧ (0 : Nat) ≤ attiny.stack :=
   fitsExprAt_true h
 
-/-! ## N1 parametric call + N3 mem fix: `call` threads `n`, checked via `RawExpr` -/
+/-! ## Typed context positions and argument charges -/
 
-/-- `puts("hi")` via checked path: arg sums by computation (N1
-`declared : Nat → Nat`, leaf `fun _ => K`). -/
-def putsCall : CExpr DraftCtx (CIntType .I32 true) :=
-  mkCallWithRaw "puts" [.strLit "hi"] (by simp [rawArgsFirstOrder, rawCallFnames]) (fun _ => 10) (fun _ => 0)
+abbrev Block := CGlobalStaticMemoryBlock (CCharType Unit) 3
+abbrev First := CFunctionType (CVarScope.cons Block .nil) false CInt32Type
+abbrev Next := CFunctionType (CVarScope.cons CInt32Type .nil) false CInt32Type
+abbrev Nullary := CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type
+abbrev Scope := ScopedDraft [First, Next]
+def first : CVarRef Scope First := ⟨0,rfl⟩
+def nextRef : CVarRef Scope Next := ⟨1,rfl⟩
 
-example (n : Nat) : exprTimeBound putsCall n = rawArgsTime [.strLit "hi"] + 10 + 1 := rfl
-example (n : Nat) : exprMemBound putsCall n = Nat.max (rawArgsMem [.strLit "hi"]) 0 := rfl
-example : rawTimeBound (.strLit "hi") = 1 := by simp [rawTimeBound]
-example : rawTimeBound (.intLit 5) = 0 := by simp [rawTimeBound]
-example : rawMemBound (.intLit 5) = 0 := by simp [rawMemBound]
-example : rawArgsTime [.intLit 5] = 0 := by simp [rawArgsTime, rawTimeBound]
-example : rawArgsMem [.intLit 5] = 0 := by simp [rawArgsMem, rawMemBound]
-example : rawMemBound (.strLit "hi") = 3 := by rw [rawMemBound]; rfl
+def external : CFunc.{1} :=
+  mkLeafFunc (CFunctionType.mk : First) (fun _ => 10) (fun _ => 0)
 
-/-- N1 gating for `putsCall`: arg fns const `O1` + declared const `O1`. -/
-def putsCallO1Time : exprCallsO1Time putsCall :=
-  ⟨rawArgsTimeFn_in_o1 _, BigO.const_le_one _ (fun _ => Nat.le_refl _)⟩
+def typedCall : CExpr Scope CInt32Type :=
+  external.invoke first rfl fun
+    | ⟨0,_⟩ => (.lit (.strLit "hi" rfl) rfl : CExpr Scope Block)
 
-def putsCallO1Mem : exprCallsO1Mem putsCall :=
-  ⟨rawArgsMemFn_in_o1 _, BigO.const_le_one _ (fun _ => Nat.le_refl _)⟩
+example (n : Nat) : exprTimeBound typedCall n = 1 + 10 + 1 := rfl
+example (n : Nat) : exprMemBound typedCall n = stringExtent "hi" := rfl
 
-example : costInClass (axis := .time) StepCost TimeComplexity_O1
-    (exprTimeCost putsCall) :=
-  exprTime_in_o1 _ putsCallO1Time
+example : costInClass (axis := .time) StepCost TimeComplexity_O1 (exprTimeCost typedCall) :=
+  exprTime_in_o1 _ ⟨by rintro ⟨i,h⟩; match i with
+                      | 0 => exact True.intro
+                      | _+1 => simp at h,
+    BigO.const_le_one _ (K := 10) (fun _ => Nat.le_refl _)⟩
 
-example : costInClass (axis := .memory) CellCost MemoryComplexity_O1
-    (exprMemCost putsCall) :=
-  exprMem_in_o1 _ putsCallO1Mem
+example : costInClass (axis := .memory) CellCost MemoryComplexity_O1 (exprMemCost typedCall) :=
+  exprMem_in_o1 _ ⟨by rintro ⟨i,h⟩; match i with
+                     | 0 => exact True.intro
+                     | _+1 => simp at h,
+    BigO.const_le_one _ (K := 0) (fun _ => Nat.le_refl _)⟩
 
-/-- `puts` registry entry matching the call above (N1 `fun _ => K`,
-discharges N1 gating + N2 `callResolves`). P1-A2: leaf via `mkLeafFunc`
-(empty calls/nested, empty body source, external). -/
-def putsSpec : CFunc :=
-  mkLeafFunc "puts" (fun _ => 10) (fun _ => 0)
+def noArgs := (CFunctionType.mk : Nullary)
+def leaf : CFunc.{1} := mkLeafFunc noArgs (fun _ => 10) (fun _ => 0)
+def callerBody : CExpr (ScopedDraft [Nullary]) CInt32Type :=
+  leaf.invoke (⟨0,rfl⟩ : CVarRef _ Nullary) rfl (fun i => Fin.elim0 i)
 
-/-- P1-A3 caller whose body calls `puts` (empty args for closed numeric
-proofs): `exprTimeBound = 0 + 10 + 1 = 11`, `exprMemBound = 0`.
-`mkFuncWithBody` computes calls by traversal. -/
-def putsCallerBody : CExpr DraftCtx (CIntType .I32 true) :=
-  mkCallWithRaw "puts" [] rfl (fun _ => 10) (fun _ => 0)
-
-def putsCaller : CFunc :=
-  mkFuncWithBody "puts_caller" putsCallerBody (fun _ => 11) (fun _ => 0)
+def caller : CFunc :=
+  mkFuncWithBody noArgs callerBody (fun _ => 11) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
-def progPuts : CProgram :=
-  { mods := [{ funcs := [putsSpec, putsCaller], pool := [] }],
-    main := "puts", pool := [] }
+def prog : CProgram :=
+  { mods := [{ funcs := [leaf, caller], pool := [] }], main := 1, pool := [] }
 
-example : callResolves progPuts "puts" (fun _ => 10) (fun _ => 0) :=
-  ⟨putsSpec, by simp [programFuncs, progPuts], rfl, rfl, rfl⟩
+theorem resolved : callResolves prog 0 Nullary (fun _ => 10) (fun _ => 0) :=
+  ⟨leaf,rfl,rfl,rfl,rfl⟩
 
-example : programCallsComputed progPuts =
-    [⟨"puts", (fun _ => 10), (fun _ => 0)⟩] := by
-  simp [programCallsComputed, programFuncs, progPuts, putsSpec, putsCaller,
-    putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-    CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
+example : resolved.ref.toNat = 0 := rfl
+example : programCallsComputed prog = [⟨0,Nullary,fun _ => 10,fun _ => 0⟩] := rfl
+example : programNestedComputed prog = [] := rfl
+example : programWorstTime prog 0 = 11 := rfl
+example : programPoolCells prog = 0 := rfl
+example : programFitsDevice prog attiny 0 0 = true := rfl
 
-example : programNestedComputed progPuts = [] := by
-  simp [programNestedComputed, programFuncs, progPuts, putsSpec, putsCaller,
-    putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprNested,
-    CFunc.nested, CFunc.fname]
+theorem callsResolve : ProgramCallsResolve prog := by
+  intro site member
+  change site ∈ [⟨0,Nullary,fun _ => 10,fun _ => 0⟩] at member
+  obtain rfl := List.mem_singleton.mp member
+  exact resolved
 
-example : ProgramCallsResolve progPuts := by
-  intro s hs
-  have hlist : programCallsComputed progPuts =
-      [⟨"puts", (fun _ => 10), (fun _ => 0)⟩] := by
-    simp [programCallsComputed, programFuncs, progPuts, putsSpec, putsCaller,
-      putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-      CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
-  rw [hlist] at hs
-  cases hs with
-  | head _ => exact ⟨putsSpec, by simp [programFuncs, progPuts], rfl, rfl, rfl⟩
-  | tail _ h => cases h
+example : ProgramMeetsSpec prog :=
+  mkProgramMeetsSpec prog ⟨caller,rfl⟩ (fun f _ => f.bodyLeDeclared) callsResolve
+    (by intro _ h; change _ ∈ ([] : List Nat) at h; cases h)
 
-example : ProgramNestedResolve progPuts := by
-  intro fname hf
-  have hempty : programNestedComputed progPuts = [] := by
-    simp [programNestedComputed, programFuncs, progPuts, putsSpec, putsCaller,
-      putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprNested,
-      CFunc.nested, CFunc.fname]
-  rw [hempty] at hf
-  cases hf
+/-- Even with equal costs, a conflicting type cannot resolve at this slot. -/
+example {α : Type} (different : leaf.signature ≠ α) :
+    ¬ callResolves prog 0 α (fun _ => 10) (fun _ => 0) :=
+  fun h => different (h.signature_eq (f := leaf) rfl)
 
-example (n : Nat) : programWorstTime progPuts n = 11 := by
-  simp [programWorstTime, programFuncs, progPuts, putsSpec, putsCaller,
-    mkLeafFunc, mkFuncWithBody, CFunc.declaredTime, CFunc.declaredMem, CFunc.fname]
-example : programPoolCells progPuts = 0 := rfl
-example : programFitsDevice progPuts attiny 0 0 = true := rfl
-
-example : ProgramMeetsSpec progPuts :=
-  mkProgramMeetsSpec progPuts
-    ⟨putsSpec, by simp [programFuncs, progPuts], rfl⟩
-    (by intro f hf
-        simp only [programFuncs, progPuts] at hf
-        cases hf with
-        | head _ =>
-          -- putsSpec is leaf: body = declared by construction
-          exact putsSpec.bodyLeDeclared
-        | tail _ h =>
-          cases h with
-          | head _ =>
-            exact putsCaller.bodyLeDeclared
-          | tail _ h => cases h)
-    (by intro s hs
-        have hlist : programCallsComputed progPuts =
-            [⟨"puts", (fun _ => 10), (fun _ => 0)⟩] := by
-          simp [programCallsComputed, programFuncs, progPuts, putsSpec, putsCaller,
-            putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-            CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
-        rw [hlist] at hs
-        cases hs with
-        | head _ => exact ⟨putsSpec, by simp [programFuncs, progPuts], rfl, rfl, rfl⟩
-        | tail _ h => cases h)
-    (by intro fname hf
-        have hempty : programNestedComputed progPuts = [] := by
-          simp [programNestedComputed, programFuncs, progPuts, putsSpec, putsCaller,
-            putsCallerBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprNested,
-            CFunc.nested, CFunc.fname]
-        rw [hempty] at hf
-        cases hf)
+example : ¬ callResolves prog 0 Nullary (fun _ => 1) (fun _ => 0) := by
+  rintro ⟨f,lookup,_,cost,_⟩
+  obtain rfl := programFindFunc_unique lookup (show programFindFunc prog 0 = some leaf from rfl)
+  exact (by decide : (10 : Nat) ≠ 1) (congrFun cost 0)
 
 /-! ## Fix 2: pool + width + full budget -/
 
@@ -229,138 +179,49 @@ example (h : fitsBudget attiny 1 0 6 0 = true) :
 /-! ## N1: parametric call varies with `n` (fails before N1) -/
 
 /-- Linear callee spec (`fun n => n`, not `O1`): caller threads `n`. -/
-def linearCall : CExpr DraftCtx (CIntType .I32 true) :=
-  mkCallWithRaw "f" [] rfl (fun n => n) (fun _ => 0)
+def linearCall : CExpr (ScopedDraft [Nullary]) CInt32Type :=
+  (mkLeafFunc.{0} noArgs (fun n => n) (fun _ => 0)).invoke (⟨0,rfl⟩ : CVarRef _ Nullary) rfl (fun i => Fin.elim0 i)
 
 example : exprTimeFn linearCall 5 = 0 + 5 + 1 := rfl
 example : exprTimeFn linearCall 10 = 0 + 10 + 1 := rfl
 example : exprTimeFn linearCall 5 ≠ exprTimeFn linearCall 10 := by decide
 
-/-- Leaf `puts` stays `fun _ => K` (N1 migration). -/
-example (n : Nat) : exprTimeFn putsCall n = 1 + 10 + 1 := by
-  simp [putsCall, mkCallWithRaw, exprTimeFn, rawArgsTimeFn, rawArgsTime, rawTimeBound]
+/-- Typed nesting preserves the inner memory peak and both call sites. -/
+def nestedCall : CExpr Scope CInt32Type :=
+  (mkLeafFunc.{0} (CFunctionType.mk : Next) (fun _ => 2) (fun _ => 1)).invoke nextRef rfl fun
+    | ⟨0,_⟩ => typedCall
 
-/-! ## N3: nested-call mem = max, not `0` -/
+example (n : Nat) : exprMemBound nestedCall n = stringExtent "hi" := rfl
+example (n : Nat) : exprTimeBound nestedCall n = 15 := rfl
+example : (exprCalls nestedCall).map CallSite.slot = [1,0] := rfl
+example : exprNested nestedCall = [0] := rfl
+example (v : CVarRef DraftCtx Nullary) : False := v.no_empty
 
-/-- N3 regression: `rawMemBound (callRaw f [strLit …])` keeps inner
-high-water (equals inner `strLit` mem), not `0` (before N3 it was `0`). -/
-example : rawMemBound (.callRaw "f" [.strLit "hi"]) =
-    rawMemBound (.strLit "hi") := by
-  simp [rawMemBound]
-
-example : rawMemBound (.callRaw "f" [.strLit "hi"]) = (stringExtent "hi") := by
-  simp [rawMemBound, Nat.max_eq_right, Nat.zero_le]
-
-/-- Nested `puts(f(x))` via `RawExpr`: inner high-water kept. -/
-def nestedRaw : RawExpr := .callRaw "puts" [.callRaw "f" [.strLit "hi"]]
-
-example : rawMemBound nestedRaw = (stringExtent "hi") := by
-  simp [nestedRaw, rawMemBound, Nat.max_eq_right, Nat.zero_le]
-
-example : rawArgsMem [.callRaw "f" [.strLit "hi"]] = (stringExtent "hi") := by
-  simp [rawArgsMem, rawMemBound, Nat.max_eq_right, Nat.zero_le]
-
-/-! ## P1-A3/A4: bogus-in-body — omission impossible + first-order nested rule -/
-
-/-- Bogus body: `call "bogus"` built IN A BODY via `mkCallWithRaw`
-(empty args for closed proofs), not via a listed site. Registry
-(`putsSpec` + this caller) lacks `"bogus"`. There is no list to omit
-from — `programCallsComputed` traverses stored bodies. -/
-def bogusBody : CExpr DraftCtx (CIntType .I32 true) :=
-  mkCallWithRaw "bogus" [] rfl (fun _ => 1) (fun _ => 0)
+/-- A locally declared slot can still be missing from the program.
+The program traversal detects it in the stored body. -/
+def bogusBody : CExpr (ScopedDraft [Nullary, Nullary, Nullary]) CInt32Type :=
+  leaf.invoke (⟨2,rfl⟩ : CVarRef _ Nullary) rfl (fun i => Fin.elim0 i)
 
 def bogusCaller : CFunc :=
-  mkFuncWithBody "bogus_caller" bogusBody (fun _ => 2) (fun _ => 0)
+  mkFuncWithBody noArgs bogusBody (fun _ => 11) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
-/-- Bogus program: registry has `puts` + caller, but caller traverses to
-`bogus` which is unregistered.
-P2 E1: no open-constructor forgery remains — there is no structure-literal
-syntax for `CFunc`/`CModule`/`CProgram` outside smart constructors
-(`mkFuncWithBody`/`mkLeafFunc`); omission trick impossible (checked by rg,
-acceptance §6.2). -/
 def progBogus : CProgram :=
-  { mods := [{ funcs := [putsSpec, bogusCaller], pool := [] }],
-    main := "puts", pool := [] }
+  { mods := [{ funcs := [leaf, bogusCaller], pool := [] }], main := 1, pool := [] }
 
-example : programCallsComputed progBogus =
-    [⟨"bogus", (fun _ => 1), (fun _ => 0)⟩] := by
-  simp [programCallsComputed, programFuncs, progBogus, putsSpec, bogusCaller,
-    bogusBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-    CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
+example : programCallsComputed progBogus = [⟨2,Nullary,fun _ => 10,fun _ => 0⟩] := rfl
 
-example : ¬ ProgramCallsResolve progBogus := by
+theorem missingSlot : ¬ ProgramCallsResolve progBogus := by
   intro h
-  have hlist : programCallsComputed progBogus =
-      [⟨"bogus", (fun _ => 1), (fun _ => 0)⟩] := by
-    simp [programCallsComputed, programFuncs, progBogus, putsSpec, bogusCaller,
-      bogusBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-      CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
-  have hmem : (⟨"bogus", (fun _ => 1), (fun _ => 0)⟩ : CallSite) ∈ programCallsComputed progBogus := by
-    rw [hlist]
-    exact List.Mem.head _
-  have hsite := h _ hmem
-  simp only [callResolves, programFuncs, progBogus] at hsite
-  obtain ⟨f, hf, hfname, _, _⟩ := hsite
-  cases hf with
-  | head _ =>
-    simp [putsSpec, mkLeafFunc, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem] at hfname
-  | tail _ h =>
-    cases h with
-    | head _ =>
-      simp [bogusCaller, mkFuncWithBody, bogusBody, mkCallWithRaw, CFunc.fname] at hfname
-    | tail _ h => cases h
+  obtain ⟨_,invalid,_⟩ := h ⟨2,Nullary,fun _ => 10,fun _ => 0⟩ (.head _)
+  change none = some _ at invalid
+  contradiction
 
-example : ¬ ProgramMeetsSpec progBogus := by
-  intro h
-  have hc := h.callsResolve
-  have hlist : programCallsComputed progBogus =
-      [⟨"bogus", (fun _ => 1), (fun _ => 0)⟩] := by
-    simp [programCallsComputed, programFuncs, progBogus, putsSpec, bogusCaller,
-      bogusBody, mkCallWithRaw, mkFuncWithBody, mkLeafFunc, exprCalls,
-      CFunc.calls, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem]
-  have hmem : (⟨"bogus", (fun _ => 1), (fun _ => 0)⟩ : CallSite) ∈ programCallsComputed progBogus := by
-    rw [hlist]
-    exact List.Mem.head _
-  have hsite := hc _ hmem
-  simp only [callResolves, programFuncs, progBogus] at hsite
-  obtain ⟨f, hf, hfname, _, _⟩ := hsite
-  cases hf with
-  | head _ =>
-    simp [putsSpec, mkLeafFunc, CFunc.fname, CFunc.declaredTime, CFunc.declaredMem] at hfname
-  | tail _ h =>
-    cases h with
-    | head _ =>
-      simp [bogusCaller, mkFuncWithBody, bogusBody, mkCallWithRaw, CFunc.fname] at hfname
-    | tail _ h => cases h
-
-/-- P1-A4 nested rule (first-order-only choice, recorded) + P2 E2 gate:
-`nestedRaw` stays a `rawMemBound`-only example, never lifted to `CExpr`.
-`rawCallFnames nestedRaw = ["puts", "f"]` (outer + inner), but
-`exprNested` of any `mkCallWithRaw`-built `CExpr` is `[]` (erased
-`argStrs`); lifting nested args would require `ProgramNestedResolve`
-which fails without `"f"` registered. P2 E2: lifting this arg list is
-ill-typed by the gate (`mkCallWithRaw` requires `rawArgsFirstOrder`);
-the `¬ rawArgsFirstOrder […]` below is the proof that lifting it is
-ill-typed. -/
-example : rawCallFnames nestedRaw = ["puts", "f"] := by
-  simp [nestedRaw, rawCallFnames]
-
-example : rawIsFirstOrder (.strLit "hi") := by
-  simp [rawIsFirstOrder, rawCallFnames]
-
-example : ¬ rawArgsFirstOrder [.callRaw "f" [.strLit "hi"]] := by
-  simp [rawArgsFirstOrder, rawCallFnames]
-
-example : exprNested putsCallerBody = [] := by
-  simp [putsCallerBody, mkCallWithRaw, exprNested]
-
-example : exprNested bogusBody = [] := by
-  simp [bogusBody, mkCallWithRaw, exprNested]
+example : ¬ ProgramMeetsSpec progBogus := fun h => missingSlot h.callsResolve
 
 /-- N2 measured body: `add2` func built via `mkFuncWithBody` (not free `Nat`s). -/
 def add2Measured : CFunc :=
-  mkFuncWithBody "add2" add2 (fun _ => 1) (fun _ => 0)
+  mkFuncWithBody noArgs add2 (fun _ => 1) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 example : add2Measured.bodyTime = exprTimeBound add2 := rfl
@@ -429,10 +290,10 @@ def test : IO UInt32 := do
   ok := (← assertEq "true" (toString (fitsBudget attiny 1 0 0 0))) && ok
   ok := (← assertEq "false" (toString (fitsBudget noCycles 1 0 0 0))) && ok
   -- N1 checked call bounds at 0 (1 + 10 + 1 = 12 time, max 3 0 = 3 mem)
-  ok := (← assertEq "12" (toString (exprTimeBound putsCall 0))) && ok
-  ok := (← assertEq "3" (toString (exprMemBound putsCall 0))) && ok
-  ok := (← assertEq "11" (toString (programWorstTime progPuts 0))) && ok
-  ok := (← assertEq "true" (toString (programFitsDevice progPuts attiny 0 0))) && ok
+  ok := (← assertEq "12" (toString (exprTimeBound typedCall 0))) && ok
+  ok := (← assertEq "3" (toString (exprMemBound typedCall 0))) && ok
+  ok := (← assertEq "11" (toString (programWorstTime prog 0))) && ok
+  ok := (← assertEq "true" (toString (programFitsDevice prog attiny 0 0))) && ok
   -- Fix 2: pool + width + full budget
   ok := (← assertEq "6" (toString (poolCells [{ ty := CGlobalStaticMemoryBlock (CCharType Unit) 6, cells := 6 }]))) && ok
   ok := (← assertEq "16" (toString (tableMemCells 4 4))) && ok
@@ -442,8 +303,8 @@ def test : IO UInt32 := do
   ok := (← assertEq "6" (toString (exprTimeFn linearCall 5))) && ok
   ok := (← assertEq "11" (toString (exprTimeFn linearCall 10))) && ok
   -- N3: nested-call mem = max (3), not 0
-  ok := (← assertEq "3" (toString (rawMemBound (.callRaw "f" [.strLit "hi"])))) && ok
-  ok := (← assertEq "3" (toString (rawMemBound nestedRaw))) && ok
+  ok := (← assertEq "3" (toString (exprMemBound typedCall 1))) && ok
+  ok := (← assertEq "3" (toString (exprMemBound nestedCall 0))) && ok
   -- N4: bounded loop computes (0 iters → 0; n=5 iters of K=1 → 5)
   ok := (← assertEq "0" (toString ((forNTime 0 (constStepBody 1)).val 7))) && ok
   ok := (← assertEq "5" (toString ((forNDiagTime (constStepBody 1)).val 5))) && ok
@@ -451,7 +312,7 @@ def test : IO UInt32 := do
   IO.println "OK: CostSpec exact+O1 (lit/expr/assign), closed bounds, tiny budget accept/reject"
   IO.println "OK: N1 parametric call (varies with n; leaf fun _ => K) + N3 nested-mem max"
   IO.println "OK: N2 program cert (bogus rejected, measured body) + N4 linear (poly1/linear) + N5 marker"
-  IO.println "OK: Fix1 call spec (RawExpr sums, registry resolve, program worst+fit)"
+  IO.println "OK: Typed calls, positional resolution and program bounds"
   IO.println "OK: Fix2 pool/width/full-budget (all four limits checked)"
   if ok then
     IO.println "All costspec tests passed." *> pure 0

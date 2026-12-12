@@ -16,7 +16,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {tree : Control a} {bindings : I → IntegerBindings} {k r : IntKind}
-    {x y : I → Int} {name : String} {body : Body k r x y}
+    {x y : I → Int} {callee : IntegerCall.Callee scope k r} {body : Body k r x y}
 
 namespace Heap.Pointer.CallOffset
 open LeanC.Native.Aggregate
@@ -33,7 +33,7 @@ variable (size : I → Nat) (extras : Rules ctx.rs)
 /-- Run the call once and add the result to the pointer selected by
 the original path. The continuation gets the exact location, permissions
 and value of the computed pointer in the memory after the call. -/
-private def atAddress (h : CallOffset ctx p ref first prev pos tree bindings x name body)
+private def atAddress (h : CallOffset ctx p ref first prev pos tree bindings x callee body)
     (ids : I → Blocks) {α : Type} [IsCType α] {op : Option (StoreRhs scope)}
     (src : CExpr (ScopedDraft scope) α) (resources : CExpr.ResourceProof ctx src op)
     (action : expr → statement) (syntaxOk : CExpr (ScopedDraft scope) α → (expr → statement) → Prop)
@@ -75,13 +75,13 @@ private def atAddress (h : CallOffset ctx p ref first prev pos tree bindings x n
       exact finish i xi ge fn cont e mid changed next (stable i _ _ init same)
         _ _ _ ev.bounds.2.2 rfl ptr (.ofBound next.world (h.inside i)) steps)
 
-def assign (h : CallOffset ctx p ref first prev pos tree bindings x name body) (ids : I → Blocks)
+def assign (h : CallOffset ctx p ref first prev pos tree bindings x callee body) (ids : I → Blocks)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.operand size extras (tempId (scope.length+1)) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :=
-  h.atAddress size extras ids (shifted (d := d) ptr name a body) h.resources
+  h.atAddress size extras ids (shifted (d := d) ptr callee a body) h.resources
     (.Sset (tempId scope.length))
-    (fun src action => src = shifted (d := d) ptr name a body ∧
+    (fun src action => src = shifted (d := d) ptr callee a body ∧
       action = statement.Sset (tempId scope.length)) ⟨rfl,rfl⟩
     (fun _ _ => True) (by intros; trivial)
     (fun i le m tr last after =>
@@ -97,7 +97,7 @@ def assign (h : CallOffset ctx p ref first prev pos tree bindings x name body) (
         ⟨rfl,rfl,rfl,PTree.gss _ _ _, ready.keep (freshResult p _) _,addr⟩ _)
 
 
-private theorem initialState (h : CallOffset ctx p ref first prev pos tree bindings x name body)
+private theorem initialState (h : CallOffset ctx p ref first prev pos tree bindings x callee body)
     (i : I) {data : Contents} (valid : ValidContents (heap i) data) :
     ∃ ge le m, Resolves ge empty_env (tempId (scope.length+1)) (.Internal (fn body))
         [intType k] (intType r) ∧
@@ -110,7 +110,7 @@ private theorem initialState (h : CallOffset ctx p ref first prev pos tree bindi
   obtain ⟨le,ready⟩ := h.base.ready i world
   exact ⟨g,le,m,IntegerCall.resolves body callLayouts (PTree.gempty _ _),ready,agree⟩
 
-theorem covered (h : CallOffset ctx p ref first prev pos tree bindings x name body)
+theorem covered (h : CallOffset ctx p ref first prev pos tree bindings x callee body)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.operand size extras (tempId (scope.length+1)) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :
@@ -120,15 +120,15 @@ theorem covered (h : CallOffset ctx p ref first prev pos tree bindings x name bo
   obtain ⟨ge,le,m,link,ready,_⟩ := h.initialState i (data := fun _ _ => none) (ValidContents.empty (heap i))
   exact ⟨Main.noProviders,ge,empty_env,le,m,⟨link,ready.ints⟩,ready,trivial⟩
 
-variable {h : CallOffset ctx p ref first prev (fun i => (cell i).val) tree bindings x name body}
+variable {h : CallOffset ctx p ref first prev (fun i => (cell i).val) tree bindings x callee body}
 
 def Read.assign (s : h.Read contents z) (ids : I → Blocks)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.operand size extras (tempId (scope.length+1)) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :=
-  h.atAddress size extras ids (member d ptr name a body) s.resources
+  h.atAddress size extras ids (member d ptr callee a body) s.resources
     (fun loc => .Sset (tempId scope.length) (loadCode d loc))
-    (fun src action => src = member d ptr name a body ∧
+    (fun src action => src = member d ptr callee a body ∧
       action = fun loc => statement.Sset (tempId scope.length) (loadCode d loc))
     ⟨rfl,rfl⟩ (fun i m => Agrees (heap i) (contents i) (ids i) m)
     (fun _ _ _ agree same => agree.unchanged same)
@@ -165,9 +165,9 @@ def StoreAt.assign (s : h.StoreAt contents rhs) (ids : I → Blocks)
     (limits : (h.call.operand size extras (tempId (scope.length+1)) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :=
   let right := certifyScalarExpr rhs.inScope
-  h.atAddress size extras ids (member d ptr name a body) s.resources
+  h.atAddress size extras ids (member d ptr callee a body) s.resources
     (fun loc => .Sassign (loadCode d loc) right.val)
-    (fun src action => src = member d ptr name a body ∧
+    (fun src action => src = member d ptr callee a body ∧
       ∃ arg, ScalarExprCorrect d rhs.term.expr (fun i => (bindings i).inScope scope) value arg ∧
         action = fun loc => statement.Sassign (loadCode d loc) arg)
     ⟨rfl,_,right.property,rfl⟩ (fun i m => Agrees (heap i) (contents i) (ids i) m)

@@ -34,21 +34,4 @@ instance {Γ : Type v} [CContext Γ] : CStatement Γ CDecl where
 instance {Γ : Type v} [CContext Γ] : CStatement Γ CReturn where
   isStatementSound := True
 
-/-- C sketch: `x{idx} = <rhs>;`. -/
-def emitAssign {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (lhs : CVarRef Γ α) (rhs : CExpr Γ α) : String :=
-  s!"x{lhs.toNat} = {emitExpr rhs};"
-
-/-- C sketch: `T x{idx};` or `T x{idx} = <init>;` (type erased to `auto`
-in the draft — full type printing is future work). -/
-def emitDecl {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (lhs : CVarRef Γ α) : Option (CExpr Γ α) → String
-| none => s!"auto x{lhs.toNat};"
-| some init => s!"auto x{lhs.toNat} = {emitExpr init};"
-
-/-- C sketch: `return <e>;`. -/
-def emitReturn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (e : CExpr Γ α) : String :=
-  s!"return {emitExpr e};"
-
 end LeanC

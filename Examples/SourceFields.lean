@@ -13,7 +13,8 @@ abbrev Members := [Record, Alternatives]
 abbrev Container := CStructType Members (some 6)
 abbrev table := (inferInstance : MemberEncodings Members)
 /-- The container is local 0. Temporary 1 supplies the input for the update. -/
-abbrev slots := [Container, CUInt64Type]
+abbrev slots := [Container, CUInt64Type,
+  CFunctionType (CVarScope.cons CUInt8Type .nil) false CInt32Type]
 def base : CVarRef (ScopedDraft slots) Container := ⟨0, rfl⟩
 
 /-- The same record occurs directly and through a union. -/

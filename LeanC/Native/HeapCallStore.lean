@@ -16,7 +16,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {tree : Control a} {bindings : I → IntegerBindings} {k r dst : IntKind}
-    {x y : I → Int} {name : String} {body : Body k r x y}
+    {x y : I → Int} {callee : IntegerCall.Callee scope k r} {body : Body k r x y}
 
 namespace Heap
 
@@ -76,14 +76,14 @@ variable {dest : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer (.f
     {heap : I → CHeap scalarTarget} {len : I → Int}
     {out : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),len i⟩} {first : I → Nat}
     {element : ∀ i, Fin (len i).toNat} {contents : I → Contents}
-    (h : PreparedCallStore ctx path out first element contents tree bindings x name body)
+    (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
     (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
     [Supports (guardedStoreHistory path.testsBound) extras ctx.store]
 
 /-- The right operand runs first. All pointer tests then see their
 original inputs and the same live generations and known cells. -/
-def assign (h : PreparedCallStore ctx path out first element contents tree bindings x name body)
+def assign (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
     (ids : I → Blocks)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.asRhs size extras dst tick).KeepsLimits := by intro _ _ _ _ ok; exact ok) :=
@@ -127,7 +127,7 @@ theorem covered
   exact ⟨Main.noProviders,g,empty_env,le,m,
     ⟨IntegerCall.resolves body callLayouts (PTree.gempty _ _),ready.ints⟩,ready,agree⟩
 
-def storeReload (h : PreparedCallStore ctx path out first element contents tree bindings x name body)
+def storeReload (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
     (checked : h.store.resources.ThenRead)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.asRhs size extras dst tick).KeepsLimits := by intro _ _ _ _ ok; exact ok)

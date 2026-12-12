@@ -23,44 +23,44 @@ variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
     {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {b : CExpr (ScopedDraft scope) (CIntType sz' sg')}
     {l : Control a} {t : Control b} {k r j s d : IntKind}
-    {x y w v z : I → Int} {f g : String} {left : Body k r x y} {right : Body j s w v}
+    {x y w v z : I → Int} {f : IntegerCall.Callee scope k r} {g : IntegerCall.Callee scope j s} {left : Body k r x y} {right : Body j s w v}
     {one : Prepared ctx l bindings x f left} {two : Prepared ctx t bindings w g right}
 namespace Together
 
-def firstId (scope : List Type) (f g : String) :=
+def firstId (scope : List Type) (f g : Nat) :=
   if f = g then tempId (scope.length+1) else tempId (scope.length+2)
 
-theorem distinct (scope : List Type) (ne : f ≠ g) :
+theorem distinct (scope : List Type) {f g : Nat} (ne : f ≠ g) :
     firstId scope f g ≠ tempId (scope.length+1) := by
   erw [firstId,ite_eq_right ne]
   intro h
   have := tempId_injective h
   omega
 
-def names (scope : List Type) (f g other : String) :=
+def slotMap (scope : List Type) (f g other : Nat) :=
   if other = g then some (tempId (scope.length+1)) else symbols f (firstId scope f g) other
 
-theorem namedBoth (scope : List Type) (f g : String) :
-    Names (names scope f g) f (firstId scope f g) ∧
-    Names (names scope f g) g (tempId (scope.length+1)) := by
+theorem namedBoth (scope : List Type) (f g : Nat) :
+    MapsSlot (slotMap scope f g) f (firstId scope f g) ∧
+    MapsSlot (slotMap scope f g) g (tempId (scope.length+1)) := by
   refine ⟨⟨?_,?_⟩,⟨ite_eq_left rfl,?_⟩⟩
   · by_cases h : f = g
-    · erw [names,ite_eq_left h,firstId,ite_eq_left h]
+    · erw [slotMap,ite_eq_left h,firstId,ite_eq_left h]
       rfl
-    erw [names,ite_eq_right h]
+    erw [slotMap,ite_eq_right h]
     exact (named _ _).1
   · intro other h
     by_cases eq : other = g
-    · erw [names,ite_eq_left eq] at h
+    · erw [slotMap,ite_eq_left eq] at h
       by_cases same : f = g
       · exact eq.trans same.symm
       exact (distinct scope same (Option.some.inj h).symm).elim
-    erw [names,ite_eq_right eq] at h
+    erw [slotMap,ite_eq_right eq] at h
     exact (named _ _).2 _ h
   · intro other h
     by_cases eq : other = g
     · exact eq
-    erw [names,ite_eq_right eq,symbols] at h
+    erw [slotMap,ite_eq_right eq,symbols] at h
     by_cases same : other = f
     · erw [ite_eq_left same] at h
       exact (distinct scope (fun fg => eq (same.trans fg)) (Option.some.inj h)).elim
@@ -68,21 +68,21 @@ theorem namedBoth (scope : List Type) (f g : String) :
     contradiction
 
 def linked (_pair : Together one two) (layouts : program) : program :=
-  if f = g then IntegerCall.linked right (tempId (scope.length+1)) layouts
+  if f.toNat = g.toNat then IntegerCall.linked right (tempId (scope.length+1)) layouts
   else { layouts with
     prog_defs := [(tempId (scope.length+1),.Gfun (.Internal (fn right))),
-      (firstId scope f g,.Gfun (.Internal (fn left)))]
-    prog_public := [tempId (scope.length+1),firstId scope f g]
+      (firstId scope f.toNat g.toNat,.Gfun (.Internal (fn left)))]
+    prog_public := [tempId (scope.length+1),firstId scope f.toNat g.toNat]
     prog_main := tempId (scope.length+1) }
 
 def Links (_pair : Together one two) (ge : genv) (e : env) : Prop :=
-  Resolves ge e (firstId scope f g) (.Internal (fn left)) [intType k] (intType r) ∧
+  Resolves ge e (firstId scope f.toNat g.toNat) (.Internal (fn left)) [intType k] (intType r) ∧
     Resolves ge e (tempId (scope.length+1)) (.Internal (fn right)) [intType j] (intType s)
 
 theorem resolves (pair : Together one two) (layouts : program) :
     pair.Links (globalenv (pair.linked layouts)) empty_env := by
   unfold Links linked
-  by_cases eq : f = g
+  by_cases eq : f.toNat = g.toNat
   · erw [ite_eq_left eq]
     obtain ⟨rfl,rfl,tree,_⟩ := Or.resolve_left pair (fun ne => ne eq)
     have same : fn left = fn right := by unfold fn bodyCode; erw [tree]
@@ -99,7 +99,7 @@ theorem resolves (pair : Together one two) (layouts : program) :
 theorem initialized (pair : Together one two) (layouts : program) :
     ∃ m, Genv.init_mem (Static.image (pair.linked layouts)) = some m := by
   unfold linked
-  by_cases eq : f = g
+  by_cases eq : f.toNat = g.toNat
   · erw [ite_eq_left eq]
     exact IntegerCall.initialized _ _ _
   erw [ite_eq_right eq]
@@ -123,7 +123,7 @@ def lhs (_pair : Together one two)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
   Argument.scalar (d := .integer (.fixed r)) (ctx := ctx) (extras := extras) (size := size)
     (extra := ((one.args size extras).context ctx.store).store)
-    (tempId (scope.length+3)) (one.assignAt size extras (firstId scope f g) 3 tick)
+    (tempId (scope.length+3)) (one.assignAt size extras (firstId scope f.toNat g.toNat) 3 tick)
     (by rintro i _ _ _ _ _ ⟨_,_,_,_,held⟩; exact ⟨_,held⟩)
 
 def rhs (_pair : Together one two)
@@ -197,8 +197,8 @@ def thenUse {α : Type} [IsCType α] {write : Option (StoreRhs scope)}
             (.Etempvar (tempId scope.length) (intType s))) (post i mid changed)) :
     Certified ctx extras src (write := write)
       (fun source code => origin source use ∧
-        Names (names scope f g) f (firstId scope f g) ∧
-        Names (names scope f g) g (tempId (scope.length+1)) ∧
+        MapsSlot (slotMap scope f.toNat g.toNat) f.toNat (firstId scope f.toNat g.toNat) ∧
+        MapsSlot (slotMap scope f.toNat g.toNat) g.toNat (tempId (scope.length+1)) ∧
         (pair.operands size extras tick).origins ∧
         code = (pair.operands size extras tick).wrap
           (use (.Etempvar (tempId (scope.length+3)) (intType r))
@@ -209,7 +209,7 @@ def thenUse {α : Type} [IsCType α] {write : Option (StoreRhs scope)}
   let args := pair.operands size extras tick
   let code := use (.Etempvar (tempId (scope.length+3)) (intType r))
     (.Etempvar (tempId scope.length) (intType s))
-  have namesOk := namedBoth scope f g
+  have namesOk := namedBoth scope f.toNat g.toNat
   refine ⟨resources,args.wrap code,args.bounds bounds,⟨original,namesOk.1,namesOk.2,args.original,rfl⟩,?_⟩
   rintro i xi ge fn cont e le m ⟨links,inputs,start⟩
   have run : Executes (required extras) (withExtras (args.bounds bounds) (args.extra ctx.store)) (size i)

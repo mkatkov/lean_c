@@ -1,3 +1,4 @@
+import LeanC.Printer
 import LeanC.Program
 import LeanC.C99
 
@@ -12,24 +13,20 @@ example. General C typing and semantic preservation are roadmap milestones.
 
 namespace LeanC
 
-/-- Multi-line func definition from the `CFunc` inductive (P2 E4:
-matches by construction, no empty-string test — `leaf`
-is external by construction, `withBody` emits from computed body).
-External (`leaf`, e.g. `mkLeafFunc "puts"`) emits a comment,
-not a conflicting redefinition. -/
-def emitFuncDef (f : CFunc) : String :=
+/-- Give each definition its registry position at the printer boundary. -/
+def emitFuncDef (slot : Nat) (f : CFunc) : String :=
   match f with
-  | .leaf fname _ _ => "// external: " ++ fname ++ "\n"
-  | @CFunc.withBody _ _ _ _ fname body _ _ _ =>
-    "void " ++ fname ++ "(void) {\n  " ++ emitExpr body ++ ";\n}\n"
+  | @CFunc.leaf _ _ _ _ _ _ _ => "// external: " ++ emitFunctionId slot ++ "\n"
+  | @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ =>
+    "void " ++ emitFunctionId slot ++ "(void) {\n  " ++ emitExpr body ++ ";\n}\n"
 
 /-- Emit the selected entry call and return zero from the main wrapper.
 The caller supplies the program's modeled certificate. -/
 def emitProgram (p : CProgram) (_ : ProgramMeetsSpec p) : String :=
   let header := "#include <stdint.h>\n#include <stdio.h>\n"
   let poolComment := "// pool cells: " ++ toString (programPoolCells p) ++ "\n"
-  let funcs := String.intercalate "\n" ((programFuncs p).map emitFuncDef)
-  let mainFn := "int main(void) {\n  " ++ p.main ++ "();\n  return 0;\n}\n"
+  let funcs := String.intercalate "\n" ((programFuncs p).zipIdx.map (fun (f,i) => emitFuncDef i f))
+  let mainFn := "int main(void) {\n  " ++ emitFunctionId p.main ++ "();\n  return 0;\n}\n"
   header ++ poolComment ++ funcs ++ "\n" ++ mainFn
 
 namespace C99

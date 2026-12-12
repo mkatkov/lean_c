@@ -5,25 +5,16 @@ import LeanC.Construction
 import LeanC.CallUsage
 
 /-!
-# Program data and modeled obligations
-
-`ProgramMeetsSpec p` certifies the entry name, modeled body bounds, resolution
-of represented call sites by name and cost, and the requested bounds
-on the declared costs of the registered functions.
-Traversal follows every typed argument in `CExpr.invoke`. Legacy
-`CExpr.call` nodes expose only the outer call and opaque argument strings.
-`emitProgram` requires the certificate. `programFitsDevice` separately
-compares numeric budgets using the program and a supplied stack size.
+The flat function list is a positional registry. Traversal follows typed
+arguments and reads the reference slot from every call. The program checks
+entry, modeled body and callee bounds, and its resource requirements.
 -/
 
 namespace LeanC
 
-/-- WHAT a program is: modules + designated `main` + pool (P1-A3: NO
-stored site list — call-site lists are computed `flatMap` defs below,
-D9. P2 E4: vacuous True soundness field deleted). -/
 structure CProgram where
   (mods : List CModule.{u})
-  (main : String)
+  (main : Nat)
   (pool : List LiteralPoolEntry)
   (requiresCost : SourceRequirement := fun _ _ => True)
 
@@ -31,9 +22,13 @@ structure CProgram where
 def programFuncs (p : CProgram) : List CFunc :=
   p.mods.flatMap (fun m => m.funcs)
 
-/-- Lookup by name across modules. -/
-def programFindFunc (p : CProgram) (fname : String) : Option CFunc :=
-  (programFuncs p).find? (fun f => f.fname == fname)
+/-- A lookup has at most one result, regardless of equal function bodies. -/
+def programFindFunc (p : CProgram) (slot : Nat) : Option CFunc :=
+  (programFuncs p)[slot]?
+
+theorem programFindFunc_unique {p : CProgram} {slot : Nat} {f g : CFunc}
+    (a : programFindFunc p slot = some f) (b : programFindFunc p slot = some g) : f = g :=
+  Option.some.inj (a.symm.trans b)
 
 /-- Worst declared time across the whole program (N1 parametric:
 pointwise `max` at input size `n`). -/
@@ -48,13 +43,27 @@ def programWorstMem (p : CProgram) : Nat → Nat :=
 def programPoolCells (p : CProgram) : Nat :=
   (p.pool.map (fun e => e.cells)).sum
 
-/-- A `call` site resolves: some registered func has this name AND the
-stored `declaredTime/Mem` functions equal its spec (N1 parametric
-equality, `rfl` for same `fun _ => K` literal). This is what discharges
-the `CExpr.call` local-cost assumption (Fix 1 + N1). -/
-def callResolves (p : CProgram) (fname : String)
-    (dt dm : Nat → Nat) : Prop :=
-  ∃ f ∈ programFuncs p, f.fname = fname ∧ f.declaredTime = dt ∧ f.declaredMem = dm
+/-- Only the function at the referenced position can discharge this obligation. -/
+def callResolves (p : CProgram) (slot : Nat) (signature : Type) (dt dm : Nat → Nat) : Prop :=
+  ∃ f, programFindFunc p slot = some f ∧ funcMatchesCall f signature dt dm
+
+/-- Program resolution reconstructs the same typed reference in the
+global declaration list, even if the caller also has local entries. -/
+def callResolves.ref {p : CProgram} {slot : Nat} {α : Type} [IsPointedCType α]
+    {dt dm : Nat → Nat} (h : callResolves p slot α dt dm) :
+    CVarRef (ScopedDraft ((programFuncs p).map CFunc.signature)) α := by
+  refine ⟨slot,?_⟩
+  obtain ⟨f,lookup,same,_⟩ := h
+  change ((programFuncs p).map CFunc.signature)[slot]? = some α
+  unfold programFindFunc at lookup
+  rw [List.getElem?_map,lookup,← same]
+  rfl
+
+theorem callResolves.signature_eq {p : CProgram} {slot : Nat} {α : Type}
+    {dt dm : Nat → Nat} {f : CFunc} (h : callResolves p slot α dt dm)
+    (found : programFindFunc p slot = some f) : f.signature = α := by
+  obtain ⟨g,lookup,same,_⟩ := h
+  exact (congrArg CFunc.signature (programFindFunc_unique found lookup)).trans same
 
 /-- Collect the explicit call nodes in every stored function body. This
 also visits a callee's body when it appears elsewhere in the registry. -/
@@ -63,30 +72,20 @@ def programCallsComputed (p : CProgram) : List CallSite :=
 
 /-- P1-A3 nested obligations computed (D12 existence-only): `flatMap`
 over stored `CFunc.nested` (`exprNested` traversal). -/
-def programNestedComputed (p : CProgram) : List String :=
+def programNestedComputed (p : CProgram) : List Nat :=
   (programFuncs p).flatMap (fun f => f.nested)
 
-/-- P1-A3 program-wide call resolution over the COMPUTED list: every
-traversed call site resolves. Unresolved call ⇒ no proof (existential
-fails for bogus `fname` or mismatched spec fns). A body containing
-`call "bogus" …` yields no `ProgramMeetsSpec` even if the producer
-"forgets" — there is no list to forget from. -/
 def ProgramCallsResolve (p : CProgram) : Prop :=
-  ∀ s ∈ programCallsComputed p, callResolves p s.fname s.declaredTime s.declaredMem
+  ∀ s ∈ programCallsComputed p, callResolves p s.slot s.signature s.declaredTime s.declaredMem
 
-/-- Require each name inside a typed argument to exist in the registry. -/
 def ProgramNestedResolve (p : CProgram) : Prop :=
-  ∀ fname ∈ programNestedComputed p, ∃ f ∈ programFuncs p, (f.fname == fname) = true
+  ∀ slot ∈ programNestedComputed p, ∃ f, programFindFunc p slot = some f
 
-/-- THE program spec certificate: main resolves + every body fits its
-declaration (pointwise `∀ n`) + every COMPUTED call site resolves (P1-A3)
-+ every nested fname exists + (extensionally) the worst envelope covers
-every func pointwise. Carrying `callResolves` per call site is via
-`ProgramCallsResolve` over `programCallsComputed`; this bundles the
-program-wide obligations. -/
+/-- These obligations cover positional lookup and modeled bounds.
+The certified expression proofs additionally establish typed Clight execution. -/
 structure ProgramMeetsSpec (p : CProgram) : Prop where
   cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩
-  mainExists : ∃ f ∈ programFuncs p, f.fname = p.main
+  mainExists : ∃ f, programFindFunc p p.main = some f
   allBodiesFit : ∀ f ∈ programFuncs p,
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n)
   callsResolve : ProgramCallsResolve p
@@ -171,7 +170,7 @@ entry, bodies, call sites and nested calls. Unresolved call ⇒ no
 `callsResolve` proof ⇒ no `ProgramMeetsSpec` (see bogus-in-body
 negative test). -/
 theorem mkProgramMeetsSpec (p : CProgram)
-    (hmain : ∃ f ∈ programFuncs p, f.fname = p.main)
+    (hmain : ∃ f, programFindFunc p p.main = some f)
     (hbodies : ∀ f ∈ programFuncs p,
       (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n))
     (hcalls : ProgramCallsResolve p)
@@ -187,5 +186,33 @@ theorem ProgramMeetsSpec.usage {p : CProgram} (h : ProgramMeetsSpec p)
     {f : CFunc} (member : f ∈ programFuncs p) (n : Nat) :
     (f.usage n).Fits (programWorstTime p n) (programWorstMem p n) :=
   (f.declared_fits n).relax (h.worstCovers f member n).1 (h.worstCovers f member n).2
+
+/-- A program certificate gives a unique global definition for every
+represented call, with the original slot type and both resource obligations. -/
+theorem ProgramMeetsSpec.call_binding {p : CProgram} (valid : ProgramMeetsSpec p)
+    {caller : CFunc} (member : caller ∈ programFuncs p) {site : CallSite}
+    (used : site ∈ caller.calls) :
+    ∃ f, programFindFunc p site.slot = some f ∧
+      funcMatchesCall f site.signature site.declaredTime site.declaredMem ∧
+      ∀ g, programFindFunc p site.slot = some g → g = f := by
+  obtain ⟨f,found,agrees⟩ := valid.callsResolve site
+    (List.mem_flatMap.mpr ⟨caller,member,used⟩)
+  exact ⟨f,found,agrees,fun _ lookup => programFindFunc_unique lookup found⟩
+
+/-- Two calls at the same position must carry the same prototype and
+declared bounds, even when they occur in different bodies or arguments. -/
+theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
+    {a b : CallSite} (ha : a ∈ programCallsComputed p) (hb : b ∈ programCallsComputed p)
+    (same : a.slot = b.slot) : a = b := by
+  obtain ⟨f,fa,sa,ta,ma⟩ := valid.callsResolve a ha
+  obtain ⟨g,gb,sb,tb,mb⟩ := valid.callsResolve b hb
+  rw [same] at fa
+  obtain rfl := programFindFunc_unique fa gb
+  cases a
+  cases b
+  congr 1
+  · exact sa.symm.trans sb
+  · exact ta.symm.trans tb
+  · exact ma.symm.trans mb
 
 end LeanC

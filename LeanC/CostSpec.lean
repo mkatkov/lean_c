@@ -49,21 +49,9 @@ time, `BigO.max_bound` for memory) is reused here, not moved.
 * `invoke` visits each converted argument and reads the callee's LeanC
   contract at the same size. Work sums the arguments and adds the body
   and one call. Reusable scratch cells take the largest requirement.
-* `call fname argStrs argTime argMem declaredTime declaredMem`:
-  time `argTime n + declaredTime n + 1` (summed arg costs + callee spec +
-  dispatch, threaded through `n`), memory
-  `max (argMem n) (declaredMem n)` (high-water mark). All four are
-  `Nat → Nat` (N1 parametric). Typed args arrive via `RawExpr`
-  (`mkCallWithRaw` computes `argTime/argMem` as const fns by recursion,
-  not by trust); `declaredTime/Mem` are the callee's `CFunc` spec
-  functions and MUST resolve in the program registry
-  (`Program.callResolves` — a program is a proof of specs: an unresolved
-  `call` fails the program proof, so its local cost below never becomes
-  a closed-program claim). The `O1` lemmas below are LOCAL costs
-  conditional on the declared bounds (`exprCallsO1Time/Mem` hypothesis);
-  they do NOT certify unknown callees. Never use `exprTime_in_o1` on a
-  `call` whose `declaredTime/Mem` do not match a registered `CFunc`
-  (and are not `O1`).
+  The local bound assumes the declared callee contract. The program
+  checks the signature and both bounds at the referenced position.
+  External function contracts remain assumptions.
 * Statements (`CAssign`/`CDecl`/`CReturn` are payload-free markers, see
   `F8`): costs are parallel value-level combinators over resource
   values (`assignTime rhs`, …), not type-level fields.
@@ -364,13 +352,11 @@ def exprTimeFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => fun n => exprTimeFn base n + 1
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => fun n => exprTimeFn base n + 1
   | .tern g t e => fun n => exprTimeFn g n + Nat.max (exprTimeFn t n) (exprTimeFn e n) + 1
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ => fun n =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt _ => fun n =>
     (List.ofFn fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i) n).sum + dt n + 1
-  | .call _ _ argTime _ declaredTime _ => fun n => argTime n + declaredTime n + 1
 
-/-- Exact memory shape: `max` everywhere (high-water mark); leaves `0`
-except allocating literals. `call` maxes summed arg mem with the
-callee spec (`max (argMem n) (declaredMem n)`, N1 parametric). -/
+/-- Reusable scratch space takes the maximum across operands.
+An invocation includes every argument and the callee's declared peak. -/
 def exprMemFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → Nat → Nat
   | .lit l _ => litMemFn l
@@ -385,9 +371,8 @@ def exprMemFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMemFn base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprMemFn base
   | .tern g t e => fun n => Nat.max (exprMemFn g n) (Nat.max (exprMemFn t n) (exprMemFn e n))
-  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm => fun n =>
+  | @CExpr.invoke _ _ _ _ ts params _ args _ dm => fun n =>
     (List.ofFn fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i) n).foldr Nat.max (dm n)
-  | .call _ _ _ argMem _ declaredMem => fun n => Nat.max (argMem n) (declaredMem n)
 
 /-- The structural costs already use worst-case joins and declared
 callee bounds. Keep a single recursion for measurement and budgets. -/
@@ -411,11 +396,7 @@ theorem exprTime_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
 theorem exprMem_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) (n : Nat) : exprMemFn e n ≤ exprMemBound e n := Nat.le_refl _
 
-/-- N1 gating predicate (time): all `call` arg/callee specs in `e` are
-`O1`. Leaves are `True`; composites conjoin; `call` demands
-`BigO argTime g1 ∧ BigO declaredTime g1`. This is the LOCAL hypothesis
-that makes `exprTime_in_o1` true; linear callees fail it (caller is
-linear, proved via loops/N4 or `BigO` directly). -/
+/-- Require constant work for the callee and recursively for every argument. -/
 def exprCallsO1Time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → Prop
   | .lit _ _ => True
@@ -430,11 +411,10 @@ def exprCallsO1Time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Time base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Time base
   | .tern g t e => exprCallsO1Time g ∧ exprCallsO1Time t ∧ exprCallsO1Time e
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt _ =>
     (∀ i, @exprCallsO1Time Γ _ (ts.get i) (params.witnessAt i) (args i)) ∧ BigO dt g1
-  | .call _ _ argTime _ declaredTime _ => BigO argTime g1 ∧ BigO declaredTime g1
 
-/-- N1 gating predicate (memory): same shape with `argMem/declaredMem`. -/
+/-- Require constant scratch space for the callee and every argument. -/
 def exprCallsO1Mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → Prop
   | .lit _ _ => True
@@ -449,9 +429,8 @@ def exprCallsO1Mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Mem base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Mem base
   | .tern g t e => exprCallsO1Mem g ∧ exprCallsO1Mem t ∧ exprCallsO1Mem e
-  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm =>
+  | @CExpr.invoke _ _ _ _ ts params _ args _ dm =>
     (∀ i, @exprCallsO1Mem Γ _ (ts.get i) (params.witnessAt i) (args i)) ∧ BigO dm g1
-  | .call _ _ _ argMem _ declaredMem => BigO argMem g1 ∧ BigO declaredMem g1
 
 /-- `call` time `O1` from `O1` components (`BigO.add` + const folding).
 Only `BigO` kit, no Mathlib. -/
@@ -536,15 +515,7 @@ theorem o1_tern_add {fg ft fe : Nat → Nat}
     exact BigO.trans hadd hfold
   exact o1_add_one hadd'
 
-/-- Expression time is `O1` iff its call specs are `O1` (N1 conditional;
-loop-free fragment with leaf `fun _ => K` calls).
-
-GATING (Fix 1 + N1): for `call`, this is a LOCAL cost conditional on the
-stored `argTime/declaredTime` (`exprCallsO1Time` hypothesis). It becomes
-a closed-program claim only when `Program.callResolves` discharges that
-the stored `declaredTime/Mem` equal the registered callee's spec (a
-program is a proof of specs — unresolved calls fail the program proof).
-Linear callees fail the hypothesis (caller is linear, not `O1`). -/
+/-- Local work is constant when all reachable call contracts have constant work. -/
 theorem exprTime_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) (h : exprCallsO1Time e) :
     costInClass (axis := .time) StepCost TimeComplexity_O1 (exprTimeCost e) := by
@@ -585,19 +556,13 @@ theorem exprTime_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn] at *
     exact o1_tern_add (exprTime_in_o1 g h.1) (exprTime_in_o1 t h.2.1) (exprTime_in_o1 e h.2.2)
-  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ =>
+  | @CExpr.invoke _ _ _ _ ts params _ args dt _ =>
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn]
     exact sum_args_o1 (fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i))
       (fun i => @exprTime_in_o1 Γ _ (ts.get i) (params.witnessAt i) (args i) (h.1 i)) h.2
-  | .call _ _ argT _ decT _ =>
-    simp only [exprCallsO1Time] at h
-    simp only [exprTimeFn] at *
-    exact callTime_in_o1 h.1 h.2
 
-/-- Expression memory is `O1` iff its call specs are `O1` (same gating
-as time: `call` mem is local `max (argMem n) (declaredMem n)`,
-discharged at `Program`). -/
+/-- Constant memory follows from the bounds on every callee and argument. -/
 theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) (h : exprCallsO1Mem e) :
     costInClass (axis := .memory) CellCost MemoryComplexity_O1 (exprMemCost e) := by
@@ -639,63 +604,11 @@ theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprMemFn] at *
     exact BigO.max_bound (exprMem_in_o1 g h.1)
       (BigO.max_bound (exprMem_in_o1 t h.2.1) (exprMem_in_o1 e h.2.2))
-  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm =>
+  | @CExpr.invoke _ _ _ _ ts params _ args _ dm =>
     simp only [exprCallsO1Mem] at h
     simp only [exprMemFn]
     exact peak_args_o1 (fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i))
       (fun i => @exprMem_in_o1 Γ _ (ts.get i) (params.witnessAt i) (args i) (h.1 i)) h.2
-  | .call _ _ _ am _ dm =>
-    simp only [exprCallsO1Mem] at h
-    simp only [exprMemFn] at *
-    exact callMem_in_o1 h.1 h.2
-
-/-- `call` parametric bounds expose the declared spec functions
-(what `Program` checks): `exprTimeBound (call …) n = argTime n +
-declaredTime n + 1`, similarly mem. -/
-theorem callTimeBound_eq {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    {fname : String} {argStrs : List String}
-    {argTime argMem declaredTime declaredMem : Nat → Nat} (n : Nat) :
-    exprTimeBound (Γ := Γ) (α := α)
-      (CExpr.call fname argStrs argTime argMem declaredTime declaredMem) n =
-      argTime n + declaredTime n + 1 := rfl
-
-theorem callMemBound_eq {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    {fname : String} {argStrs : List String}
-    {argTime argMem declaredTime declaredMem : Nat → Nat} (n : Nat) :
-    exprMemBound (Γ := Γ) (α := α)
-      (CExpr.call fname argStrs argTime argMem declaredTime declaredMem) n =
-      Nat.max (argMem n) (declaredMem n) := rfl
-
-/-- Checked-call costs agree with `RawExpr` sums by construction
-(`mkCallWithRaw` cannot understate arg costs; N1 threads `n` through
-`declaredTime/Mem`). -/
-theorem mkCallWithRaw_time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    {fname : String} {args : List RawExpr} {dt dm : Nat → Nat}
-    (h : rawArgsFirstOrder args) (n : Nat) :
-    exprTimeFn (Γ := Γ) (α := α) (mkCallWithRaw fname args h dt dm) n =
-      rawArgsTime args + dt n + 1 := rfl
-
-theorem mkCallWithRaw_mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    {fname : String} {args : List RawExpr} {dt dm : Nat → Nat}
-    (h : rawArgsFirstOrder args) (n : Nat) :
-    exprMemFn (Γ := Γ) (α := α) (mkCallWithRaw fname args h dt dm) n =
-      Nat.max (rawArgsMem args) (dm n) := rfl
-
-/-- `mkCallWithRaw` arg fns are `O1` (closed sums lifted to const fns). -/
-theorem rawArgsTimeFn_in_o1 (args : List RawExpr) : BigO (rawArgsTimeFn args) g1 :=
-  BigO.const_le_one _ (fun _ => Nat.le_refl _)
-
-theorem rawArgsMemFn_in_o1 (args : List RawExpr) : BigO (rawArgsMemFn args) g1 :=
-  BigO.const_le_one _ (fun _ => Nat.le_refl _)
-
-/-- Checked calls with `O1` callee are `O1` (leaf `fun _ => K` case). -/
-theorem mkCallWithRaw_in_o1_time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    {fname : String} {args : List RawExpr} {dt : Nat → Nat}
-    (h : rawArgsFirstOrder args)
-    (hdt : BigO dt g1) :
-    BigO (exprTimeFn (Γ := Γ) (α := α) (mkCallWithRaw fname args h dt (fun _ => 0))) g1 := by
-  simpa [mkCallWithRaw, exprTimeFn] using
-    callTime_in_o1 (rawArgsTimeFn_in_o1 args) hdt
 
 /-- Unified expression specs (conditional on call `O1` hypotheses). -/
 def exprTimeSpec {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]

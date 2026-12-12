@@ -54,7 +54,7 @@ theorem delivered_body :
       (.Ssequence readElement.val release)) := rfl
 
 theorem delivered_past :
-    endPointer.val = past.addressCode (tempId 2) := rfl
+    endPointer.val = past.addressCode (tempId slots.length) := rfl
 
 theorem complete (n : Input) (xi : ExternalCalls) :
     ∃ s, initial_state (harness n code) s ∧

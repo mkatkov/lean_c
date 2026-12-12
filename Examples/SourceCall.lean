@@ -6,6 +6,8 @@ open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native
 open LeanC.Native.Aggregate LeanC.Native.IntegerCall
 open Examples.NativeArrayField
 
+def reverseRef : Callee slots .u8 .s64 := ⟨2,rfl⟩
+
 def clipped (i : Input) : Int := (index i).val
 def reversed (i : Input) : Fin 3 := ⟨2 - (index i).val,by omega⟩
 
@@ -32,12 +34,12 @@ def reverseBody : Body .u8 .s64 clipped (fun i => (reversed i).val) := by
   rw [← same]
   exact run
 
-theorem callReady : Prepared limits guardIndex bindings clipped "reverse" reverseBody :=
-  prepareConstant guardIndex (fun i => ⟨_,selected i⟩) "reverse" reverseBody
+theorem callReady : Prepared limits guardIndex bindings clipped reverseRef reverseBody :=
+  prepareConstant guardIndex (fun i => ⟨_,selected i⟩) reverseRef reverseBody
 
 theorem ready (vs : Values) :
     selectedArray.PreparedCall limits (fun _ j => some (data vs j)) guardIndex
-      bindings clipped "reverse" reverseBody reversed (fun i => data vs (reversed i)) :=
+      bindings clipped reverseRef reverseBody reversed (fun i => data vs (reversed i)) :=
   selectedArray.prepareCallConstant callReady (fun _ => rfl) (ArrayAccess.reads (fun _ => data_valid vs))
 
 
@@ -46,7 +48,7 @@ abbrev budget (work cells : Nat) :=
 
 abbrev Allowed (vs : Values) (work cells : Nat) :=
   selectedArray.PreparedCall (budget work cells) (fun _ j => some (data vs j)) guardIndex
-    bindings clipped "reverse" reverseBody reversed (fun i => data vs (reversed i))
+    bindings clipped reverseRef reverseBody reversed (fun i => data vs (reversed i))
 
 theorem fits_iff (vs : Values) (work cells : Nat) :
     Allowed vs work cells ↔ 18 ≤ work ∧ 1 ≤ cells := by

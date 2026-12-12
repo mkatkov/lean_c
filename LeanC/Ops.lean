@@ -22,13 +22,19 @@ inductive CNegOp where | neg deriving DecidableEq, Repr
 inductive CNotOp where | not deriving DecidableEq, Repr
 inductive CBnotOp where | bnot deriving DecidableEq, Repr
 
-/-- Base class for unary operators (emission). -/
-class IsCUnOp (Op : Type) where
-  emitUn : Op → String
+/-- Typed cases used by the source evaluator, resource rules and lowering. -/
+inductive UnaryOperation where
+  | neg | not | bnot
+  deriving DecidableEq, Repr
 
-instance : IsCUnOp CNegOp where emitUn | .neg => "-"
-instance : IsCUnOp CNotOp where emitUn | .not => "!"
-instance : IsCUnOp CBnotOp where emitUn | .bnot => "~"
+class IsCUnOp (Op : Type) where
+  operation : Op → UnaryOperation
+
+def unaryOperation {Op : Type} [IsCUnOp Op] (op : Op) := IsCUnOp.operation op
+
+instance : IsCUnOp CNegOp where operation | .neg => .neg
+instance : IsCUnOp CNotOp where operation | .not => .not
+instance : IsCUnOp CBnotOp where operation | .bnot => .bnot
 
 /-- Group: arithmetic unary (`-x`). -/
 class IsArithUnOp (Op : Type) extends IsCUnOp Op where
@@ -37,9 +43,9 @@ class IsLogicUnOp (Op : Type) extends IsCUnOp Op where
 /-- Group: bitwise unary (`~x`). -/
 class IsBitUnOp (Op : Type) extends IsCUnOp Op where
 
-instance : IsArithUnOp CNegOp where emitUn | .neg => "-"
-instance : IsLogicUnOp CNotOp where emitUn | .not => "!"
-instance : IsBitUnOp CBnotOp where emitUn | .bnot => "~"
+instance : IsArithUnOp CNegOp where operation | .neg => .neg
+instance : IsLogicUnOp CNotOp where operation | .not => .not
+instance : IsBitUnOp CBnotOp where operation | .bnot => .bnot
 
 /-- The selected Clight target promotes 8- and 16-bit integers to signed I32. -/
 abbrev PromotedInteger (sz : CIntSize) (signed : Bool) :=
@@ -63,10 +69,6 @@ instance : UnOpSig CNegOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance : UnOpSig CBnotOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : UnOpSig CNotOp α (CIntType .I32 true) where
 
-/-- Emit (generic over `Op`). Keeps old `emitUnOp op` call shape. -/
-def emitUnOp {Op : Type} [IsCUnOp Op] (op : Op) : String :=
-  IsCUnOp.emitUn op
-
 /-! ## Binary operators: one type per op -/
 
 inductive CAddOp where | add deriving DecidableEq, Repr
@@ -88,28 +90,34 @@ inductive CShrOp where | shr deriving DecidableEq, Repr
 inductive CLandOp where | land deriving DecidableEq, Repr
 inductive CLorOp where | lor deriving DecidableEq, Repr
 
-/-- Base class for binary operators (emission). -/
-class IsCBinOp (Op : Type) where
-  emitBin : Op → String
+/-- Typed cases used by the source evaluator, resource rules and lowering. -/
+inductive BinaryOperation where
+  | add | sub | mul | div | mod | lt | le | eq | ge | gt | ne | and | or | xor | shl | shr | land | lor
+  deriving DecidableEq, Repr
 
-instance : IsCBinOp CAddOp where emitBin | .add => "+"
-instance : IsCBinOp CSubOp where emitBin | .sub => "-"
-instance : IsCBinOp CMulOp where emitBin | .mul => "*"
-instance : IsCBinOp CDivOp where emitBin | .div => "/"
-instance : IsCBinOp CModOp where emitBin | .mod => "%"
-instance : IsCBinOp CLtOp where emitBin | .lt => "<"
-instance : IsCBinOp CLeOp where emitBin | .le => "<="
-instance : IsCBinOp CEqOp where emitBin | .eq => "=="
-instance : IsCBinOp CGeOp where emitBin | .ge => ">="
-instance : IsCBinOp CGtOp where emitBin | .gt => ">"
-instance : IsCBinOp CNeOp where emitBin | .ne => "!="
-instance : IsCBinOp CAndOp where emitBin | .and => "&"
-instance : IsCBinOp COrOp where emitBin | .or => "|"
-instance : IsCBinOp CXorOp where emitBin | .xor => "^"
-instance : IsCBinOp CShlOp where emitBin | .shl => "<<"
-instance : IsCBinOp CShrOp where emitBin | .shr => ">>"
-instance : IsCBinOp CLandOp where emitBin | .land => "&&"
-instance : IsCBinOp CLorOp where emitBin | .lor => "||"
+class IsCBinOp (Op : Type) where
+  operation : Op → BinaryOperation
+
+def binaryOperation {Op : Type} [IsCBinOp Op] (op : Op) := IsCBinOp.operation op
+
+instance : IsCBinOp CAddOp where operation | .add => .add
+instance : IsCBinOp CSubOp where operation | .sub => .sub
+instance : IsCBinOp CMulOp where operation | .mul => .mul
+instance : IsCBinOp CDivOp where operation | .div => .div
+instance : IsCBinOp CModOp where operation | .mod => .mod
+instance : IsCBinOp CLtOp where operation | .lt => .lt
+instance : IsCBinOp CLeOp where operation | .le => .le
+instance : IsCBinOp CEqOp where operation | .eq => .eq
+instance : IsCBinOp CGeOp where operation | .ge => .ge
+instance : IsCBinOp CGtOp where operation | .gt => .gt
+instance : IsCBinOp CNeOp where operation | .ne => .ne
+instance : IsCBinOp CAndOp where operation | .and => .and
+instance : IsCBinOp COrOp where operation | .or => .or
+instance : IsCBinOp CXorOp where operation | .xor => .xor
+instance : IsCBinOp CShlOp where operation | .shl => .shl
+instance : IsCBinOp CShrOp where operation | .shr => .shr
+instance : IsCBinOp CLandOp where operation | .land => .land
+instance : IsCBinOp CLorOp where operation | .lor => .lor
 
 /-- Group: arithmetic (`+ - * / %`). -/
 class IsArithBinOp (Op : Type) extends IsCBinOp Op where
@@ -122,24 +130,24 @@ class IsShiftBinOp (Op : Type) extends IsCBinOp Op where
 /-- Group: logic (`&& ||`, return signed int). -/
 class IsLogicBinOp (Op : Type) extends IsCBinOp Op where
 
-instance : IsArithBinOp CAddOp where emitBin | .add => "+"
-instance : IsArithBinOp CSubOp where emitBin | .sub => "-"
-instance : IsArithBinOp CMulOp where emitBin | .mul => "*"
-instance : IsArithBinOp CDivOp where emitBin | .div => "/"
-instance : IsArithBinOp CModOp where emitBin | .mod => "%"
-instance : IsCmpBinOp CLtOp where emitBin | .lt => "<"
-instance : IsCmpBinOp CLeOp where emitBin | .le => "<="
-instance : IsCmpBinOp CEqOp where emitBin | .eq => "=="
-instance : IsCmpBinOp CGeOp where emitBin | .ge => ">="
-instance : IsCmpBinOp CGtOp where emitBin | .gt => ">"
-instance : IsCmpBinOp CNeOp where emitBin | .ne => "!="
-instance : IsBitwiseBinOp CAndOp where emitBin | .and => "&"
-instance : IsBitwiseBinOp COrOp where emitBin | .or => "|"
-instance : IsBitwiseBinOp CXorOp where emitBin | .xor => "^"
-instance : IsShiftBinOp CShlOp where emitBin | .shl => "<<"
-instance : IsShiftBinOp CShrOp where emitBin | .shr => ">>"
-instance : IsLogicBinOp CLandOp where emitBin | .land => "&&"
-instance : IsLogicBinOp CLorOp where emitBin | .lor => "||"
+instance : IsArithBinOp CAddOp where operation | .add => .add
+instance : IsArithBinOp CSubOp where operation | .sub => .sub
+instance : IsArithBinOp CMulOp where operation | .mul => .mul
+instance : IsArithBinOp CDivOp where operation | .div => .div
+instance : IsArithBinOp CModOp where operation | .mod => .mod
+instance : IsCmpBinOp CLtOp where operation | .lt => .lt
+instance : IsCmpBinOp CLeOp where operation | .le => .le
+instance : IsCmpBinOp CEqOp where operation | .eq => .eq
+instance : IsCmpBinOp CGeOp where operation | .ge => .ge
+instance : IsCmpBinOp CGtOp where operation | .gt => .gt
+instance : IsCmpBinOp CNeOp where operation | .ne => .ne
+instance : IsBitwiseBinOp CAndOp where operation | .and => .and
+instance : IsBitwiseBinOp COrOp where operation | .or => .or
+instance : IsBitwiseBinOp CXorOp where operation | .xor => .xor
+instance : IsShiftBinOp CShlOp where operation | .shl => .shl
+instance : IsShiftBinOp CShrOp where operation | .shr => .shr
+instance : IsLogicBinOp CLandOp where operation | .land => .land
+instance : IsLogicBinOp CLorOp where operation | .lor => .lor
 
 /-- The homogeneous raw operator's result can be inferred from its operands.
 Checked mixed addition inserts the required conversions at construction. -/
@@ -163,9 +171,5 @@ instance : BinOpSig CShlOp (CIntType sz signed) (PromotedInteger sz signed) wher
 instance : BinOpSig CShrOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : BinOpSig CLandOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CLorOp α (CIntType .I32 true) where
-
-/-- Emit (generic over `Op`). Keeps old `emitBinOp op` call shape. -/
-def emitBinOp {Op : Type} [IsCBinOp Op] (op : Op) : String :=
-  IsCBinOp.emitBin op
 
 end LeanC
