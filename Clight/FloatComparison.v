@@ -70,13 +70,6 @@ Proof.
   - rewrite <- (compare_double op _ _ _ _ X Y). destruct op; reflexivity.
 Qed.
 
-Local Lemma widened_single f obs (O : observesFloat binary32 (Vsingle f) obs) :
-    observesFloat binary64 (Vfloat (Float.of_single f)) (changeFormat binary32 binary64 obs).
-Proof.
-  destruct (float_format_cast binary32 binary64 _ _ Memory.Mem.empty O) as [v [C V]].
-  change (Some (Vfloat (Float.of_single f)) = Some v) in C. injection C as <-. exact V.
-Qed.
-
 Theorem float_comparison_formats ce m op a b x y ox oy
     (X : observesFloat a x ox) (Y : observesFloat b y oy) :
     sem_binary_operation ce (comparisonOperator op) x (floatType a) y (floatType b) m =

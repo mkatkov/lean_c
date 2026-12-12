@@ -58,7 +58,7 @@ Qed.
 Local Lemma scale_positive k : 0 <= k -> 0 < shiftScale k.
 Proof. intro K. rewrite shiftScale_power by exact K. apply Z.pow_pos_nonneg; lia. Qed.
 
-Local Lemma aligned_correct fmt s m e (M : 0 <= m) :
+Lemma aligned_correct fmt s m e (M : 0 <= m) :
   classifyFull (SF2FF (BinarySingleNaN.binary_round_aux (floatPrecision fmt) (floatMaxExponent fmt)
       mode_NE s m e loc_Exact)) = roundAligned fmt s m e.
 Proof.
@@ -81,14 +81,14 @@ Proof.
   destruct (ex + dropCount fmt q ex <=? topExponent fmt); reflexivity.
 Qed.
 
-Local Lemma iter_double p k : Zpos (Pos.iter xO p k) = Zpos p * 2 ^ Zpos k.
+Lemma iter_double p k : Zpos (Pos.iter xO p k) = Zpos p * 2 ^ Zpos k.
 Proof.
   induction k using Pos.peano_ind; [change (Zpos p~0 = Zpos p * 2); lia|].
   rewrite Pos.iter_succ, Pos2Z.inj_succ, Z.pow_succ_r by lia.
   change (Zpos ((Pos.iter xO p k)~0)) with (Z.double (Zpos (Pos.iter xO p k))). rewrite Z.double_spec, IHk. ring.
 Qed.
 
-Local Lemma round_positive fmt s p e :
+Lemma round_positive fmt s p e :
   classifyFull (SF2FF (BinarySingleNaN.binary_round (floatPrecision fmt) (floatMaxExponent fmt) mode_NE s p e)) =
     normalizeDyadic fmt s (Zpos p) e.
 Proof.
@@ -112,14 +112,14 @@ Proof.
   destruct s; cbn [cond_Zopp Z.opp BinarySingleNaN.binary_normalize]; rewrite B2SF_SF2B; apply round_positive.
 Qed.
 
-Local Lemma quiet32 p : Zpos (quiet_nan_32_payload p) = quietPayload binary32 (Zpos p).
+Lemma quiet32 p : Zpos (quiet_nan_32_payload p) = quietPayload binary32 (Zpos p).
 Proof.
   unfold quiet_nan_32_payload, quietPayload. rewrite P_mod_two_p_eq.
   change (Zpos (Z.to_pos (Zpos (Pos.lor p 4194304) mod 8388608)) =
     Z.max 1 (Zpos (Pos.lor p 4194304) mod 8388608)).
   destruct (Zpos (Pos.lor p 4194304) mod 8388608); cbn [Z.to_pos]; lia.
 Qed.
-Local Lemma quiet64 p : Zpos (quiet_nan_64_payload p) = quietPayload binary64 (Zpos p).
+Lemma quiet64 p : Zpos (quiet_nan_64_payload p) = quietPayload binary64 (Zpos p).
 Proof.
   unfold quiet_nan_64_payload, quietPayload. rewrite P_mod_two_p_eq.
   change (Zpos (Z.to_pos (Zpos (Pos.lor p 2251799813685248) mod 4503599627370496)) =
@@ -277,3 +277,10 @@ Example narrowing_boundaries :
   changeFormat binary64 binary32 (bitPattern 0x380fffffe0000000) = bitPattern 0x00800000 /\
   changeFormat binary64 binary32 (bitPattern 0x47effffff0000000) = bitPattern 0x7f800000.
 Proof. repeat split; reflexivity. Qed.
+
+Lemma widened_single f obs (O : observesFloat binary32 (Vsingle f) obs) :
+    observesFloat binary64 (Vfloat (Float.of_single f)) (changeFormat binary32 binary64 obs).
+Proof.
+  destruct (float_format_cast binary32 binary64 _ _ Memory.Mem.empty O) as [v [C V]].
+  change (Some (Vfloat (Float.of_single f)) = Some v) in C. injection C as <-. exact V.
+Qed.

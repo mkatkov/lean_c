@@ -33,7 +33,7 @@ def decodeFields (fmt : BinaryFloatFormat) (s : Bool) (m e : Int) : FloatClass :
 def decodeBits (fmt : BinaryFloatFormat) (bits : Int) : FloatClass := float_shared% "decodeBits"
 private abbrev maxZ := @max Int _
 private abbrev magnitudeLog (z : Int) : Int := z.natAbs.log2
-private abbrev absZ := Int.natAbs
+private abbrev absZ (z : Int) : Int := z.natAbs
 private abbrev toZ := Int.ofNat
 private abbrev naturalBits := Int.toNat
 private abbrev orBits := Nat.lor
@@ -85,6 +85,29 @@ def compareFormatsAt (op : CmpOp) (a b dst : BinaryFloatFormat) (x y : FloatObse
   float_shared% "compareFormatsAt"
 def compareFormats (op : CmpOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : Int :=
   float_shared% "compareFormats"
+private abbrev payloadBit := Nat.testBit
+private abbrev both := Bool.and
+private abbrev xorSign := Bool.xor
+private abbrev sameSign (x y : Bool) := x == y
+private abbrev minZ := @min Int _
+def quietBitNumber (fmt : BinaryFloatFormat) : Nat := float_shared% "quietBitNumber"
+def hasQuietBit (fmt : BinaryFloatFormat) (p : Int) : Bool := float_shared% "hasQuietBit"
+def quietClass (fmt : BinaryFloatFormat) (s : Bool) (p : Int) : FloatClass := float_shared% "quietClass"
+def binaryNaN (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass := float_shared% "binaryNaN"
+def alignedMantissa (s : Bool) (m e base : Int) : Int := float_shared% "alignedMantissa"
+def normalizedSum (fmt : BinaryFloatFormat) (z e : Int) : FloatClass := float_shared% "normalizedSum"
+def addFiniteAt (fmt : BinaryFloatFormat) (sx : Bool) (m e : Int) (sy : Bool) (n f base : Int) : FloatClass :=
+  float_shared% "addFiniteAt"
+def addClasses (fmt : BinaryFloatFormat) (nan x y : FloatClass) : FloatClass := float_shared% "addClasses"
+def multiplyClasses (fmt : BinaryFloatFormat) (nan x y : FloatClass) : FloatClass := float_shared% "multiplyClasses"
+open RingOp in
+def ringClasses (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass := float_shared% "ringClasses"
+def floatRing (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation := float_shared% "floatRing"
+
+def floatRingAt (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  float_shared% "floatRingAt"
+def floatRingFormats (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  float_shared% "floatRingFormats"
 def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int := float_shared% "truncateFloat"
 def castRegister (k : IntKind) : IntKind := float_shared% "castRegister"
 def narrowTruncated (k : IntKind) (z : Int) : Option Int := float_shared% "narrowTruncated"
@@ -131,10 +154,12 @@ inductive ScalarTree where
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree) | scalarCast (dst : ScalarKind) (a : ScalarTree)
   | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
   | scalarCompare (op : CmpOp) (l r : ScalarTree)
+  | scalarRing (op : RingOp) (l r : ScalarTree)
 inductive ScalarObservation where | integerResult (z : Int) | floatResult (v : FloatObservation)
 open ScalarKind ScalarTree ScalarObservation
 
 def unaryKind (op : FloatUnaryOp) (k : ScalarKind) : ScalarKind := float_shared% "unaryKind"
+def ringKind (a b : ScalarKind) : ScalarKind := float_shared% "ringKind"
 def scalarKind (t : ScalarTree) : ScalarKind := float_shared% "scalarKind"
 def castObservation (src dst : ScalarKind) (v : ScalarObservation) : Option ScalarObservation :=
   float_shared% "castObservation"
@@ -144,12 +169,16 @@ def unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarObservati
   float_shared% "unaryObservation"
 def compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation :=
   float_shared% "compareObservation"
+def ringObservation (op : RingOp) (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation :=
+  float_shared% "ringObservation"
 def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation := float_shared% "scalarMeaning"
 def scalarCastTag (c : Nat) : Option ScalarKind := float_shared% "scalarCastTag"
 def addScalarCast (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarCast"
 def addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) : Option ScalarTree := float_shared% "addFloatUnary"
 def addScalarOp (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarOp"
-def addFloatCompare (op : CmpOp) (l r : ScalarTree) : Option ScalarTree := float_shared% "addFloatCompare"
+def addFloatBinary (node : ScalarTree → ScalarTree → ScalarTree) (l r : ScalarTree) : Option ScalarTree :=
+  float_shared% "addFloatBinary"
+def addFloatCompare (op : CmpOp) : ScalarTree → ScalarTree → Option ScalarTree := float_shared% "addFloatCompare"
 private abbrev tagNumber := Int.toNat
 def packetFloatLeaf (tag : Int) (a : IntTree) : Option ScalarTree := float_shared% "packetFloatLeaf"
 def decodeScalarPacket (p : IntTree) : Option ScalarTree := float_shared% "decodeScalarPacket"

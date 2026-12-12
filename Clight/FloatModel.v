@@ -217,20 +217,78 @@ Definition compareFormatsAt (op : CmpOp) (a b dst : BinaryFloatFormat) (x y : Fl
 Definition compareFormats (op : CmpOp) (a b : BinaryFloatFormat) (x y : FloatObservation) :=
   compareFormatsAt op a b (commonFloatFormat a b) x y.
 
+(* AArch64 takes the first signaling NaN, then the first quiet NaN.
+   Invalid operations without a NaN operand produce the positive default NaN. *)
+Definition quietBitNumber (fmt : BinaryFloatFormat) : N :=
+  match fmt with | binary32 => 22 | binary64 => 51 end.
+Definition payloadBit := N.testbit.
+Definition hasQuietBit (fmt : BinaryFloatFormat) (p : Z) :=
+  payloadBit (naturalBits p) (quietBitNumber fmt).
+Definition quietClass (fmt : BinaryFloatFormat) (s : bool) (p : Z) := ieeeNaN s (quietPayload fmt p).
+Definition binaryNaN (fmt : BinaryFloatFormat) (x y : FloatClass) :=
+  match x, y with
+  | ieeeNaN sx px, ieeeNaN sy py =>
+      if both (hasQuietBit fmt px) (boolNot (hasQuietBit fmt py))
+      then quietClass fmt sy py else quietClass fmt sx px
+  | ieeeNaN s p, _ | _, ieeeNaN s p => quietClass fmt s p
+  | _, _ => ieeeNaN false (floorDiv (fractionSpan fmt) 2) end.
+
+Definition minZ := Z.min. Definition xorSign := xorb. Definition sameSign := Bool.eqb.
+Definition alignedMantissa (s : bool) (m e base : Z) :=
+  signMagnitude s (zmul m (shiftScale (zsub e base))).
+Definition normalizedSum (fmt : BinaryFloatFormat) (z e : Z) :=
+  normalizeDyadic fmt (lessZ z 0) (absZ z) e.
+Definition addFiniteAt (fmt : BinaryFloatFormat) (sx : bool) (m e : Z) (sy : bool) (n f base : Z) :=
+  normalizedSum fmt (zadd (alignedMantissa sx m e base) (alignedMantissa sy n f base)) base.
+Definition addClasses (fmt : BinaryFloatFormat) (nan x y : FloatClass) :=
+  match x, y with
+  | ieeeNaN _ _, _ | _, ieeeNaN _ _ => nan
+  | ieeeInfinity sx, ieeeInfinity sy => if sameSign sx sy then x else nan
+  | ieeeInfinity _, _ => x | _, ieeeInfinity _ => y
+  | ieeeZero sx, ieeeZero sy => ieeeZero (both sx sy)
+  | ieeeZero _, _ => y | _, ieeeZero _ => x
+  | ieeeFinite sx m e, ieeeFinite sy n f => addFiniteAt fmt sx m e sy n f (minZ e f) end.
+Definition multiplyClasses (fmt : BinaryFloatFormat) (nan x y : FloatClass) :=
+  match x, y with
+  | ieeeNaN _ _, _ | _, ieeeNaN _ _ | ieeeInfinity _, ieeeZero _ | ieeeZero _, ieeeInfinity _ => nan
+  | ieeeInfinity sx, ieeeInfinity sy | ieeeInfinity sx, ieeeFinite sy _ _ | ieeeFinite sx _ _, ieeeInfinity sy =>
+      ieeeInfinity (xorSign sx sy)
+  | ieeeZero sx, ieeeZero sy | ieeeZero sx, ieeeFinite sy _ _ | ieeeFinite sx _ _, ieeeZero sy =>
+      ieeeZero (xorSign sx sy)
+  | ieeeFinite sx m e, ieeeFinite sy n f => roundAligned fmt (xorSign sx sy) (zmul m n) (zadd e f) end.
+Definition ringClasses (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatClass) :=
+  match op with
+  | sumOp => addClasses fmt (binaryNaN fmt x y) x y
+  | differenceOp => addClasses fmt (binaryNaN fmt x y) x (negClass y)
+  | productOp => multiplyClasses fmt (binaryNaN fmt x y) x y end.
+Definition floatRing (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) :=
+  bitPattern (encodeClass fmt (ringClasses op fmt (observationClass fmt x) (observationClass fmt y))).
+
+Definition floatRingAt (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) :=
+  floatRing op dst (changeFormat a dst x) (changeFormat b dst y).
+Definition floatRingFormats (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) :=
+  floatRingAt op a b (commonFloatFormat a b) x y.
+
 Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat).
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
   | scalarCast (dst : ScalarKind) (a : ScalarTree)
   | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
-  | scalarCompare (op : CmpOp) (l r : ScalarTree).
+  | scalarCompare (op : CmpOp) (l r : ScalarTree)
+  | scalarRing (op : RingOp) (l r : ScalarTree).
 Inductive ScalarObservation := integerResult (z : Z) | floatResult (v : FloatObservation).
 
 Definition unaryKind (op : FloatUnaryOp) (k : ScalarKind) :=
   match op with | floatNeg => k | floatNot => scalarInt s32 end.
+Definition ringKind (a b : ScalarKind) :=
+  match a, b with
+  | scalarFloat f, scalarFloat g => scalarFloat (commonFloatFormat f g)
+  | _, _ => scalarInt s32 end.
 Fixpoint scalarKind (t : ScalarTree) := match t with
   | integerLeaf a => scalarInt (integerKind a)
   | floatingLeaf a => scalarFloat (floatKind a)
   | scalarCompare _ _ _ => scalarInt s32
+  | scalarRing _ l r => ringKind (scalarKind l) (scalarKind r)
   | scalarCast dst _ => dst | scalarUnary op a => unaryKind op (scalarKind a) end.
 
 Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
@@ -253,10 +311,16 @@ Definition compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObser
   | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (integerResult (compareFormats op f g ox oy))
   | _, _, _, _ => None end.
 
+Definition ringObservation (op : RingOp) (a b : ScalarKind) (x y : ScalarObservation) :=
+  match a, b, x, y with
+  | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (floatResult (floatRingFormats op f g ox oy))
+  | _, _, _, _ => None end.
 Fixpoint scalarMeaning (lookup : N -> option (IntKind * Z)) (t : ScalarTree) : option ScalarObservation :=
   match t with
   | integerLeaf a => bind1 (fun z => Some (integerResult z)) (intMeaning lookup a)
   | floatingLeaf a => bind1 (fun v => Some (floatResult v)) (floatMeaning lookup a)
+  | scalarRing op l r => bind2 (ringObservation op (scalarKind l) (scalarKind r))
+                               (scalarMeaning lookup l) (scalarMeaning lookup r)
   | scalarCompare op l r => bind2 (compareObservation op (scalarKind l) (scalarKind r))
                                   (scalarMeaning lookup l) (scalarMeaning lookup r)
   | scalarUnary op a => bind1 (unaryObservation op (scalarKind a)) (scalarMeaning lookup a)
@@ -281,9 +345,10 @@ Definition addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) :=
 Definition addScalarOp (c : N) (a : ScalarTree) :=
   if sameN c 78 then addFloatUnary floatNeg a else
   if sameN c 33 then addFloatUnary floatNot a else addScalarCast c a.
-Definition addFloatCompare (op : CmpOp) (l r : ScalarTree) :=
+Definition addFloatBinary (node : ScalarTree -> ScalarTree -> ScalarTree) (l r : ScalarTree) :=
   match scalarKind l, scalarKind r with
-  | scalarFloat _, scalarFloat _ => Some (scalarCompare op l r) | _, _ => None end.
+  | scalarFloat _, scalarFloat _ => Some (node l r) | _, _ => None end.
+Definition addFloatCompare (op : CmpOp) := addFloatBinary (scalarCompare op).
 
 (* The B envelope reuses the integer tree's self-delimiting postfix encoding.
    Its internal nodes frame syntax only. Integer leaves retain their original
@@ -296,6 +361,7 @@ Fixpoint decodeScalarPacket (p : IntTree) : option ScalarTree :=
   | intUnary opposite a => Some (integerLeaf a)
   | intBit bitAnd (intLit u8 tag) a => packetFloatLeaf tag a
   | intBit bitOr (intLit u8 tag) a => bind1 (addScalarOp (tagNumber tag)) (decodeScalarPacket a)
+  | intRing op l r => bind2 (addFloatBinary (scalarRing op)) (decodeScalarPacket l) (decodeScalarPacket r)
   | intCompare op l r => bind2 (addFloatCompare op) (decodeScalarPacket l) (decodeScalarPacket r)
   | _ => None end.
 Fixpoint decodeScalarChars (w : list ascii) : option ScalarTree :=

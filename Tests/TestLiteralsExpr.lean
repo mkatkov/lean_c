@@ -240,6 +240,19 @@ example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (b : CheckedScala
       some (.integerResult (compareFormats .equalTo .binary64 .binary64
         (integerObservation .binary64 (compareFormats .differentFrom .binary32 .binary64 (f x) (g x))) (g x))) := by
   exact (CheckedScalarExpr.floatCompare .equalTo ((CheckedScalarExpr.floatCompare .differentFrom a b).toFloat .binary64) b).word_correct.2.2 x
+-- Exact cancellation, signed zero, invalid products and signaling-NaN priority.
+example : floatRing .differenceOp .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x3f800000) = .bitPattern 0 := rfl
+example : floatRing .sumOp .binary64 (.bitPattern 0x8000000000000000) (.bitPattern 0x8000000000000000) =
+    .bitPattern 0x8000000000000000 := rfl
+example : floatRing .productOp .binary32 (.bitPattern 0x80000000) (.bitPattern 0x3f800000) =
+    .bitPattern 0x80000000 := rfl
+example : floatRing .productOp .binary32 (.bitPattern 0) (.bitPattern 0x7f800000) = .bitPattern 0x7fc00000 := rfl
+example : floatRing .differenceOp .binary32 (.bitPattern 0x7fc00001) (.bitPattern 0xff800002) =
+    .bitPattern 0xffc00002 := rfl
+example (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g)
+    (x : Input) : ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatArithmetic op a b.floatNeg).term.word =
+      some (.floatResult (floatRingFormats op src dst (f x) (negFloat dst (g x)))) :=
+  (CheckedScalarExpr.floatArithmetic op a b.floatNeg).word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/
