@@ -1,0 +1,709 @@
+# Is a LeanC program a proof of its specification?
+
+**Only for parts of the construction today.** A variable reference proves its slot and type. Checked integer operations can prove a result for every permitted input. The general expression type and the program certificate still allow an unconditional division by zero. The first priority is to close that gap at construction. There is no reason to discard the existing Clight arithmetic or memory proofs to do that.
+
+This audit covers the `expressions` branch at `2763cdf` and the accompanying documentation and proof probe edits. The [file inventory](#file-inventory) includes all 368 files tracked at the start of the audit, plus this document. It excludes Git internals, ignored build products and dependency checkouts. See the [lowering comparisons](#which-files-duplicate-lowering), [review order](#review-order) and [Lean counterexamples](#reproducing-the-counterexamples).
+
+## What the type must establish
+
+A proposition in Lean is a type. A program can serve as a proof when **constructing it requires evidence for the specification chosen by the author**. A declaration such as `sound : Prop` lets an instance choose a proposition, even `False`. A field such as `declared : lookup i = some α` requires a proof of a specific claim about this slot. Similarly, an expression returning a signed integer says little about which integer it returns, or whether it returns one at all.
+
+The [project intent](ideas.md) separates two obligations. These are criteria for evaluating the files. They leave open how the public types and instances should be arranged.
+
+1. **Source construction.** Fix the context, input assumptions, required behavior and resource limits. Combine evidence from the operands. On every admitted input, evaluation must be defined and produce the specified value or location, allowed effects and resulting memory. LeanC derives time, memory and the required extensions under their declared models. Missing evidence prevents construction with those requirements. An author may have to prove a mathematical fact such as a range bound or a recurrence.
+2. **Lowering.** For every such construction, the library supplies the exact Clight code and a reusable proof. Each input must have a matching target state. From every permitted matching state, the implementation must make the promised progress and meet the specified type, value, memory and trace conditions. A client should supply no proof about individual Clight instructions. External contracts and target assumptions must be stated. The first target is CompCert4Lean’s x86-64 Clight semantics. C text and machine code require further preservation results.
+
+A separate theorem is useful when it proves one library rule for **all** operands, or when an author derives an additional consequence of an already established contract. The warning sign is a client rebuilding the evaluation of a completed tree to obtain its **first** behavior guarantee. Whether a file uses `def`, `theorem`, a class or a dependent record does not settle this question. Look at which premises a constructor actually requires and which results a caller can extract.
+
+## Follow one expression
+
+| Question | Evidence in this repository | What follows |
+|---|---|---|
+| Is the variable declared? | [`CVarRef.declared`](../LeanC/Variables.lean#L10) fixes the slot and [`HasStructField.declared`](../LeanC/Expr.lean#L77) does the analogous job for fields. | An inhabitant requires the lookup equality. Reading a value still needs initialization. |
+| Can the author build `x + 1` without proving its value? | [`inc`](../Examples/SourceComplexity.lean#L160) builds the syntax. [`increment`](../Examples/SourceComplexity.lean#L164) later supplies the variable, literal and addition evaluation derivation. | Yes. The author’s useful premise is that the sum fits. Repeating the shape of the expression in the proof is avoidable work. |
+| Do we already compose value proofs? | [`CheckedInteger.ring`](../LeanC/Clight/Integer.lean#L302) and [`division`](../LeanC/Clight/Integer.lean#L318) use the operand evaluations and operation-specific safety conditions. | Yes, in this family. The resource obligation for the actual context is still handled separately. |
+| Is the context fixed strongly enough? | [`ScopedDraft`](../LeanC/Context.lean#L127) indexes bindings. Its `requiresCost` field is a value. [`ResourceProof`](../LeanC/ExprUsage.lean#L207) refers to the particular context and operation. | Contexts with the same slots can have distinct budgets. A bare `CExpr (ScopedDraft slots) α` cannot distinguish those budgets. |
+| Does obtaining a target tree establish source definedness? | [`certifyI32`](../LeanC/Native/Certificate.lean#L40) requires structural membership. Its evaluation clause assumes a source evaluation. [`DefinedI32`](../LeanC/Construction.lean#L53) requires one for every input in a nonempty domain. | Only the stronger route rules out unconditional `1 / 0`. Dead branches can legitimately contain an operation whose safety follows only when its branch runs. |
+| Must a client prove generated instructions correct? | [`DefinedI32.implements`](../LeanC/Native/Construction.lean#L69) proves the family rule. [`Examples.PackedCall.delivered`](../Examples/NativePackedCall.lean#L19) obtains a statement with evidence before the later `run` corollary. | These routes demonstrate proof reuse. [The two-argument client](../Examples/NativeArguments.lean#L58) constructs a callee return and linking argument. |
+| Can the whole program still escape those obligations? | [`mkFuncWithBody`](../LeanC/Func.lean#L130) needs cost inequalities. [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) checks the registry and bounds. [`emitProgram`](../LeanC/Emit.lean#L25) accepts that evidence. | Yes. Lean accepted a constant-time, constant-memory program with body `1 / 0`. Its prototype printer produced the division. This is a weakness of the stated certificate. Lean proved exactly that weaker claim. |
+
+## Which files duplicate lowering?
+
+**The clearest duplication is the signed-I32 arithmetic path.** The 15 files marked **Case** are a different issue. Six are source specializations and nine work with Clight. They do not contain 15 implementations of call lowering.
+
+Lowering means constructing the actual Clight expression or statement. Compare the source term, its contract and the delivered AST separately. Equal ASTs say nothing by themselves about the cost of constructing two different source computations. The following five comparisons are checked by `lake env lean Clight/CompCert4LeanProbe.lean`. They introduce no production entry point.
+
+| Comparison | What Lean proves | Consequence |
+|---|---|---|
+| [Signed I32 against general integers](../Clight/CompCert4LeanProbe.lean#L1348) | For every `DefinedI32` expression, a `CheckedInteger` exists at signed 32 bits with the same original `CExpr`, input family, result function and resource obligation in the same context. Its Clight expression is equal to the one delivered by the I32 path. | The general integer representation covers this family. This inclusion is one-way. The proof uses the underlying integer constructors so it can preserve the exact tree. |
+| [Small scalar against general integer code](../Clight/CompCert4LeanProbe.lean#L1368) | For every I32/U8 tree, there exists an integer tree with the same result kind and identical Clight syntax. | [Scalar.lower](../LeanC/Native/Scalar.lean#L17) and [lowerIntegerWith](../LeanC/Native/Integer.lean#L22) independently implement overlapping operations. The witness here is an internal tree. It need not come from the general public constructor. |
+| [Byte addition](../Clight/CompCert4LeanProbe.lean#L1422) | Adding the U8 literals 1 and 2 with [CheckedScalar.add](../LeanC/Clight/Scalar.lean#L170) and [CheckedInteger.ring](../LeanC/Clight/Integer.lean#L302) yields different Clight syntax. LeanC charges one work unit versus three at every input size. | The first relies on promotion in addition. The second inserts two explicit casts. Substituting the latter can break a fixed budget even though both have constant growth. This explains why the preceding two results are insufficient for a blanket replacement. |
+| [Floating operations](../Clight/CompCert4LeanProbe.lean#L1445) | On operands from `FloatCode.ofScalar`, the incremental negation, logical negation, format cast and mixed comparison builders agree exactly with [lowerScalarExpr](../LeanC/Native/ScalarExpr.lean#L20). | There is overlap for those operations. A builder can also consume a separately certified operand. The proof covers the specified common inputs. |
+| [Zero arguments](../Clight/CompCert4LeanProbe.lean#L1413) | The typed argument wrapper around an empty call reduces to the same [callCode](../LeanC/Native/ExternalCall.lean#L62) statement as the nullary route. | [CertifiedCall](../LeanC/Native/CertifiedCall.lean#L64) and [TypedCall](../LeanC/Native/TypedCall.lean#L74) share the instruction builder. Their linking, readiness and return obligations still need comparison. |
+
+### What the call specializations actually repeat
+
+The following findings come from following definitions in the source. The equality proofs above have narrower statements.
+
+| Files | Work already shared | Remaining specialization |
+|---|---|---|
+| [IntegerCall](../LeanC/Native/IntegerCall.lean#L111), [CallIndex](../LeanC/Native/CallIndex.lean#L31) | The unary function uses `certifyCallIn`. Its body uses `lowerIntegerWith` with frame slots. The index uses `certifyArrayAfterIn`. | Establish the linked function and prove that the caller’s selected array element is still initialized. |
+| [CallStore](../LeanC/Native/CallStore.lean#L69), [HeapCallStore](../LeanC/Native/HeapCallStore.lean#L86), [PackedCall](../LeanC/Native/PackedCall.lean#L49), [CallOffset](../LeanC/Native/CallOffset.lean#L36) | [Argument.thenUse](../LeanC/Native/OperandUse.lean#L22) sequences the call with a consumer. | The consumers build the specific assignment or offset operation. They prove different facts about a frame, live heap, packed carrier or final address. Repetition lies in composing the effects and establishing the next precondition. |
+| [IntegerPair](../LeanC/Native/IntegerPair.lean#L184), [DoubleCallStore](../LeanC/Native/DoubleCallStore.lean#L43) | Both use the paired execution rule and [Arguments.wrap](../LeanC/Native/Arguments.lean#L42). | The first combines saved values with an operator. The second consumes them as value and displacement. Both need consistent linking and preservation of the first result. |
+| [WideSum](../LeanC/Native/WideSum.lean#L22), [CertifiedBinary](../LeanC/Native/CertifiedBinary.lean#L36), [IntegerPair.Binary.assign](../LeanC/Native/IntegerPair.lean#L232) | They share machine arithmetic laws. | They separately assemble the final binary assignment. WideSum widens I32 to I64, CertifiedBinary casts saved operands, and the pair rule reads already typed result temporaries. Similar structure does not imply identical code. |
+
+The six corresponding [source cases](#calls-and-combinations-that-deserve-review) specify the computation, resource admission and preservation premises. They do not emit Clight instructions. The earlier [Rocq integer lowering](../Clight/IntegerConversions.v) is another implementation in a different kernel. None of the five Lean comparisons proves a cross-kernel equivalence.
+
+## Where the files accumulate
+
+| Area | Evidence from the files | Assessment |
+|---|---|---|
+| Source expressions | The [small I32 tree](../LeanC/Clight.lean), [byte and I32 scalars](../LeanC/Clight/Scalar.lean), [general integers](../LeanC/Clight/Integer.lean), [mixed scalars](../LeanC/Clight/ScalarExpr.lean) and [control](../LeanC/Control.lean) have overlapping languages and judgments. | Compare how each maps back to the original `CExpr`. Keep value and conversion laws. Requiring a client to construct or validate the same tree twice is a candidate for removal. |
+| Calls in operands | There are separate source and target files for a call in an index, offset, store, packed write, pair and two-call store. | These cases reveal a missing general rule for composing effects. A read after a call depends on the new memory. An earlier result must survive a later argument. A repeated slot must have one implementation. Those are real obligations. |
+| Resource calculations | [CostSpec](../LeanC/CostSpec.lean) and [ExprResource](../LeanC/ExprResource.lean) compute charges. `CExpr.standard` proves agreement on the standard projections. [ExprUsage](../LeanC/ExprUsage.lean) describes possible usages and proves bounds. | The usage relation gives the bound something to quantify over. The two implementations of standard charges merit consolidation if their agreement and clients can be preserved. |
+| Context extensions | [`CResource`](../LeanC/Context.lean#L18) provides operations. [`ScopedDraft.admits`](../LeanC/ExprResource.lean#L155) applies a requirement to work and cells. [Target rules](../LeanC/Native/ResourceStore.lean) also handle additional history properties. | A mechanism for computing extra charges exists. The common source obligation does not automatically require a law and an acceptance proof for every additional resource. Clight transitions cannot stand in for source work. |
+| Storage and layout | [Source layout](../LeanC/FieldLayout.lean) computes coordinates. [Target layout](../LeanC/Native/FieldLayout.lean) proves agreement. [HeapCoverage](../LeanC/Native/HeapCoverage.lean) constructs matching memories. | Two representations are justified when a theorem connects a source declaration with actual target semantics. Preserve that theorem and the input witnesses. |
+| Earlier verification routes | The 35 Rocq units, the Lean text bridge and the hosted C99 example answer different questions. | Retire earlier paths by matching theorem scope, including whole-program outcomes. A text comparison or a successfully compiled example cannot supply a missing semantics proof. |
+
+## Review order
+
+These are recommendations for the next design review. This audit makes no API changes or deletion decisions.
+
+| Priority | Files marked Gap | Why these belong together |
+|---|---|---|
+| First, follow the path that prints the division | [Expr](../LeanC/Expr.lean), [Func](../LeanC/Func.lean), [Program](../LeanC/Program.lean), [Emit](../LeanC/Emit.lean) | The tree, function and program can all be constructed with insufficient semantic evidence. Strengthening the printer alone would leave the earlier stages unchanged. |
+| Review what a compiler client may assume | [Native/Certificate](../LeanC/Native/Certificate.lean) | Its conditional theorem is valid and useful inside lowering. Obtaining the code alone leaves source definedness unresolved. |
+| Correct the foundational sketches before building on them | [Values](../LeanC/Values.lean), [Processes](../LeanC/Processes.lean), [Stmt](../LeanC/Stmt.lean), [Prod](../LeanC/Prod.lean) | These permit a predicate without its evidence or a trivial statement claim. They illustrate the same design risk. They are not all required to reproduce the division example. |
+
+### Proposed sequence
+
+1. **Fix the meaning of a successful construction first.** Start with the nine files marked **Gap**. Require a defined result, effects and bounds in the author’s actual context for the unconditional division case below. Check the positive case too. A guard proving a divisor nonzero on the selected path must still allow the operation. Preserve internal syntax for compiler proofs where useful. Identify precisely which functions can release code under a claimed guarantee.
+2. **Make a small client the acceptance criterion.** In the [increment example](../Examples/SourceComplexity.lean#L160), the author should give the input contract and any needed arithmetic lemma. The operation combines the established operand facts and costs. Reuse [the checked integer constructors](../LeanC/Clight/Integer.lean#L243). An insufficient context must prevent constructing the requested program, even if the very same operands are usable in a different context.
+3. **Generalize composition where the cases proliferate.** Start from [Argument](../LeanC/Native/Argument.lean), [Arguments](../LeanC/Native/Arguments.lean), [CertifiedBinary](../LeanC/Native/CertifiedBinary.lean), [source sequences](../LeanC/OperationSequence.lean) and [target sequences](../LeanC/Native/OperationSequence.lean). The 15 **Case** files are a review list. For each, prove the general rule recovers its domain, evaluation order, conversions, memory and trace behavior, freshness, callee identity and costs. Include a call that changes a later operand’s input. No specialization should disappear merely because a general rule has a similar name.
+4. **Keep implementation proofs behind the source contract.** Reuse [Coverage](../LeanC/Native/Coverage.lean#L65) for entry-state existence. Review the actual origin and postcondition chosen for [Certified](../LeanC/Native/CertifiedExpression.lean#L34). A generic parameter of type `Prop` can be instantiated with a weak claim. Separate a program-specific mathematical result, such as a sorting permutation theorem, from the library’s obligation to implement the verified algorithm.
+5. **Clean up after checking dependencies.** Review import shims, the unused producer sketch and duplicate build logs first. Move source-only definitions out of misleading directories when changing module boundaries. Retire the two-kernel path only after matching its required claims, replacing the exporter and test dependencies and checking a clean Lean build without Rocq inputs. See [the migration record](expression_hardening.md#retiring-the-rocq-build).
+
+## Import findings
+
+The counts below use local Lean imports, followed transitively, with `RocqModels` resolved through [Lake](../lakefile.toml). A dependency means that a module is loaded. It gives no evidence that a particular theorem is used or that the module cannot be simplified.
+
+- **250 LeanC files.** [LeanC.Native](../LeanC/Native.lean) reaches 163 of the 164 files under `LeanC/Native/`. The remaining [ControlUsage](../LeanC/Native/ControlUsage.lean) is a compatibility import. No LeanC file imports an example. The other two library files with no direct local importer are [Memory](../LeanC/Memory.lean) and [Prod](../LeanC/Prod.lean). Lake globs can still build these files and external users may import them.
+- **12 source examples.** None transitively imports CompCert4Lean or RocqModels. They do use source definitions under `LeanC/Clight/`. The source [FieldLayout](../LeanC/FieldLayout.lean) imports [Native/FieldPath](../LeanC/Native/FieldPath.lean), which imports [Native/CompositeOrder](../LeanC/Native/CompositeOrder.lean). Both are target-independent. Deleting these directories by name would remove source semantics.
+- **31 native examples.** All transitively import CompCert4Lean and none imports RocqModels. [NativeAllowed](../Examples/NativeAllowed.lean) alone reaches 35 example modules including itself. Many example proofs share fixtures through long import chains. Split out genuinely shared fixtures before inferring that every imported example is needed by the algorithm.
+- **10 Lean files still depend on embedded Rocq text**, counting [RocqModels](../Clight/RocqModels.lean) itself, the four `Shared*` files, the Clight allocation example and exporter, TestLiteralsExpr, TestEmit and the test runner. [The shell script](../Clight/check.sh) separately names all 35 Rocq units. A clean native example build and a clean default build therefore have different dependencies.
+
+## File inventory
+
+Each row gives a file’s primary role, a representative declaration where applicable, and the contribution or gap to inspect. Links on declarations point to the audited source lines. Several files have more than one responsibility. The counts group files by their main responsibility. They say nothing about how many properties have been proved or how many files could be removed.
+
+| Role | Files | How to interpret it |
+|---|---:|---|
+| Type | 9 | A declaration, index or classification needed to state a property. Inspect what values can inhabit it. |
+| Witness | 16 | Construction carries substantive evidence for a particular invariant. Other obligations can remain. |
+| Law | 30 | A reusable definition or theorem used to derive evidence for a family. |
+| Check | 10 | Source evidence is attached or required in a separate step. Inspect what raw object already exists and who supplies the derivation. |
+| Gap | 9 | A weaker interface can be mistaken for the intended guarantee. Restrict the claim or strengthen its premises. |
+| Case | 15 | A specialization worth comparing with a common composition rule. Preserve any extra premises and conclusions. |
+| Target | 150 | A Clight representation, semantics or preservation result for the library. Reuse without requiring new client proofs. |
+| Client | 46 | An example of using the rules. Check whether it illustrates a consequence or still constructs evidence the library should derive. |
+| Legacy | 53 | Earlier design, proof or export route. Check consumers and theorem coverage before retirement. |
+| Support | 21 | Build, test, rendering, compatibility or tooling. These can be necessary without proving the source contract. |
+| Guide | 10 | Requirements, status or navigation. Confirm implementation claims against the linked code. |
+
+### Jump to a file group
+
+- **LeanC** · [Declarations and context](#declarations-and-context) · [Source semantics and resource obligations](#source-semantics-and-resource-obligations) · [Source storage and effects](#source-storage-and-effects) · [Calls and combinations that deserve review](#calls-and-combinations-that-deserve-review) · [Programs and output](#programs-and-output) · [Complexity mathematics and extensions](#complexity-mathematics-and-extensions) · [Arithmetic and object models](#arithmetic-and-object-models)
+- **Clight proofs** · [Clight execution and delivery](#clight-execution-and-delivery) · [Integer and scalar lowering](#integer-and-scalar-lowering) · [Floating-point lowering](#floating-point-lowering) · [Control, operands and effects](#control-operands-and-effects) · [Calls and their specialized uses](#calls-and-their-specialized-uses)
+- **Memory and events** · [Frames and aggregate layout](#frames-and-aggregate-layout) · [Field memory and packed updates](#field-memory-and-packed-updates) · [Member arrays and static data](#member-arrays-and-static-data) · [Heap correspondence, access and assignment](#heap-correspondence-access-and-assignment) · [Allocation and resize implementation](#allocation-and-resize-implementation) · [Volatile accesses](#volatile-accesses)
+- **Clients** · [Source clients and resource examples](#source-clients-and-resource-examples) · [Clight clients for data and storage](#clight-clients-for-data-and-storage) · [Clight clients for effects and delivery](#clight-clients-for-effects-and-delivery) · [Earlier example and export routes](#earlier-example-and-export-routes) · [Tests and checks](#tests-and-checks)
+- **Earlier proofs** · [Rocq program and integers](#rocq-program-and-integers) · [Rocq floating point and scalars](#rocq-floating-point-and-scalars) · [Rocq objects and memory](#rocq-objects-and-memory) · [Checks and interoperability](#checks-and-interoperability)
+- **Repository** · [Project files and build](#project-files-and-build) · [Intent, plans and records](#intent-plans-and-records)
+
+### Declarations and context
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/TypeClasses.lean](../LeanC/TypeClasses.lean) | Type | [`IsCType`](../LeanC/TypeClasses.lean#L16) · Classifies C types, permitted pointees, members and resource keys. A field of type `Prop` names a proposition. An instance alone supplies no proof that the proposition holds. |
+| [LeanC/Types.lean](../LeanC/Types.lean) | Type | [`CStructType`](../LeanC/Types.lean#L194) · Declares widths, signs, qualifiers, pointers, bit-field carriers and widths, tagged aggregates and functions. Reuse these identities and member witnesses for layout and access. |
+| [LeanC/Scopes.lean](../LeanC/Scopes.lean) | Type | [`CVarScope`](../LeanC/Scopes.lean#L34) · Retains class witnesses for an ordered list of types. Lookup recovers the instance at a parameter position and keeps the argument type tied to the declaration. |
+| [LeanC/Context.lean](../LeanC/Context.lean) | Type | [`ScopedDraft`](../LeanC/Context.lean#L127) · Defines typed slots, resource composition, heterogeneous stores and accumulating requirements. `requiresCost` belongs to the context value. Two values of the same type can impose different limits. |
+| [LeanC/Variables.lean](../LeanC/Variables.lean) | Witness | [`CVarRef`](../LeanC/Variables.lean#L8) · A slot carries a lookup equality for its actual type. Same position forces equal types and weakening preserves the reference. Initialization remains a separate fact. |
+| [LeanC/Arrays.lean](../LeanC/Arrays.lean) | Type | [`CGlobalStaticMemoryBlock`](../LeanC/Arrays.lean#L57) · Carries static element type and length. Compare the alternate `CArrayType` and its pointer coercion before retaining two descriptions. Neither proves a live load. |
+| [LeanC/Memory.lean](../LeanC/Memory.lean) | Support | Re-exports Arrays, which imports Allocation. No declarations or local importers. Check external imports before retiring this compatibility path. |
+| [LeanC/Values.lean](../LeanC/Values.lean) | Gap | [`TypedValue`](../LeanC/Values.lean#L29) · Stores the conversion predicate as a parameter, yet `mk` needs no witness of it. The unsigned proposition reduces to `True`. Use actual range and conversion evidence for any certification. |
+| [LeanC/Literals.lean](../LeanC/Literals.lean) | Type | [`CLiteral`](../LeanC/Literals.lean#L37) · Defines typed constants, UTF-8 storage size and byte extraction, and integer and table fit predicates. A raw literal still needs validation when used as an expression. |
+| [LeanC/Ops.lean](../LeanC/Ops.lean) | Type | [`BinOpSig`](../LeanC/Ops.lean#L154) · Distinguishes operator types, classifications, signatures and promoted results. Signature instances say nothing about a particular divisor, shift count or overflow. |
+| [LeanC/Expr.lean](../LeanC/Expr.lean) | Gap | [`CExpr`](../LeanC/Expr.lean#L92) · Indexes syntax by context type and C type. Carries literal, cast, member and slot constraints. Computed indexing, dereference and calls still allow missing safety or contract evidence. |
+| [LeanC/Storage.lean](../LeanC/Storage.lean) | Law | [`Storage`](../LeanC/Storage.lean#L7) · Composes peak and retained storage through sequencing and alternatives. Reuse for overlapping lifetimes. The model using it chooses the unit. |
+
+### Source semantics and resource obligations
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Verification.lean](../LeanC/Verification.lean) | Law | [`I32EvaluatesIn`](../LeanC/Verification.lean#L37) · Defines initialized bindings and signed arithmetic evaluation. The derivation proves range, division safety and uniqueness and connects evaluated selectors and counts to heap requests. |
+| [LeanC/Construction.lean](../LeanC/Construction.lean) | Check | [`CExpr.constructI32`](../LeanC/Construction.lean#L60) · Accepts a finished expression and an evaluation derivation for every input. Packages the domain and derived cost evidence in `DefinedI32`. The client can still build syntax first. |
+| [LeanC/CostSpec.lean](../LeanC/CostSpec.lean) | Law | [`CostSpec`](../LeanC/CostSpec.lean#L80) · Relates size-dependent costs to growth classes and device limits. Also computes literal, expression and statement charges. Keep its agreement with the generic fold explicit. |
+| [LeanC/ExprResource.lean](../LeanC/ExprResource.lean) | Law | [`resource`](../LeanC/ExprResource.lean#L17) · Folds over operands, arguments and alternatives with `CResource`. Proves the standard projections agree with CostSpec. `ScopedDraft.admits` checks the time and cell projections. |
+| [LeanC/ExprUsage.lean](../LeanC/ExprUsage.lean) | Law | [`ResourceProof`](../LeanC/ExprUsage.lean#L207) · Gives possible work and cell usages and proves upper bounds for reads and assignments. Pairs those bounds with admission for the exact operation. No value or definedness follows. |
+| [LeanC/CallUsage.lean](../LeanC/CallUsage.lean) | Law | [`CFunc.invoke_at_size`](../LeanC/CallUsage.lean#L45) · Composes argument and call usage and transfers the callee bound at an actual size under a comparison premise. External costs remain assumptions. |
+| [LeanC/OperationSequence.lean](../LeanC/OperationSequence.lean) | Law | [`SequenceProof`](../LeanC/OperationSequence.lean#L20) · Combines both operations before accepting their joint limit. Carries cost evidence for the pair. A separate state relation connects a write to the following read. |
+| [LeanC/ScalarConstruction.lean](../LeanC/ScalarConstruction.lean) | Check | [`Prepared`](../LeanC/ScalarConstruction.lean#L207) · Proves constant work and scratch properties of pure scalar terms and restricts environments to scope. A second preparation step attaches domain and context to an already checked value. |
+| [LeanC/Control.lean](../LeanC/Control.lean) | Witness | [`Control`](../LeanC/Control.lean#L14) · Indexes conditionals, logical operations and conversions by the original expression. Evaluation tracks the selected path and tests. Reuse its branch premises. |
+| [LeanC/ControlUsage.lean](../LeanC/ControlUsage.lean) | Law | [`pathCost`](../LeanC/ControlUsage.lean#L22) · Relates evaluated guards to the charged path. Excludes skipped operands from actual usage and proves the bound against the enclosing expression. |
+| [LeanC/ControlConstruction.lean](../LeanC/ControlConstruction.lean) | Check | [`prepare`](../LeanC/ControlConstruction.lean#L62) · Requires an evaluation for each input, then establishes domain and cost evidence for integer control. Candidate for deriving that evidence during branch construction. |
+| [LeanC/FloatControl.lean](../LeanC/FloatControl.lean) | Check | [`FloatControl`](../LeanC/FloatControl.lean#L15) · Gives mixed integer and floating arms a common result, selected-path semantics and costs. Its preparation step still attaches the context separately. |
+| [LeanC/BinaryInteger.lean](../LeanC/BinaryInteger.lean) | Law | [`Apply`](../LeanC/BinaryInteger.lean#L28) · Gives a typed operation on two values, relates it to a source node and computes its charges. Reuse this operation rule with arbitrary justified operand executions. |
+
+### Source storage and effects
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Allocation.lean](../LeanC/Allocation.lean) | Witness | [`CDynamicMemoryBlock`](../LeanC/Allocation.lean#L50) · Indexes handles by heap and request. Preparation checks layout and byte bounds. Evaluated requests carry the computation and post-evaluation heap into allocation or resize. |
+| [LeanC/AllocationUsage.lean](../LeanC/AllocationUsage.lean) | Law | [`resizePaths`](../LeanC/AllocationUsage.lean#L75) · Bounds allocation alternatives, copying work and peak storage during resize. Includes the interval with both objects live and distinguishes work independent of size from linear copying. |
+| [LeanC/AllocationConstruction.lean](../LeanC/AllocationConstruction.lean) | Check | [`PreparedResize`](../LeanC/AllocationConstruction.lean#L58) · Couples evaluated counts, fresh allocation, resizing and release to limits and realizable inputs. The scalar family specializes the more general request mechanism. |
+| [LeanC/HeapSource.lean](../LeanC/HeapSource.lean) | Witness | [`ValidContents`](../LeanC/HeapSource.lean#L62) · Models scalar heap contents, valid initialized values, reads, writes and retained prefixes. Makes claims about known cells explicit instead of assuming arbitrary memory is initialized. |
+| [LeanC/HeapAccounting.lean](../LeanC/HeapAccounting.lean) | Law | [`liveSize`](../LeanC/HeapAccounting.lean#L18) · Proves live sizes and content validity across heap changes. Use its conditions to justify the source population of heaps accepted for lowering. |
+| [LeanC/ObjectConstruction.lean](../LeanC/ObjectConstruction.lean) | Check | [`Prepared`](../LeanC/ObjectConstruction.lean#L40) · Derives local storage from frame declarations and characterizes the selected address and slot. Checks the frame and source requirement together. |
+| [LeanC/FieldLayout.lean](../LeanC/FieldLayout.lean) | Law | [`locate`](../LeanC/FieldLayout.lean#L82) · Computes nested aggregate tables, placement and offsets from member encodings. Depends on target-independent FieldPath under Native. Keep the declaration as the source of identity. |
+| [LeanC/FieldValue.lean](../LeanC/FieldValue.lean) | Law | [`field_ranges`](../LeanC/FieldValue.lean#L86) · Establishes numeric range for plain field values and extracted bit windows. Useful for discharging representation premises of reads. |
+| [LeanC/FieldConstruction.lean](../LeanC/FieldConstruction.lean) | Check | [`DeclaredPath`](../LeanC/FieldConstruction.lean#L18) · Connects declarations, layout, initial carrier, reads and packed updates. Proofs for the selected field are reusable. Source preparation is still a separate interface. |
+| [LeanC/ArrayConstruction.lean](../LeanC/ArrayConstruction.lean) | Check | [`ArrayAccess`](../LeanC/ArrayConstruction.lean#L12) · Describes an array member and which initialized element a computed subscript reads. Separates forming an index from proving the selected read. |
+| [LeanC/StaticSource.lean](../LeanC/StaticSource.lean) | Law | [`resolve`](../LeanC/StaticSource.lean#L17) · Recovers a static literal from its source, with range and lookup facts. This supplies element meaning before symbols and memory blocks exist. |
+| [LeanC/StaticConstruction.lean](../LeanC/StaticConstruction.lean) | Check | [`PreparedRead`](../LeanC/StaticConstruction.lean#L126) · Combines static index evaluation, bounds, representable values and source charges. Uses control evidence for computed reads and packages the selected domain. |
+| [LeanC/PointerConstruction.lean](../LeanC/PointerConstruction.lean) | Check | [`Pointer`](../LeanC/PointerConstruction.lean#L10) · Describes paths from a typed pointer, checks intermediate displacements and distinguishes formation from live reads and writes. Root, extent and contents must match. |
+| [LeanC/ScalarStore.lean](../LeanC/ScalarStore.lean) | Witness | [`PreparedScalarStore`](../LeanC/ScalarStore.lean#L85) · Checks scalar right operands at the destination representation and derives updated field or heap contents and subsequent reads. Preserve these postconditions when generalizing assignment. |
+| [LeanC/PackedStore.lean](../LeanC/PackedStore.lean) | Law | [`replace`](../LeanC/PackedStore.lean#L11) · Defines bit replacement and proves round trip and preservation of disjoint bits. Its reload and neighbor results give meaningful source postconditions for packed assignment. |
+
+### Calls and combinations that deserve review
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/IntegerCall.lean](../LeanC/IntegerCall.lean) | Witness | [`contract`](../LeanC/IntegerCall.lean#L27) · Builds a typed unary integer call from a checked body. Derives parameter conversion, return, dispatch and cell costs. A useful source contract for a restricted family. |
+| [LeanC/IntegerPair.lean](../LeanC/IntegerPair.lean) | Case | [`Compatible`](../LeanC/IntegerPair.lean#L18) · Enforces agreement on a shared callee and checks two calls under one binary operator. Reuse the identity condition when generalizing to any number of occurrences. |
+| [LeanC/CallIndex.lean](../LeanC/CallIndex.lean) | Case | [`PreparedCall`](../LeanC/CallIndex.lean#L18) · Uses one unary call as the computed index of an array member. Isolate the index result and surviving initialization facts from this placement of a call. |
+| [LeanC/CallOffset.lean](../LeanC/CallOffset.lean) | Case | [`CallOffset`](../LeanC/CallOffset.lean#L23) · Specializes pointer formation, reading, writing and reloading to a final call displacement. Generalization must preserve each intermediate bound. |
+| [LeanC/CallStore.lean](../LeanC/CallStore.lean) | Case | [`PreparedCallStore`](../LeanC/CallStore.lean#L77) · Instantiates conversion and post-write facts for calls stored into fields or heap cells. Candidate to share the scalar assignment rule. |
+| [LeanC/DoubleCallStore.lean](../LeanC/DoubleCallStore.lean) | Case | [`StoreCall`](../LeanC/DoubleCallStore.lean#L22) · Combines a call in the address with another in the value. Keep joint admission and shared-slot compatibility when removing the two-call restriction. |
+| [LeanC/PackedCall.lean](../LeanC/PackedCall.lean) | Case | [`PreparedCallUpdate`](../LeanC/PackedCall.lean#L19) · Uses a call result to update a packed member and prepare a reload. Depends on preservation of the carrier and needs that premise for general effectful calls. |
+
+### Programs and output
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Processes.lean](../LeanC/Processes.lean) | Gap | [`CStatement`](../LeanC/Processes.lean#L22) · Defines statement classes and type-indexed sequencing and branching. `isStatementSound : Prop` describes a goal. The constructors never demand an inhabitant of it. |
+| [LeanC/Stmt.lean](../LeanC/Stmt.lean) | Gap | [`CAssign`](../LeanC/Stmt.lean#L22) · Assignment, declaration and return are markers with soundness set to `True`. They have no operands or transition evidence. Do not use as a program correctness argument. |
+| [LeanC/Loop.lean](../LeanC/Loop.lean) | Law | [`forNTime`](../LeanC/Loop.lean#L54) · Sums repeated work and takes peak memory for counted loops. Includes fuelled recursion and unbounded markers. The formulas alone give no semantics of an executing loop. |
+| [LeanC/Func.lean](../LeanC/Func.lean) | Gap | [`CFunc`](../LeanC/Func.lean#L79) · Stores prototypes and either an external contract or a body bounded by declared costs. Traversal proves call slots are declared. The stored body need not have a defined result. |
+| [LeanC/Modules.lean](../LeanC/Modules.lean) | Type | [`CModule`](../LeanC/Modules.lean#L16) · Collects functions and pooled data with positional lookup and maxima. The body cost theorem forwards a supplied premise. Module composition still needs linking semantics. |
+| [LeanC/Program.lean](../LeanC/Program.lean) | Gap | [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) · Checks entry, call signatures, declared costs and program limits. The certificate omits evaluation of each stored body and its relationship to the specified result. |
+| [LeanC/Printer.lean](../LeanC/Printer.lean) | Support | [`emitExpr`](../LeanC/Printer.lean#L93) · Assigns spellings to typed operators, references and literals. Accepts raw trees. Keep rendering at the boundary and distinguish it from authorized export. |
+| [LeanC/Emit.lean](../LeanC/Emit.lean) | Gap | [`emitProgram`](../LeanC/Emit.lean#L25) · Prints the prototype using only `ProgramMeetsSpec`. The separate `emitCertifiedMain` expects a proof about rendered text in the local interpreter. |
+| [LeanC/C99.lean](../LeanC/C99.lean) | Legacy | [`Meets`](../LeanC/C99.lean#L189) · Parses and executes a restricted hosted allocation example and specifies text observations. Isolate this experiment from verified Clight execution. |
+| [LeanC/Prod.lean](../LeanC/Prod.lean) | Gap | [`CProduction`](../LeanC/Prod.lean#L10) · Defines an IO producer with a predicate named `correctness_proof` and an unrelated capacity example. No witness connects its actual output to the predicate. No local importers. |
+
+### Complexity mathematics and extensions
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Complexity.lean](../LeanC/Complexity.lean) | Support | Collects and explains the cost and complexity submodules. Use the individual proofs to decide which class claims are available. |
+| [LeanC/Complexity/BigO.lean](../LeanC/Complexity/BigO.lean) | Law | [`BigO`](../LeanC/Complexity/BigO.lean#L25) · Defines eventual domination and proves uniformization, addition, maximum and transitivity bounds for total natural costs. |
+| [LeanC/Complexity/Growth.lean](../LeanC/Complexity/Growth.lean) | Law | [`g1`](../LeanC/Complexity/Growth.lean#L28) · Defines growth representatives and proves comparisons and separations for constant, logarithmic and polynomial costs. Use for genuine asymptotic obligations. |
+| [LeanC/Complexity/Classes.lean](../LeanC/Complexity/Classes.lean) | Type | [`CComplexity`](../LeanC/Complexity/Classes.lean#L31) · Defines axes, marker types and relations for named classes. A label needs a cost interpretation before it establishes a bound. |
+| [LeanC/Complexity/Lattice.lean](../LeanC/Complexity/Lattice.lean) | Law | [`TagLE`](../LeanC/Complexity/Lattice.lean#L69) · Encodes the closed comparison table and its derived edges. Distinguish stipulated qualitative order from proved inequalities of functions. |
+| [LeanC/Complexity/Graph.lean](../LeanC/Complexity/Graph.lean) | Law | [`CComplexityGraph`](../LeanC/Complexity/Graph.lean#L23) · Studies graph membership, inclusion and insertion for the classification system. Organizes known relations without measuring a program. |
+| [LeanC/Complexity/Quant.lean](../LeanC/Complexity/Quant.lean) | Law | [`HasQuantRep`](../LeanC/Complexity/Quant.lean#L111) · Orders extensible classes by Big-O of representatives. Supplies an alternative to extending the closed tag table for each new growth class. |
+| [LeanC/Complexity/Bridge.lean](../LeanC/Complexity/Bridge.lean) | Law | [`costInClass`](../LeanC/Complexity/Bridge.lean#L47) · Connects `HasCost` to growth proofs. `no_divergent_cost` exposes the limit of total functions. Membership cannot by itself establish operational termination. |
+
+### Arithmetic and object models
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Clight.lean](../LeanC/Clight.lean) | Witness | [`CheckedI32`](../LeanC/Clight.lean#L223) · Relates a signed arithmetic tree to the original `CExpr`, with reification and checked operations. `I32.Admitted` alone proves syntactic membership. Preserve the evaluation proofs independently of the old printer. |
+| [LeanC/Clight/Model.lean](../LeanC/Clight/Model.lean) | Law | [`meaning`](../LeanC/Clight/Model.lean#L58) · Defines small arithmetic trees, evaluation and encoding and decoding. Preserve the semantics and separate the interchange functions when retiring Rocq. |
+| [LeanC/Clight/Scalar.lean](../LeanC/Clight/Scalar.lean) | Witness | [`CheckedScalar`](../LeanC/Clight/Scalar.lean#L102) · Bundles U8 and I32 evaluation with typed promotions, narrowing and addition. Overlaps the wider integer family. Establish equivalent behavior before consolidating. |
+| [LeanC/Clight/IntegerModel.lean](../LeanC/Clight/IntegerModel.lean) | Law | [`intMeaning`](../LeanC/Clight/IntegerModel.lean#L168) · Defines fixed-width interpretation, conversions, operator domains and a word codec. Native proofs use the mathematical model even without the legacy transport. |
+| [LeanC/Clight/IntegerBits.lean](../LeanC/Clight/IntegerBits.lean) | Law | [`shift_range`](../LeanC/Clight/IntegerBits.lean#L25) · Proves range facts for logical results, unary operators and shifts. These justify actual result representations. |
+| [LeanC/Clight/IntegerDivision.lean](../LeanC/Clight/IntegerDivision.lean) | Law | [`DivisionSafe`](../LeanC/Clight/IntegerDivision.lean#L6) · Proves signed and unsigned quotient range and the definedness criterion after conversions. Reuse in division constructors. |
+| [LeanC/Clight/Integer.lean](../LeanC/Clight/Integer.lean) | Witness | [`CheckedInteger`](../LeanC/Clight/Integer.lean#L243) · Derives a source expression and evaluation proof for each result function from checked operands. Conversions and division premises refer to actual values. Context admission remains separate. |
+| [LeanC/Clight/Float.lean](../LeanC/Clight/Float.lean) | Witness | [`FloatLiteral`](../LeanC/Clight/Float.lean#L28) · Connects a typed floating literal to its precise bits and format. Preserve the bit contract if the old character encoding disappears. |
+| [LeanC/Clight/FloatExpr.lean](../LeanC/Clight/FloatExpr.lean) | Witness | [`CheckedFloat`](../LeanC/Clight/FloatExpr.lean#L149) · Carries literal or integer-to-float evaluation on an input family. This intermediate language feeds the more general scalar model. |
+| [LeanC/Clight/ScalarModel.lean](../LeanC/Clight/ScalarModel.lean) | Law | [`scalarMeaningFor`](../LeanC/Clight/ScalarModel.lean#L354) · Models format changes, rounding, NaNs, arithmetic, comparison and casts. The target parameter matters. Distinguish these definitions from the bundled packet decoder. |
+| [LeanC/Clight/ScalarExpr.lean](../LeanC/Clight/ScalarExpr.lean) | Witness | [`CheckedScalarExpr`](../LeanC/Clight/ScalarExpr.lean#L255) · Combines integer and floating trees with proofs for the declared result function. Composes evidence in operations. Needs separate source resource preparation. |
+| [LeanC/Clight/Objects.lean](../LeanC/Clight/Objects.lean) | Witness | [`ObjectFrame`](../LeanC/Clight/Objects.lean#L90) · Relates local and temporary declarations to typed slots and addressable object references. Frame encoding alone cannot prove allocation or lifetime. |
+| [LeanC/Clight/Aggregates.lean](../LeanC/Clight/Aggregates.lean) | Witness | [`AggregateMemberRef`](../LeanC/Clight/Aggregates.lean#L141) · Describes plain scalar members and projections, including a route from existing struct and union members. Compare its restricted schema with CompositeDeclarations before retaining both. |
+| [LeanC/Clight/CompositeDeclarations.lean](../LeanC/Clight/CompositeDeclarations.lean) | Witness | [`CompositeEncoding`](../LeanC/Clight/CompositeDeclarations.lean#L257) · Derives members, tags, dependencies and selections from existing declarations, including nested, array and packed members. Preserve this connection through layout. |
+| [LeanC/Clight/FieldReads.lean](../LeanC/Clight/FieldReads.lean) | Law | [`FieldRead`](../LeanC/Clight/FieldReads.lean#L19) · Defines the value and admissible carrier for a plain or packed read and relates field requests to member declarations. The location still needs initialization. |
+| [LeanC/Clight/StaticLiterals.lean](../LeanC/Clight/StaticLiterals.lean) | Witness | [`CheckedStaticLiteral`](../LeanC/Clight/StaticLiterals.lean#L135) · Packages literal storage, terminators, extents and indexed values. Keep payload and range evidence independent of symbol allocation. |
+| [LeanC/Clight/Shared.lean](../LeanC/Clight/Shared.lean) | Legacy | [`sharedBody`](../LeanC/Clight/Shared.lean#L11) · Extracts selected Gallina bodies as text and elaborates them in Lean. This checks specific definitions locally and provides no cross-kernel transfer of theorems. |
+| [LeanC/Clight/SharedFloat.lean](../LeanC/Clight/SharedFloat.lean) | Legacy | Compares floating and scalar model definitions with the embedded Rocq source. Keep separate from native rounding and evaluation proofs. |
+| [LeanC/Clight/SharedObjects.lean](../LeanC/Clight/SharedObjects.lean) | Legacy | Checks legacy frame and local address model bodies against embedded text. Native object semantics do not require this import. |
+| [LeanC/Clight/SharedAggregates.lean](../LeanC/Clight/SharedAggregates.lean) | Legacy | Checks selected aggregate, composite, field and static storage model definitions against embedded text. Tests still import this compatibility chain. |
+
+### Clight execution and delivery
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native.lean](../LeanC/Native.lean) | Support | Imports the native Clight proof families. Reachability through this module indicates inclusion in the library, with no promise of a single constructor covering them all. |
+| [LeanC/Native/Resources.lean](../LeanC/Native/Resources.lean) | Target | [`Total`](../LeanC/Native/Resources.lean#L24) · Defines execution histories, progress over all steps and budgets for transitions and accessible bytes. Gives sequencing and weakening laws for actual Clight runs. |
+| [LeanC/Native/Steps.lean](../LeanC/Native/Steps.lean) | Target | [`Silent`](../LeanC/Native/Steps.lean#L23) · Relates silent paths, memory observations and truth testing to exact steps. Used to prove which branch executes. |
+| [LeanC/Native/ResourceLaw.lean](../LeanC/Native/ResourceLaw.lean) | Target | [`Law`](../LeanC/Native/ResourceLaw.lean#L18) · Interprets resource bounds on target histories and gives laws for composition. Instantiates transitions and storage. These are additional target measurements. |
+| [LeanC/Native/ResourceStore.lean](../LeanC/Native/ResourceStore.lean) | Target | [`Rules`](../LeanC/Native/ResourceStore.lean#L16) · Lifts individual laws to a typed store, including extension and the standard pair. Provides reusable composition for context-selected observations. |
+| [LeanC/Native/ExpressionResources.lean](../LeanC/Native/ExpressionResources.lean) | Target | [`Pure`](../LeanC/Native/ExpressionResources.lean#L22) · Turns pure evaluation and control execution into silent histories with state and resource guarantees. Distinguish a target step from source work. |
+| [LeanC/Native/OperandResources.lean](../LeanC/Native/OperandResources.lean) | Target | [`Executes.binary`](../LeanC/Native/OperandResources.lean#L144) · Combines histories for sequential operand evaluation and the consuming operation. Reuses the intermediate state and accounts for the combined target storage. |
+| [LeanC/Native/OperandUse.lean](../LeanC/Native/OperandUse.lean) | Target | [`thenUse`](../LeanC/Native/OperandUse.lean#L22) · Consumes a saved operand once under an additional computation. Preserves the applicable context limits and exposes the required continuation premise. |
+| [LeanC/Native/StoreResources.lean](../LeanC/Native/StoreResources.lean) | Target | [`Executes.guardedStore`](../LeanC/Native/StoreResources.lean#L102) · Proves the cost and unchanged permission footprint of writes after tests. Memory contents may change even when storage usage does not. |
+| [LeanC/Native/EventResources.lean](../LeanC/Native/EventResources.lean) | Target | [`Executes.event`](../LeanC/Native/EventResources.lean#L45) · Accounts for an observable step with its trace and resource bound. Keeps eventful behavior distinct from silent evaluation. |
+| [LeanC/Native/CertifiedExpression.lean](../LeanC/Native/CertifiedExpression.lean) | Target | [`Certified`](../LeanC/Native/CertifiedExpression.lean#L34) · Pairs the exact statement with source cost evidence, an origin predicate and execution for all matching entries. Inspect the chosen predicates and demand coverage before relying on the result. |
+| [LeanC/Native/CertifiedLimits.lean](../LeanC/Native/CertifiedLimits.lean) | Target | [`deliverBy`](../LeanC/Native/CertifiedLimits.lean#L147) · Derives consequences of resource evidence and delivers code under domain and limit premises. Useful for consumption. A late budget check cannot establish constructor admission retroactively. |
+| [LeanC/Native/CertifiedComplexity.lean](../LeanC/Native/CertifiedComplexity.lean) | Target | [`lowering_complexity`](../LeanC/Native/CertifiedComplexity.lean#L75) · Transfers growth bounds to observed executions and storage through resource laws. This theorem concerns the lowering model. Source complexity belongs to LeanC. |
+| [LeanC/Native/Coverage.lean](../LeanC/Native/Coverage.lean) | Target | [`Covered`](../LeanC/Native/Coverage.lean#L65) · Requires an inhabited domain and a matching entry state for every input. Prevents impossible target preconditions from making execution claims trivial. |
+| [LeanC/Native/OperationSequence.lean](../LeanC/Native/OperationSequence.lean) | Target | [`sequence`](../LeanC/Native/OperationSequence.lean#L35) · Composes two certified statements with their actual intermediate state, traces, source sequence proof and coverage. The second precondition must follow from the first postcondition. |
+| [LeanC/Native/Main.lean](../LeanC/Native/Main.lean) | Target | [`Total.all_returns`](../LeanC/Native/Main.lean#L124) · Proves entry, prefix execution, return and stopping facts for the supported main function form. A client must supply the body execution proof. |
+
+### Integer and scalar lowering
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/Arithmetic.lean](../LeanC/Native/Arithmetic.lean) | Target | [`binary_correct`](../LeanC/Native/Arithmetic.lean#L141) · Relates signed integer representation and checked arithmetic to CompCert operators, including division and the small scalar casts. |
+| [LeanC/Native/Scalar.lean](../LeanC/Native/Scalar.lean) | Target | [`lower_correct`](../LeanC/Native/Scalar.lean#L118) · Maps slots to temporaries and lowers the small signed-I32 and U8 tree with exact evaluation in matching environments. |
+| [LeanC/Native/Certificate.lean](../LeanC/Native/Certificate.lean) | Gap | [`certifyI32`](../LeanC/Native/Certificate.lean#L40) · Produces code from fragment membership. Its evaluation theorem is conditional on a source run. Keep as a compiler lemma and exclude as a stand-alone program guarantee. |
+| [LeanC/Native/Construction.lean](../LeanC/Native/Construction.lean) | Target | [`implements`](../LeanC/Native/Construction.lean#L69) · Uses `DefinedI32` for total source-domain coverage, matching environments, exact values and certified assignment. This is a reusable family theorem. |
+| [LeanC/Native/IntegerValues.lean](../LeanC/Native/IntegerValues.lean) | Target | [`int_cast`](../LeanC/Native/IntegerValues.lean#L178) · Relates all fixed widths and signednesses to register values, extension, conversion and common representation. |
+| [LeanC/Native/IntegerArithmetic.lean](../LeanC/Native/IntegerArithmetic.lean) | Target | [`ring_correct`](../LeanC/Native/IntegerArithmetic.lean#L57) · Proves addition, subtraction and multiplication at the promoted machine representation, using source overflow conditions. |
+| [LeanC/Native/IntegerDivision.lean](../LeanC/Native/IntegerDivision.lean) | Target | [`division_correct`](../LeanC/Native/IntegerDivision.lean#L95) · Establishes signed and unsigned quotient and remainder behavior under the source division safety conditions. |
+| [LeanC/Native/IntegerBits.lean](../LeanC/Native/IntegerBits.lean) | Target | [`unary_int_correct`](../LeanC/Native/IntegerBits.lean#L76) · Proves bitwise and unary operations for word and long representations, including logical tests. |
+| [LeanC/Native/IntegerComparison.lean](../LeanC/Native/IntegerComparison.lean) | Target | [`comparison_correct`](../LeanC/Native/IntegerComparison.lean#L95) · Relates ordered and equality comparisons at common integer types to the signed integer truth value. |
+| [LeanC/Native/IntegerShift.lean](../LeanC/Native/IntegerShift.lean) | Target | [`shift_correct`](../LeanC/Native/IntegerShift.lean#L70) · Proves count conversion and left and right shifts, including differing operand widths. Requires valid count and source shift premises. |
+| [LeanC/Native/Integer.lean](../LeanC/Native/Integer.lean) | Target | [`certifyInteger`](../LeanC/Native/Integer.lean#L131) · Lowers a checked integer term and proves the type and exact result of its expression. Its value theorem relies on the indexed evaluation evidence. |
+| [LeanC/Native/BinaryInteger.lean](../LeanC/Native/BinaryInteger.lean) | Target | [`correct`](../LeanC/Native/BinaryInteger.lean#L22) · Implements the shared source binary operator relation on two converted registers. Reuse independent of how each operand was produced. |
+| [LeanC/Native/ScalarExpr.lean](../LeanC/Native/ScalarExpr.lean) | Target | [`scalar_expr_coverage`](../LeanC/Native/ScalarExpr.lean#L179) · Compiles mixed scalar trees structurally, relates their observations to CompCert values and proves coverage for checked terms. |
+| [LeanC/Native/ScalarDomain.lean](../LeanC/Native/ScalarDomain.lean) | Target | [`scalar_domain_exact`](../LeanC/Native/ScalarDomain.lean#L91) · Proves the reverse connection between successful scalar evaluation and the source domain given ready leaves. Useful for ruling out a mismatch of domains. |
+| [LeanC/Native/ScalarConstruction.lean](../LeanC/Native/ScalarConstruction.lean) | Target | [`implements`](../LeanC/Native/ScalarConstruction.lean#L84) · Turns prepared scalars into fixed code with proofs for every input. Supplies assignments without client reasoning about individual target operators. |
+| [LeanC/Native/ScalarStorage.lean](../LeanC/Native/ScalarStorage.lean) | Target | [`scalar_stored`](../LeanC/Native/ScalarStorage.lean#L14) · Relates scalar observations to values stored, loaded and converted by CompCert. Shared by storage proofs for multiple destination forms. |
+
+### Floating-point lowering
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/FloatDecode.lean](../LeanC/Native/FloatDecode.lean) | Target | [`decoded_class`](../LeanC/Native/FloatDecode.lean#L105) · Matches the model’s classification of input bits with the port’s Flocq decoder. Establishes the starting value for bit-exact proofs. |
+| [LeanC/Native/FloatEncode.lean](../LeanC/Native/FloatEncode.lean) | Target | [`normalized_bits`](../LeanC/Native/FloatEncode.lean#L56) · Proves the bits obtained from packing valid values, linking a mathematical class back to the register representation. |
+| [LeanC/Native/FloatLiteral.lean](../LeanC/Native/FloatLiteral.lean) | Target | [`certifyFloatLiteral`](../LeanC/Native/FloatLiteral.lean#L54) · Supplies a Clight constant and exact type and bit observations for a checked literal, including special encodings. |
+| [LeanC/Native/FloatResidual.lean](../LeanC/Native/FloatResidual.lean) | Target | [`residual_round`](../LeanC/Native/FloatResidual.lean#L90) · Relates discarded bits and remainders to the rounding decision. Shared arithmetic reasoning which clients should never repeat. |
+| [LeanC/Native/FloatRound.lean](../LeanC/Native/FloatRound.lean) | Target | [`normalize_eq`](../LeanC/Native/FloatRound.lean#L355) · Proves agreement between the model and Flocq normalization and rounding, including classification of discarded precision. |
+| [LeanC/Native/FloatIntegerRound.lean](../LeanC/Native/FloatIntegerRound.lean) | Target | [`integer_round`](../LeanC/Native/FloatIntegerRound.lean#L318) · Proves the rounding needed when converting integers to a given floating precision, including negative inputs. |
+| [LeanC/Native/FloatFromInteger.lean](../LeanC/Native/FloatFromInteger.lean) | Target | [`certifyFloat`](../LeanC/Native/FloatFromInteger.lean#L81) · Lowers the literal and integer-conversion fragment with exact results. Reuses checked integer evaluation and the rounding correspondence. |
+| [LeanC/Native/FloatNaN.lean](../LeanC/Native/FloatNaN.lean) | Target | [`narrow_nan`](../LeanC/Native/FloatNaN.lean#L121) · Proves payload and quiet-bit behavior when changing NaN formats. Keep the target-specific assumptions visible. |
+| [LeanC/Native/FloatBinaryNaN.lean](../LeanC/Native/FloatBinaryNaN.lean) | Target | [`binary_nan`](../LeanC/Native/FloatBinaryNaN.lean#L56) · Proves which NaN wins in binary operations on the selected target. A different architecture needs its own selection argument. |
+| [LeanC/Native/FloatUnpack.lean](../LeanC/Native/FloatUnpack.lean) | Target | [`unpack_model`](../LeanC/Native/FloatUnpack.lean#L101) · Extracts the mathematical operands, including signs and finite significands, from target values for arithmetic. |
+| [LeanC/Native/FloatModelRound.lean](../LeanC/Native/FloatModelRound.lean) | Target | [`normalize_sum`](../LeanC/Native/FloatModelRound.lean#L141) · Relates model shifts and quotients to normalized rounded results. Supplies the intermediate arithmetic equalities used by the operation proofs. |
+| [LeanC/Native/FloatPack.lean](../LeanC/Native/FloatPack.lean) | Target | [`pack_model`](../LeanC/Native/FloatPack.lean#L101) · Connects calculated model components and final target bits after arithmetic. Distinct from decoding the inputs. |
+| [LeanC/Native/FloatOperations.lean](../LeanC/Native/FloatOperations.lean) | Target | [`div_model`](../LeanC/Native/FloatOperations.lean#L85) · Proves the arithmetic model for addition, subtraction, multiplication and division using the packing and rounding facts. |
+| [LeanC/Native/FloatArithmetic.lean](../LeanC/Native/FloatArithmetic.lean) | Target | [`float_division`](../LeanC/Native/FloatArithmetic.lean#L113) · Lifts arithmetic and division correspondence to Clight operator evaluation and represented results. |
+| [LeanC/Native/FloatUnary.lean](../LeanC/Native/FloatUnary.lean) | Target | [`FloatRep`](../LeanC/Native/FloatUnary.lean#L136) · Relates register bits and observations and proves negation, zero tests and logical negation. Supplies typed code evidence for further operations. |
+| [LeanC/Native/FloatComparison.lean](../LeanC/Native/FloatComparison.lean) | Target | [`float_comparison`](../LeanC/Native/FloatComparison.lean#L82) · Proves comparison semantics and conversions, including unordered outcomes for NaNs and the resulting integer truth value. |
+| [LeanC/Native/FloatFormat.lean](../LeanC/Native/FloatFormat.lean) | Target | [`float_format_cast`](../LeanC/Native/FloatFormat.lean#L155) · Proves widening and narrowing and uses them for mixed-precision comparisons. Reuses finite rounding and NaN proofs. |
+| [LeanC/Native/FloatToInteger.lean](../LeanC/Native/FloatToInteger.lean) | Target | [`float_to_int`](../LeanC/Native/FloatToInteger.lean#L136) · Relates truncation, representability and target cast success. Distinguishes exact conversions from casts whose fractional part is discarded. |
+
+### Control, operands and effects
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/Control.lean](../LeanC/Native/Control.lean) | Target | [`certifyFor`](../LeanC/Native/Control.lean#L220) · Compiles integer control with temporaries, branching and continuation execution. Tracks freshness and the actual selected result. |
+| [LeanC/Native/ControlConstruction.lean](../LeanC/Native/ControlConstruction.lean) | Target | [`implements`](../LeanC/Native/ControlConstruction.lean#L26) · Derives fixed control code and assignment correctness from the prepared source family. The input determines the taken path at execution. |
+| [LeanC/Native/ControlUsage.lean](../LeanC/Native/ControlUsage.lean) | Support | Original import path re-exporting source usage and native control. No local importers. Check external users before removal. |
+| [LeanC/Native/FloatControl.lean](../LeanC/Native/FloatControl.lean) | Target | [`implements`](../LeanC/Native/FloatControl.lean#L82) · Compiles prepared floating-result control with a transition bound and proves the selected assignment. The source arms determine common precision. |
+| [LeanC/Native/BranchResources.lean](../LeanC/Native/BranchResources.lean) | Target | [`Executes.branch`](../LeanC/Native/BranchResources.lean#L100) · Composes a pure guard with the executed branch, including the skip alternative and bounds. Avoids requiring execution of both arms. |
+| [LeanC/Native/CertifiedBranch.lean](../LeanC/Native/CertifiedBranch.lean) | Target | [`certifyBranchIn`](../LeanC/Native/CertifiedBranch.lean#L27) · Builds a branch certificate from two certified arms using a common context and pure test. Requires entry conditions on the path taken. |
+| [LeanC/Native/EffectfulBranch.lean](../LeanC/Native/EffectfulBranch.lean) | Target | [`certifyEffectfulBranchIn`](../LeanC/Native/EffectfulBranch.lean#L113) · Runs an effectful condition before the selected arm and propagates updated temporaries, memory, trace and costs. |
+| [LeanC/Native/ShortCircuit.lean](../LeanC/Native/ShortCircuit.lean) | Target | [`certifyShortCircuitIn`](../LeanC/Native/ShortCircuit.lean#L140) · Implements conjunction and disjunction with effectful operands. Proves when the right operand runs and what remains observable. |
+| [LeanC/Native/Argument.lean](../LeanC/Native/Argument.lean) | Target | [`Argument`](../LeanC/Native/Argument.lean#L21) · Packages one operand statement with saved result, evaluation and conversion evidence. Conversion must remain valid when later arguments finish. |
+| [LeanC/Native/Arguments.lean](../LeanC/Native/Arguments.lean) | Target | [`Arguments`](../LeanC/Native/Arguments.lean#L19) · Indexes a list of operand proofs by the parameter scope. Sequences statements and proves earlier results survive until argument conversion. |
+| [LeanC/Native/CertifiedBinary.lean](../LeanC/Native/CertifiedBinary.lean) | Target | [`certifyBinaryIn`](../LeanC/Native/CertifiedBinary.lean#L89) · Checks the operator over jointly reachable operand values and threads the intermediate state. Strong candidate for reuse across specialized two-operand implementations. |
+| [LeanC/Native/WideSum.lean](../LeanC/Native/WideSum.lean) | Case | [`certifyWideSumIn`](../LeanC/Native/WideSum.lean#L78) · Widens two effectful signed I32 results to I64 before addition. Compare its width, extension and range premises with CertifiedBinary before consolidating. |
+| [LeanC/Native/EffectfulIndex.lean](../LeanC/Native/EffectfulIndex.lean) | Target | [`certifyArrayAfterIn`](../LeanC/Native/EffectfulIndex.lean#L104) · Consumes an effectful result to index an array member or static object. Connects the chosen position to the value available after effects. |
+
+### Calls and their specialized uses
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/ExternalCall.lean](../LeanC/Native/ExternalCall.lean) | Target | [`Executes.externalCall`](../LeanC/Native/ExternalCall.lean#L139) · Relates exact argument evaluation and the chosen external function to allowed outcomes, traces and bounds. Its provider assumptions must be explicit. |
+| [LeanC/Native/CallResources.lean](../LeanC/Native/CallResources.lean) | Target | [`Executes.call`](../LeanC/Native/CallResources.lean#L44) · Connects symbol resolution, the callee return contract and continuation to invocation time and storage bounds. Includes transport to a caller size. |
+| [LeanC/Native/CertifiedCall.lean](../LeanC/Native/CertifiedCall.lean) | Case | [`certifyNullaryIn`](../LeanC/Native/CertifiedCall.lean#L64) · Handles the zero-argument case with resolved slot and budget splitting. Compare against an empty typed argument list before keeping a separate interface. |
+| [LeanC/Native/TypedCall.lean](../LeanC/Native/TypedCall.lean) | Target | [`certifyCallIn`](../LeanC/Native/TypedCall.lean#L74) · Sequences converted arguments and links a function definition. Requires a proof of `Returns` for every admitted call. This remains a library obligation for internally constructed functions. |
+| [LeanC/Native/Parameters.lean](../LeanC/Native/Parameters.lean) | Target | [`frame_exists`](../LeanC/Native/Parameters.lean#L168) · Allocates and binds scalar parameters, proves readable values and separation, and tracks storage and preservation of other locations. |
+| [LeanC/Native/ParameterReturn.lean](../LeanC/Native/ParameterReturn.lean) | Target | [`Frame.returns`](../LeanC/Native/ParameterReturn.lean#L95) · Proves execution through the parameter frame, return and release, with its complete history. Supplies the callee rule needed by integer functions. |
+| [LeanC/Native/IntegerCall.lean](../LeanC/Native/IntegerCall.lean) | Target | [`returns`](../LeanC/Native/IntegerCall.lean#L42) · Builds the actual unary integer function, derives its return proof from the checked body and supplies linking and coverage. The body cannot express arbitrary effects. |
+| [LeanC/Native/IntegerPair.lean](../LeanC/Native/IntegerPair.lean) | Case | [`thenUse`](../LeanC/Native/IntegerPair.lean#L184) · Links two calls, protects the first result across the second and proves binary assignment and coverage. Retain freshness and shared-function consistency in any generalization. |
+| [LeanC/Native/CallFrame.lean](../LeanC/Native/CallFrame.lean) | Target | [`callFrame`](../LeanC/Native/CallFrame.lean#L18) · Proves allocation of the caller’s aggregate preserves the linked function and layout information. Reusable preservation fact for call-dependent accesses. |
+| [LeanC/Native/CallIndex.lean](../LeanC/Native/CallIndex.lean) | Case | [`assign`](../LeanC/Native/CallIndex.lean#L27) · Realizes an array member read whose index comes from the unary call. Specializes EffectfulIndex to an initialized caller frame. |
+| [LeanC/Native/CallOffset.lean](../LeanC/Native/CallOffset.lean) | Case | [`atAddress`](../LeanC/Native/CallOffset.lean#L36) · Executes a final call displacement and proves pointer formation, reads, writes and reload. Review alongside the general pointer and operand rules. |
+| [LeanC/Native/CallStore.lean](../LeanC/Native/CallStore.lean) | Case | [`asRhs`](../LeanC/Native/CallStore.lean#L30) · Uses a call result as an aggregate field right operand. Proves the saved value, write and reload in the caller frame. |
+| [LeanC/Native/HeapCallStore.lean](../LeanC/Native/HeapCallStore.lean) | Case | [`callBlocks`](../LeanC/Native/HeapCallStore.lean#L69) · Proves a call used as a heap value preserves the required heap correspondence despite parameter-frame changes. Shares assignment obligations with CallStore. |
+| [LeanC/Native/DoubleCallStore.lean](../LeanC/Native/DoubleCallStore.lean) | Case | [`assign`](../LeanC/Native/DoubleCallStore.lean#L43) · Runs the value call first and then the displacement call. Proves the heap store and reload for that order. A general rule must preserve ordering and memory facts. |
+| [LeanC/Native/PackedCall.lean](../LeanC/Native/PackedCall.lean) | Case | [`preserveCarrier`](../LeanC/Native/PackedCall.lean#L27) · Uses preservation by the supported callee to justify a packed update and reload. Mutating callees would need the current carrier in the intermediate state. |
+
+### Frames and aggregate layout
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/FrameLayout.lean](../LeanC/Native/FrameLayout.lean) | Target | [`local_nth`](../LeanC/Native/FrameLayout.lean#L102) · Relates the source split between temporaries and locals to Clight frame lists, positions, sizes and distinct names. |
+| [LeanC/Native/FrameAllocation.lean](../LeanC/Native/FrameAllocation.lean) | Target | [`allocated_local`](../LeanC/Native/FrameAllocation.lean#L85) · Identifies the actual block allocated for a local and proves lookup and block counts. Ties a positional declaration to a live location. |
+| [LeanC/Native/FrameRelease.lean](../LeanC/Native/FrameRelease.lean) | Target | [`local_released`](../LeanC/Native/FrameRelease.lean#L102) · Proves deallocation of the frame’s ranges and loss of local permissions, including after initialization. |
+| [LeanC/Native/FrameBudget.lean](../LeanC/Native/FrameBudget.lean) | Target | [`Extra.frame`](../LeanC/Native/FrameBudget.lean#L40) · Bounds bytes acquired by a frame and retained after release. Supports storage reasoning independent of the value returned. |
+| [LeanC/Native/LocalAddress.lean](../LeanC/Native/LocalAddress.lean) | Target | [`certifyLocalAddress`](../LeanC/Native/LocalAddress.lean#L114) · Proves correct typed lvalue location and address evaluation for a local under matching frame assumptions. |
+| [LeanC/Native/ObjectConstruction.lean](../LeanC/Native/ObjectConstruction.lean) | Target | [`implements`](../LeanC/Native/ObjectConstruction.lean#L67) · Builds a matching frame for each prepared local object and proves the delivered address assignment. Uses declaration-derived storage facts. |
+| [LeanC/Native/CompositeOrder.lean](../LeanC/Native/CompositeOrder.lean) | Law | [`declarations_ordered`](../LeanC/Native/CompositeOrder.lean#L115) · Checks member validity, tag uniqueness and dependency order. Used by source layout as well as target registration. Its placement under Native obscures that reuse. |
+| [LeanC/Native/FieldPath.lean](../LeanC/Native/FieldPath.lean) | Law | [`inspect`](../LeanC/Native/FieldPath.lean#L49) · Selects the original member encoding through a path and propagates inherited volatility. Source code imports this target-independent module. |
+| [LeanC/Native/CompositeMembers.lean](../LeanC/Native/CompositeMembers.lean) | Target | [`lowerMembers`](../LeanC/Native/CompositeMembers.lean#L95) · Converts checked member encodings to CompCert members, including bit carriers, result types and distinct names. |
+| [LeanC/Native/CompositeRegistration.lean](../LeanC/Native/CompositeRegistration.lean) | Target | [`registration_iff`](../LeanC/Native/CompositeRegistration.lean#L121) · Relates ordered declarations and distinct tags to successful composite registration. Supplies an environment for later layout proofs. |
+| [LeanC/Native/LayoutArithmetic.lean](../LeanC/Native/LayoutArithmetic.lean) | Target | [`aligned_end`](../LeanC/Native/LayoutArithmetic.lean#L77) · Proves alignment and bit-to-byte arithmetic needed to bound field positions and aggregate ends. |
+| [LeanC/Native/CompositeExtent.lean](../LeanC/Native/CompositeExtent.lean) | Target | [`room`](../LeanC/Native/CompositeExtent.lean#L67) · Establishes available room and alignment for members in struct and union layouts. Supports containment of the entire accessed carrier. |
+| [LeanC/Native/CompositeOffset.lean](../LeanC/Native/CompositeOffset.lean) | Target | [`Built.offset`](../LeanC/Native/CompositeOffset.lean#L86) · Produces the byte position and bit slice for a registered member and proves agreement with CompCert field offsets. |
+| [LeanC/Native/FieldLayout.lean](../LeanC/Native/FieldLayout.lean) | Target | [`table_eq`](../LeanC/Native/FieldLayout.lean#L204) · Proves the source layout table agrees with registered CompCert sizes and alignments. This comparison justifies the distinct source calculation. |
+| [LeanC/Native/FieldLocation.lean](../LeanC/Native/FieldLocation.lean) | Target | [`Built.field`](../LeanC/Native/FieldLocation.lean#L103) · Computes Clight field lvalues and relates child coordinates to base pointers and offsets for valid aggregates. |
+| [LeanC/Native/NestedFields.lean](../LeanC/Native/NestedFields.lean) | Target | [`certifyPath`](../LeanC/Native/NestedFields.lean#L122) · Follows the original nested expression and proves its target annotations and final location. Prevents substituting an unrelated member path. |
+| [LeanC/Native/FieldCoordinates.lean](../LeanC/Native/FieldCoordinates.lean) | Target | [`locate_eq`](../LeanC/Native/FieldCoordinates.lean#L103) · Relates the source path’s computed position to the target path coordinates and selected member. |
+| [LeanC/Native/FieldBounds.lean](../LeanC/Native/FieldBounds.lean) | Target | [`Built.bounds`](../LeanC/Native/FieldBounds.lean#L230) · Proves nested subobject containment and transitivity of byte intervals, including the full width of a stored carrier. |
+
+### Field memory and packed updates
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/FieldStorage.lean](../LeanC/Native/FieldStorage.lean) | Target | [`LiveField`](../LeanC/Native/FieldStorage.lean#L41) · Relates a contained field to a live allocated root block, with representable offsets and required permissions. |
+| [LeanC/Native/FieldReadLayout.lean](../LeanC/Native/FieldReadLayout.lean) | Target | [`LiveField.access`](../LeanC/Native/FieldReadLayout.lean#L133) · Establishes chunk selection, alignment and valid access for a plain scalar or packed carrier at the field location. |
+| [LeanC/Native/FieldInitialization.lean](../LeanC/Native/FieldInitialization.lean) | Target | [`LiveField.initialize`](../LeanC/Native/FieldInitialization.lean#L69) · Creates a readable field by an actual memory store and proves scalar or carrier round trip. |
+| [LeanC/Native/FieldEvaluation.lean](../LeanC/Native/FieldEvaluation.lean) | Target | [`read_at`](../LeanC/Native/FieldEvaluation.lean#L167) · Proves lvalue dereference and exact readback for the chosen field, including correspondence to the source field value. |
+| [LeanC/Native/FieldLifetime.lean](../LeanC/Native/FieldLifetime.lean) | Target | [`LiveField.after_release`](../LeanC/Native/FieldLifetime.lean#L97) · Proves stability under permitted unrelated stores and loss of readability on free or frame release. |
+| [LeanC/Native/CertifiedField.lean](../LeanC/Native/CertifiedField.lean) | Target | [`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean#L81) · Connects frame, selected path and initial contents to the generated field read with an execution certificate. |
+| [LeanC/Native/FieldConstruction.lean](../LeanC/Native/FieldConstruction.lean) | Target | [`PreparedRead.covered`](../LeanC/Native/FieldConstruction.lean#L109) · Uses prepared source declarations to build the composite environment and initialized frame for reads and packed updates. Proves matching entries exist. |
+| [LeanC/Native/FieldStore.lean](../LeanC/Native/FieldStore.lean) | Target | [`PreparedStore.assign`](../LeanC/Native/FieldStore.lean#L154) · Proves a scalar member write, its state update, behavior outside the destination and coverage, including previously unwritten storage. |
+| [LeanC/Native/FieldUpdate.lean](../LeanC/Native/FieldUpdate.lean) | Target | [`update_at`](../LeanC/Native/FieldUpdate.lean#L65) · Relates a packed update to the value subsequently readable and to preservation of other slices. |
+| [LeanC/Native/BitWindow.lean](../LeanC/Native/BitWindow.lean) | Target | [`extract_window`](../LeanC/Native/BitWindow.lean#L86) · Proves signed and unsigned interpretation of a bit window on the supported bit numbering convention. |
+| [LeanC/Native/BitInsert.lean](../LeanC/Native/BitInsert.lean) | Target | [`inserted_bit`](../LeanC/Native/BitInsert.lean#L82) · Derives shift and mask behavior at each bit and identifies positions occupied by the inserted slice. |
+| [LeanC/Native/BitExtract.lean](../LeanC/Native/BitExtract.lean) | Target | [`extract_insert`](../LeanC/Native/BitExtract.lean#L62) · Proves reading the inserted field and preservation of disjoint extractions, using only the bits in the relevant windows. |
+| [LeanC/Native/BitConversion.lean](../LeanC/Native/BitConversion.lean) | Target | [`normalized`](../LeanC/Native/BitConversion.lean#L47) · Relates casting a supported integer to the normalized low bits written into a packed field. |
+| [LeanC/Native/BitAssign.lean](../LeanC/Native/BitAssign.lean) | Target | [`exact_step`](../LeanC/Native/BitAssign.lean#L46) · Proves existence and uniqueness of the CompCert bit-field assignment and its statement step. |
+| [LeanC/Native/BitReload.lean](../LeanC/Native/BitReload.lean) | Target | [`read_back`](../LeanC/Native/BitReload.lean#L55) · Establishes the value read after a bit-field store and behavior of adjacent fields. |
+| [LeanC/Native/CertifiedUpdate.lean](../LeanC/Native/CertifiedUpdate.lean) | Target | [`certifyBitUpdateIn`](../LeanC/Native/CertifiedUpdate.lean#L72) · Packages the packed assignment and readback postcondition for matching states and the required resources. |
+| [LeanC/Native/PackedStore.lean](../LeanC/Native/PackedStore.lean) | Target | [`Written.exactStore`](../LeanC/Native/PackedStore.lean#L87) · Proves the exact target carrier equals source bit replacement. Stronger than knowing only the updated field value. |
+| [LeanC/Native/PackedReload.lean](../LeanC/Native/PackedReload.lean) | Target | [`PreparedUpdate.storeReload`](../LeanC/Native/PackedReload.lean#L47) · Uses that exact carrier to establish the next read’s initialization and compose the two statements. |
+| [LeanC/Native/StoreReload.lean](../LeanC/Native/StoreReload.lean) | Target | [`PreparedStore.storeReload`](../LeanC/Native/StoreReload.lean#L27) · Establishes the intermediate memory needed to compose ordinary field or heap scalar stores with a subsequent read. |
+
+### Member arrays and static data
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/ArrayField.lean](../LeanC/Native/ArrayField.lean) | Target | [`PlainArray.inside`](../LeanC/Native/ArrayField.lean#L68) · Proves array member layout, element offset, access rights and revocation. A one-past address is distinct from a valid element. |
+| [LeanC/Native/ArrayElement.lean](../LeanC/Native/ArrayElement.lean) | Target | [`PlainArray.load`](../LeanC/Native/ArrayElement.lean#L66) · Relates decay and scaled pointer addition to the selected member address, read and separation from other elements. |
+| [LeanC/Native/ArrayContents.lean](../LeanC/Native/ArrayContents.lean) | Target | [`LiveField.fill`](../LeanC/Native/ArrayContents.lean#L75) · Constructs the declared initialized positions, proves their values and tracks preservation and release. Supplies realizable inputs for array reads. |
+| [LeanC/Native/CertifiedArrayField.lean](../LeanC/Native/CertifiedArrayField.lean) | Target | [`certifyArrayIndexIn`](../LeanC/Native/CertifiedArrayField.lean#L37) · Proves constant and computed member selections return the indexed value in matching frames under the relevant bounds. |
+| [LeanC/Native/ArrayConstruction.lean](../LeanC/Native/ArrayConstruction.lean) | Target | [`PreparedRead.covered`](../LeanC/Native/ArrayConstruction.lean#L104) · Turns a prepared source member and initialized cells into target states and certified index or read operations. |
+| [LeanC/Native/StaticSource.lean](../LeanC/Native/StaticSource.lean) | Support | Re-exports the source static model under the former import path. StaticCertificate still uses it. Redirect internal imports before considering retirement. |
+| [LeanC/Native/StaticLayout.lean](../LeanC/Native/StaticLayout.lean) | Target | [`initializable`](../LeanC/Native/StaticLayout.lean#L96) · Constructs global integer initializers and proves object size, alignment and layout facts required by initialization. |
+| [LeanC/Native/StaticLoads.lean](../LeanC/Native/StaticLoads.lean) | Target | [`initialized_element`](../LeanC/Native/StaticLoads.lean#L107) · Relates initialized global bytes to typed element loads, including sign extension for narrow values. |
+| [LeanC/Native/StaticStorage.lean](../LeanC/Native/StaticStorage.lean) | Target | [`init_exists`](../LeanC/Native/StaticStorage.lean#L60) · Establishes initial global memory and the array image. Gives an actual initialized state under the global definition. |
+| [LeanC/Native/StaticIndex.lean](../LeanC/Native/StaticIndex.lean) | Target | [`index_exact`](../LeanC/Native/StaticIndex.lean#L104) · Proves constant global element addressing and exact dereference. Also excludes a read from the one-past endpoint. |
+| [LeanC/Native/StaticCertificate.lean](../LeanC/Native/StaticCertificate.lean) | Target | [`StorageCorrect`](../LeanC/Native/StaticCertificate.lean#L24) · Relates the source static literal and index to their exact global definition and read code. |
+| [LeanC/Native/StaticPool.lean](../LeanC/Native/StaticPool.lean) | Target | [`realized`](../LeanC/Native/StaticPool.lean#L154) · Installs a collection of literals with assigned symbols, blocks and a corresponding initial memory. Separates global storage from local slots. |
+| [LeanC/Native/StaticLifetime.lean](../LeanC/Native/StaticLifetime.lean) | Target | [`Initialized.release`](../LeanC/Native/StaticLifetime.lean#L67) · Proves that initialized global objects survive frame entry and release under the stated separation conditions. |
+| [LeanC/Native/CertifiedStatic.lean](../LeanC/Native/CertifiedStatic.lean) | Target | [`certifyStaticIn`](../LeanC/Native/CertifiedStatic.lean#L40) · Combines global storage accounting, entry conditions and certified address or index evaluation. Includes preservation across frames. |
+| [LeanC/Native/ComputedIndex.lean](../LeanC/Native/ComputedIndex.lean) | Target | [`computed_correct`](../LeanC/Native/ComputedIndex.lean#L64) · Proves a computed index is valid for the selected load and relates its widening and address calculation to the result. |
+| [LeanC/Native/CertifiedComputedIndex.lean](../LeanC/Native/CertifiedComputedIndex.lean) | Target | [`certifyComputedIndexIn`](../LeanC/Native/CertifiedComputedIndex.lean#L59) · Packages integer or control-derived static indices with access, frame and resource obligations. |
+| [LeanC/Native/StaticConstruction.lean](../LeanC/Native/StaticConstruction.lean) | Target | [`PreparedRead.implements`](../LeanC/Native/StaticConstruction.lean#L81) · Derives the target environment and execution for prepared literals, constant indices and computed reads. Provides coverage for these input families. |
+
+### Heap correspondence, access and assignment
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/HeapMemory.lean](../LeanC/Native/HeapMemory.lean) | Target | [`malloc`](../LeanC/Native/HeapMemory.lean#L57) · Models the CompCert allocation header and usable region. Proves the memory returned by allocation and the effect of release. |
+| [LeanC/Native/HeapRelation.lean](../LeanC/Native/HeapRelation.lean) | Target | [`Realizes`](../LeanC/Native/HeapRelation.lean#L21) · Connects source heap generations to target blocks. Preserves identity across stores, extension and release. |
+| [LeanC/Native/HeapScalar.lean](../LeanC/Native/HeapScalar.lean) | Target | [`Initialized`](../LeanC/Native/HeapScalar.lean#L73) · Relates each known scalar to the target bytes and proves fresh uninitialized and disjoint cell behavior. |
+| [LeanC/Native/HeapContents.lean](../LeanC/Native/HeapContents.lean) | Target | [`Agrees`](../LeanC/Native/HeapContents.lean#L25) · Lifts individual initialized cells to agreement for the whole known heap and proves preservation by updates and release. |
+| [LeanC/Native/HeapCoverage.lean](../LeanC/Native/HeapCoverage.lean) | Target | [`realizeContents`](../LeanC/Native/HeapCoverage.lean#L121) · Constructs a target memory for valid presupposed source contents. This input existence proof avoids charging each access for creating its input. |
+| [LeanC/Native/HeapTransitions.lean](../LeanC/Native/HeapTransitions.lean) | Target | [`Realizes.allocate`](../LeanC/Native/HeapTransitions.lean#L48) · Connects the concrete allocator outcomes to abstract allocation and resize decisions, including representability requirements. |
+| [LeanC/Native/PointerValidity.lean](../LeanC/Native/PointerValidity.lean) | Target | [`Realizes.alias_iff`](../LeanC/Native/PointerValidity.lean#L55) · Proves validity, aliasing and one-past restrictions using matched live blocks and scalar offsets. |
+| [LeanC/Native/PointerRead.lean](../LeanC/Native/PointerRead.lean) | Target | [`Realizes.read`](../LeanC/Native/PointerRead.lean#L78) · Proves successful initialized loads and exclusion of stale, misaligned or one-past accesses under the stated conditions. |
+| [LeanC/Native/CertifiedPointer.lean](../LeanC/Native/CertifiedPointer.lean) | Target | [`certifyHeapReadIn`](../LeanC/Native/CertifiedPointer.lean#L71) · Certifies an input pointer dereference using the exact slot and matching memory facts. More restricted than a computed pointer. |
+| [LeanC/Native/PointerOffset.lean](../LeanC/Native/PointerOffset.lean) | Target | [`selected`](../LeanC/Native/PointerOffset.lean#L83) · Relates the computed source element position and test bound to the target’s scaled pointer arithmetic. |
+| [LeanC/Native/ComputedPointer.lean](../LeanC/Native/ComputedPointer.lean) | Target | [`form`](../LeanC/Native/ComputedPointer.lean#L88) · Uses preserved inputs, fresh result temporaries and offset execution to prove address formation, reads and assignments. |
+| [LeanC/Native/HeapAssignment.lean](../LeanC/Native/HeapAssignment.lean) | Target | [`Destination.assign`](../LeanC/Native/HeapAssignment.lean#L70) · Proves stores to writable heap destinations and the exact newly written cell. No prior initialization of that cell is required. |
+| [LeanC/Native/CertifiedOffset.lean](../LeanC/Native/CertifiedOffset.lean) | Target | [`certifyPointerIn`](../LeanC/Native/CertifiedOffset.lean#L41) · Builds target certificates for pointer arithmetic, reads and writes, keeping the separate validity conditions for each use. |
+| [LeanC/Native/PointerConstruction.lean](../LeanC/Native/PointerConstruction.lean) | Target | [`PreparedStore.covered`](../LeanC/Native/PointerConstruction.lean#L114) · Supplies concrete initial states and assignments for the prepared pointer families, including checked scalar stores. |
+
+### Allocation and resize implementation
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/HeapCalls.lean](../LeanC/Native/HeapCalls.lean) | Target | [`allocate_statement`](../LeanC/Native/HeapCalls.lean#L125) · Connects allocation and release statements to external calls, memory effects and the corresponding resource behavior. |
+| [LeanC/Native/HeapBudget.lean](../LeanC/Native/HeapBudget.lean) | Target | [`malloc_space`](../LeanC/Native/HeapBudget.lean#L40) · Accounts for changes in target byte permissions caused by allocation, free and copying. Keep distinct from source cell complexity. |
+| [LeanC/Native/AllocationBranch.lean](../LeanC/Native/AllocationBranch.lean) | Target | [`request_statement`](../LeanC/Native/AllocationBranch.lean#L36) · Compiles the checked request and guard. Proves behavior for both the requested operation and a skipped allocation. |
+| [LeanC/Native/HeapCopy.lean](../LeanC/Native/HeapCopy.lean) | Target | [`copy_prefix`](../LeanC/Native/HeapCopy.lean#L53) · Proves a common byte prefix can be loaded and written in another region under the required memory conditions. |
+| [LeanC/Native/HeapPrefix.lean](../LeanC/Native/HeapPrefix.lean) | Target | [`Copied.step`](../LeanC/Native/HeapPrefix.lean#L133) · Extends a byte-copy invariant by one position and preserves unaffected bytes. Covers memory contents beyond initialized scalar values. |
+| [LeanC/Native/CopyLoop.lean](../LeanC/Native/CopyLoop.lean) | Target | [`move_step`](../LeanC/Native/CopyLoop.lean#L82) · Implements the byte move and counter update in Clight. Proves the address calculation and individual move step. |
+| [LeanC/Native/CopyExecution.lean](../LeanC/Native/CopyExecution.lean) | Target | [`run`](../LeanC/Native/CopyExecution.lean#L87) · Proves execution of the actual loop by composing silent moves, including termination and the resulting copy invariant. |
+| [LeanC/Native/CopyLength.lean](../LeanC/Native/CopyLength.lean) | Target | [`minimum`](../LeanC/Native/CopyLength.lean#L31) · Proves selection of the smaller payload size, execution of the corresponding copy and bounds for its history. |
+| [LeanC/Native/ResizeStatement.lean](../LeanC/Native/ResizeStatement.lean) | Target | [`execute`](../LeanC/Native/ResizeStatement.lean#L64) · Proves the composed resize statement, its scratch registers, resulting memory and execution budget. |
+| [LeanC/Native/ResizeBranch.lean](../LeanC/Native/ResizeBranch.lean) | Target | [`request`](../LeanC/Native/ResizeBranch.lean#L41) · Integrates request evaluation and guard with the resize statement so the action occurs only on the selected path. |
+| [LeanC/Native/ResizeMemory.lean](../LeanC/Native/ResizeMemory.lean) | Target | [`Result.read`](../LeanC/Native/ResizeMemory.lean#L92) · Connects post-resize reads to the old initialized prefix and distinguishes uninitialized extension and stale pointers. |
+| [LeanC/Native/ResizeContents.lean](../LeanC/Native/ResizeContents.lean) | Target | [`Agrees.resize`](../LeanC/Native/ResizeContents.lean#L21) · Lifts the resized prefix result to agreement for the client’s known heap contents. |
+| [LeanC/Native/AllocationConstruction.lean](../LeanC/Native/AllocationConstruction.lean) | Target | [`PreparedResize.deliver`](../LeanC/Native/AllocationConstruction.lean#L85) · Links allocator symbols and supplies delivery and coverage for prepared allocation, resize and release operations. |
+
+### Volatile accesses
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [LeanC/Native/VolatileValue.lean](../LeanC/Native/VolatileValue.lean) | Target | [`numeric_iff`](../LeanC/Native/VolatileValue.lean#L116) · Relates external replies to register and scalar observations, including which replies can represent numeric values for narrow reads. |
+| [LeanC/Native/VolatileEvent.lean](../LeanC/Native/VolatileEvent.lean) | Target | [`load_iff`](../LeanC/Native/VolatileEvent.lean#L39) · Characterizes allowed volatile load and store events and the conversion of numeric replies. External behavior belongs in the contract. |
+| [LeanC/Native/VolatileGlobal.lean](../LeanC/Native/VolatileGlobal.lean) | Target | [`Bound.no_plain_access`](../LeanC/Native/VolatileGlobal.lean#L77) · Constructs the target global binding and proves restrictions on ordinary access to that volatile object. |
+| [LeanC/Native/VolatileStep.lean](../LeanC/Native/VolatileStep.lean) | Target | [`read_step`](../LeanC/Native/VolatileStep.lean#L62) · Establishes the lvalue address and exact builtin read and write steps, including symbol resolution. |
+| [LeanC/Native/VolatileResources.lean](../LeanC/Native/VolatileResources.lean) | Target | [`execute_read`](../LeanC/Native/VolatileResources.lean#L36) · Proves the histories and resource claims for volatile reads and writes with observable events. |
+| [LeanC/Native/CertifiedVolatile.lean](../LeanC/Native/CertifiedVolatile.lean) | Target | [`certifyVolatileReadIn`](../LeanC/Native/CertifiedVolatile.lean#L95) · Packages target read and store certificates with ready-state and reply conditions. Still needs a uniform source construction rule for these effects. |
+
+### Source clients and resource examples
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Examples/Resources.lean](../Examples/Resources.lean) | Client | [`ExactCount`](../Examples/Resources.lean#L73) · Demonstrates custom resources, numeric projections and combination laws, including counters. Instance extensibility alone does not enforce every extension on expression construction. |
+| [Examples/ComplexityLinear.lean](../Examples/ComplexityLinear.lean) | Client | [`TimeComplexity_linear`](../Examples/ComplexityLinear.lean#L56) · Adds a linear representative and proves graph insertion and growth comparisons. Demonstrates extending the classification without redefining expressions. |
+| [Examples/AllocationOperands.lean](../Examples/AllocationOperands.lean) | Client | [`payload`](../Examples/AllocationOperands.lean#L22) · Builds a checked input-dependent count and payload and proves exact narrowing. Shared operands let both target routes refer to the same source computation. |
+| [Examples/SourceComplexity.lean](../Examples/SourceComplexity.lean) | Client | [`increment`](../Examples/SourceComplexity.lean#L164) · Shows nested calls, a rejected constant requirement and an increment with separate evaluation proof. Useful measure of remaining client work. |
+| [Examples/SourceScalar.lean](../Examples/SourceScalar.lean) | Client | [`guardReady`](../Examples/SourceScalar.lean#L111) · Constructs mixed-precision scalar operations and guarded values. Compares the operand-derived value evidence with the extra context preparation. |
+| [Examples/SourceObjects.lean](../Examples/SourceObjects.lean) | Client | [`insufficient`](../Examples/SourceObjects.lean#L109) · Derives object and static table charges, guarded reads and rejection under insufficient storage. Tests the source limit without a target proof. |
+| [Examples/SourceFields.lean](../Examples/SourceFields.lean) | Client | [`selectedField`](../Examples/SourceFields.lean#L36) · Reuses nested tagged structs, unions, padding and bit-fields for layout, initialized selection and updates. Demonstrates declaration reuse before lowering. |
+| [Examples/SourceArrayField.lean](../Examples/SourceArrayField.lean) | Client | [`missing_zero`](../Examples/SourceArrayField.lean#L91) · Uses an input-dependent array member index and shows that missing initialization on a reachable branch defeats the read contract. |
+| [Examples/SourcePointers.lean](../Examples/SourcePointers.lean) | Client | [`invalidOther_rejected`](../Examples/SourcePointers.lean#L162) · Forms one-past and returns in bounds for a store and read. Rejects a heap with an unrepresentable known value even elsewhere. |
+| [Examples/SourceAllocation.lean](../Examples/SourceAllocation.lean) | Client | [`growing_rejected`](../Examples/SourceAllocation.lean#L110) · Proves resource requirements for guarded allocation, capped input, resize and release. Shows why unrestricted capacity fails the fixed requirement. |
+| [Examples/SourceStore.lean](../Examples/SourceStore.lean) | Client | [`pair_fits_iff`](../Examples/SourceStore.lean#L58) · Proves the joint threshold for a write and reload and demonstrates a rounded floating heap store. Separate cost acceptance is insufficient for sequencing. |
+| [Examples/SourceCall.lean](../Examples/SourceCall.lean) | Client | [`callReady`](../Examples/SourceCall.lean#L37) · Uses an integer function with argument conversion as an array subscript. Shows the joint time and cell threshold for this particular construction. |
+| [Examples/SourceCallStore.lean](../Examples/SourceCallStore.lean) | Client | [`pair_fits_iff`](../Examples/SourceCallStore.lean#L125) · Combines a call result with field and heap destinations and checks a final call displacement. Includes failure to read the one-past position. |
+| [Examples/SourceDoubleCall.lean](../Examples/SourceDoubleCall.lean) | Client | [`shared`](../Examples/SourceDoubleCall.lean#L33) · Demonstrates distinct and shared function slots, binary results and two-call storage with a joint resource threshold. |
+| [Examples/SourcePackedCall.lean](../Examples/SourcePackedCall.lean) | Client | [`fits_iff`](../Examples/SourcePackedCall.lean#L42) · Proves the source value and resource threshold for a call written into a five-bit field followed by a read. Retain as a composition example. |
+
+### Clight clients for data and storage
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Examples/NativeAllocation.lean](../Examples/NativeAllocation.lean) | Client | [`operands_exact`](../Examples/NativeAllocation.lean#L29) · Verifies the count and payload code on matching inputs. Covers the operand computation separately from allocation and program execution. |
+| [Examples/NativeControl.lean](../Examples/NativeControl.lean) | Client | [`skipped_source`](../Examples/NativeControl.lean#L137) · Works through guarded division and promoted byte cases. Shows why requiring an unconditional proof for a skipped operand would be too strong. |
+| [Examples/NativeScalar.lean](../Examples/NativeScalar.lean) | Client | [`guardedAssignment`](../Examples/NativeScalar.lean#L25) · Uses prepared scalar and floating control assignments and derives the exact result bits. The numeric observation is a client corollary. |
+| [Examples/NativeComposite.lean](../Examples/NativeComposite.lean) | Client | [`delivered`](../Examples/NativeComposite.lean#L44) · Connects the nested declaration to concrete layout and read code, checking offsets, size and path agreement on this instance. |
+| [Examples/NativeResources.lean](../Examples/NativeResources.lean) | Client | [`no_nested_code`](../Examples/NativeResources.lean#L87) · Demonstrates mandatory bounds, an event extension and the inability to deliver the nested linear call under a constant requirement. Also compares identical target statements. |
+| [Examples/NativeStatic.lean](../Examples/NativeStatic.lean) | Client | [`distinct_tables`](../Examples/NativeStatic.lean#L25) · Checks distinct symbols, initializer sizes, addresses and loads for a string and repeated integer tables. |
+| [Examples/NativeUpdates.lean](../Examples/NativeUpdates.lean) | Client | [`write_read`](../Examples/NativeUpdates.lean#L58) · Works through a packed write and read with an observable event limit. Compare its manual sequencing with the later reusable reload rule. |
+| [Examples/NativeIndex.lean](../Examples/NativeIndex.lean) | Client | [`guarded_read`](../Examples/NativeIndex.lean#L64) · Uses short-circuit computation as a static index. Derives the chosen element and target limits for each input. |
+| [Examples/NativeHeap.lean](../Examples/NativeHeap.lean) | Client | [`run`](../Examples/NativeHeap.lean#L182) · Combines allocation, independently computed pointers, write, read and release. The client assembles intermediate state and execution costs explicitly. |
+| [Examples/NativeHeapMain.lean](../Examples/NativeHeapMain.lean) | Client | [`all_starts`](../Examples/NativeHeapMain.lean#L130) · Proves behavior of a particular closed heap harness from initial states. Identifies remaining client work for a general program constructor. |
+| [Examples/NativeOffset.lean](../Examples/NativeOffset.lean) | Client | [`delivered_past`](../Examples/NativeOffset.lean#L56) · Exercises formation of a one-past pointer and in-bounds use in the heap harness. Separates pointer formation from dereference. |
+| [Examples/NativeBranch.lean](../Examples/NativeBranch.lean) | Client | [`skipped`](../Examples/NativeBranch.lean#L105) · Proves conditional selection of a heap read or fallback. The skipped path requires no heap object. |
+| [Examples/NativeAdmission.lean](../Examples/NativeAdmission.lean) | Client | [`delivered`](../Examples/NativeAdmission.lean#L33) · Connects the prepared allocation decision to the guarded target statement, including failure paths and size limits. Adds a monitored execution instance. |
+| [Examples/NativeResize.lean](../Examples/NativeResize.lean) | Client | [`delivered`](../Examples/NativeResize.lean#L34) · Uses the source resize with a target event bound and verifies success or refusal on the original U16 allocation. The client supplies the event law. |
+| [Examples/NativeArrayField.lean](../Examples/NativeArrayField.lean) | Client | [`deliveredFixed`](../Examples/NativeArrayField.lean#L83) · Derives constant and computed member reads, frame layout and costs. Confirms the monitored instance uses the same code. |
+| [Examples/NativeArrayAfter.lean](../Examples/NativeArrayAfter.lean) | Client | [`returns`](../Examples/NativeArrayAfter.lean#L29) · Reads an array member after a call. The client supplies an identity callee’s return and linking proofs. Compare with NativeCallIndex. |
+| [Examples/NativeStore.lean](../Examples/NativeStore.lean) | Client | [`checkedPair`](../Examples/NativeStore.lean#L34) · Uses the ordinary write and reload rule for a member and a computed heap cell. Shows the same statements survive adding observation limits. |
+
+### Clight clients for effects and delivery
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Examples/NativeVolatile.lean](../Examples/NativeVolatile.lean) | Client | [`choose_run`](../Examples/NativeVolatile.lean#L107) · Builds a conditional observable read and write with numeric replies. Supplies object readiness and proves permitted event sequences for this body. |
+| [Examples/NativeVolatileMain.lean](../Examples/NativeVolatileMain.lean) | Client | [`all_returns`](../Examples/NativeVolatileMain.lean#L119) · Proves the concrete volatile main’s starts, prefixes and return behavior. Whole-program execution is still assembled by the client. |
+| [Examples/NativeVolatileRuns.lean](../Examples/NativeVolatileRuns.lean) | Client | [`observations_iff`](../Examples/NativeVolatileRuns.lean#L89) · Constructs runs realizing the permitted input replies and characterizes observations. Complements safety with reachability for this example. |
+| [Examples/NativeShortCircuit.lean](../Examples/NativeShortCircuit.lean) | Client | [`skip_exact`](../Examples/NativeShortCircuit.lean#L118) · Uses volatile logical operands to show which events occur and when the right operand and its binding can be omitted. |
+| [Examples/NativeCall.lean](../Examples/NativeCall.lean) | Client | [`sample_run`](../Examples/NativeCall.lean#L68) · Supplies a particular function, link and body argument for a call involving volatile input, then proves repeated calls and a main harness. |
+| [Examples/NativeArguments.lean](../Examples/NativeArguments.lean) | Client | [`combine_returns`](../Examples/NativeArguments.lean#L58) · Provides the parameter-frame and return proof for a two-argument callee and runs nested calls. Quantifies the burden left by a general call contract. |
+| [Examples/NativeBinary.lean](../Examples/NativeBinary.lean) | Client | [`run`](../Examples/NativeBinary.lean#L75) · Composes two effectful operands and proves a binary result and observations. Depends on the linked example functions. |
+| [Examples/NativeLimits.lean](../Examples/NativeLimits.lean) | Client | [`deliver`](../Examples/NativeLimits.lean#L67) · Demonstrates delivery, source bounds and extra limit comparisons for that calculation. Separate target limits do not replace prior source admission. |
+| [Examples/NativeGrowth.lean](../Examples/NativeGrowth.lean) | Client | [`event_bound`](../Examples/NativeGrowth.lean#L26) · Uses growth proofs for target histories including an event projection and heap use. These claims refer to actual Clight histories. |
+| [Examples/NativeAllowed.lean](../Examples/NativeAllowed.lean) | Client | [`Allowed`](../Examples/NativeAllowed.lean#L18) · Adds a predicate restricting observable events without requiring a numeric projection. Demonstrates extension at the target boundary. |
+| [Examples/NativeCallIndex.lean](../Examples/NativeCallIndex.lean) | Client | [`delivered`](../Examples/NativeCallIndex.lean#L13) · Obtains a linked call and selected array read directly from source evidence. Compares the code with a monitored version. |
+| [Examples/NativeCallStore.lean](../Examples/NativeCallStore.lean) | Client | [`shiftedPair`](../Examples/NativeCallStore.lean#L47) · Specializes call-driven field and heap operations and the repeated displacement reload. Derives values and target costs from the delivered results. |
+| [Examples/NativeDoubleCall.lean](../Examples/NativeDoubleCall.lean) | Client | [`sameCallee`](../Examples/NativeDoubleCall.lean#L17) · Instantiates the shared and distinct two-call rules and derives the sum and memory effect. Checks the particular pairing. |
+| [Examples/NativePackedCall.lean](../Examples/NativePackedCall.lean) | Client | [`delivered`](../Examples/NativePackedCall.lean#L19) · Requests a store and reload from a prepared source pair. The later `run` theorem specializes its memory behavior and costs and is unnecessary to request the code. |
+
+### Earlier example and export routes
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Examples/ScopedAllocation.lean](../Examples/ScopedAllocation.lean) | Legacy | [`certified_execution`](../Examples/ScopedAllocation.lean#L123) · Proves a restricted hosted allocation example in the local text semantics. Retain as historical scope unless that output path is still a requirement. |
+| [Examples/EmitScopedAllocation.lean](../Examples/EmitScopedAllocation.lean) | Legacy | [`main`](../Examples/EmitScopedAllocation.lean#L4) · Prints the text from ScopedAllocation. Adds no connection between the local parser and CompCert execution. |
+| [Examples/ClightAllocation.lean](../Examples/ClightAllocation.lean) | Legacy | [`shared_declarations`](../Examples/ClightAllocation.lean#L18) · Checks that the embedded Rocq module ends with the Lean operand declarations. Equality of this text cannot transfer the two kernels’ results. |
+| [Examples/EmitClightAllocation.lean](../Examples/EmitClightAllocation.lean) | Legacy | [`main`](../Examples/EmitClightAllocation.lean#L5) · Invokes the Rocq export script with embedded source snapshots. A live Lake target depends on this path until migration. |
+
+### Tests and checks
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Tests/TestMain.lean](../Tests/TestMain.lean) | Support | [`test`](../Tests/TestMain.lean#L13) · Compares a fixed string with itself to exercise the runner. No LeanC property depends on this check. |
+| [Tests/TestComplexity.lean](../Tests/TestComplexity.lean) | Support | [`test`](../Tests/TestComplexity.lean#L316) · Exercises complexity relations, insertion and typed resource stores. Separate the Lean lemmas from the runtime assertions when assessing coverage. |
+| [Tests/TestCostSpec.lean](../Tests/TestCostSpec.lean) | Support | [`add2Measured`](../Tests/TestCostSpec.lean#L223) · Exercises syntax costs, device predicates, loops and class proofs. Examples illustrate the resource rules and their limitations. |
+| [Tests/TestAllocation.lean](../Tests/TestAllocation.lean) | Support | [`no_value_when_rejected`](../Tests/TestAllocation.lean#L90) · Exercises request validation, handle transitions and rejected arithmetic. Specific failures illustrate source domain requirements. |
+| [Tests/TestLiteralsExpr.lean](../Tests/TestLiteralsExpr.lean) | Support | [`test`](../Tests/TestLiteralsExpr.lean#L655) · Combines many literal, conversion, layout and expression examples with legacy shared-model checks. Isolate the latter before removing Rocq dependencies. |
+| [Tests/TestEmit.lean](../Tests/TestEmit.lean) | Support | [`demoProof`](../Tests/TestEmit.lean#L69) · Shows the narrow program certificate, rejected budget and host compilation checks. Running one emitted example cannot prove preservation for all programs. |
+
+### Rocq program and integers
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Clight/AllocationProgram.v](../Clight/AllocationProgram.v) | Legacy | [`prog`](../Clight/AllocationProgram.v#L59) · Defines the example Clight main with count and grant inputs, allocator calls and encoded operands. Match the complete published behavior before retiring this artifact. |
+| [Clight/AllocationProof.v](../Clight/AllocationProof.v) | Legacy | [`published_correct`](../Clight/AllocationProof.v#L339) · Proves the particular program’s execution, observations, returns and transition bound. Port these claims explicitly. Operand correctness alone covers less. |
+| [Clight/Execution.v](../Clight/Execution.v) | Legacy | [`complete_prefix`](../Clight/Execution.v#L122) · Supplies uniqueness and prefix arguments for Clight evaluations and executions. Compare with native total histories and main-function results. |
+| [Clight/CertifiedExpr.v](../Clight/CertifiedExpr.v) | Legacy | [`CheckedI32`](../Clight/CertifiedExpr.v#L9) · Packages signed result obligations for the Rocq expression fragment. Compare the actual premises with the native source domain. |
+| [Clight/I32Model.v](../Clight/I32Model.v) | Legacy | [`wordValue`](../Clight/I32Model.v#L105) · Defines the signed arithmetic language, evaluation and word decoder. Embedded by RocqModels and compared against the small Lean model. |
+| [Clight/I32Lowering.v](../Clight/I32Lowering.v) | Legacy | [`certifyWord`](../Clight/I32Lowering.v#L244) · Connects encoded arithmetic to Clight operations and matching temporaries. Native Scalar and Certificate cover the analogous compiler role. |
+| [Clight/IntegerModel.v](../Clight/IntegerModel.v) | Legacy | [`intWordValue`](../Clight/IntegerModel.v#L208) · Defines integer representations, operation semantics and decoding. Embedded in Lean for compatibility checks. The native model has its own definitions. |
+| [Clight/IntegerValues.v](../Clight/IntegerValues.v) | Legacy | [`usual_conversion_values`](../Clight/IntegerValues.v#L149) · Relates fixed-width mathematical values and C conversions to machine representations. Compare with Native/IntegerValues. |
+| [Clight/IntegerArithmetic.v](../Clight/IntegerArithmetic.v) | Legacy | [`ring_operation_correct`](../Clight/IntegerArithmetic.v#L50) · Proves ring operators after promotions and value checks. The corresponding Lean target law is in IntegerArithmetic. |
+| [Clight/IntegerDivision.v](../Clight/IntegerDivision.v) | Legacy | [`division_operation_exact`](../Clight/IntegerDivision.v#L51) · Proves division and remainder domains and results after conversions. Compare both success and rejection claims with the native division laws. |
+| [Clight/IntegerBitwise.v](../Clight/IntegerBitwise.v) | Legacy | [`bit_operation_correct`](../Clight/IntegerBitwise.v#L16) · Connects bit and unary operations to CompCert integer values. Compare with Native/IntegerBits. |
+| [Clight/IntegerComparison.v](../Clight/IntegerComparison.v) | Legacy | [`comparison_correct`](../Clight/IntegerComparison.v#L29) · Proves comparison results and their Boolean range. Replaced in the native route by IntegerComparison and the source truth range facts. |
+| [Clight/IntegerShift.v](../Clight/IntegerShift.v) | Legacy | [`shift_operation_correct`](../Clight/IntegerShift.v#L81) · Proves shifts under count and representation restrictions. Compare with source IntegerBits and target IntegerShift. |
+| [Clight/IntegerConversions.v](../Clight/IntegerConversions.v) | Legacy | [`certifyIntegerWord`](../Clight/IntegerConversions.v#L100) · Assembles the integer expression compiler and word certificate. The native checked term route bypasses the decoder. |
+
+### Rocq floating point and scalars
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Clight/FloatModel.v](../Clight/FloatModel.v) | Legacy | [`scalarWordValue`](../Clight/FloatModel.v#L418) · Defines floating bits, conversions, arithmetic and mixed scalar packet interpretation. Still embedded for legacy checks. Compare with ScalarModel. |
+| [Clight/FloatLiteral.v](../Clight/FloatLiteral.v) | Legacy | [`certifyFloatLiteral`](../Clight/FloatLiteral.v#L81) · Proves the bit observation of a decoded floating constant. Native FloatLiteral consumes a typed source constant. |
+| [Clight/FloatInteger.v](../Clight/FloatInteger.v) | Legacy | [`integer_float_expression`](../Clight/FloatInteger.v#L123) · Proves integer-to-floating conversion and rounding. Native FloatIntegerRound and FloatFromInteger share this work. |
+| [Clight/FloatExpr.v](../Clight/FloatExpr.v) | Legacy | [`certifyFloatWord`](../Clight/FloatExpr.v#L66) · Lowers the decoded floating leaf or conversion tree. Compare with the checked FloatExpr family and native conversion proofs. |
+| [Clight/FloatToInteger.v](../Clight/FloatToInteger.v) | Legacy | [`float_integer_expression_exact`](../Clight/FloatToInteger.v#L131) · Characterizes successful truncation and integer casting. Compare its domain with Native/FloatToInteger. |
+| [Clight/FloatFormat.v](../Clight/FloatFormat.v) | Legacy | [`float_format_cast`](../Clight/FloatFormat.v#L253) · Proves bit-level format conversion including payload behavior and rounding. Native FloatFormat uses separate rounding and NaN modules. |
+| [Clight/FloatUnary.v](../Clight/FloatUnary.v) | Legacy | [`float_not_correct`](../Clight/FloatUnary.v#L39) · Proves negation and truth testing of floating values. The native family is FloatUnary. |
+| [Clight/FloatComparison.v](../Clight/FloatComparison.v) | Legacy | [`float_comparison_correct`](../Clight/FloatComparison.v#L62) · Establishes floating comparisons and common-format behavior. Compare ordered and unordered outcomes with native FloatComparison. |
+| [Clight/FloatArithmetic.v](../Clight/FloatArithmetic.v) | Legacy | [`float_ring_correct`](../Clight/FloatArithmetic.v#L137) · Proves the floating ring operations and format selection. Native FloatOperations and FloatArithmetic provide the corresponding decomposition. |
+| [Clight/FloatDivision.v](../Clight/FloatDivision.v) | Legacy | [`float_division_correct`](../Clight/FloatDivision.v#L137) · Relates rounded division and its boundaries to Clight. Native FloatOperations and FloatArithmetic include division together with other operations. |
+| [Clight/ScalarExpr.v](../Clight/ScalarExpr.v) | Legacy | [`scalarWord_domain_exact`](../Clight/ScalarExpr.v#L265) · Assembles mixed expression lowering and relates evaluation success to the decoded domain. Compare with ScalarExpr and ScalarDomain before retiring it. |
+
+### Rocq objects and memory
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Clight/ObjectModel.v](../Clight/ObjectModel.v) | Legacy | [`readFieldValue`](../Clight/ObjectModel.v#L214) · Describes frames, static data, composite declarations and field requests in the legacy syntax. Embedded by RocqModels. Retain independent source meanings during migration. |
+| [Clight/StaticLiterals.v](../Clight/StaticLiterals.v) | Legacy | [`certifyStaticIndex`](../Clight/StaticLiterals.v#L333) · Establishes static object initialization, decay and indexed reads. Native static modules separate layout, storage, addressing and delivery. |
+| [Clight/LocalObjects.v](../Clight/LocalObjects.v) | Legacy | [`allocated_frame_releases`](../Clight/LocalObjects.v#L131) · Proves allocation, distinct ranges and release of a local frame. Compare with the native frame family. |
+| [Clight/ObjectExpr.v](../Clight/ObjectExpr.v) | Legacy | [`certifyLocalAddress`](../Clight/ObjectExpr.v#L147) · Connects decoded local references and addresses to Clight evaluation. Native LocalAddress uses the declaration and reference directly. |
+| [Clight/CompositeFields.v](../Clight/CompositeFields.v) | Legacy | [`resolveField_sound`](../Clight/CompositeFields.v#L112) · Proves existence, type, offset and storage facts for fields. Native composite and field proofs provide the comparison set. |
+| [Clight/NestedFields.v](../Clight/NestedFields.v) | Legacy | [`certifyPath`](../Clight/NestedFields.v#L150) · Proves chained field selection, layout and live location through a registered root. Compare with Native/NestedFields and FieldBounds. |
+| [Clight/AggregateExpr.v](../Clight/AggregateExpr.v) | Legacy | [`certifyLocalMember`](../Clight/AggregateExpr.v#L261) · Builds scalar-member schemas and certifies local projections. Check which clients still need the restricted encoding. |
+| [Clight/CompositeDeclarations.v](../Clight/CompositeDeclarations.v) | Legacy | [`certifySelection`](../Clight/CompositeDeclarations.v#L299) · Proves ordered registration and member selection, including nested, packed and volatile cases. Check these cases against the native registration and selection rules. |
+| [Clight/FieldReads.v](../Clight/FieldReads.v) | Legacy | [`certifyFieldRead`](../Clight/FieldReads.v#L446) · Connects initialized carriers to reads, bit windows and lifetime conditions. Compare with the native field, bit and coverage proofs. |
+| [Clight/FieldUpdates.v](../Clight/FieldUpdates.v) | Legacy | [`local_bitfield_assignment`](../Clight/FieldUpdates.v#L138) · Proves bit-field assignment and possible results in a local aggregate. Compare with BitAssign, FieldUpdate and PackedStore. |
+
+### Checks and interoperability
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [Clight/CompCert4LeanProbe.lean](../Clight/CompCert4LeanProbe.lean) | Support | [`signed_construction_in_integer`](../Clight/CompCert4LeanProbe.lean#L1348) · Compares overlapping lowerings and checks selected native theorems, examples and their axioms. The printed dependency reports apply to named declarations and cannot establish coverage of the intended language. |
+| [Clight/RocqModels.lean](../Clight/RocqModels.lean) | Legacy | [`modelSource`](../Clight/RocqModels.lean#L4) · Embeds the four model files and the allocation program as text. This is the direct Lean dependency on five Rocq inputs. |
+| [Clight/check.sh](../Clight/check.sh) | Legacy | Compiles the 35 Rocq units and checks embedded snapshots in export mode. It guards against stale artifacts without proving equivalence between kernels. |
+
+### Project files and build
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [AGENTS.md](../AGENTS.md) | Guide | Sets the contributor obligations for constructor reuse, resource derivation and separate compiler correctness. Use it to review changes to the public interface. |
+| [README.md](../README.md) | Guide | Entry point for supported fragments, migration status, build commands and examples. Interpret each guarantee at the scope of the linked declaration. |
+| [lakefile.toml](../lakefile.toml) | Support | Defines Lean libraries, the five Rocq input files, default build and executable targets. This explains why a project build depends on Rocq files even though native proofs can avoid them. |
+| [lake-manifest.json](../lake-manifest.json) | Support | Locks the resolved CompCert4Lean dependency. Reproducing a claim requires the same dependency revision or a new proof build. |
+| [lean-toolchain](../lean-toolchain) | Support | Pins Lean 4.37.0-rc2 for elaboration and kernel checking. A toolchain pin does not certify the application. |
+| [test.lean](../test.lean) | Support | [`runAll`](../test.lean#L17) · Runs the six test suites in sequence and stops on a failing return code. The Lean kernel checks declarations during elaboration. |
+| [.gitignore](../.gitignore) | Support | Excludes the Lake build and dependency directory. Generated objects and dependency checkouts are outside this file census. |
+| [lean_c.code-workspace](../lean_c.code-workspace) | Support | Opens the repository as a single editor folder. No role in formation or checking. |
+| [lake_build_output_docs_roadmap.txt](../lake_build_output_docs_roadmap.txt) | Support | Historical six-job success message without revision or theorem scope. Archive candidate with no evidentiary value for current coverage. |
+| [lake_build_output_docs_update.txt](../lake_build_output_docs_update.txt) | Support | Duplicate six-job success message. Prefer reproducible commands and revision-specific results over this tracked log. |
+
+### Intent, plans and records
+
+| File | Role | Purpose and contribution to the guarantee |
+|---|---|---|
+| [doc/ideas.md](ideas.md) | Guide | Defines construction first, reusable lowering second, typed identity and proof obligations. Use as the normative statement of intent. |
+| [doc/expression_hardening.md](expression_hardening.md) | Guide | Records the eight expression milestones, candidate bypasses, migration and acceptance criteria. Compare the supported domain to the desired public constructors. |
+| [doc/roadmap.md](roadmap.md) | Guide | Orders type, expression, statement, function, module and program work. Later stages must preserve evidence established earlier. |
+| [doc/modules.md](modules.md) | Guide | Maps groups of modules to responsibilities. This audit adds a per-file account of exactly where evidence is required. |
+| [doc/program_as_proof_audit.md](program_as_proof_audit.md) | Guide | This inventory records the proof obligations, reusable fragments and possible duplication. Refresh it when moving a constructor or changing its premises. |
+| [doc/allocation_contract.md](allocation_contract.md) | Guide | Describes computed allocation requests, liveness, source costs and correspondence to memory behavior. Use when reviewing heap transitions. |
+| [doc/complexity_extensibility.md](complexity_extensibility.md) | Guide | Explains independent source complexity, extra resources and publication requirements. Differentiates existing mechanisms from research goals. |
+| [doc/clight.md](clight.md) | Guide | Documents verified target fragments, selected architecture, earlier cross-kernel checks and remaining output obligations. Consult when comparing migration coverage. |
+| [doc/scoped_allocation.md](scoped_allocation.md) | Legacy | Records the hosted interpreter experiment, how to reproduce it and what its theorem establishes. Keep distinct from target-language correctness. |
+| [doc/complexity_proposal.md](complexity_proposal.md) | Legacy | Historical motivation for resource axes, classes and combination. Compare old qualitative assumptions with the current Bridge results. |
+| [doc/implementation_plan.md](implementation_plan.md) | Legacy | Original complexity task graph and interface plan. Useful for reconstructing design history. Current Lean declarations determine what was implemented. |
+| [doc/implementation_plan_literals_expr.md](implementation_plan_literals_expr.md) | Legacy | Earlier literals and expressions plan with historical interfaces. Avoid using those signatures as the current public contract. |
+| [doc/next_task.md](next_task.md) | Legacy | Records P0 and P1 work on costs, linking and prototype output. Its completion criteria predate the present expression guarantee. |
+| [doc/next_step.md](next_step.md) | Legacy | Records P2 implementation decisions and tasks. Interpret as history when replacing earlier workarounds. |
+| [doc/stdlib_friction.md](stdlib_friction.md) | Legacy | Lists problems encountered by the library pilot and past fixes. References to string-based call constructors are stale under the typed context design. |
+
+## Reproducing the counterexamples
+
+The following is one Lean file checked with the project toolchain. Save the block to a temporary Lean file and run `lake env lean` on it from the project root after building the imports. It uses the project’s ordinary instances for the division and program examples. The local statement instance illustrates what an extension is permitted to declare.
+
+```lean
+import LeanC.Emit
+import LeanC.Native.Certificate
+
+open LeanC LeanC.Clight LeanC.Native
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+namespace Audit
+
+-- A predicate can be supplied even when it is always false.
+example : TypedValue CInt32Type Nat 7 (fun _ _ => False) := .mk
+
+-- A statement instance can exist even if its declared proposition is false.
+inductive EmptyClaim where | mk
+local instance : CStatement DraftCtx EmptyClaim where
+  isStatementSound := False
+example : ¬ CStatement.isStatementSound DraftCtx (α := EmptyClaim) := id
+
+def bad : CExpr DraftCtx CInt32Type :=
+  .binop CDivOp.div (.lit (.intLit .I32 true 1 rfl) rfl)
+                    (.lit (.intLit .I32 true 0 rfl) rfl)
+
+abbrev limits := ((ScopedDraft.empty []).requiring (.time TimeComplexity_O1)).requiring
+  (.memory MemoryComplexity_O1)
+
+theorem undefinedAt (env : I32Bindings DraftCtx) (v : Int) :
+    ¬ I32EvaluatesIn env bad v := by
+  intro h
+  have impossible := h.agrees
+  change (none : Option Int) = some v at impossible
+  cases impossible
+
+theorem rejected {I : Type u} (env : I → I32Bindings DraftCtx) (f : I → Int) :
+    ¬ bad.DefinedI32 limits env f := by
+  intro h
+  obtain ⟨i⟩ := h.domain
+  exact undefinedAt _ _ (h.value i)
+
+-- Both the cost and the program checks still succeed.
+example : CExpr.ResourceProof limits bad := sourceResources
+
+def fn : CFunc :=
+  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type)
+    bad (fun _ => 1) (fun _ => 0) ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+def prog : CProgram :=
+  { mods := [{ funcs := [fn], pool := [] }], main := 0, pool := [],
+    requiresCost := limits.requiresCost }
+
+theorem accepted : ProgramMeetsSpec prog :=
+  mkProgramMeetsSpec prog ⟨fn, rfl⟩ (fun f _ => f.bodyLeDeclared)
+    (by intro s hs; change s ∈ ([] : List CallSite) at hs; cases hs)
+    (by intro s hs; change s ∈ ([] : List Nat) at hs; cases hs)
+
+#eval emitProgram prog accepted
+
+-- The lower-level target theorem requires a source evaluation as a premise.
+theorem member : I32.Admitted bad := ⟨.div (.literal 1 rfl) (.literal 0 rfl), rfl⟩
+def conditional := certifyI32 bad member
+#check conditional
+#print axioms rejected
+#print axioms accepted
+#print axioms conditional
+
+end Audit
+```
+
+Lean accepted both `rejected` and `accepted`. They state different propositions. The first excludes a defined source evaluation on any nonempty domain. The second establishes the current registry and cost checks. `#eval` printed a body containing `(1 / 0);` and `conditional` had type `{ code // I32Correct bad code }`. Its evaluation premise cannot be met. The three axiom reports listed only `propext`, `Classical.choice` and `Quot.sound`. This is evidence of an underspecified interface, with no logical contradiction.
+
+A successful correction should preserve the negative definedness result and make it impossible to request **verified program output** on the evidence in `accepted`. An internal compiler may still represent the expression when translating unreachable code. Keep that capability separate from the guarantee given to a program author.

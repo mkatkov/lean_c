@@ -92,6 +92,8 @@ The previous hosted C99 experiment has Lean proofs about a local interpreter. It
 
 ## Project guide
 
+The [program-as-proof audit](doc/program_as_proof_audit.md) covers every repository file. It traces an expression from construction to delivery and includes Lean counterexamples showing where the current guarantees fall short.
+
 - [Roadmap and acceptance criteria](doc/roadmap.md) covers all nine stages, their dependencies and the current milestone.
 - [Expression constructor inventory](doc/expression_hardening.md) lists what a client can construct today and the hardening cases for each public path.
 - [Allocation contract](doc/allocation_contract.md) explains how to allocate from computed expressions, handle failure and carry live blocks between states.

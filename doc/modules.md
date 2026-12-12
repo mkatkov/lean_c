@@ -2,6 +2,8 @@
 
 The [roadmap](roadmap.md) gives dependencies and acceptance criteria. This guide describes the source on the `expressions` branch.
 
+The [file-by-file audit](program_as_proof_audit.md) traces which guarantees each constructor enforces, what clients must still prove and which special cases merit consolidation.
+
 | Area | Modules | Implemented responsibility |
 |---|---|---|
 | Types, scopes and values | [TypeClasses](../LeanC/TypeClasses.lean), [Types](../LeanC/Types.lean), [Scopes](../LeanC/Scopes.lean), [Values](../LeanC/Values.lean) | C type families, registration instances, a heterogeneous scope and preliminary conversion markers. The target ABI, aggregate layout and validated conversion semantics remain open. |

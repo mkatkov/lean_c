@@ -1242,3 +1242,218 @@ end LeanCPortCheck
 #print axioms Examples.PackedCall.delivered
 #print axioms Examples.PackedCall.costs
 #print axioms Examples.PackedCall.run
+
+/- Compare the actual lowerings independently of the example programs.
+These witnesses live only in the probe. They add no production route. -/
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Native LeanC.Clight.Model LeanC.Clight.IntegerModel
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {Γ : Type u} [CContext Γ]
+
+/-- Inspect the signed subset using only existing IntegerTerm constructors. -/
+private def asInteger : I32 Γ → IntegerTerm Γ (.fixed .s32)
+  | .temp r => .temp r
+  | .literal z fits => .literal .s32 z ((integer_literal_range .s32 z).mp fits)
+  | .neg a => .unary .opposite .s32 rfl (asInteger a)
+  | .add a b => .ring .sumOp .s32 rfl (asInteger a) (asInteger b)
+  | .sub a b => .ring .differenceOp .s32 rfl (asInteger a) (asInteger b)
+  | .mul a b => .ring .productOp .s32 rfl (asInteger a) (asInteger b)
+  | .div a b => .division .quotient .s32 rfl (asInteger a) (asInteger b)
+  | .rem a b => .division .remainder .s32 rfl (asInteger a) (asInteger b)
+
+private theorem asInteger_expr (t : I32 Γ) : (asInteger t).expr = t.toExpr := by
+  induction t with
+  | temp | literal => rfl
+  | neg a ih => exact congrArg (CExpr.unop CNegOp.neg) ih
+  | add a b ia ib => exact congr (congrArg (CExpr.binop (In := CInt32Type) CAddOp.add) ia) ib
+  | sub a b ia ib => exact congr (congrArg (CExpr.binop (In := CInt32Type) CSubOp.sub) ia) ib
+  | mul a b ia ib => exact congr (congrArg (CExpr.binop (In := CInt32Type) CMulOp.mul) ia) ib
+  | div a b ia ib => exact congr (congrArg (CExpr.binop (In := CInt32Type) CDivOp.div) ia) ib
+  | rem a b ia ib => exact congr (congrArg (CExpr.binop (In := CInt32Type) CModOp.mod) ia) ib
+
+private theorem check_s32 {x z : Int} (h : checkedI32 x = some z) :
+    x = z ∧ InRange .s32 x := by
+  unfold checkedI32 at h
+  split at h
+  · exact ⟨Option.some.inj h,(integer_literal_range .s32 x).mp (by assumption)⟩
+  · contradiction
+
+private theorem safe_s32 {x y q : Int} (nz : y ≠ 0)
+    (ok : checkedI32 (x.tdiv y) = some q) : DivisionSafe .s32 x y := by
+  refine ⟨nz,?_⟩
+  rintro rfl rfl
+  exact (by decide : ¬ InRange .s32 ((lowerBound .s32).tdiv (-1))) (check_s32 ok).2
+
+private theorem ring_s32 (op : RingOp) {x y z : Int}
+    (hx : InRange .s32 x) (hy : InRange .s32 y)
+    (ok : checkedI32 (ringValue op x y) = some z) : ringAt op .s32 x y = some z := by
+  rw [ringAt,convert_preserves hx,convert_preserves hy]
+  exact checkInt_some.mpr (check_s32 ok)
+
+private theorem asInteger_eval (t : I32 Γ) (env : I32Bindings Γ) {z : Int}
+    (run : evalI32In? env t.toExpr = some z) :
+    (asInteger t).Evaluates (Native.Control.signedBindings env) z := by
+  induction t generalizing z with
+  | temp ref =>
+    change env.lookup ref.toNat = some z at run
+    refine .temp (d := .fixed .s32) (z := z) ref ?_
+      ((integer_literal_range .s32 z).mp (env.valid _ _ run).2)
+    simp [Native.Control.signedBindings,run,IntegerDecl.kind]
+  | literal v fits =>
+    obtain ⟨rfl,_⟩ := check_s32 (x := v) run
+    exact .literal _ _ _
+  | neg a ih =>
+    change (evalI32In? env a.toExpr).bind (fun x => checkedI32 (-x)) = some z at run
+    obtain ⟨x,hx,ok⟩ := Option.bind_eq_some_iff.mp run
+    exact .unary .opposite rfl (ih hx) (checkInt_some.mpr (check_s32 ok))
+  | add l r hl hr | sub l r hl hr | mul l r hl hr | div l r hl hr | rem l r hl hr =>
+    simp only [I32.toExpr, evalI32In?, binaryOperation, IsCBinOp.operation, Bind.bind, Option.bind_eq_some_iff] at run
+    obtain ⟨x,hx,y,hy,ok⟩ := run
+    have a := hl hx
+    have b := hr hy
+    first
+    | exact .ring .sumOp rfl a b (ring_s32 .sumOp a.range b.range ok)
+    | exact .ring .differenceOp rfl a b (ring_s32 .differenceOp a.range b.range ok)
+    | exact .ring .productOp rfl a b (ring_s32 .productOp a.range b.range ok)
+    | change (if y = 0 then none else checkedI32 (x.tdiv y)) = some z at ok
+      split at ok
+      · contradiction
+      · rename_i nz
+        obtain ⟨rfl,_⟩ := check_s32 ok
+        exact .division .quotient rfl a b (safe_s32 nz ok)
+    | change (if y = 0 then none else (checkedI32 (x.tdiv y)).bind (fun _ => checkedI32 (x.tmod y))) = some z at ok
+      split at ok
+      · contradiction
+      · rename_i nz
+        obtain ⟨_,hq,hm⟩ := Option.bind_eq_some_iff.mp ok
+        obtain ⟨rfl,_⟩ := check_s32 hm
+        exact .division .remainder rfl a b (safe_s32 nz hq)
+
+private theorem asInteger_code (t : I32 Γ) :
+    lowerInteger (asInteger t).tree = lower t.tree := by
+  unfold lowerInteger
+  induction t with
+  | temp | literal => rfl
+  | neg a ih =>
+    simp only [asInteger,IntegerTerm.tree,lowerIntegerWith,IntegerTerm.tree_kind,ih]
+    rfl
+  | add l r il ir | sub l r il ir | mul l r il ir | div l r il ir | rem l r il ir =>
+    simp only [asInteger,IntegerTerm.tree,lowerIntegerWith,IntegerTerm.tree_kind,il,ir]
+    rfl
+
+/-- Every admitted signed-I32 construction has a checked integer witness
+for the same input family, CExpr, resource requirement and Clight AST. -/
+theorem signed_construction_in_integer {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
+    {source : CExpr (ScopedDraft scope) CInt32Type}
+    {bindings : I → I32Bindings (ScopedDraft scope)} {result : I → Int}
+    (h : source.DefinedI32 ctx bindings result) :
+    ∃ a : CheckedInteger (ScopedDraft scope) (fun i => Control.signedBindings (bindings i)) (.fixed .s32) result,
+      a.term.expr = source ∧ CExpr.ResourceProof ctx a.term.expr ∧
+      (certifyInteger a).val = h.lower := by
+  obtain ⟨t,rfl⟩ := h.admitted
+  refine ⟨⟨asInteger t,fun i => asInteger_eval t (bindings i) (h.value i).agrees⟩,
+    asInteger_expr t,?_,?_⟩
+  · rw [asInteger_expr t]; exact h.resources
+  · change lowerInteger (asInteger t).tree = Native.lower (I32.reify t.toExpr h.admitted)
+    rw [I32.reify_exact,asInteger_code t]
+
+#print axioms signed_construction_in_integer
+
+/-- Every expression built by the I32/U8 lowering has a representation
+in the general integer lowering with exactly the same Clight syntax.
+This compares the images of the two lowerings, including implicit byte
+promotions, without assuming that a raw tree is defined. -/
+theorem scalar_lowering_in_integer (t : Tree) :
+    ∃ u : IntTree,
+      integerKind u = (match resultKind t with | .signedInt => IntKind.s32 | .unsignedByte => .u8) ∧
+      lowerInteger u = lower t := by
+  induction t with
+  | slot i => exact ⟨.intSlot .s32 i,rfl,rfl⟩
+  | literal x => exact ⟨.intLit .s32 x,rfl,rfl⟩
+  | byteSlot i => exact ⟨.intSlot .u8 i,rfl,rfl⟩
+  | byteLiteral n => exact ⟨.intLit .u8 n,rfl,rfl⟩
+  | narrow a ih =>
+    obtain ⟨u,_,eq⟩ := ih
+    exact ⟨.intCast .u8 u,rfl,congrArg (fun e => expr.Ecast e (intType .u8)) eq⟩
+  | promote a ih =>
+    obtain ⟨u,_,eq⟩ := ih
+    exact ⟨.intCast .s32 u,rfl,congrArg (fun e => expr.Ecast e (intType .s32)) eq⟩
+  | neg a ih =>
+    obtain ⟨u,kind,eq⟩ := ih
+    have promote : promoteInt (integerKind u) = .s32 := by
+      rw [kind]
+      cases resultKind a <;> rfl
+    refine ⟨.intUnary .opposite u,?_,?_⟩
+    · rw [integerKind,promote]; rfl
+    · unfold lowerInteger at *
+      rw [lowerIntegerWith,promote,eq]; rfl
+  | binary op a b ia ib =>
+    obtain ⟨l,kl,el⟩ := ia
+    obtain ⟨r,kr,er⟩ := ib
+    have common : commonInt (integerKind l) (integerKind r) = .s32 := by
+      rw [kl,kr]
+      cases resultKind a <;> cases resultKind b <;> rfl
+    cases op
+    case' plusOp => refine ⟨.intRing .sumOp l r,?_,?_⟩
+    case' minusOp => refine ⟨.intRing .differenceOp l r,?_,?_⟩
+    case' timesOp => refine ⟨.intRing .productOp l r,?_,?_⟩
+    case' quotOp => refine ⟨.intDiv .quotient l r,?_,?_⟩
+    case' remOp => refine ⟨.intDiv .remainder l r,?_,?_⟩
+    all_goals first | exact common | (unfold lowerInteger at *; rw [lowerIntegerWith,common,el,er]; rfl)
+
+#print axioms scalar_lowering_in_integer
+
+open LeanC.Native.Resource
+open CompCert4Lean.Common.AST (ident)
+
+/-- This compares the call statements in certifyCallIn and certifyNullaryIn.
+It makes no claim about equivalence of their preconditions. -/
+theorem empty_call_code {scope : List Type} {I : Type u}
+    (ctx : ScopedDraft scope) (rules : Rules ctx.rs) (size : I → Nat)
+    (id dst : ident) (k : IntKind) :
+    let args : Arguments ctx rules size .nil := .nil
+    args.wrap (callCode (some dst) id args.types (scalarExprType (.integer (.fixed k))) args.registers) =
+      callCode (some dst) id [] (intType k) [] := rfl
+
+/-- The high-level addition constructors need not give the same expression.
+The general constructor inserts conversions before emitting Clight. -/
+theorem byte_add_routes :
+    let small : CheckedScalar DraftCtx (fun (_ : Unit) _ => none) .signedInt (fun _ => 3) :=
+      (CheckedScalar.byteLit 1).add (CheckedScalar.byteLit 2)
+    let a : CheckedInteger DraftCtx (fun (_ : Unit) _ => none) (.fixed .u8) (fun _ => 1) :=
+      .literal .u8 1
+    let b : CheckedInteger DraftCtx (fun (_ : Unit) _ => none) (.fixed .u8) (fun _ => 2) :=
+      .literal .u8 2
+    let wide : CheckedInteger DraftCtx (fun (_ : Unit) _ => none) (.fixed .s32) (fun _ => 3) :=
+      CheckedInteger.ring .sumOp a b
+    (certifyScalar small).val ≠ (certifyInteger wide).val ∧
+      ∀ n, exprTimeFn small.expr n = 1 ∧ exprTimeFn wide.term.expr n = 3 := by
+  dsimp only
+  refine ⟨?_,fun _ => ⟨rfl,rfl⟩⟩
+  intro same
+  cases same
+
+#print axioms empty_call_code
+#print axioms byte_add_routes
+
+open LeanC.Clight.FloatModel LeanC.Clight.ScalarModel
+
+/-- On the same scalar operands, the incremental builders and the recursive
+compiler agree on the Clight nodes, including both mixed-precision casts. -/
+theorem float_builder_code {I : Type v} {env : I → IntegerBindings}
+    {src dst : BinaryFloatFormat} {f g : I → FloatObservation}
+    (a : CheckedScalarExpr Γ env (.floating src) f)
+    (b : CheckedScalarExpr Γ env (.floating dst) g) (op : CmpOp) :
+    let x := FloatCode.ofScalar a
+    let y := FloatCode.ofScalar b
+    x.neg.code = (certifyScalarExpr a.floatNeg).val ∧
+    x.logicalNot.code = (certifyScalarExpr a.floatNot).val ∧
+    (x.cast dst).code = (certifyScalarExpr (a.floatCast dst)).val ∧
+    (FloatCode.compareMixed op x y).code = (certifyScalarExpr (a.floatCompare op b)).val :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+#print axioms float_builder_code
+
+end LeanCPortCheck

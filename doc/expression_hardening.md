@@ -12,6 +12,8 @@ The earlier hosted example has a theorem for its local C99 interpreter. [Arithme
 
 ## Status of the eight expression milestones
 
+The [lowering audit](program_as_proof_audit.md#which-files-duplicate-lowering) establishes that every source-defined signed I32 expression has a checked general integer representation preserving its source expression, resource obligation and Clight AST. The same replacement cannot be assumed for arbitrary byte operations. For addition of two byte literals the public constructors can insert different conversions and incur different source costs.
+
 A **checked integer term** is an existing `IntegerTerm` paired with a proof that it evaluates to the claimed value for every input in the declared domain. For example, a checked division must establish a nonzero divisor and a representable quotient. A raw `CExpr.binop` can describe division by zero. Structural evidence alone permits lowering both arms of a conditional. The proof of definedness is required only when an arm executes.
 
 | Milestone | Direct Lean proof against x86-64 Clight | Remaining work |
@@ -85,6 +87,14 @@ The migration is complete when Lean alone checks the supported contracts against
 This table tracks replacement of existing proofs. The eight milestones below include additional work, such as general calls, for which no prior Rocq proof exists. The acceptance criterion for the primary target is a direct theorem inside Lean. Equivalence with the separate upstream Rocq implementation would be a different theorem.
 
 ## Constructor inventory
+
+### Where construction still permits an invalid program
+
+[`CVarRef Γ α`](../LeanC/Variables.lean) already requires a proof that the selected slot has type `α`. [`CExpr.binop`](../LeanC/Expr.lean) checks the operator signature. It can form both `1 / 1` and `1 / 0` at the same type. The [signed I32 semantics](../LeanC/Verification.lean) rule out every result for the second expression. The [prototype program certificate](../LeanC/Program.lean) still accepts a function whose entire body is that division, even with constant time and memory requirements. [`emitProgram`](../LeanC/Emit.lean) can print it.
+
+The low-level [`certifyI32`](../LeanC/Native/Certificate.lean) also produces a Clight expression for `1 / 0`. Its theorem assumes a source evaluation before promising a corresponding target evaluation. For this input the premise is impossible. The stronger [`DefinedI32.assign`](../LeanC/Native/Construction.lean) requires a source evaluation for every input in a nonempty domain and excludes this case. Only the latter establishes the required definedness.
+
+In the [increment example](../Examples/SourceComplexity.lean), `inc` builds syntax and `increment` supplies a separate evaluation derivation for that syntax. The type of `inc` identifies the scope and C result type. Two [contexts](../LeanC/Context.lean) with the same slots and different resource requirements have the same Lean type. A public construction must also establish the result on the input domain and satisfy the requirements of the particular context. For addition, the constructor should combine the operand proofs and charges. The author may need a range lemma for the sum. Reconstructing the evaluation tree by hand is a gap in milestone 8.
 
 | Public path | What the prototype admits | Required evidence and acceptance case |
 |---|---|---|
