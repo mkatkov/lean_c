@@ -96,13 +96,11 @@ theorem withResource_preserves (law : Law R) (value : R) [HistoryLaw c.evidence 
         law.holds value (size i) start xs last ∧ extras.Holds ctx.store (size i) start xs last :=
   ⟨rfl,rfl,(c.withResource law value).guarantees⟩
 
-variable [Rules.Check extras]
-
-def fitsAt (n : Nat) (time : StepCost) (space : Storage) (limits : RStore ctx.rs) : Bool :=
+def fitsAt [Rules.Check extras] (n : Nat) (time : StepCost) (space : Storage) (limits : RStore ctx.rs) : Bool :=
   Rules.Check.fits (rules := required extras) (withExtras c.bounds ctx.store)
     (withExtras (costs time space.peak space.retained) limits) n
 
-theorem fitsAt_sound {time : StepCost} {space : Storage} {limits : RStore ctx.rs}
+theorem fitsAt_sound [Rules.Check extras] {time : StepCost} {space : Storage} {limits : RStore ctx.rs}
     (i : I) (ok : c.fitsAt (size i) time space limits = true)
     (xi : ExternalCalls) (g : genv) (fn : function) (k : cont) (e : env) (le : temp_env) (m : mem)
     (init : pre i xi g e le m) :
@@ -116,14 +114,16 @@ theorem fitsAt_sound {time : StepCost} {space : Storage} {limits : RStore ctx.rs
   obtain ⟨steps,bytes,additional⟩ := Rules.Check.sound (rules := required extras) ok h.2
   exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩
 
-/-- Deliver the exact Clight statement at the caller’s stated domain.
-Every input must have an admissible initial state. The domain must
-imply the constructor precondition, including operator definedness.
-Check all limits for every input size before projecting the code. -/
-def deliverWithin (domain : Entry I) (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
+/-- Delivery with a proof of the caller's limits. The implication
+covers every slot for the same execution, even for resource laws
+with no decidable comparison. -/
+def deliverBy (domain : Entry I) (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
-    (fits : ∀ i, c.fitsAt (size i) time space limits = true) :
+    (transfer : ∀ i s xs t,
+      (required extras).Holds (withExtras c.bounds ctx.store) (size i) s xs t →
+      (required extras).Holds (withExtras (costs time space.peak space.retained) limits)
+        (size i) s xs t) :
     { code : statement // code = c.code ∧ correct source code ∧
       (∀ i, ∃ xi g e le m, domain i xi g e le m) ∧
       ∀ i xi g fn k e le m, domain i xi g e le m →
@@ -133,8 +133,27 @@ def deliverWithin (domain : Entry I) (time : StepCost) (space : Storage) (limits
           Budget start xs last (time.val (size i)) (space.peak.val (size i))
             (space.retained.val (size i)) ∧
           extras.Holds limits (size i) start xs last } :=
-  ⟨c.code,rfl,c.original,inhabited,fun i xi g fn k e le m init =>
-    c.fitsAt_sound i (fits i) xi g fn k e le m (covers i xi g e le m init)⟩
+  ⟨c.code,rfl,c.original,inhabited,by
+    intro i xi g fn k e le m init
+    apply Total.weaken (c.execute i xi g fn k e le m (covers i xi g e le m init))
+    intro xs last h
+    obtain ⟨steps,bytes,additional⟩ := transfer i _ _ _ h.2
+    exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩⟩
+
+/-- Deliver the code with all derived bounds and no comparison. -/
+def deliver (domain : Entry I)
+    (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
+    (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m) :=
+  c.deliverBy domain c.time c.space ctx.store inhabited covers (fun _ _ _ _ h => h)
+
+/-- Check all limits for every input size and apply the same proof rule. -/
+def deliverWithin [Rules.Check extras] (domain : Entry I)
+    (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
+    (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
+    (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
+    (fits : ∀ i, c.fitsAt (size i) time space limits = true) :=
+  c.deliverBy domain time space limits inhabited covers
+    (fun i _ _ _ h => Rules.Check.sound (rules := required extras) (fits i) h)
 
 end Certified
 end LeanC.Native.Resource

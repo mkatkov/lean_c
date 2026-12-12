@@ -4,7 +4,7 @@ namespace Examples.NativeLimits
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource
 open Examples.NativeVolatile (ctx rules size Ready)
 open Examples.NativeArguments (linkedEnv initialized)
-open Examples.NativeBinary (calculation ready)
+open Examples.NativeBinary (calculation lhs rhs ready)
 open Examples.NativeResources (observable EventLimit basic)
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Events (E0)
@@ -44,17 +44,20 @@ theorem within_iff (op : RingOp) (steps bytes cap : Nat) :
 def domain : Entry Unit :=
   fun _ _ g e _ m => g = linkedEnv ∧ e = empty_env ∧ Ready linkedEnv empty_env m
 
+theorem inhabited (i : Unit) : ∃ xi g e le m, domain i xi g e le m := by
+  obtain ⟨m,_,start⟩ := initialized
+  exact ⟨Main.noProviders,linkedEnv,empty_env,create_undef_temps [],m,rfl,rfl,start⟩
+
+theorem covers (op : RingOp) : ∀ i xi g e le m, domain i xi g e le m →
+    (BinaryInteger.operands lhs rhs).Ready i xi g e le m ∧
+      (BinaryInteger.ring (k := .u32) op rfl).Defined lhs rhs i le m := by
+  rintro _ xi g e le m ⟨rfl,rfl,start⟩
+  refine ⟨ready start xi le,?_⟩
+  intro _ _ _ _ _ _ _ _ _ _
+  exact ⟨_,rfl⟩
+
 def deliver (op : RingOp) := (calculation op).deliverWithin domain
-    ⟨fun _ => 55⟩ ⟨⟨fun _ => 3⟩,⟨fun _ => 0⟩⟩ (ctx 9).store
-    (by
-      intro _
-      obtain ⟨m,_,start⟩ := initialized
-      exact ⟨Main.noProviders,linkedEnv,empty_env,create_undef_temps [],m,rfl,rfl,start⟩)
-    (by
-      rintro _ xi g e le m ⟨rfl,rfl,start⟩
-      refine ⟨ready start xi le,?_⟩
-      intro _ _ _ _ _ _ _ _ _ _
-      exact ⟨_,rfl⟩)
+    ⟨fun _ => 55⟩ ⟨⟨fun _ => 3⟩,⟨fun _ => 0⟩⟩ (ctx 9).store inhabited (covers op)
     (fun _ => (within_iff op 55 3 9).mpr (by decide))
 
 theorem exact_code (op : RingOp) : (deliver op).val = (calculation op).code :=

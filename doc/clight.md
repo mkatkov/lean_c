@@ -371,7 +371,7 @@ These proofs fix evaluation order in the returned Clight statements. The C text 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeGrowth
+lake build +Examples.NativeAllowed
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
