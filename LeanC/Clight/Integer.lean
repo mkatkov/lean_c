@@ -27,8 +27,21 @@ theorem integer_literal_range (k : IntKind) (z : Int) :
     intFits k.size k.signed z = true ↔ InRange k z := by
   have bounds : intMinMax k.size k.signed = (lowerBound k, lowerBound k + span k - 1) := by
     cases k <;> rfl
-  simp [intFits, bounds, InRange]
-  omega
+  simp [intFits, bounds, InRange, Int.le_sub_one_iff]
+
+private theorem common_promoted (a b : IntKind) : promoteInt (commonInt a b) = commonInt a b := by
+  cases a <;> cases b <;> rfl
+
+private theorem common_self {k : IntKind} (h : promoteInt k = k) : commonInt k k = k := by
+  cases k <;> first | rfl | contradiction
+
+private theorem finish_range {k x z} (h : finishInt k x = some z) : InRange k z := by
+  cases k <;> first
+    | exact (checkInt_some.mp h).1 ▸ (checkInt_some.mp h).2
+    | cases Option.some.inj h; apply convert_range
+
+private theorem character_range (c : UInt8) : InRange u8 c.toNat :=
+  ⟨Int.natCast_nonneg _, Int.ofNat_lt.mpr c.toFin.isLt⟩
 
 abbrev IntegerBindings := Nat → Option (IntKind × Int)
 
@@ -39,14 +52,26 @@ inductive IntegerTerm (Γ : Type u) [CContext Γ] : IntegerDecl → Type (u+1) w
   | character (c : UInt8) : IntegerTerm Γ .character
   | temp {d : IntegerDecl} (ref : CVarRef Γ d.type) : IntegerTerm Γ d
   | cast (dst : IntKind) {src} (a : IntegerTerm Γ src) : IntegerTerm Γ (.fixed dst)
+  | ring (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
+      (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
 
 namespace IntegerTerm
 variable {Γ : Type u} [CContext Γ]
+
+private def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
+    (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
+  cases k <;> try contradiction
+  all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
+  all_goals cases op with
+    | sumOp => exact .binop CAddOp.add l r
+    | differenceOp => exact .binop CSubOp.sub l r
+    | productOp => exact .binop CMulOp.mul l r
 
 def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .literal k z fits => .lit (.intLit k.size k.signed z rfl) ((integer_literal_range k z).mpr fits)
   | _, .character c => .lit (.charLit c rfl) rfl
   | _, .temp ref => .var ref
+  | _, .ring op k h l r => ringExpr op k h l.expr r.expr
   | _, @IntegerTerm.cast _ _ dst (.fixed _) a => .cast a.expr (.integer dst.size dst.signed)
   | _, @IntegerTerm.cast _ _ dst .character a => .cast a.expr (.charToInt dst.size dst.signed)
 
@@ -55,8 +80,13 @@ def tree : {d : IntegerDecl} → IntegerTerm Γ d → IntTree
   | _, .character c => .intLit u8 c.toNat
   | d, .temp ref => .intSlot d.kind ref.toNat
   | _, .cast dst a => .intCast dst a.tree
+  | _, .ring op _ _ l r => .intRing op l.tree r.tree
 
-theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by cases a <;> rfl
+theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by
+  induction a with
+  | literal | character | temp | cast => rfl
+  | ring op k h l r hl hr =>
+    simp only [tree, integerKind, hl, hr, IntegerDecl.kind, common_self h]
 
 /-- Source judgments are indexed by the scoped term and mathematical value.
 Temporary reads require a matching initialized declaration. -/
@@ -66,31 +96,29 @@ inductive Evaluates (env : IntegerBindings) : {d : IntegerDecl} → IntegerTerm 
   | temp {d : IntegerDecl} (ref : CVarRef Γ d.type) (init : env ref.toNat = some (d.kind, z))
       (fits : InRange d.kind z) : Evaluates env (.temp ref) z
   | cast (dst : IntKind) (h : Evaluates env a z) : Evaluates env (.cast dst a) (convertInt dst z)
+  | ring (op : RingOp) {k : IntKind} (wide : promoteInt k = k)
+      {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y)
+      (defined : ringAt op k x y = some z) : Evaluates env (.ring op k wide l r) z
 
 theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     intMeaning env a.tree = some z := by
   induction h with
   | literal k z fits => exact checkInt_some.mpr ⟨rfl, fits⟩
-  | character c =>
-    apply checkInt_some.mpr
-    have byte := c.toFin.isLt
-    change c.toNat < 256 at byte
-    change _ = _ ∧ 0 ≤ (c.toNat : Int) ∧ (c.toNat : Int) < 0 + 256
-    omega
+  | character c => exact checkInt_some.mpr ⟨rfl, character_range c⟩
   | temp ref init fits =>
     simp only [tree, intMeaning, init, Model.bind1, readDeclared_self]
     exact checkInt_some.mpr ⟨rfl, fits⟩
   | cast dst _ ih => simp [tree, intMeaning, ih, Model.bind1]
+  | ring op wide left right defined hl hr =>
+    simpa only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr, Model.bind2]
+      using defined
 
 theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange d.kind z := by
   cases h with
   | literal _ _ fits | temp _ _ fits => exact fits
-  | character c =>
-    have byte := c.toFin.isLt
-    change c.toNat < 256 at byte
-    change 0 ≤ (c.toNat : Int) ∧ (c.toNat : Int) < 0 + 256
-    omega
+  | character c => exact character_range c
   | cast => apply convert_range
+  | ring _ _ _ _ defined => exact finish_range defined
 
 end IntegerTerm
 
@@ -141,6 +169,31 @@ type, including a signed 64-bit operand paired with an unsigned 32-bit one. -/
 def common (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g) :=
   let k := commonInt l.kind r.kind
   (a.cast k, b.cast k)
+
+/-- Signed operators require their exact mathematical result to fit. Unsigned
+operators always reduce that result at the common arithmetic width. -/
+def arithmeticResult (k : IntKind) (z : Int) := if k.signed then z else convertInt k z
+
+private theorem finish_result (k : IntKind) (z : Int) (safe : k.signed = true → InRange k z) :
+    finishInt k z = some (arithmeticResult k z) := by
+  cases k <;> first | rfl | exact checkInt_some.mpr ⟨rfl, safe rfl⟩
+
+def mathResult (op : RingOp) (k : IntKind) (x y : Int) :=
+  ringValue op (convertInt k x) (convertInt k y)
+
+def ring (op : RingOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g)
+    (safe : ∀ x, (commonInt l.kind r.kind).signed = true →
+      InRange (commonInt l.kind r.kind) (mathResult op (commonInt l.kind r.kind) (f x) (g x))
+      := by intros; first | contradiction | decide) :
+    CheckedInteger Γ env (.fixed (commonInt l.kind r.kind)) (fun x =>
+      arithmeticResult (commonInt l.kind r.kind) (mathResult op (commonInt l.kind r.kind) (f x) (g x))) := by
+  let k := commonInt l.kind r.kind
+  let wide := common_promoted l.kind r.kind
+  refine ⟨.ring op k wide (a.cast k).term (b.cast k).term, fun x => ?_⟩
+  apply IntegerTerm.Evaluates.ring op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x)
+  change ringAt op k (convertInt k (f x)) (convertInt k (g x)) = _
+  simp only [ringAt, convert_idem]
+  exact finish_result k _ (safe x)
 
 end CheckedInteger
 end LeanC.Clight

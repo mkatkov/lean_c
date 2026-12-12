@@ -17,7 +17,7 @@ private abbrev declKind := @Prod.fst IntKind Int
 private abbrev declValue := @Prod.snd IntKind Int
 @[match_pattern] private abbrev Some {α} := @Option.some α
 @[match_pattern] private abbrev None {α} := @Option.none α
-open Model (bind1)
+open Model (bind1 bind2)
 open List
 
 def span (k : IntKind) : Int := integer_shared% "span"
@@ -26,14 +26,22 @@ def convertInt (k : IntKind) (z : Int) : Int := integer_shared% "convertInt"
 def promoteInt (k : IntKind) : IntKind := integer_shared% "promoteInt"
 def commonInt (a b : IntKind) : IntKind := integer_shared% "commonInt"
 
+inductive RingOp where | sumOp | differenceOp | productOp
+open RingOp
+private abbrev zmul (x y : Int) := x * y
+def ringValue (op : RingOp) (x y : Int) : Int := integer_shared% "ringValue"
+
 inductive IntTree where
   | intLit (k : IntKind) (z : Int)
   | intSlot (k : IntKind) (i : Nat)
   | intCast (k : IntKind) (a : IntTree)
+  | intRing (op : RingOp) (l r : IntTree)
 open IntTree
 
 def integerKind (t : IntTree) : IntKind := integer_shared% "integerKind"
 def checkInt (k : IntKind) (z : Int) : Option Int := integer_shared% "checkInt"
+def finishInt (k : IntKind) (z : Int) : Option Int := integer_shared% "finishInt"
+def ringAt (op : RingOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "ringAt"
 def kindNumber (k : IntKind) : Nat := integer_shared% "kindNumber"
 def readDeclared (k : IntKind) (entry : IntKind × Int) : Option Int := integer_shared% "readDeclared"
 def intMeaning (lookup : Nat → Option (IntKind × Int)) (t : IntTree) : Option Int :=
@@ -54,14 +62,18 @@ theorem convert_range k z : InRange k (convertInt k z) := by
   have h : 0 < span k := by cases k <;> decide
   have lo := Int.emod_nonneg (z - lowerBound k) (Int.ne_of_gt h)
   have hi := Int.emod_lt_of_pos (z - lowerBound k) h
-  unfold InRange convertInt zsub zadd zmod
-  omega
+  refine ⟨Int.le_add_of_nonneg_left lo, ?_⟩
+  rw [Int.add_comm (lowerBound k)]
+  exact Int.add_lt_add_right hi _
 
 theorem convert_preserves {k z} (h : InRange k z) : convertInt k z = z := by
   obtain ⟨lo, hi⟩ := h
   unfold convertInt zsub zadd zmod
   rw [Int.emod_eq_of_lt (by omega) (by omega)]
   omega
+
+theorem convert_idem (k : IntKind) (z : Int) : convertInt k (convertInt k z) = convertInt k z :=
+  convert_preserves (convert_range k z)
 
 theorem promotion_value {k z} (h : InRange k z) : convertInt (promoteInt k) z = z := by
   apply convert_preserves
@@ -79,6 +91,7 @@ private abbrev group (n : Nat) := n / 8
 private abbrev member (n : Nat) := n % 8
 def castTop (s : IntState) (k : IntKind) : Option IntState := integer_shared% "castTop"
 def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState := integer_shared% "readIntOp"
+def ringTop (s : IntState) (op : RingOp) : Option IntState := integer_shared% "ringTop"
 def intStep (c : Nat) (s : IntState) : Option IntState := integer_shared% "intStep"
 private abbrev byteCode := Char.toNat
 private abbrev letters := String.toList
@@ -89,11 +102,15 @@ def intWordValue (lookup : Nat → Option (IntKind × Int)) (w : String) : Optio
 
 private def tag (g : Nat) (k : IntKind) := Char.ofNat (8 * g + kindNumber k)
 
+private def RingOp.symbol : RingOp → Char
+  | sumOp => '+' | differenceOp => '-' | productOp => '*'
+
 def IntTree.chars : IntTree → List Char
   | .intLit k (.ofNat n) => Model.bits n ++ [tag 8 k]
   | .intLit k (.negSucc n) => Model.bits n ++ [tag 9 k]
   | .intSlot k i => Model.bits i ++ [tag 10 k]
   | .intCast k t => t.chars ++ [tag 11 k]
+  | .intRing op l r => l.chars ++ r.chars ++ [op.symbol]
 
 def IntTree.word (t : IntTree) := String.mk t.chars
 
@@ -103,6 +120,8 @@ theorem IntTree.word_ascii (t : IntTree) : t.word.toList.all (fun c => decide (c
   | intLit k z => cases z <;> rw [IntTree.chars, List.all_append, Model.bits_ascii] <;> cases k <;> rfl
   | intSlot k i => rw [IntTree.chars, List.all_append, Model.bits_ascii]; cases k <;> rfl
   | intCast k t ih => rw [IntTree.chars, List.all_append, ih]; cases k <;> rfl
+  | intRing op l r hl hr =>
+    rw [IntTree.chars, List.all_append, List.all_append, hl, hr]; cases op <;> rfl
 
 private theorem scan_append (a b : List Char) (s : IntState) :
     intScan (a ++ b) s = (intScan a s).bind (intScan b) := by
@@ -132,6 +151,10 @@ private theorem scan_chars (t : IntTree) (stack : List IntTree) :
       | change some (IntState.mk none (intLit _ ((-1 : Int) - n) :: stack)) = _
         rw [show (-1 : Int) - n = Int.negSucc n by omega] <;> rfl
   | intCast k t ih => rw [IntTree.chars, scan_append, ih]; cases k <;> rfl
+  | intRing op l r hl hr =>
+    rw [IntTree.chars, scan_append, scan_append, hl]
+    simp only [Option.bind_some, hr]
+    cases op <;> rfl
 
 theorem decode_word (t : IntTree) : decodeInt t.word = some t := by
   simp [decodeInt, IntTree.word, scan_chars, letters]

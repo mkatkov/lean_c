@@ -57,7 +57,7 @@ For all byte values `x` and `y`, `byte_add_and_narrow` proves that the promoted 
 
 ## Implementation order and completion criteria
 
-Milestone 1 is complete for the checked integer interface. Lean checks typed literals, character bytes, initialized temporaries and nested casts. Rocq proves the Clight type, unique evaluation and mathematical readback for every such term. The usual arithmetic conversion theorem covers both operands in all 64 type pairs. Milestone 2 begins with the earlier signed-I32 arithmetic and U8/I32 addition proofs. [Integer constructors](../LeanC/Clight/Integer.lean) · [Clight conversion theorems](../Clight/IntegerConversions.v)
+Milestone 1 is complete for the checked integer interface. Lean checks typed literals, character bytes, initialized temporaries and nested casts. Rocq proves the Clight type, unique evaluation and mathematical readback for every such term. The usual arithmetic conversion theorem covers both operands in all 64 type pairs. Milestone 2 covers addition, subtraction and multiplication for every pair of integer types. Division and remainder beyond signed I32, the remaining unary operators, bitwise operators, shifts and comparisons are open. [Integer constructors](../LeanC/Clight/Integer.lean) · [Clight conversion theorems](../Clight/IntegerValues.v) · [Arithmetic operator theorem](../Clight/IntegerArithmetic.v)
 
 The following order targets all eleven current `CExpr` constructors. Each milestone ends with a constructor and a theorem for arbitrary admitted operands and environments. Experimental host tests in the inventory above provide regression coverage.
 

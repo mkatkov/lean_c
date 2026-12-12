@@ -62,6 +62,18 @@ example (a : CheckedInteger Γ env (.fixed s64) f) (b : CheckedInteger Γ env (.
 example (x : Input) : intWordValue (env x)
     (CheckedInteger.character (Γ := Γ) (env := env) 255 |>.promote).term.tree.word = some 255 :=
   (CheckedInteger.character 255 |>.promote).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) u32 0).ring .differenceOp
+      (CheckedInteger.literal s8 1)).term.tree.word = some 4294967295 :=
+  ((CheckedInteger.literal u32 0).ring .differenceOp (CheckedInteger.literal s8 1)).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) s64 7).ring .productOp
+      (CheckedInteger.literal u32 9)).term.tree.word = some 63 :=
+  ((CheckedInteger.literal s64 7).ring .productOp (CheckedInteger.literal u32 9)).word_correct.2.2 x
+
+example : ringAt .sumOp s64 9223372036854775807 1 = none := by decide
 end
 
 /-! ## Pilot: add2 (binop) -/
