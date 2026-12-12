@@ -28,12 +28,14 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag, reads a second input only when the flag is nonzero, writes the low byte of the selected result and returns the signed result. [Lean proves both directions](Examples/NativeVolatileRuns.lean) between the input specification and observable outcomes. The program takes at most 12 Clight steps, makes zero additional bytes live and emits at most three events. [Short-circuit proofs](Examples/NativeShortCircuit.lean) also cover volatile operands of `&&` and `||`, including a skipped read whose global can be absent. [Volatile access rules and the 64-bit input condition](doc/clight.md#volatile-scalar-globals)
 
+[A sum of two calls](Examples/NativeCall.lean) uses that input-dependent function as both operands. Lean verifies each linked call, both signed 64-bit conversions, the addition and the ordering of observable events. The expression takes at most 33 Clight transitions. Including entry and return, `main` takes at most 37. Both have zero additional live bytes and at most six events. [Call signatures and proof scope](doc/clight.md#calls-inside-expressions)
+
 **Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. General call construction and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeShortCircuit
+lake build +Examples.NativeCall
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

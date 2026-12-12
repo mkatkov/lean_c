@@ -115,14 +115,15 @@ def binaryCost (rules : Rules Rs) (tick left right operation : RStore Rs) :=
 /-- The two operand computations may contain arbitrary calls. Each proof
 must cover its actual continuation. Their results must both be available
 when the final Clight operator runs. -/
-theorem Executes.binary {op : Cop.binary_operation} {a b : expr} {ty : Ctypes.type}
+theorem Executes.binaryAfter {Q : trace → temp_env → mem → Post}
+    {op : Cop.binary_operation} {a b : expr} {ty : Ctypes.type}
     {dst : ident} {operation : RStore Rs} {out : Post}
     (unit : Tick rules tick size)
     (first : Executes rules left size xi ge fn
       (.Kseq (.Ssequence q (.Sset dst (.Ebinop op a b ty))) k) e le m p P)
     (second : ∀ tr le₁ m₁, P tr le₁ m₁ →
-      Executes rules right size xi ge fn (.Kseq (.Sset dst (.Ebinop op a b ty)) k) e le₁ m₁ q Q)
-    (combine : ∀ tr le₁ m₁ tr' le₂ m₂, P tr le₁ m₁ → Q tr' le₂ m₂ →
+      Executes rules right size xi ge fn (.Kseq (.Sset dst (.Ebinop op a b ty)) k) e le₁ m₁ q (Q tr le₁ m₁))
+    (combine : ∀ tr le₁ m₁ tr' le₂ m₂, P tr le₁ m₁ → Q tr le₁ m₁ tr' le₂ m₂ →
       ∃ x y z, ExactValue ge e le₂ m₂ a x ∧ ExactValue ge e le₂ m₂ b y ∧
         Cop.sem_binary_operation ge.genv_cenv op x (typeof a) y (typeof b) m₂ = some z ∧
         out (Eapp tr tr') (PTree.set dst z le₂) m₂ ∧
@@ -139,6 +140,24 @@ theorem Executes.binary {op : Cop.binary_operation} {a b : expr} {ty : Ctypes.ty
   apply Executes.set (binary_exact ty ha hb ok) bound
   rw [CompCert4Lean.Common.Events.E0_right]
   exact result
+
+theorem Executes.binary {op : Cop.binary_operation} {a b : expr} {ty : Ctypes.type}
+    {dst : ident} {operation : RStore Rs} {out : Post}
+    (unit : Tick rules tick size)
+    (first : Executes rules left size xi ge fn
+      (.Kseq (.Ssequence q (.Sset dst (.Ebinop op a b ty))) k) e le m p P)
+    (second : ∀ tr le₁ m₁, P tr le₁ m₁ →
+      Executes rules right size xi ge fn (.Kseq (.Sset dst (.Ebinop op a b ty)) k) e le₁ m₁ q Q)
+    (combine : ∀ tr le₁ m₁ tr' le₂ m₂, P tr le₁ m₁ → Q tr' le₂ m₂ →
+      ∃ x y z, ExactValue ge e le₂ m₂ a x ∧ ExactValue ge e le₂ m₂ b y ∧
+        Cop.sem_binary_operation ge.genv_cenv op x (typeof a) y (typeof b) m₂ = some z ∧
+        out (Eapp tr tr') (PTree.set dst z le₂) m₂ ∧
+        let last := state.State fn .Sskip k e (PTree.set dst z le₂) m₂
+        rules.Holds operation size (.State fn (.Sset dst (.Ebinop op a b ty)) k e le₂ m₂)
+          [(E0,last)] last) :
+    Executes rules (binaryCost rules tick left right operation) size xi ge fn k e le m
+      (.Ssequence p (.Ssequence q (.Sset dst (.Ebinop op a b ty)))) out :=
+  Executes.binaryAfter (Q := fun _ _ _ => Q) unit first second combine
 
 /-- Two sequencing nodes take four steps. The operator's final assignment
 takes one. Each operand's input-dependent step bound is preserved. -/

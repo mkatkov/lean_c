@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeShortCircuit
+import Examples.NativeCall
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -453,3 +453,35 @@ end LeanCPortCheck
 #print axioms Examples.NativeVolatile.alwaysTrue
 #print axioms Examples.NativeVolatile.no_global_needed
 #print axioms Examples.NativeVolatile.skip_exact
+#print axioms LeanC.Native.Resource.resolved_entry
+#print axioms LeanC.Native.Resource.Executes.call
+#print axioms LeanC.Native.Resource.Returns.atSize
+#print axioms LeanC.Native.Resource.invocation_time
+#print axioms LeanC.Native.Resource.invocation_space
+#print axioms LeanC.Native.Resource.nullary_costs
+#print axioms LeanC.Native.Resource.invocation_split
+#print axioms LeanC.Native.Resource.returned.delivers
+#print axioms LeanC.Native.Resource.certifyNullaryIn
+#print axioms LeanC.Native.Resource.Executes.binaryAfter
+#print axioms LeanC.Native.Resource.WideSum.split
+#print axioms LeanC.Native.Resource.WideSum.widened
+#print axioms LeanC.Native.Resource.WideSum.sum_range
+#print axioms LeanC.Native.Resource.WideSum.delivers
+#print axioms LeanC.Native.Resource.certifyWideSumIn
+#print axioms Examples.NativeVolatile.fn_returns
+#print axioms Examples.NativeVolatile.named
+#print axioms Examples.NativeVolatile.Observation.range
+#print axioms Examples.NativeVolatile.sample
+#print axioms Examples.NativeVolatile.linked
+#print axioms Examples.NativeVolatile.sample_cost
+#print axioms Examples.NativeVolatile.sample_run
+#print axioms Examples.NativeVolatile.twice
+#print axioms Examples.NativeVolatile.twice_cost
+#print axioms Examples.NativeVolatile.twice_run
+#print axioms Examples.NativeVolatile.Caller.initialized
+#print axioms Examples.NativeVolatile.Caller.resolved
+#print axioms Examples.NativeVolatile.Caller.setup
+#print axioms Examples.NativeVolatile.Caller.exit
+#print axioms Examples.NativeVolatile.Caller.all_starts
+#print axioms LeanC.Native.Resource.Resolves.unique
+#print axioms Examples.NativeVolatile.Caller.signature_iff

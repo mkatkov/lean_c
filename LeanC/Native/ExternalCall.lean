@@ -63,11 +63,18 @@ def callCode (dst : Option ident) (id : ident) (tys : List Ctypes.type)
     (ret : Ctypes.type) (args : List expr) : statement :=
   .Scall dst (.Evar id (.Tfunction tys ret cc_default)) args
 
-theorem call_entry (linked : Linked ge e id ef tys ret) (arguments : ExactArgs ge e le m args tys values)
+def Resolves (ge : genv) (e : env) (id : ident) (fd : Clight.fundef)
+    (tys : List Ctypes.type) (ret : Ctypes.type) :=
+  type_of_fundef fd = .Tfunction tys ret cc_default ∧
+  PTree.get id e = none ∧ ∃ b, Genv.find_symbol ge.genv_genv id = some b ∧
+    Genv.find_funct ge.genv_genv (.Vptr b Ptrofs.zero) = some fd
+
+theorem resolved_entry {fd : Clight.fundef} (linked : Resolves ge e id fd tys ret)
+    (arguments : ExactArgs ge e le m args tys values)
     (xi : ExternalCalls) fn k dst tr next :
     step1 xi ge (.State fn (callCode dst id tys ret args) k e le m) tr next ↔
-    tr = E0 ∧ next = .Callstate (.External ef tys ret cc_default) values (.Kcall dst fn e le k) m := by
-  obtain ⟨visible, b, symbol, found⟩ := linked
+    tr = E0 ∧ next = .Callstate fd values (.Kcall dst fn e le k) m := by
+  obtain ⟨signature, visible, b, symbol, found⟩ := linked
   let ty := Ctypes.type.Tfunction tys ret cc_default
   have loc : ExactLocation ge e le m (.Evar id ty) b Ptrofs.zero .Full :=
     exact_global _ symbol visible
@@ -85,7 +92,13 @@ theorem call_entry (linked : Linked ge e id ef tys ret) (arguments : ExactArgs g
     | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
   · rintro ⟨rfl,rfl⟩
     exact .step_call _ _ _ _ _ _ _ _ _ _ _ _ _ _ rfl ((fnval _).mpr rfl)
-      ((arguments _).mpr rfl) found rfl
+      ((arguments _).mpr rfl) found signature
+
+theorem call_entry (linked : Linked ge e id ef tys ret) (arguments : ExactArgs ge e le m args tys values)
+    (xi : ExternalCalls) fn k dst tr next :
+    step1 xi ge (.State fn (callCode dst id tys ret args) k e le m) tr next ↔
+    tr = E0 ∧ next = .Callstate (.External ef tys ret cc_default) values (.Kcall dst fn e le k) m :=
+  resolved_entry ⟨rfl,linked⟩ arguments xi fn k dst tr next
 
 theorem call_external (run : ExactCall (external_call xi ef) (Genv.to_senv ge.genv_genv)
     values m out after) (tys : List Ctypes.type) (ret : Ctypes.type) k tr next :

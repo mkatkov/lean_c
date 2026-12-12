@@ -21,3 +21,6 @@ import LeanC.Native.CertifiedVolatile
 import LeanC.Native.EffectfulBranch
 import LeanC.Native.ShortCircuit
 import LeanC.Native.Main
+import LeanC.Native.CallResources
+import LeanC.Native.CertifiedCall
+import LeanC.Native.WideSum

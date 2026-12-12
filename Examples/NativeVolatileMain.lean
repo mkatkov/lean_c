@@ -40,16 +40,16 @@ theorem initialized : ∃ m, initial_state programWithIO (start m) ∧ Ready ge 
     ⟨rfl,@installed (tempId 1) signed.kind m rfl init⟩,
     ⟨rfl,@installed (tempId 2) byte.kind m rfl init⟩⟩
 
-theorem before_body (xi : ExternalCalls) (m : mem) :
-    Silent xi ge 2 (start m) (.State fn body (.Kseq finish .Kstop) empty_env (create_undef_temps locals) m) :=
-  .next (Main.enter ge locals (.Ssequence body finish) m xi) rfl
+theorem before_body (xi : ExternalCalls) (m : mem) (g : genv := ge) (k : cont := .Kstop) :
+    Silent xi g 2 (.Callstate (.Internal fn) [] k m) (.State fn body (.Kseq finish k) empty_env (create_undef_temps locals) m) :=
+  .next (Main.enter g locals (.Ssequence body finish) m xi) rfl
     (.next (Main.begin_sequence _ _ _ _ _ _ _ _ _) rfl (.done _))
 
 theorem after_body (xi : ExternalCalls) (m : mem) {le : temp_env} {z : Int}
-    (result : HoldsInt le (tempId 4) .s32 z) :
-    Silent xi ge 2 (.State fn .Sskip (.Kseq finish .Kstop) empty_env le m)
-      (.Returnstate (.Vint (word z)) .Kstop m) := by
-  have read : ExactValue ge empty_env le m (.Etempvar (tempId 4) (intType .s32)) (intValue .s32 z) :=
+    (result : HoldsInt le (tempId 4) .s32 z) (g : genv := ge) (k : cont := .Kstop) :
+    Silent xi g 2 (.State fn .Sskip (.Kseq finish k) empty_env le m)
+      (.Returnstate (.Vint (word z)) (call_cont k) m) := by
+  have read : ExactValue g empty_env le m (.Etempvar (tempId 4) (intType .s32)) (intValue .s32 z) :=
     temp_exact _ result.2
   exact .next (Main.resume_sequence _ _ _ _ _ _ _ _) rfl
     (.next (Main.return_value fn read rfl xi) rfl (.done _))
@@ -58,27 +58,45 @@ def Outcome (s : state) (xs : History) (last : state) :=
   (∃ z, Observation (events xs) z ∧ final_state last (word z)) ∧ memoryOf last = memoryOf s ∧
   Budget s xs last 12 0 0 ∧ (events xs).length ≤ 3
 
+def fnCost := costs ⟨fun _ => 12⟩ CResource.zero CResource.zero
+
+def fnPost (m : mem) : ReturnPost := fun tr v after =>
+  after = m ∧ ∃ z, Observation tr z ∧ v = .Vint (word z)
+
+/-- The body proof also applies when the same function is called
+from another expression. It returns to that caller's continuation. -/
+theorem fn_returns (xi : ExternalCalls) {m : mem} {g : genv} (ready : Ready g empty_env m) :
+    Returns (required rules) (withExtras fnCost (ctx 3).store) 32 xi g (.Internal fn) [] m (fnPost m) := by
+  intro k hk
+  apply Total.thenDo (pure_steps (before_body xi m g k))
+  intro xs mid setup
+  have first := setup.budget
+  have quiet := setup.silent
+  obtain rfl := setup.result
+  apply (run (le := create_undef_temps locals) ready xi fn (.Kseq finish k)).thenDo
+  rintro ys _ ⟨⟨le,z,rfl,held,obs⟩,cost,cap⟩
+  apply Total.weaken (pure_steps (after_body xi m held g k))
+  intro zs last ret
+  have traceEq : events (xs ++ (ys ++ zs)) = events ys := by
+    rw [events_append, events_append, quiet, ret.silent, CompCert4Lean.Common.Events.E0_right]
+    rfl
+  have combined := first.seq (cost.seq ret.budget)
+  have eq := ret.result
+  rw [hk] at eq
+  refine ⟨⟨_,_,eq,rfl,z,traceEq.symm ▸ obs,rfl⟩, combined.time,
+    ⟨Nat.le_refl _,combined.space,combined.exit⟩,?_,trivial⟩
+  change (events _).length ≤ 3
+  rw [traceEq]
+  exact cap
+
 /-- A single fixed program. No arguments or choices from an external
 provider are needed to establish total correctness for all event replies. -/
 theorem complete (xi : ExternalCalls) :
     ∃ s, initial_state programWithIO s ∧ Total xi ge s (Outcome s) := by
   obtain ⟨m,initial,ready⟩ := initialized
-  refine ⟨_,initial,(pure_steps (before_body xi m)).thenDo ?_⟩
-  intro xs mid setup
-  have first := setup.budget
-  have quiet := setup.silent
-  obtain rfl := setup.result
-  apply (run (le := create_undef_temps locals) ready xi fn (.Kseq finish .Kstop)).thenDo
-  rintro ys _ ⟨⟨le,z,rfl,held,obs⟩,cost,cap⟩
-  apply Total.weaken (pure_steps (after_body xi m held))
-  intro zs last ret
-  have traceEq : events (xs ++ (ys ++ zs)) = events ys := by
-    rw [events_append, events_append, quiet, ret.silent, CompCert4Lean.Common.Events.E0_right]
-    rfl
-  refine ⟨⟨z,traceEq.symm ▸ obs,by rw [ret.result]; exact .intro _ _⟩,
-    by rw [ret.result]; rfl,first.seq (cost.seq ret.budget),?_⟩
-  rw [traceEq]
-  exact cap
+  refine ⟨_,initial,Total.weaken (fn_returns xi ready .Kstop rfl) ?_⟩
+  rintro xs last ⟨⟨_,_,rfl,rfl,z,obs,rfl⟩,time,space,cap,_⟩
+  exact ⟨⟨z,obs,.intro _ _⟩,rfl,⟨time,space.space,space.exit⟩,cap⟩
 
 theorem all_starts (xi : ExternalCalls) {s : state} (init : initial_state programWithIO s) :
     Total xi ge s (Outcome s) := by

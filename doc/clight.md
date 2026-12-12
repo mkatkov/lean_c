@@ -325,12 +325,29 @@ The [U16 example](../Examples/NativeAdmission.lean) starts with a signed 64-bit 
 
 Volatile aggregate fields, bit-field access strategies and general source calls still require proofs.
 
+### Calls inside expressions
+
+[`certifyNullaryIn`](../LeanC/Native/CertifiedCall.lean) takes an existing `CFunctionType` with an empty parameter scope, no variadic arguments and a fixed-width integer result. It constructs the corresponding `CExpr.call` with no argument text and derives the stored costs from the callee proof. `nullary_costs` relates the older time and memory projections to the native bounds. The caller supplies a name map with a unique name at this identifier. [Resolution](../LeanC/Native/ExternalCall.lean) checks the actual Clight symbol, absence of shadowing, definition, parameter types, return type and calling convention.
+
+[The general call rule](../LeanC/Native/CallResources.lean) requires exact argument evaluation and a total execution proof from the callee's `Callstate` to the corresponding `Returnstate`. It allows arbitrary intermediate effects. Every possible result must satisfy the callee's postcondition. Dispatch and resumption add two transitions. [The sum constructor](../LeanC/Native/WideSum.lean) sequences the operands left to right and requires the second to preserve the first result. Its two signed I32 results convert to signed I64 before addition. All input pairs fit.
+
+In [the linked example](../Examples/NativeCall.lean), the volatile program body above serves as `sample(void)`. `Caller.initialized` establishes a program with three volatile globals, the callee and a separate `main`. `Caller.resolved` proves the binding and `Caller.signature_iff` excludes every other definition, argument list and result type for that identifier. `Caller.all_starts` includes both calls, the addition and the final conversion to signed I32. If the sum exceeds that range, the proven target conversion applies. The two calls may observe different inputs. The result and bounds are proved for the same histories.
+
+| Computation | Maximum Clight steps | Maximum events | Additional peak and retained bytes |
+|---|---:|---:|---:|
+| Callee from entry to return state | 12 | 3 | 0 |
+| One call including dispatch and resumption | 14 | 3 | 0 |
+| Sum including both calls and sequencing | 33 | 6 | 0 |
+| Complete caller including its own entry and return | 37 | 6 | 0 |
+
+This proof fixes the order in the returned Clight code. The constructor does not certify arbitrary raw call text, functions taking source arguments or a C compiler's choice of operand order. General function identifiers, argument trees and program export still need a checked interface.
+
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeShortCircuit
+lake build +Examples.NativeCall
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
