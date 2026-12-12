@@ -1,6 +1,6 @@
 # P2 implementation record
 
-The September 2026 P2 work added the function-body inductive, a first-order argument helper, literal and cast witnesses, and scope and field predicates. The draft scope still ignores declared types, the field predicate contains only `True`, and the direct call constructor still accepts strings. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
+The September 2026 P2 work added the function-body inductive, a first-order argument helper, literal and cast witnesses, and scope and field predicates. At that stage the scope ignored declared types and the field predicate contained only `True`. Subsequent work added exact binding and field lookup. The direct call constructor still accepts strings. The design choices, task numbers and acceptance criteria below record this prototype iteration. The [roadmap](roadmap.md) and [expression constructor inventory](expression_hardening.md) give the current plan.
 
 ## 0. Intent of this iteration
 

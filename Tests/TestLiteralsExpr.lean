@@ -1,4 +1,4 @@
-import LeanC.Clight.Objects
+import LeanC.Clight.Aggregates
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
@@ -347,13 +347,12 @@ def i16FromI8 : CExpr DraftCtx (CIntType .I16 true) :=
 
 example : emitExpr i16FromI8 = "((int16_t)(((int8_t)1)))" := rfl
 
-/-- P2 E3c minimal test struct (agent's choice, one place, recorded F18):
-`PairI32` with field `0 : I32`. No other `HasStructField` instances exist
-in P2, so `field` on any other type/idx is ill-typed. -/
+/-- An extension declares its field types before it can supply a membership witness. -/
 inductive PairI32 where
 | mk : PairI32
 instance : IsCType PairI32 where isCType := True
-instance : HasStructField PairI32 0 (CIntType .I32 true) where ok := trivial
+instance : CFieldTypes PairI32 where fieldType i := [CInt32Type][i]?
+instance : HasStructField PairI32 0 CInt32Type where declared := rfl
 
 abbrev PairCtx := ScopedDraft [PairI32]
 
@@ -363,6 +362,33 @@ def pairField0 : CExpr PairCtx (CIntType .I32 true) :=
   CExpr.field pairVar 0
 
 example : emitExpr pairField0 = "x0.f0" := rfl
+
+namespace AggregateProjection
+open LeanC.Clight
+
+private def flag : ScalarMemberDecl := ⟨.integer .character, false⟩
+private def counter : ScalarMemberDecl := ⟨.integer (.fixed .s32), false⟩
+private def sample (isUnion : Bool) : AggregateDecl := ⟨3, isUnion, [flag, counter]⟩
+private def second (isUnion : Bool) : AggregateMemberRef (sample isUnion) counter :=
+  (sample isUnion).member ⟨1, by change 1 < 2; decide⟩ (by cases isUnion <;> decide)
+private def base : CVarRef (ScopedDraft [DeclaredAggregate (sample false) true]) (DeclaredAggregate (sample false) true) :=
+  ⟨0, rfl⟩
+
+example : CExpr (ScopedDraft [DeclaredAggregate (sample false) true]) (CTypeQualificationVolatile CInt32Type) :=
+  (second false).localExpr base
+example : ObjectModel.decodeProjection false true (sample false).words (second false).word =
+    some (.plainProjection (.scalarInt .s32) true 4) := (second false).projection_decodes true
+example : ObjectModel.decodeProjection true false (sample true).words (second true).word =
+    some (.plainProjection (.scalarInt .s32) false 0) := (second true).projection_decodes false
+example (r : AggregateMemberRef (sample false) ⟨.integer (.fixed .u8), false⟩) : r.slot ≠ 1 := by
+  intro wrong
+  have membership := r.declared
+  rw [wrong] at membership
+  have tags := congrArg (Option.map ScalarMemberDecl.word) membership
+  exact (by decide : some counter.word ≠ some (ScalarMemberDecl.word ⟨.integer (.fixed .u8), false⟩)) tags
+example : ¬ HasStructField (DeclaredAggregate (sample false) false) 2 CInt32Type :=
+  fun h => by have bad := h.declared; contradiction
+end AggregateProjection
 
 /-! ## Pilot: hello (str literal in pool + puts call) -/
 

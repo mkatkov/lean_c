@@ -16,8 +16,8 @@ verification milestone in `doc/expression_hardening.md`.
 
 The static index constructor checks a bound at a constant index. The
 variable constructor requires the declared type at its actual binding index.
-The draft field predicate contains `True`. Expression result types live in `Type 0`, which accommodates
-the static-block pilot but excludes the current `CStructType` family.
+A field projection requires the selected slot in the aggregate schema to have its result type.
+Expression result types live in `Type 0`.
 
 `CExpr.call` stores argument strings and caller-supplied cost functions.
 `mkCallWithRaw` checks first-order raw syntax and computes its argument
@@ -68,12 +68,12 @@ def ValidCast.targetName {α β} : ValidCast α β → String
   | .floatFormat _ .binary32 | .toFloat32 | .integerToFloat .binary32 | .charToFloat .binary32 => "float"
   | .floatFormat _ .binary64 | .integerToFloat .binary64 | .charToFloat .binary64 => "double"
 
-/-- P2 E3c struct-field membership (home: `Expr.lean`). `HasStructField`
-is a `Prop`-valued class: only types with an instance can form `field`.
-No core instances (test struct instance lives in `Tests/`). Emits same
-`.f{idx}`. -/
-class HasStructField (S : Type) (idx : Nat) (α : Type) : Prop where
-  ok : True
+/-- Field lookup in the aggregate declaration used by an expression. -/
+class CFieldTypes (S : Type) where
+  fieldType : Nat → Option Type
+
+class HasStructField (S : Type) (idx : Nat) (α : Type) [CFieldTypes S] : Prop where
+  declared : CFieldTypes.fieldType S idx = some α
 
 /-- Expression syntax indexed by its draft C result type. The equality
 witnesses guide dependent elimination. The other premises use
@@ -97,7 +97,7 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     CVarRef Γ α → β = CPointerType α → CExpr Γ β
 | index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] :
     CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → Fin n → CExpr Γ β
-| field {S α : Type} [IsCType S] [IsCType α] :
+| field {S α : Type} [IsCType S] [IsCType α] [CFieldTypes S] :
     CExpr Γ S → (idx : Nat) → [HasStructField S idx α] → CExpr Γ α
 | tern  {α : Type} [IsCType α] :
     CExpr Γ (CIntType .I32 true) → CExpr Γ α → CExpr Γ α → CExpr Γ α
@@ -205,7 +205,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
 | @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
-| @CExpr.field _ _ _ _ _ _ base idx _ => s!"{emitExpr base}.f{idx}"
+| @CExpr.field _ _ _ _ _ _ _ base idx _ => s!"{emitExpr base}.f{idx}"
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"
 

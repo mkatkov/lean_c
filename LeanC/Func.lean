@@ -39,7 +39,7 @@ def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprCalls e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCalls base
-  | @CExpr.field _ _ _ _ _ _ base _ _ => exprCalls base
+  | @CExpr.field _ _ _ _ _ _ _ base _ _ => exprCalls base
   | .tern g t e => exprCalls g ++ exprCalls t ++ exprCalls e
   | .call fname _ _ _ dt dm => [{ fname := fname, declaredTime := dt, declaredMem := dm }]
 
@@ -55,7 +55,7 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => exprNested e
   | @CExpr.addr _ _ _ _ _ _ _ _ => []
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprNested base
-  | @CExpr.field _ _ _ _ _ _ base _ _ => exprNested base
+  | @CExpr.field _ _ _ _ _ _ _ base _ _ => exprNested base
   | .tern g t e => exprNested g ++ exprNested t ++ exprNested e
   | .call _ _ _ _ _ _ => []
 

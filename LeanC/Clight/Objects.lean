@@ -45,11 +45,11 @@ def type : FrameDecl → Type
   | .localVar d | .temp d => d.type
 def entry : FrameDecl → FrameEntry
   | .localVar d => .localObject d.kind | .temp d => .temporaryValue d.kind
-private def tag : ScalarDecl → Char
+def scalarTag : ScalarDecl → Char
   | .integer d => Char.ofNat (48 + kindNumber d.kind)
   | .floating .binary32 => 'S' | .floating .binary64 => 'D'
 def word : FrameDecl → String
-  | .localVar d => String.mk ['L', tag d] | .temp d => String.mk ['T', tag d]
+  | .localVar d => String.mk ['L', scalarTag d] | .temp d => String.mk ['T', scalarTag d]
 
 theorem word_decodes (d : FrameDecl) : decodeEntry d.word = some d.entry := by
   cases d with
