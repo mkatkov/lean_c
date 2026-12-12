@@ -45,6 +45,14 @@ instance : IsBitUnOp CBnotOp where emitUn | .bnot => "~"
 /-- Typing rule for unary operators: `Op` maps `In` to `Out`. -/
 class UnOpSig (Op In Out : Type) where
 
+instance : UnOpSig CNegOp (CFloatType .F32) (CFloatType .F32) where
+instance : UnOpSig CNegOp (CFloatType .F64) (CFloatType .F64) where
+instance : UnOpSig CNotOp (CFloatType .F32) (CIntType .I32 true) where
+instance : UnOpSig CNotOp (CFloatType .F64) (CIntType .I32 true) where
+instance (fmt : BinaryFloatFormat) : UnOpSig CNegOp (CFloatType fmt.size) (CFloatType fmt.size) := by
+  cases fmt <;> simp only [BinaryFloatFormat.size] <;> infer_instance
+instance (fmt : BinaryFloatFormat) : UnOpSig CNotOp (CFloatType fmt.size) (CIntType .I32 true) := by
+  cases fmt <;> simp only [BinaryFloatFormat.size] <;> infer_instance
 instance [IsIntegerType α] : UnOpSig CNegOp α α where
 instance [IsIntegerType α] : UnOpSig CBnotOp α α where
 instance [IsIntegerType α] : UnOpSig CNotOp α (CIntType .I32 true) where

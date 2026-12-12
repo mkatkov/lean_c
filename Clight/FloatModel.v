@@ -175,16 +175,30 @@ Definition changeFormat (src dst : BinaryFloatFormat) (v : FloatObservation) :=
   | binary32, binary64 => crossFormat src dst v | binary64, binary32 => crossFormat src dst v
   | _, _ => v end.
 
+Inductive FloatUnaryOp := floatNeg | floatNot.
+Definition negClass (c : FloatClass) :=
+  match c with
+  | ieeeZero s => ieeeZero (boolNot s) | ieeeInfinity s => ieeeInfinity (boolNot s)
+  | ieeeFinite s m e => ieeeFinite (boolNot s) m e | ieeeNaN s p => ieeeNaN (boolNot s) p end.
+Definition negFloat (fmt : BinaryFloatFormat) (v : FloatObservation) :=
+  bitPattern (encodeClass fmt (negClass (observationClass fmt v))).
+Definition classIsZero (c : FloatClass) := match c with | ieeeZero _ => true | _ => false end.
+Definition notFloat (fmt : BinaryFloatFormat) (v : FloatObservation) :=
+  truthInt (classIsZero (observationClass fmt v)).
+
 Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat).
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
-  | scalarCast (dst : ScalarKind) (a : ScalarTree).
+  | scalarCast (dst : ScalarKind) (a : ScalarTree)
+  | scalarUnary (op : FloatUnaryOp) (a : ScalarTree).
 Inductive ScalarObservation := integerResult (z : Z) | floatResult (v : FloatObservation).
 
-Definition scalarKind (t : ScalarTree) := match t with
+Definition unaryKind (op : FloatUnaryOp) (k : ScalarKind) :=
+  match op with | floatNeg => k | floatNot => scalarInt s32 end.
+Fixpoint scalarKind (t : ScalarTree) := match t with
   | integerLeaf a => scalarInt (integerKind a)
   | floatingLeaf a => scalarFloat (floatKind a)
-  | scalarCast dst _ => dst end.
+  | scalarCast dst _ => dst | scalarUnary op a => unaryKind op (scalarKind a) end.
 
 Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
   match src, dst, v with
@@ -194,10 +208,18 @@ Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
   | scalarInt _, scalarInt k, integerResult z => Some (integerResult (convertInt k z))
   | _, _, _ => None end.
 
+Definition evalFloatUnary (op : FloatUnaryOp) (fmt : BinaryFloatFormat) (v : FloatObservation) :=
+  match op with | floatNeg => floatResult (negFloat fmt v) | floatNot => integerResult (notFloat fmt v) end.
+Definition unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarObservation) :=
+  match src, o with
+  | scalarFloat fmt, floatResult v => Some (evalFloatUnary op fmt v)
+  | _, _ => None end.
+
 Fixpoint scalarMeaning (lookup : N -> option (IntKind * Z)) (t : ScalarTree) : option ScalarObservation :=
   match t with
   | integerLeaf a => bind1 (fun z => Some (integerResult z)) (intMeaning lookup a)
   | floatingLeaf a => bind1 (fun v => Some (floatResult v)) (floatMeaning lookup a)
+  | scalarUnary op a => bind1 (unaryObservation op (scalarKind a)) (scalarMeaning lookup a)
   | scalarCast dst a => bind1 (castObservation (scalarKind a) dst) (scalarMeaning lookup a)
   end.
 
@@ -214,13 +236,18 @@ Definition addScalarCast (c : N) (a : ScalarTree) :=
   match scalarCastTag c with
   | Some dst => Some (scalarCast dst a)
   | None => None end.
+Definition addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) :=
+  match scalarKind a with | scalarFloat _ => Some (scalarUnary op a) | _ => None end.
+Definition addScalarOp (c : N) (a : ScalarTree) :=
+  if sameN c 78 then addFloatUnary floatNeg a else
+  if sameN c 33 then addFloatUnary floatNot a else addScalarCast c a.
 Fixpoint decodeScalarChars (w : list ascii) : option ScalarTree :=
   match w with
   | nil => None
   | c :: rest =>
     if sameN (byteCode c) 73 then bind1 (fun a => Some (integerLeaf a)) (decodeInt (fromLetters rest)) else
     if sameN (byteCode c) 70 then bind1 (fun a => Some (floatingLeaf a)) (decodeFloat (fromLetters rest)) else
-    bind1 (addScalarCast (byteCode c)) (decodeScalarChars rest)
+    bind1 (addScalarOp (byteCode c)) (decodeScalarChars rest)
   end.
 Definition decodeScalar (w : string) := decodeScalarChars (letters w).
 Definition scalarWordValue (lookup : N -> option (IntKind * Z)) (w : string) :=

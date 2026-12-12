@@ -64,6 +64,13 @@ def changeFormat (src dst : BinaryFloatFormat) (v : FloatObservation) : FloatObs
 def truncatedMagnitude (m e : Int) : Int := float_shared% "truncatedMagnitude"
 def signMagnitude (s : Bool) (m : Int) : Int := float_shared% "signMagnitude"
 def truncateClass (c : FloatClass) : Option Int := float_shared% "truncateClass"
+inductive FloatUnaryOp where | floatNeg | floatNot
+private abbrev boolNot := Bool.not
+def negClass (c : FloatClass) : FloatClass := float_shared% "negClass"
+def negFloat (fmt : BinaryFloatFormat) (v : FloatObservation) : FloatObservation := float_shared% "negFloat"
+def classIsZero (c : FloatClass) : Bool := float_shared% "classIsZero"
+def notFloat (fmt : BinaryFloatFormat) (v : FloatObservation) : Int := float_shared% "notFloat"
+
 def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int := float_shared% "truncateFloat"
 def castRegister (k : IntKind) : IntKind := float_shared% "castRegister"
 def narrowTruncated (k : IntKind) (z : Int) : Option Int := float_shared% "narrowTruncated"
@@ -97,7 +104,7 @@ theorem floatToInt_exact {fmt k v z} (truncated : truncateFloat fmt v = some z) 
 end FloatModel
 
 namespace ScalarModel
-open IntKind BinaryFloatFormat List FloatObservation
+open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp
 @[match_pattern] private abbrev Some {α} := @Option.some α
 @[match_pattern] private abbrev None {α} := @Option.none α
 private abbrev sameN (a b : Nat) := decide (a = b)
@@ -108,15 +115,23 @@ private abbrev letters := String.toList
 inductive ScalarKind where | scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat)
 inductive ScalarTree where
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree) | scalarCast (dst : ScalarKind) (a : ScalarTree)
+  | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
 inductive ScalarObservation where | integerResult (z : Int) | floatResult (v : FloatObservation)
 open ScalarKind ScalarTree ScalarObservation
 
+def unaryKind (op : FloatUnaryOp) (k : ScalarKind) : ScalarKind := float_shared% "unaryKind"
 def scalarKind (t : ScalarTree) : ScalarKind := float_shared% "scalarKind"
 def castObservation (src dst : ScalarKind) (v : ScalarObservation) : Option ScalarObservation :=
   float_shared% "castObservation"
+def evalFloatUnary (op : FloatUnaryOp) (fmt : BinaryFloatFormat) (v : FloatObservation) : ScalarObservation :=
+  float_shared% "evalFloatUnary"
+def unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarObservation) : Option ScalarObservation :=
+  float_shared% "unaryObservation"
 def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation := float_shared% "scalarMeaning"
 def scalarCastTag (c : Nat) : Option ScalarKind := float_shared% "scalarCastTag"
 def addScalarCast (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarCast"
+def addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) : Option ScalarTree := float_shared% "addFloatUnary"
+def addScalarOp (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarOp"
 def decodeScalarChars (w : List Char) : Option ScalarTree := float_shared% "decodeScalarChars"
 def decodeScalar (w : String) : Option ScalarTree := float_shared% "decodeScalar"
 def scalarWordValue (lookup : IntegerBindings) (w : String) : Option ScalarObservation :=

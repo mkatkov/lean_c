@@ -99,6 +99,12 @@ The shared evaluator decodes every IEEE bit pattern into signed zero, a finite d
 
 The shared evaluator computes the destination bits using integer arithmetic. Rocq proves that its significand alignment, rounding and carry agree with Flocq normalization, and that its bits equal the result of CompCert’s actual cast. The same theorem covers inputs from earlier integer conversions as well as bit-pattern literals. Format changes can appear anywhere in a checked cast chain. [Shared model](../Clight/FloatModel.v) · [Lean constructor](../LeanC/Clight/ScalarExpr.lean) · [Clight certificate](../Clight/ScalarExpr.v)
 
+## Floating unary operators
+
+`CheckedScalarExpr.floatNeg` returns the same floating type. For every binary32 and binary64 operand, the sign flips, including the sign of zero, infinity and a NaN. A NaN keeps its payload and signaling bit. `CheckedScalarExpr.floatNot` returns signed I32. Its value is one for either signed zero and zero for every other bit pattern. The same rules apply to computed operands. Both constructors compose with casts. [Lean constructors](../LeanC/Clight/ScalarExpr.lean) · [CompCert unary and truth-value proofs](../Clight/FloatUnary.v)
+
+The decoder checks that each floating unary operator has a floating operand. Once the leaves evaluate, the shared evaluator and Clight agree on whether the entire decoded expression evaluates and on its unique result. This includes an undefined cast inside either unary operator. [Clight expression theorem](../Clight/ScalarExpr.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)

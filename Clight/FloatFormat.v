@@ -189,14 +189,14 @@ Proof.
 Qed.
 
 Local Transparent Float.to_bits Float32.to_bits.
-Local Lemma encode_single f : encodeClass binary32 (classifyFull (B2FF 24 128 f)) = Int.unsigned (Float32.to_bits f).
+Lemma encode_single f : encodeClass binary32 (classifyFull (B2FF 24 128 f)) = Int.unsigned (Float32.to_bits f).
 Proof.
   rewrite (encode_fields binary32 23 8 eq_refl eq_refl eq_refl ltac:(lia)).
   unfold Float32.to_bits, bits_of_b32. rewrite Int.unsigned_repr; [reflexivity|].
   pose proof (bits_of_binary_float_range 23 8 ltac:(lia) ltac:(lia) f).
   change (2^(23+8+1)) with 4294967296 in H. change Int.max_unsigned with 4294967295. lia.
 Qed.
-Local Lemma encode_double f : encodeClass binary64 (classifyFull (B2FF 53 1024 f)) = Int64.unsigned (Float.to_bits f).
+Lemma encode_double f : encodeClass binary64 (classifyFull (B2FF 53 1024 f)) = Int64.unsigned (Float.to_bits f).
 Proof.
   rewrite (encode_fields binary64 52 11 eq_refl eq_refl eq_refl ltac:(lia)).
   unfold Float.to_bits, bits_of_b64. rewrite Int64.unsigned_repr; [reflexivity|].
@@ -227,14 +227,14 @@ Proof.
     unfold binary_normalize. rewrite !B2FF_BSN2B'. reflexivity.
 Qed.
 
-Local Lemma observation_single f obs (V : observesFloat binary32 (Vsingle f) obs) :
+Lemma observation_single f obs (V : observesFloat binary32 (Vsingle f) obs) :
     observationClass binary32 obs = classifyFull (B2FF 24 128 f).
 Proof.
   destruct obs as [bits|z s].
   - cbn [observesFloat observeFloat] in V. injection V as <-. symmetry. apply classify_single.
   - destruct V as [N [F S]]. symmetry. apply (class_integer binary32 eq_refl eq_refl _ _ _ N F S).
 Qed.
-Local Lemma observation_double f obs (V : observesFloat binary64 (Vfloat f) obs) :
+Lemma observation_double f obs (V : observesFloat binary64 (Vfloat f) obs) :
     observationClass binary64 obs = classifyFull (B2FF 53 1024 f).
 Proof.
   destruct obs as [bits|z s].

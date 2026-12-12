@@ -209,6 +209,17 @@ example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (x : Input) :
     ScalarModel.scalarWordValue (env x) ((a.floatCast .binary64).floatCast .binary32).term.word =
       some (.floatResult (changeFormat .binary64 .binary32 (changeFormat .binary32 .binary64 (f x)))) :=
   ((a.floatCast .binary64).floatCast .binary32).word_correct.2.2 x
+-- Negation preserves a signaling payload. Logical negation tests both signed zeros.
+example : negFloat .binary32 (.bitPattern 0x7f800001) = .bitPattern 0xff800001 := rfl
+example : negFloat .binary64 (.bitPattern 0x8000000000000000) = .bitPattern 0 := rfl
+example : notFloat .binary32 (.bitPattern 0x80000000) = 1 := rfl
+example : notFloat .binary64 (.bitPattern 0) = 1 := rfl
+example : notFloat .binary64 (.bitPattern 0xfff0000000000001) = 0 := rfl
+example : notFloat .binary32 (.bitPattern 0x80000001) = 0 := rfl
+example (a : CheckedScalarExpr Γ env (.floating fmt) f) (x : Input) :
+    ScalarModel.scalarWordValue (env x) a.floatNeg.floatNot.term.word =
+      some (.integerResult (notFloat fmt (negFloat fmt (f x)))) :=
+  a.floatNeg.floatNot.word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/
