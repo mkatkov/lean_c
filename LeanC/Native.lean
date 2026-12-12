@@ -18,6 +18,8 @@ import LeanC.Native.CallIndex
 import LeanC.Native.CallStore
 import LeanC.Native.HeapCallStore
 import LeanC.Native.CallOffset
+import LeanC.Native.IntegerPair
+import LeanC.Native.DoubleCallStore
 import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldConstruction
 import LeanC.Native.StoreReload

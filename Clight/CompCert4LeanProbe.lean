@@ -5,6 +5,7 @@ import Examples.NativeResize
 import Examples.NativeStore
 import Examples.NativeCallIndex
 import Examples.NativeCallStore
+import Examples.NativeDoubleCall
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1164,3 +1165,35 @@ end LeanCPortCheck
 #print axioms Examples.HeapCall.shiftedPair
 #print axioms Examples.HeapCall.target_costs
 #print axioms Examples.HeapCall.run
+#print axioms LeanC.Native.IntegerCall.Prepared.assignAt
+#print axioms LeanC.Native.IntegerCall.Prepared.together
+#print axioms LeanC.Native.Resource.BinaryInteger.charges
+#print axioms LeanC.Native.IntegerCall.Together.binary
+#print axioms LeanC.Native.IntegerCall.Together.binaryConstant
+#print axioms LeanC.Native.IntegerCall.Together.namedBoth
+#print axioms LeanC.Native.IntegerCall.Together.resolves
+#print axioms LeanC.Native.IntegerCall.Together.initialized
+#print axioms LeanC.Native.IntegerCall.Together.ready
+#print axioms LeanC.Native.IntegerCall.Together.evaluated
+#print axioms LeanC.Native.IntegerCall.Together.thenUse
+#print axioms LeanC.Native.IntegerCall.Together.Binary.assign
+#print axioms LeanC.Native.IntegerCall.Together.Binary.covered
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareStoreCall
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareStoreCallConstant
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreCall.reload
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreCall.assign
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreCall.covered
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreCall.storeReload
+#print axioms Examples.DoubleCall.pair
+#print axioms Examples.DoubleCall.sum
+#print axioms Examples.DoubleCall.differentBodies
+#print axioms Examples.DoubleCall.store
+#print axioms Examples.DoubleCall.shared
+#print axioms Examples.DoubleCall.both
+#print axioms Examples.DoubleCall.saved
+#print axioms Examples.DoubleCall.fits_iff
+#print axioms Examples.DoubleCall.zeroSum
+#print axioms Examples.DoubleCall.sameCallee
+#print axioms Examples.DoubleCall.delivered
+#print axioms Examples.DoubleCall.costs
+#print axioms Examples.DoubleCall.run

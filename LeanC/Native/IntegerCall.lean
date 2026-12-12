@@ -127,6 +127,50 @@ def result (r : IntKind) (scope : List Type) (bindings : I → IntegerBindings)
     (∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le) ∧
     HoldsInt last (tempId scope.length) r (y i)
 
+def saved (r : IntKind) (scope : List Type) (offset : Nat) (bindings : I → IntegerBindings)
+    (y : I → Int) (i : I) (le : temp_env) (m : mem) : Post := fun tr last after =>
+  tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
+    IntegerMatches ((bindings i).inScope scope) last ∧
+    (∀ other, other ≠ tempId scope.length →
+      other ≠ tempId (scope.length + offset) → PTree.get other last = PTree.get other le) ∧
+    HoldsInt last (tempId (scope.length + offset)) r (y i)
+
+/-- A saved call result may need to survive evaluation of another operand.
+Place it above the caller's input slots. Only the scratch slot and this
+destination may be modified. -/
+def assignAt (h : Prepared ctx tree bindings x name body) (id : ident) (offset : Nat)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
+    Certified ((h.args size extras).context ctx.store) extras (invoke name a body)
+      (fun src code => src = (h.args size extras).source (d := .integer (.fixed r))
+        (contract name body) (prototype k r) ∧ (h.args size extras).origins ∧
+        Names (symbols name id) name id ∧
+        code = (h.args size extras).wrap (callCode (some (tempId (scope.length + offset))) id
+          [intType k] (intType r) (h.args size extras).registers))
+      size (entry body scope bindings id) (saved r scope offset bindings y) := by
+  let c := h.call size extras id (tempId (scope.length + offset)) tick
+  refine ⟨h.resources.transfer rfl,c.code,c.bounds,
+    ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2⟩,?_⟩
+  rintro i xi g f cont e le m ⟨link,matched⟩
+  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,⟨matched,?_⟩,?_⟩)
+  · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,returned⟩,tr,rfl⟩,cost⟩
+    obtain ⟨first,rfl,_,kept,unchanged⟩ := h.eval size extras ev
+    rw [first] at tr
+    refine ⟨⟨_,_,eq,tr,same,?_,?_,(body.evaluates i).range,?_⟩,cost⟩
+    · intro j t z found
+      have lt := (IntegerBindings.inScope_slot found).1
+      have fresh : tempId j ≠ tempId (scope.length + offset) := by
+        intro clash
+        have := tempId_injective clash
+        omega
+      exact (PTree.gso _ _ fresh).trans (kept j t z found)
+    · exact fun other arg ret => (PTree.gso _ _ ret).trans (unchanged other arg)
+    · exact (PTree.gss _ _ _).trans (congrArg some returned)
+  · intro _ _ _ _ _
+    refine ⟨trivial,?_⟩
+    rintro _ _ _ _ ⟨_,rfl,_,_⟩
+    rfl
+  · exact fun _ _ _ _ ev => (h.eval size extras ev).2.2.1
+
 /-- The code uses the first fresh slot for the argument and overwrites it
 only on return. The caller needs just its own bindings and the linked function. -/
 def assign (h : Prepared ctx tree bindings x name body) (id : ident)
@@ -138,24 +182,9 @@ def assign (h : Prepared ctx tree bindings x name body) (id : ident)
         code = (h.args size extras).wrap (callCode (some (tempId scope.length)) id
           [intType k] (intType r) (h.args size extras).registers))
       size (entry body scope bindings id) (result r scope bindings y) := by
-  let c := h.call size extras id (tempId scope.length) tick
-  refine ⟨h.resources.transfer rfl,c.code,c.bounds,
-    ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2⟩,?_⟩
-  rintro i xi g f cont e le m ⟨link,matched⟩
-  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,⟨matched,?_⟩,?_⟩)
-  · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,returned⟩,tr,rfl⟩,cost⟩
-    obtain ⟨first,rfl,_,kept,unchanged⟩ := h.eval size extras ev
-    rw [first] at tr
-    refine ⟨⟨_,_,eq,tr,same,?_,?_,(body.evaluates i).range,?_⟩,cost⟩
-    · intro j t z found
-      exact (PTree.gso _ _ ((bindings i).fresh scope j t z found)).trans (kept j t z found)
-    · exact fun other ne => (PTree.gso _ _ ne).trans (unchanged other ne)
-    · exact (PTree.gss _ _ _).trans (congrArg some returned)
-  · intro _ _ _ _ _
-    refine ⟨trivial,?_⟩
-    rintro _ _ _ _ ⟨_,rfl,_,_⟩
-    rfl
-  · exact fun _ _ _ _ ev => (h.eval size extras ev).2.2.1
+  exact (h.assignAt size extras id 0 tick).mapPost (result r scope bindings y)
+    fun _ _ _ _ _ _ out =>
+      ⟨out.1,out.2.1,out.2.2.1,fun j ne => out.2.2.2.1 j ne ne,out.2.2.2.2⟩
 
 def operand (h : Prepared ctx tree bindings x name body) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
