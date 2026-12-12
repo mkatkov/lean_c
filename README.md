@@ -48,6 +48,8 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [An array field in a nested struct and union](Examples/NativeArrayField.lean) reuses the existing declarations. For [a function call in the subscript](Examples/NativeArrayAfter.lean), Lean proves the returned element for every admitted input and every array content. The read takes at most 11 Clight steps, adds at most four live bytes for the parameter, retains none and emits no events. The caller’s 16-byte object already exists when the expression starts.
 
+[An integer callee in a subscript](Examples/SourceCall.lean) now needs only a checked LeanC body and argument. LeanC derives its call costs and proves the complete read fits exactly those budgets allowing at least 18 work units and one scratch cell. [The Clight client](Examples/NativeCallIndex.lean) obtains the statement with its execution and coverage proofs, including the effect of the U8 parameter frame.
+
 **Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. Calls with nonscalar arguments and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
 
 [Checking a caller’s limits](Examples/NativeLimits.lean) works on a completed expression certificate. For an [unsigned calculation with nested calls](Examples/NativeBinary.lean), Lean proves when the two source limits and three target limits fit. The source bounds are 45 work units and two reusable cells. With zero retained bytes required, the caller must allow at least 55 Clight steps, three additional bytes at peak and nine events. [`deliverWithin`](LeanC/Native/CertifiedLimits.lean) returns the same Clight statement with a proof covering the requested inputs and limits. [What the limits measure](doc/complexity_extensibility.md#checking-limits-before-export)
@@ -59,7 +61,7 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation +Examples.SourceStore +Examples.NativeStore
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation +Examples.SourceStore +Examples.NativeStore +Examples.SourceCall +Examples.NativeCallIndex
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

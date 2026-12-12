@@ -17,26 +17,35 @@ def integerLiteral (k : IntKind) (x : Int) : expr :=
   | .s64 | .u64 => .Econst_long (longWord x) (intType k)
   | _ => .Econst_int (word x) (intType k)
 
-def lowerInteger : IntTree → expr
+/-- A slot can be a temporary in the caller or a parameter stored in a
+Clight frame. All operators use the same lowering in both environments. -/
+def lowerIntegerWith (slot : Nat → IntKind → expr) : IntTree → expr
   | .intLit k x => integerLiteral k x
-  | .intSlot k i => .Etempvar (tempId i) (intType k)
-  | .intCast k a => .Ecast (lowerInteger a) (intType k)
-  | .intRing op l r => .Ebinop (ringOperator op) (lowerInteger l) (lowerInteger r)
+  | .intSlot k i => slot i k
+  | .intCast k a => .Ecast (lowerIntegerWith slot a) (intType k)
+  | .intRing op l r => .Ebinop (ringOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
       (intType (commonInt (integerKind l) (integerKind r)))
-  | .intDiv op l r => .Ebinop (divOperator op) (lowerInteger l) (lowerInteger r)
+  | .intDiv op l r => .Ebinop (divOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
       (intType (commonInt (integerKind l) (integerKind r)))
-  | .intUnary op a => .Eunop (unaryOperator op) (lowerInteger a)
+  | .intUnary op a => .Eunop (unaryOperator op) (lowerIntegerWith slot a)
       (intType (unaryResultKind op (promoteInt (integerKind a))))
-  | .intBit op l r => .Ebinop (bitOperator op) (lowerInteger l) (lowerInteger r)
+  | .intBit op l r => .Ebinop (bitOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
       (intType (commonInt (integerKind l) (integerKind r)))
-  | .intCompare op l r => .Ebinop (compareOp op) (lowerInteger l) (lowerInteger r) (intType .s32)
-  | .intShift op l r => .Ebinop (shiftOperator op) (lowerInteger l) (lowerInteger r)
+  | .intCompare op l r => .Ebinop (compareOp op) (lowerIntegerWith slot l) (lowerIntegerWith slot r) (intType .s32)
+  | .intShift op l r => .Ebinop (shiftOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
       (intType (promoteInt (integerKind l)))
 
-theorem lowerInteger_type (t : IntTree) : typeof (lowerInteger t) = intType (integerKind t) := by
+theorem lowerIntegerWith_type {slot : Nat → IntKind → expr}
+    (typed : ∀ i k, typeof (slot i k) = intType k) (t : IntTree) : typeof (lowerIntegerWith slot t) = intType (integerKind t) := by
   cases t with
   | intLit k => cases k <;> rfl
+  | intSlot k i => exact typed i k
   | _ => rfl
+
+def lowerInteger := lowerIntegerWith (fun i k => .Etempvar (tempId i) (intType k))
+
+theorem lowerInteger_type (t : IntTree) : typeof (lowerInteger t) = intType (integerKind t) :=
+  lowerIntegerWith_type (fun _ _ => rfl) t
 
 def IntegerMatches (lookup : IntegerBindings) (le : temp_env) : Prop :=
   ∀ i k x, lookup i = some (k, x) → PTree.get (tempId i) le = some (intValue k x)
@@ -59,42 +68,51 @@ variable {Γ : Type u} [CContext Γ]
 
 /-- Structural induction over the existing source derivation. Each mixed
 operation has already inserted its explicit common-type casts in the term. -/
-theorem integer_exact {lookup : IntegerBindings} {le : temp_env}
+theorem integer_exact_with {lookup : IntegerBindings} {le : temp_env}
     {d : IntegerDecl} {a : IntegerTerm Γ d} {z : Int} (run : a.Evaluates lookup z)
-    (matching : IntegerMatches lookup le) (ge : genv) (e : env) (m : mem) :
-    ExactValue ge e le m (lowerInteger a.tree) (intValue d.kind z) := by
+    {slot : Nat → IntKind → expr} {ge : genv} {e : env} {m : mem}
+    (typed : ∀ i k, typeof (slot i k) = intType k)
+    (matching : ∀ i k x, lookup i = some (k,x) → ExactValue ge e le m (slot i k) (intValue k x)) :
+    ExactValue ge e le m (lowerIntegerWith slot a.tree) (intValue d.kind z) := by
   induction run with
   | literal k x _ => exact integerLiteral_exact k x
   | character c => exact integerLiteral_exact .u8 c.toNat
-  | temp ref init _ => exact temp_exact _ (matching _ _ _ init)
+  | temp ref init _ => exact matching _ _ _ init
   | cast dst source ih =>
     refine cast_exact _ ih ?_
-    rw [lowerInteger_type, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, IntegerTerm.tree_kind]
     exact int_cast _ dst source.range _
   | unary op wide arg ok ih =>
     refine unary_exact _ ih ?_
-    rw [lowerInteger_type, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, IntegerTerm.tree_kind]
     exact unary_int_correct _ op wide arg.range ok
   | ring op wide lhs rhs ok il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerInteger_type, lowerInteger_type, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
     exact ring_correct _ _ op wide lhs.range rhs.range ok
   | division op wide lhs rhs safe il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerInteger_type, lowerInteger_type, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
     exact division_correct _ _ op wide lhs.range rhs.range safe
   | bitwise op wide _ _ il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerInteger_type, lowerInteger_type, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
     exact bit_correct _ _ op wide _ _
   | compare op wide lhs rhs il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerInteger_type, lowerInteger_type, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
     exact comparison_correct _ _ op wide lhs.range rhs.range
   | shift op wide lhs _ ok il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerInteger_type, lowerInteger_type, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
     exact shift_correct _ _ op _ wide lhs.range ok
+
+theorem integer_exact {lookup : IntegerBindings} {le : temp_env}
+    {d : IntegerDecl} {a : IntegerTerm Γ d} {z : Int} (run : a.Evaluates lookup z)
+    (matching : IntegerMatches lookup le) (ge : genv) (e : env) (m : mem) :
+    ExactValue ge e le m (lowerInteger a.tree) (intValue d.kind z) :=
+  integer_exact_with (slot := fun i k => .Etempvar (tempId i) (intType k)) run
+    (fun _ _ => rfl) (fun i k x ok => temp_exact _ (matching i k x ok))
 
 variable {Input : Type v}
 

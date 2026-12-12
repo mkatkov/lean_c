@@ -33,6 +33,8 @@ Charge any conversions too. Use the callee's proved contract at the actual argum
 
 [A machine-checked example](../Examples/SourceComplexity.lean) derives the bound for variable operands and a callee contract in the caller's size. [The generic resource theorem](../LeanC/ExprResource.lean) covers every expression tree. The example uses only LeanC imports and can be built with `lake build +Examples.SourceComplexity`.
 
+[The integer call example](../Examples/SourceCall.lean) derives the callee contract directly from its checked body. The source theorem `fits_iff` proves that a budget of 17 work units or zero scratch cells rules out construction of the full array read. [The client](../Examples/NativeCallIndex.lean) receives the same Clight code when its context also requires silence.
+
 Memory has its own composition rule. Reusable temporary storage can take a maximum. When an earlier operand keeps storage live, include that storage while evaluating the next operand. Distinguish the peak from the amount still live at exit. A fixed-size access can reach a large allocation.
 
 ### What a constant-time requirement means

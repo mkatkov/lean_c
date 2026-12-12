@@ -68,6 +68,9 @@ structure Covered (_c : Certified ctx extras source correct size pre post write)
 
 variable {c : Certified ctx extras source correct size pre post write}
 
+/-- Recover the precise entry predicate of a derived certificate. -/
+abbrev entry (_c : Certified ctx extras source correct size pre post write) : Entry I := pre
+
 def Covered.deliver (h : c.Covered) :=
   c.deliver pre h.initialized (fun _ _ _ _ _ _ ready => ready)
 

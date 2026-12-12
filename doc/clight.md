@@ -396,6 +396,14 @@ In [LeanC's source model](ideas.md#computational-complexity-belongs-to-leanc), t
 | Sum including both calls and sequencing | 33 | 6 | 0 |
 | Complete caller including its own entry and return | 37 | 6 | 0 |
 
+#### Deriving an integer callee from its source body
+
+[LeanC](../LeanC/IntegerCall.lean) takes an integer `Control` argument and a `CheckedInteger` body in a one-parameter scope. The body proof uses the argument after conversion to the parameter type on every admitted input. `charges` derives the `CFunc` envelope from that body, including return and a parameter cell. Source construction requires a proof for the full invocation.
+
+[The library](../LeanC/Native/IntegerCall.lean) lowers the same tree with `integer_exact_with`. The caller reads temporaries and the callee reads a parameter stored in its frame. The proof establishes the exact return value, preservation of caller bindings and previously valid memory, silence and frame release. Coverage constructs a linked function and an initial memory. The statement theorem applies whenever the symbol resolves to that function. The coverage witness serves expression evaluation and supplies no whole-program startup theorem.
+
+[The subscript rule](../LeanC/CallIndex.lean) requires the result to select a known cell on each input. [The lowering](../LeanC/Native/CallIndex.lean) proves that the load still sees that cell after the call. For any signed I32 `x < 3`, the [example](../Examples/SourceCall.lean) passes `max(x, 0)` to a U8 parameter, subtracts it from 2 in I64 and reads the resulting index in a three-element U16 array. [Delivery](../Examples/NativeCallIndex.lean) requires no client proof of the callee or load. Recursion, effectful bodies and arbitrary signatures remain outside this constructor.
+
 #### Typed arguments and parameter storage
 
 [`certifyCallIn`](../LeanC/Native/TypedCall.lean) accepts a nonvariadic `CFunctionType`, a list of certified scalar operands indexed by its `CVarScope`, a scalar result declaration, a LeanC `CFunc` and a proof of the Clight callee contract. The function must resolve in the actual caller environment with the exact Clight prototype. [Arguments](../LeanC/Native/Argument.lean) support all fixed-width integer conversions and operands already at the parameter type, including both floating formats. Other checked scalar conversions can be performed in the operand itself.

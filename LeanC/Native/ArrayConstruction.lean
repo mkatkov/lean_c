@@ -35,6 +35,34 @@ theorem arrayAt (a : ArrayAccess d base source path u' tag v ds) {x : Int}
 /-- Construct one frame for all known cells at this input. Filling a hole
 with zero only supplies a witness. An unknown cell cannot be selected
 by the source read, and no initial zero is assumed during execution. -/
+theorem initializedIn (a : ArrayAccess d base source path u' tag v ds)
+    {ge : genv} {e : env} {initial m : mem} (same : ge.genv_cenv = a.lower.val.1)
+    (alloc : alloc_variables ge empty_env initial
+      [(tempId base.toNat,annotation (root u' tag v ds))] e m)
+    (data : Fin n → Option Int)
+    (valid : ∀ j x, data j = some x → scalarRange d.kind x) :
+    ∃ next after off,
+      FieldLayout.locate (FieldLayout.table (declarations u' tag ds)) (root u' tag v ds)
+        source = some (off,0) ∧
+      Mem.free_list next (blocks_of_env ge e) = some after ∧
+      ∀ j x, data j = some x → ArrayEntry base.toNat (root u' tag v ds) a.lower.val.1
+        a.lower.val.2.2 d j x ge e next := by
+  have range (j : Fin n) : scalarRange d.kind ((data j).getD 0) := by
+    cases h : data j with
+    | some x => exact valid j x h
+    | none =>
+      cases d.kind with
+      | scalarInt k => cases k <;> unfold scalarRange <;> decide
+      | scalarFloat f => cases f <;> unfold scalarRange <;> decide
+  obtain ⟨off,next,after,placed,_,_,released,_,cells⟩ :=
+    a.lower.property.initialize_array a.small a.selected same alloc
+      (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (pos := 0) rfl _ range
+  refine ⟨next,after,off,a.located placed,released,?_⟩
+  intro j x h
+  have entry := cells j
+  rw [h] at entry
+  exact entry
+
 theorem initialized (a : ArrayAccess d base source path u' tag v ds)
     (initial : mem) (data : Fin n → Option Int)
     (valid : ∀ j x, data j = some x → scalarRange d.kind x) :
@@ -46,21 +74,7 @@ theorem initialized (a : ArrayAccess d base source path u' tag v ds)
         a.lower.val.2.2 d j x a.globals e m := by
   let vars := [(tempId base.toNat,annotation (root u' tag v ds))]
   obtain ⟨e,m,alloc⟩ := allocate_frame a.globals empty_env initial vars
-  have range (j : Fin n) : scalarRange d.kind ((data j).getD 0) := by
-    cases h : data j with
-    | some x => exact valid j x h
-    | none =>
-      cases d.kind with
-      | scalarInt k => cases k <;> unfold scalarRange <;> decide
-      | scalarFloat f => cases f <;> unfold scalarRange <;> decide
-  obtain ⟨off,next,after,placed,_,_,released,_,cells⟩ :=
-    a.lower.property.initialize_array a.small a.selected rfl alloc
-      (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (pos := 0) rfl _ range
-  refine ⟨e,next,after,off,a.located placed,released,?_⟩
-  intro j x h
-  have entry := cells j
-  rw [h] at entry
-  exact entry
+  exact ⟨e,a.initializedIn rfl alloc data valid⟩
 
 def PreparedIndex.assign (h : a.PreparedIndex ctx values j value)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=

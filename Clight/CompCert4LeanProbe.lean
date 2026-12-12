@@ -3,6 +3,7 @@ import Examples.NativeAllowed
 import Examples.SourceComplexity
 import Examples.NativeResize
 import Examples.NativeStore
+import Examples.NativeCallIndex
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1069,3 +1070,30 @@ end LeanCPortCheck
 #print axioms Examples.FloatStore.both
 #print axioms Examples.FloatStore.delivered
 #print axioms Examples.FloatStore.run
+#print axioms LeanC.Native.integer_exact_with
+#print axioms LeanC.Native.lowerIntegerWith_type
+#print axioms LeanC.Native.IntegerCall.charges
+#print axioms LeanC.Native.IntegerCall.prepare
+#print axioms LeanC.Native.IntegerCall.prepareConstant
+#print axioms LeanC.Native.IntegerCall.returns
+#print axioms LeanC.Native.IntegerCall.resolves
+#print axioms LeanC.Native.IntegerCall.initialized
+#print axioms LeanC.Native.IntegerCall.Prepared.original
+#print axioms LeanC.Native.IntegerCall.Prepared.eval
+#print axioms LeanC.Native.IntegerCall.Prepared.assign
+#print axioms LeanC.Native.IntegerCall.Prepared.observed
+#print axioms LeanC.Native.IntegerCall.Prepared.covered
+#print axioms LeanC.Native.Aggregate.ArrayAccess.initializedIn
+#print axioms LeanC.Native.Aggregate.ArrayAccess.prepareCall
+#print axioms LeanC.Native.Aggregate.ArrayAccess.prepareCallConstant
+#print axioms LeanC.Native.Aggregate.ArrayAccess.PreparedCall.assign
+#print axioms LeanC.Native.Aggregate.ArrayAccess.PreparedCall.ready
+#print axioms LeanC.Native.Aggregate.ArrayAccess.PreparedCall.covered
+#print axioms Examples.SourceCall.reverseBody
+#print axioms Examples.SourceCall.ready
+#print axioms Examples.SourceCall.fits_iff
+#print axioms Examples.SourceCall.delivered
+#print axioms Examples.SourceCall.exact_code
+#print axioms Examples.SourceCall.target_costs
+#print axioms Examples.SourceCall.checkedRead
+#print axioms Examples.SourceCall.same_code

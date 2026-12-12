@@ -31,9 +31,12 @@ theorem small (a : DeclaredPath base source path u' tag v ds) :
   rw [FieldLayout.root_eq a.lower.property.registration v] at fits
   exact fits
 
-def globals (a : DeclaredPath base source path u' tag v ds) : genv :=
-  globalenv ⟨[],[],tempId 0,(declarations u' tag ds).map lowerRow,
+def layouts (a : DeclaredPath base source path u' tag v ds) : program :=
+  ⟨[],[],tempId 0,(declarations u' tag ds).map lowerRow,
     a.lower.val.1,a.lower.property.registration⟩
+
+def globals (a : DeclaredPath base source path u' tag v ds) : genv :=
+  globalenv a.layouts
 
 /-- Every successful target coordinate agrees with the byte and bit
 offsets computed in the original LeanC expression. -/
