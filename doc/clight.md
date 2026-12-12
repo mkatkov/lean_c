@@ -33,6 +33,7 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 
 - [`certifyPath`](../LeanC/Native/NestedFields.lean) lowers an existing `LocalSelection` using its original `MemberEncodings`. [`declarations_ordered`](../LeanC/Native/CompositeOrder.lean) derives dependency order even with shared nested types. [`declarations_iff`](../LeanC/Native/CompositeRegistration.lean) proves that CompCert registration succeeds exactly when distinct collected definitions have unique tags. The certificate contains the computed environment, exact local field code and computed byte and bit coordinates. [`PathCorrect.live`](../LeanC/Native/FieldStorage.lean) proves the live byte range and its revocation under frame allocation. [Nested example](../Examples/NativeComposite.lean)
 - [`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean) returns the actual `Sset` statement and proves the value of every admitted nonvolatile nested scalar or bit-field read, including read-back from the temporary. [Initialization and execution](#reading-initialized-fields)
+- [`certifyStaticIn` and `certifyStaticIndexIn`](../LeanC/Native/CertifiedStatic.lean) use the original static literal and index. Lean proves global memory contents, exact reads, the initializer size and the additional cost of evaluation. [Static strings and integer tables](#static-strings-and-integer-tables)
 - [Certified expression resources](../LeanC/Native/CertifiedExpression.lean) include transition count, peak and retained bytes, and every additional resource selected by the context. [Scope and extension requirements](complexity_extensibility.md#resources-at-expression-construction)
 
 The [assumption check](../Clight/CompCert4LeanProbe.lean) reports only `propext`, `Classical.choice` and `Quot.sound` for the native certificates, their coverage and execution theorems and their example clients. The normalization certificates used by the port’s Clight relation are supplied by proved instances. All the native proofs above build without the Rocq sources. No proof in this chain assumes that an external evaluator interprets a serialized word correctly.
@@ -238,6 +239,16 @@ For an individual field in an initialized writable carrier, `local_bitfield_assi
 
 A string occupies its UTF-8 byte length plus one. The initializer preserves every encoded byte, including embedded zeros, and appends the final zero. For example, `"é"` has bytes 195, 169 and 0, and the empty string has one byte. The expression type and literal storage cost use the same extent. An integer table contains exactly the declared vector of in-range elements. The selected 64-bit target bounds the static byte extent. [Lean literal representation](../LeanC/Literals.lean) · [Checked storage and indexing](../LeanC/Clight/StaticLiterals.lean)
 
+### Direct Lean proof on x86-64
+
+[`Static.fromExpr`](../LeanC/Native/StaticSource.lean) takes an existing `CExpr.lit` and retains its accepted string or integer vector. The remaining size check requires a nonempty object whose extent fits the target. `Static.Selects` also checks that the original `CExpr.index` uses this base, element type, length and index. [The example](../Examples/NativeStatic.lean) certifies an I16 table containing −32768 and a string with multibyte UTF-8, an embedded zero and a final zero.
+
+Install [`Static.global`](../LeanC/Native/StaticLayout.lean) under the identifier supplied to the certificate. [`global_initialized`](../LeanC/Native/StaticStorage.lean) derives validity, permissions and all element loads from CompCert's definition map and initial memory. Strings start read-only and integer tables start writable. The [load proof](../LeanC/Native/StaticLoads.lean) relates signed byte and halfword loads to CompCert's unsigned initializer facts. `init_exists` proves existence of initial memory for programs in which every variable definition is such a literal. Functions are unrestricted. For other programs the theorem needs successful initialization of the surrounding program. [Frame entry and release](../LeanC/Native/StaticLifetime.lean) preserve contents and permissions. A later write to a table requires a proof reflecting its current contents.
+
+[The index theorem](../LeanC/Native/StaticIndex.lean) uses the actual Clight array-to-pointer conversion, pointer addition and dereference. It covers a U64 Clight index with a proved value. Lean proves a one-past address is representable and cannot be read. The public source index is a `Fin` constant. [`static_index_in_frame`](../LeanC/Native/CertifiedStatic.lean) starts at global initialization, allocates any duplicate-free frame whose names leave the global visible and proves the result for all Clight executions of the assignment. The assignment leaves memory unchanged, takes one transition and adds zero live bytes. The theorem also proves the global survives frame release. `globalBytes_exact` separately identifies the initializer's byte extent.
+
+### Earlier Rocq proof on AArch64
+
 `certifyStorage` produces a global declaration and the Clight array lvalue. Its initializer satisfies CompCert’s alignment and symbol requirements. For any program resolving the symbol to this definition, `Genv.init_mem` yields the exact element values, byte extent and permissions whenever initialization succeeds. String storage is read-only. An integer table begins writable. Clight frame allocation and release preserve both kinds of global storage. The global reference requires a scope where its name is visible. A freshness theorem derives visibility from the function’s locals. [Initializer, permission and frame proofs](../Clight/StaticLiterals.v)
 
 `certifyStaticIndex` certifies a fixed index into either literal. The actual Clight code decays the array, adds the index scaled by the element size and dereferences the resulting pointer. The certificate proves the unique loaded value in initialized memory, including signed byte and halfword loads. A subsequent write to a table requires a proof of its updated contents. This path uses the global storage duration declared by `CGlobalStaticMemoryBlock`. The hosted compound-literal emitter has block-scope lifetime when used inside a function. [Index certificate](../Clight/StaticLiterals.v)
@@ -247,7 +258,7 @@ A string occupies its UTF-8 byte length plus one. The initializer preserves ever
 For the native target, the first command checks the library and both examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeResources
+lake build +Examples.NativeStatic
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

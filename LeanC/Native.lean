@@ -10,3 +10,4 @@ import LeanC.Native.NestedFields
 import LeanC.Native.CertifiedExpression
 import LeanC.Native.CertifiedField
 import LeanC.Native.FieldLifetime
+import LeanC.Native.CertifiedStatic

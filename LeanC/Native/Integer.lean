@@ -41,7 +41,7 @@ theorem lowerInteger_type (t : IntTree) : typeof (lowerInteger t) = intType (int
 def IntegerMatches (lookup : IntegerBindings) (le : temp_env) : Prop :=
   ∀ i k x, lookup i = some (k, x) → PTree.get (tempId i) le = some (intValue k x)
 
-private theorem integerLiteral_exact {ge : genv} {e : env} {le : temp_env} {m : mem}
+theorem integerLiteral_exact {ge : genv} {e : env} {le : temp_env} {m : mem}
     (k : IntKind) (x : Int) :
     ExactValue ge e le m (integerLiteral k x) (intValue k x) := by
   cases k <;> try exact literal_exact _ _

@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeResources
+import Examples.NativeStatic
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -208,3 +208,33 @@ end LeanCPortCheck
 #print axioms Examples.NativeResources.same_code
 #print axioms Examples.NativeResources.conditional_bounds
 #print axioms Examples.NativeResources.Field.nested_read
+#print axioms LeanC.Native.Static.resolve_original
+#print axioms LeanC.Native.Static.selects_original
+#print axioms LeanC.Native.Static.resolve_type
+#print axioms LeanC.Native.Static.fromExpr
+#print axioms LeanC.Native.Static.values_range
+#print axioms LeanC.Native.Static.initializable
+#print axioms LeanC.Native.Static.array_layout
+#print axioms LeanC.Native.Static.initialized_head
+#print axioms LeanC.Native.Static.initialized_element
+#print axioms LeanC.Native.Static.init_exists
+#print axioms LeanC.Native.Static.global_initialized
+#print axioms LeanC.Native.Static.singleton_ready
+#print axioms LeanC.Native.Static.unshadowed
+#print axioms LeanC.Native.Static.Initialized.enter
+#print axioms LeanC.Native.Static.Initialized.release
+#print axioms LeanC.Native.Static.global_location
+#print axioms LeanC.Native.Static.decay
+#print axioms LeanC.Native.Static.address_exact
+#print axioms LeanC.Native.Static.index_exact
+#print axioms LeanC.Native.Static.one_past_unreadable
+#print axioms LeanC.Native.Static.literal_correct
+#print axioms LeanC.Native.Static.index_correct
+#print axioms LeanC.Native.Resource.globalBytes_exact
+#print axioms LeanC.Native.Resource.certifyStaticIn
+#print axioms LeanC.Native.Resource.certifyStaticIndexIn
+#print axioms LeanC.Native.Resource.static_index_in_frame
+#print axioms Examples.NativeStatic.signed_read
+#print axioms Examples.NativeStatic.ptr
+#print axioms Examples.NativeStatic.storage
+#print axioms Examples.NativeStatic.byte_bounds

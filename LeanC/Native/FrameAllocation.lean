@@ -61,7 +61,7 @@ theorem frame_block_count (run : alloc_variables ge e₀ m₀ vars e m) :
   | cons _ _ _ _ _ _ _ _ _ alloc _ ih =>
     erw [List.length_cons, frameBlock, ih, Mem.nextblock_alloc _ _ _ _ _ alloc]
 
-private theorem frame_lookup (run : alloc_variables ge e₀ m₀ vars e m)
+theorem frame_lookup (run : alloc_variables ge e₀ m₀ vars e m)
     (absent : id ∉ vars.map Prod.fst) : PTree.get id e = PTree.get id e₀ := by
   induction run with
   | nil => rfl
