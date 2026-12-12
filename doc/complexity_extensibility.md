@@ -36,6 +36,14 @@ For a binary operation such as `f(x) + g(y)`, [`Executes.binary`](../LeanC/Nativ
 
 [A call in an array subscript](../Examples/NativeArrayAfter.lean) illustrates how costs follow the evaluation order. The conditional argument needs two transitions. Sequencing that argument, dispatching and resuming the call, and entering and returning from the callee add two transitions each. [The subscript rule](../LeanC/Native/EffectfulIndex.lean) adds two sequencing transitions and one final load and assignment. The resulting bound is 11. The caller's array already exists at entry. The callee adds four bytes at peak and releases them on return. The context independently requires zero events. In general, the read preserves the operand’s retained bound and uses the maximum of its peak and retained bounds.
 
+### From growth classes to Clight executions
+
+[`Certified.complexity`](../LeanC/Native/CertifiedComplexity.lean) accepts the existing `CostSpec` proofs for the time and storage bounds derived by any certified constructor. It gives two multipliers that work for every admitted input, starting state and possible execution. The result, exact budgets, complete transition history and all context obligations remain available together. Actual retained storage also fits the peak class because the last state is recorded, or the expression took no steps and changed no memory.
+
+The local definition of `BigO` compares against `max (g n) 1`. `BigO.uniform` includes all sizes below the asymptotic threshold by increasing the multiplier to cover the finite prefix. A zero-retention requirement still needs the concrete proof. No zero bound follows from this growth comparison.
+
+A resource author can use `Rules.measure_bound` with a typed slot, a numeric projection, a growth function and a proof that the projection bounds a measurement on the execution. This works alongside other resources with no numeric projection. [The examples](../Examples/NativeGrowth.lean) give constant step, storage and event bounds for a nested calculation. A second proof gives constant Clight steps and a linear upper bound on additional live storage for the heap harness, with a concrete peak bound of `2n + 8` and zero retained bytes. Here `n` counts U16 elements. The result concerns a family of closed harnesses over positive signed 64-bit counts. It establishes upper bounds within the Clight model. It makes no lower-bound or hardware timing claim.
+
 ### Checking limits before export
 
 [`Certified.withResource`](../LeanC/Native/CertifiedLimits.lean) can add a resource to an already certified expression. Its author proves a `HistoryLaw` using the actual Clight transitions, the existing postcondition and all bounds. Lean proves that the original statement, mandatory time and memory bounds and previous context guarantees are preserved. This also works when there are no context resources yet.

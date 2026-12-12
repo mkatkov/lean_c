@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeArrayAfter
+import Examples.NativeGrowth
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -613,3 +613,16 @@ end LeanCPortCheck
 #print axioms Examples.NativeArrayAfter.result
 #print axioms Examples.NativeArrayAfter.resolves
 #print axioms Examples.NativeArrayAfter.all_inputs
+#print axioms LeanC.BigO.uniform
+#print axioms LeanC.Native.Resource.Actual.endpoint
+#print axioms LeanC.Native.Resource.Budget.exit_le_peak
+#print axioms LeanC.Native.Resource.Budget.complexity
+#print axioms LeanC.Native.Resource.Rules.measure_bound
+#print axioms LeanC.Native.Resource.Certified.complexity
+#print axioms Examples.NativeGrowth.callTime
+#print axioms Examples.NativeGrowth.callSpace
+#print axioms Examples.NativeGrowth.event_bound
+#print axioms Examples.NativeGrowth.nested
+#print axioms Examples.NativeGrowth.heapTime
+#print axioms Examples.NativeGrowth.heapSpace
+#print axioms Examples.NativeGrowth.heap

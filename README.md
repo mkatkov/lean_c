@@ -38,10 +38,12 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [Checking a caller’s limits](Examples/NativeLimits.lean) works on a completed expression certificate. For an [unsigned calculation with nested calls](Examples/NativeBinary.lean), Lean proves exactly when all three limits fit. With zero retained bytes required, the caller must allow at least 55 Clight steps, three additional bytes at peak and nine events. [`deliverWithin`](LeanC/Native/CertifiedLimits.lean) returns the same Clight statement with a proof covering the requested inputs and limits. [What the limits measure](doc/complexity_extensibility.md#checking-limits-before-export)
 
+[Growth guarantees](Examples/NativeGrowth.lean) use the existing complexity classes on actual Clight executions. The nested calculation has constant bounds on steps, additional live storage and events. For the allocation example, Lean proves a linear space upper bound in the element count and a constant Clight step bound. Both proofs retain the concrete limits for small inputs.
+
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeArrayAfter
+lake build +Examples.NativeGrowth
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
