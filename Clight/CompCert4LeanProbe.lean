@@ -93,3 +93,11 @@ end LeanCPortCheck
 #print axioms LeanC.Native.FloatCode.cast_evaluation
 #print axioms LeanC.Native.FloatCode.toInteger
 #print axioms LeanC.Native.FloatCode.toIntegerExact
+#print axioms LeanC.Native.FloatRound.normalize_eq
+#print axioms LeanC.Native.FloatRound.normalized_bits
+#print axioms LeanC.Native.FloatRound.integer_round
+#print axioms LeanC.Native.integer_float_rep
+#print axioms LeanC.Native.integer_float_cast
+#print axioms LeanC.Native.certifyFloat
+#print axioms LeanC.Native.ScalarIntegerCode.toFloat
+#print axioms LeanC.Native.ScalarIntegerCode.cast

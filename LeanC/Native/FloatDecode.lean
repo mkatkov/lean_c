@@ -46,7 +46,7 @@ private theorem zeq (x y : Int) : Bits.Zeq_bool (zOfInt x) (zOfInt y) = decide (
   apply decide_eq_decide.mpr
   exact ⟨fun h => by simpa only [intOfZ_zOfInt] using congrArg intOfZ h, congrArg _⟩
 
-private theorem as_pos {x : Int} (pos : 0 < x) :
+theorem z_as_pos {x : Int} (pos : 0 < x) :
     ∃ p, zOfInt x = Zpos p ∧ (posToNat p : Int) = x := by
   cases x with
   | negSucc => omega
@@ -81,7 +81,7 @@ private theorem decoded_fields (fmt : BinaryFloatFormat) (sign : Bool) (m e : In
   · rw [ite_eq_left (decide_eq_true ez), ite_eq_left (decide_eq_true ez)]
     by_cases mz : m = 0
     · subst m; rfl
-    obtain ⟨p, hp, eq⟩ := as_pos (x := m) (by omega)
+    obtain ⟨p, hp, eq⟩ := z_as_pos (x := m) (by omega)
     rw [hp, ite_eq_right (fun h => mz (of_decide_eq_true h))]
     simp [fullClass, eq, intOfZ_zOfInt]
   have ne : ¬decide (e = 0) = true := by simpa using ez
@@ -90,13 +90,13 @@ private theorem decoded_fields (fmt : BinaryFloatFormat) (sign : Bool) (m e : In
   · rw [ite_eq_left (decide_eq_true max), ite_eq_left (decide_eq_true max)]
     by_cases mz : m = 0
     · subst m; rfl
-    obtain ⟨p, hp, eq⟩ := as_pos (x := m) (by omega)
+    obtain ⟨p, hp, eq⟩ := z_as_pos (x := m) (by omega)
     rw [hp, ite_eq_right (fun h => mz (of_decide_eq_true h))]
     simp [fullClass, eq]
   have nm : ¬decide (e = exponentSpan fmt - 1) = true := by simpa using max
   rw [ite_eq_right nm, ite_eq_right nm]
   have fpos : 0 < fractionSpan fmt := by cases fmt <;> decide
-  obtain ⟨p, hp, eq⟩ := as_pos (x := m + fractionSpan fmt) (by omega)
+  obtain ⟨p, hp, eq⟩ := z_as_pos (x := m + fractionSpan fmt) (by omega)
   rw [hp]
   simp only [fullClass, eq, intOfZ_zOfInt]
 

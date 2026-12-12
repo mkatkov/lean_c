@@ -2,3 +2,4 @@ import LeanC.Native.Control
 import LeanC.Native.Integer
 import LeanC.Native.FloatComparison
 import LeanC.Native.FloatToInteger
+import LeanC.Native.FloatFromInteger
