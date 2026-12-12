@@ -6,6 +6,8 @@ For every defined signed-I32 expression over variables, literals, negation, addi
 
 Binary32 and binary64 literals now carry a proof that their Clight value preserves every bit, including signed zero and NaN payloads. Checked integer and floating expressions support nested casts in both directions. The proofs cover nearest-even rounding, truncation, the exact failure domain and narrowing, including conversion between the two floating formats. Floating negation, logical negation, all six comparisons, addition, subtraction, multiplication and division are certified on arbitrary checked operands. [Floating literals and casts](doc/clight.md#floating-point-literals) · [Unary operators](doc/clight.md#floating-unary-operators) · [Comparisons](doc/clight.md#floating-comparisons) · [Arithmetic](doc/clight.md#floating-addition-subtraction-and-multiplication) · [Division](doc/clight.md#floating-division)
 
+Addressable scalar locals have a checked Clight lvalue and address. The proof derives the object’s block, size and byte permissions from function-local allocation and shows what happens to those permissions on frame release. [Local objects](doc/clight.md#addressable-locals)
+
 The allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
 
 ```bash

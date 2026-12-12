@@ -1,3 +1,4 @@
+import LeanC.Clight.Objects
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
@@ -128,6 +129,21 @@ example : shiftAt .shiftLeft s64 (-1) 0 = none := rfl
 example (a : CExpr Γ (CIntType .I8 false)) (b : CExpr Γ (CIntType .I64 true)) :
     CExpr Γ (CIntType .I32 true) := CExpr.shift CShlOp.shl a b
 end
+
+section LocalObjects
+open Clight Clight.ObjectModel Clight.IntegerModel
+private def localFrame := ObjectFrame.ofDecls
+  [.temp (.integer (.fixed .s32)), .localVar (.floating .binary64), .temp (.integer .character),
+   .localVar (.integer (.fixed .u16))]
+private def localRef : LocalObjectRef localFrame (.integer (.fixed .u16)) := ⟨3, rfl⟩
+
+-- Source slot three follows one earlier allocation and two temporaries.
+example : objectOrdinal (localFrame.slots.map FrameDecl.entry) localRef.slot = 1 := rfl
+example : decodeLocalAddress (localFrame.slots.map FrameDecl.word) localRef.word =
+    some (.atLocalSlot (localFrame.slots.map FrameDecl.entry) 3 (.scalarInt .u16)) := localRef.address_decodes
+example : decodeLocalAddress (localFrame.slots.map FrameDecl.word) (IntTree.intSlot .u8 2).word = none := rfl
+example : decodeLocalAddress (localFrame.slots.map FrameDecl.word) (IntTree.intSlot .u8 4).word = none := rfl
+end LocalObjects
 
 section FloatBits
 open Clight Clight.FloatModel Clight.IntegerModel

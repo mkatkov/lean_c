@@ -121,6 +121,14 @@ The constructor needs only the checked operands. Its scalar certificate gives th
 
 For finite nonzero operands, the evaluator divides the scaled integer significands and retains the quotient and remainder. A nonzero remainder can turn an apparent halfway case into a value strictly above halfway. Rocq proves that this calculation agrees with CompCert at every exponent, including subnormal underflow and overflow. `scalarWord_domain_exact` extends the result to nested expressions over initialized leaves. The current floating leaves are exact literals and conversions of checked integer expressions. Typed object reads and pointer-derived loads belong to the lvalue and memory milestones. [Shared model](../Clight/FloatModel.v) · [Rounding and boundary proofs](../Clight/FloatDivision.v) · [Expression domain](../Clight/ScalarExpr.v)
 
+## Addressable locals
+
+`ObjectFrame` assigns each declared source slot to automatic storage or to a Clight temporary. `LocalObjectRef` requires evidence that the slot is an automatic object of the requested type. It supplies both the variable lvalue and its address. Lean proves the encoded frame and reference decode to that declaration. The current source constructor covers the eight fixed-width integers, byte characters and both floating formats. [Lean declarations and reference](../LeanC/Clight/Objects.lean)
+
+`certifyLocalAddress` returns the exact `Evar` and `Eaddrof` with their certificate. The frame generates separate, duplicate-free `fn_vars` and `fn_temps` lists with disjoint identifiers. Only entries in `fn_vars` consume blocks. For example, source slot three after two temporaries and one automatic object gets the second fresh block. Rocq proves its actual Clight size and alignment, that its lvalue uniquely designates the full object at offset zero, and that its address evaluates to the pointer to that block. [Frame and address certificate](../Clight/ObjectExpr.v)
+
+The allocation proof works for any list of Clight local types with distinct names. It derives freshness and the exact byte extent from `alloc_variables`. Initially each byte in the extent has freeable permission. A freshly allocated frame can be released by Clight’s `free_list`, and any successful release of that frame removes every permission within each local’s extent. Taking an address requires no initial value in the object. [Allocation and release proofs](../Clight/LocalObjects.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)

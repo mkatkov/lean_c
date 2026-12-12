@@ -4,5 +4,5 @@ import Examples.ClightAllocation
 def main : IO Unit := do
   let result ← IO.Process.run { cmd := "sh", args := #["Clight/check.sh", "--export",
     Examples.ClightAllocation.artifact, LeanC.Clight.modelSource, LeanC.Clight.integerModelSource,
-    LeanC.Clight.floatModelSource] }
+    LeanC.Clight.floatModelSource, LeanC.Clight.objectModelSource] }
   IO.print result
