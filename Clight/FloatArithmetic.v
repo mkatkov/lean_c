@@ -12,7 +12,7 @@ Local Lemma quiet_double sp : classifyFull (B2FF 53 1024 (proj1_sig (quiet_nan_6
     quietClass binary64 (fst sp) (Zpos (snd sp)).
 Proof. destruct sp as [s p]. cbn [quiet_nan_64 proj1_sig B2FF classifyFull quietClass fst snd]. now rewrite quiet64. Qed.
 
-Local Lemma binary_nan_single x y : classifyFull (B2FF 24 128 (proj1_sig (Float32.binop_nan x y))) =
+Lemma binary_nan_single x y : classifyFull (B2FF 24 128 (proj1_sig (Float32.binop_nan x y))) =
     binaryNaN binary32 (classifyFull (B2FF 24 128 x)) (classifyFull (B2FF 24 128 y)).
 Proof.
   unfold Float32.binop_nan. rewrite quiet_single.
@@ -21,7 +21,7 @@ Proof.
          hasQuietBit naturalBits payloadBit quietBitNumber N.testbit Z.to_N both boolNot];
     try destruct (Pos.testbit px 22); try destruct (Pos.testbit py 22); reflexivity.
 Qed.
-Local Lemma binary_nan_double x y : classifyFull (B2FF 53 1024 (proj1_sig (Float.binop_nan x y))) =
+Lemma binary_nan_double x y : classifyFull (B2FF 53 1024 (proj1_sig (Float.binop_nan x y))) =
     binaryNaN binary64 (classifyFull (B2FF 53 1024 x)) (classifyFull (B2FF 53 1024 y)).
 Proof.
   unfold Float.binop_nan. rewrite quiet_double.
@@ -31,7 +31,7 @@ Proof.
     try destruct (Pos.testbit px 51); try destruct (Pos.testbit py 51); reflexivity.
 Qed.
 
-Local Lemma class_lift prec emax nan f (F : @BinarySingleNaN.is_nan prec emax f = false) :
+Lemma class_lift prec emax nan f (F : @BinarySingleNaN.is_nan prec emax f = false) :
     classifyFull (B2FF _ _ (BSN2B prec emax nan f)) =
     classifyFull (SF2FF (@BinarySingleNaN.B2SF _ _ f)).
 Proof. destruct f; try reflexivity; discriminate. Qed.

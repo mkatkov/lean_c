@@ -253,6 +253,12 @@ example (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f) (b : Chec
     (x : Input) : ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatArithmetic op a b.floatNeg).term.word =
       some (.floatResult (floatRingFormats op src dst (f x) (negFloat dst (g x)))) :=
   (CheckedScalarExpr.floatArithmetic op a b.floatNeg).word_correct.2.2 x
+example : floatQuotient .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x80000000) = .bitPattern 0xff800000 := rfl
+example : floatQuotient .binary64 (.bitPattern 0) (.bitPattern 0) = .bitPattern 0x7ff8000000000000 := rfl
+example (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g) (x : Input) :
+    ScalarModel.scalarWordValue (env x) (a.floatDivide b).term.word =
+      some (.floatResult (floatQuotientFormats src dst (f x) (g x))) :=
+  (a.floatDivide b).word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

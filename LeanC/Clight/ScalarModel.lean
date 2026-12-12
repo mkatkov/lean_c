@@ -108,6 +108,18 @@ def floatRingAt (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatObservat
   float_shared% "floatRingAt"
 def floatRingFormats (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
   float_shared% "floatRingFormats"
+def quotientExponent (fmt : BinaryFloatFormat) (m e n f : Int) : Int := float_shared% "quotientExponent"
+def stickyQuotient (q d : Int) : Int := float_shared% "stickyQuotient"
+def chooseQuotient (q r n k : Int) : Int := float_shared% "chooseQuotient"
+def quotientCarry (fmt : BinaryFloatFormat) (s : Bool) (q r n e k : Int) : FloatClass := float_shared% "quotientCarry"
+def quotientRound (fmt : BinaryFloatFormat) (s : Bool) (q r n e : Int) : FloatClass := float_shared% "quotientRound"
+def divideScaled (fmt : BinaryFloatFormat) (s : Bool) (num n base : Int) : FloatClass := float_shared% "divideScaled"
+def divideFiniteAt (fmt : BinaryFloatFormat) (s : Bool) (m e n f base : Int) : FloatClass := float_shared% "divideFiniteAt"
+def divideClasses (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass := float_shared% "divideClasses"
+def floatQuotient (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation := float_shared% "floatQuotient"
+def floatQuotientAt (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation := float_shared% "floatQuotientAt"
+def floatQuotientFormats (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  float_shared% "floatQuotientFormats"
 def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int := float_shared% "truncateFloat"
 def castRegister (k : IntKind) : IntKind := float_shared% "castRegister"
 def narrowTruncated (k : IntKind) (z : Int) : Option Int := float_shared% "narrowTruncated"
@@ -141,7 +153,7 @@ theorem floatToInt_exact {fmt k v z} (truncated : truncateFloat fmt v = some z) 
 end FloatModel
 
 namespace ScalarModel
-open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp IntTree UnaryIntOp BitOp
+open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp IntTree UnaryIntOp BitOp DivOp
 @[match_pattern] private abbrev Some {α} := @Option.some α
 @[match_pattern] private abbrev None {α} := @Option.none α
 private abbrev sameN (a b : Nat) := decide (a = b)
@@ -155,6 +167,7 @@ inductive ScalarTree where
   | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
   | scalarCompare (op : CmpOp) (l r : ScalarTree)
   | scalarRing (op : RingOp) (l r : ScalarTree)
+  | scalarDivide (l r : ScalarTree)
 inductive ScalarObservation where | integerResult (z : Int) | floatResult (v : FloatObservation)
 open ScalarKind ScalarTree ScalarObservation
 
@@ -169,7 +182,9 @@ def unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarObservati
   float_shared% "unaryObservation"
 def compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation :=
   float_shared% "compareObservation"
-def ringObservation (op : RingOp) (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation :=
+def arithmeticObservation (value : BinaryFloatFormat → BinaryFloatFormat → FloatObservation → FloatObservation → FloatObservation)
+    (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation := float_shared% "arithmeticObservation"
+def ringObservation (op : RingOp) : ScalarKind → ScalarKind → ScalarObservation → ScalarObservation → Option ScalarObservation :=
   float_shared% "ringObservation"
 def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation := float_shared% "scalarMeaning"
 def scalarCastTag (c : Nat) : Option ScalarKind := float_shared% "scalarCastTag"

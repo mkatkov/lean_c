@@ -269,13 +269,48 @@ Definition floatRingAt (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatO
 Definition floatRingFormats (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) :=
   floatRingAt op a b (commonFloatFormat a b) x y.
 
+(* Keep the quotient remainder until the final rounding decision. When
+   significance is dropped, a nonzero tail changes an exact half into above-half. *)
+Definition quotientExponent (fmt : BinaryFloatFormat) (m e n f : Z) :=
+  minZ (maxZ (zsub (zsub (zadd (digitsOf m) e) (zadd (digitsOf n) f)) (floatPrecision fmt)) (leastExponent fmt))
+       (zsub e f).
+Definition stickyQuotient (q d : Z) :=
+  if lessZ (zmul 2 (zmod q d)) d then floorDiv q d else zadd (floorDiv q d) 1.
+Definition chooseQuotient (q r n k : Z) :=
+  if zeroZ k then nearestQuotient q r n else
+  if zeroZ r then roundedQuotient q (shiftScale k) else stickyQuotient q (shiftScale k).
+Definition quotientCarry (fmt : BinaryFloatFormat) (s : bool) (q r n e k : Z) :=
+  normalizeCarry fmt s (chooseQuotient q r n k) (zadd e k).
+Definition quotientRound (fmt : BinaryFloatFormat) (s : bool) (q r n e : Z) :=
+  quotientCarry fmt s q r n e (dropCount fmt q e).
+Definition divideScaled (fmt : BinaryFloatFormat) (s : bool) (num n base : Z) :=
+  quotientRound fmt s (floorDiv num n) (zmod num n) n base.
+Definition divideFiniteAt (fmt : BinaryFloatFormat) (s : bool) (m e n f base : Z) :=
+  divideScaled fmt s (zmul m (shiftScale (zsub (zsub e f) base))) n base.
+Definition divideClasses (fmt : BinaryFloatFormat) (x y : FloatClass) :=
+  match x, y with
+  | ieeeNaN _ _, _ | _, ieeeNaN _ _ | ieeeInfinity _, ieeeInfinity _ | ieeeZero _, ieeeZero _ => binaryNaN fmt x y
+  | ieeeInfinity sx, ieeeFinite sy _ _ | ieeeInfinity sx, ieeeZero sy | ieeeFinite sx _ _, ieeeZero sy =>
+      ieeeInfinity (xorSign sx sy)
+  | ieeeFinite sx _ _, ieeeInfinity sy | ieeeZero sx, ieeeInfinity sy | ieeeZero sx, ieeeFinite sy _ _ =>
+      ieeeZero (xorSign sx sy)
+  | ieeeFinite sx m e, ieeeFinite sy n f =>
+      divideFiniteAt fmt (xorSign sx sy) m e n f (quotientExponent fmt m e n f) end.
+Definition floatQuotient (fmt : BinaryFloatFormat) (x y : FloatObservation) :=
+  bitPattern (encodeClass fmt (divideClasses fmt (observationClass fmt x) (observationClass fmt y))).
+Definition floatQuotientAt (a b dst : BinaryFloatFormat) (x y : FloatObservation) :=
+  floatQuotient dst (changeFormat a dst x) (changeFormat b dst y).
+Definition floatQuotientFormats (a b : BinaryFloatFormat) (x y : FloatObservation) :=
+  floatQuotientAt a b (commonFloatFormat a b) x y.
+
 Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat).
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
   | scalarCast (dst : ScalarKind) (a : ScalarTree)
   | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
   | scalarCompare (op : CmpOp) (l r : ScalarTree)
-  | scalarRing (op : RingOp) (l r : ScalarTree).
+  | scalarRing (op : RingOp) (l r : ScalarTree)
+  | scalarDivide (l r : ScalarTree).
 Inductive ScalarObservation := integerResult (z : Z) | floatResult (v : FloatObservation).
 
 Definition unaryKind (op : FloatUnaryOp) (k : ScalarKind) :=
@@ -288,7 +323,7 @@ Fixpoint scalarKind (t : ScalarTree) := match t with
   | integerLeaf a => scalarInt (integerKind a)
   | floatingLeaf a => scalarFloat (floatKind a)
   | scalarCompare _ _ _ => scalarInt s32
-  | scalarRing _ l r => ringKind (scalarKind l) (scalarKind r)
+  | scalarRing _ l r | scalarDivide l r => ringKind (scalarKind l) (scalarKind r)
   | scalarCast dst _ => dst | scalarUnary op a => unaryKind op (scalarKind a) end.
 
 Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
@@ -311,14 +346,19 @@ Definition compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObser
   | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (integerResult (compareFormats op f g ox oy))
   | _, _, _, _ => None end.
 
-Definition ringObservation (op : RingOp) (a b : ScalarKind) (x y : ScalarObservation) :=
+Definition arithmeticObservation (value : BinaryFloatFormat -> BinaryFloatFormat ->
+    FloatObservation -> FloatObservation -> FloatObservation)
+    (a b : ScalarKind) (x y : ScalarObservation) :=
   match a, b, x, y with
-  | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (floatResult (floatRingFormats op f g ox oy))
+  | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (floatResult (value f g ox oy))
   | _, _, _, _ => None end.
+Definition ringObservation (op : RingOp) := arithmeticObservation (floatRingFormats op).
 Fixpoint scalarMeaning (lookup : N -> option (IntKind * Z)) (t : ScalarTree) : option ScalarObservation :=
   match t with
   | integerLeaf a => bind1 (fun z => Some (integerResult z)) (intMeaning lookup a)
   | floatingLeaf a => bind1 (fun v => Some (floatResult v)) (floatMeaning lookup a)
+  | scalarDivide l r => bind2 (arithmeticObservation floatQuotientFormats (scalarKind l) (scalarKind r))
+                             (scalarMeaning lookup l) (scalarMeaning lookup r)
   | scalarRing op l r => bind2 (ringObservation op (scalarKind l) (scalarKind r))
                                (scalarMeaning lookup l) (scalarMeaning lookup r)
   | scalarCompare op l r => bind2 (compareObservation op (scalarKind l) (scalarKind r))
@@ -361,6 +401,7 @@ Fixpoint decodeScalarPacket (p : IntTree) : option ScalarTree :=
   | intUnary opposite a => Some (integerLeaf a)
   | intBit bitAnd (intLit u8 tag) a => packetFloatLeaf tag a
   | intBit bitOr (intLit u8 tag) a => bind1 (addScalarOp (tagNumber tag)) (decodeScalarPacket a)
+  | intDiv quotient l r => bind2 (addFloatBinary scalarDivide) (decodeScalarPacket l) (decodeScalarPacket r)
   | intRing op l r => bind2 (addFloatBinary (scalarRing op)) (decodeScalarPacket l) (decodeScalarPacket r)
   | intCompare op l r => bind2 (addFloatCompare op) (decodeScalarPacket l) (decodeScalarPacket r)
   | _ => None end.

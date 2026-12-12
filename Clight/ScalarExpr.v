@@ -1,7 +1,7 @@
 From Stdlib Require Import ZArith.
 From compcert Require Import Values Memory Ctypes Cop Clight.
 From LeanCProof Require Import I32Model IntegerModel IntegerConversions Execution FloatModel
-  FloatLiteral FloatInteger FloatExpr FloatToInteger FloatFormat FloatUnary IntegerArithmetic IntegerComparison FloatComparison FloatArithmetic.
+  FloatLiteral FloatInteger FloatExpr FloatToInteger FloatFormat FloatUnary IntegerArithmetic IntegerComparison FloatComparison FloatArithmetic FloatDivision.
 Local Open Scope Z_scope.
 
 Definition scalarType k := match k with scalarInt i => intType i | scalarFloat f => floatType f end.
@@ -9,6 +9,8 @@ Fixpoint lowerScalar t : expr :=
   match t with
   | integerLeaf a => lowerInteger a | floatingLeaf a => lowerFloat a
   | scalarCast dst a => Ecast (lowerScalar a) (scalarType dst)
+  | scalarDivide l r => Ebinop Odiv (lowerScalar l) (lowerScalar r)
+                               (scalarType (ringKind (scalarKind l) (scalarKind r)))
   | scalarRing op l r => Ebinop (ringOperator op) (lowerScalar l) (lowerScalar r)
                                 (scalarType (ringKind (scalarKind l) (scalarKind r)))
   | scalarCompare op l r => Ebinop (comparisonOperator op) (lowerScalar l) (lowerScalar r) (intType s32)
@@ -78,11 +80,21 @@ Proof.
   injection D as <-. exact (float_ring_formats ce m op f g x y l r X Y).
 Qed.
 
+Lemma divisionObservation_correct ce m a b x y ox oy out
+    (X : representsScalar a x ox) (Y : representsScalar b y oy)
+    (D : arithmeticObservation floatQuotientFormats a b ox oy = Some out) :
+    exists u, sem_binary_operation ce Odiv x (scalarType a) y (scalarType b) m = Some u /\
+              representsScalar (ringKind a b) u out.
+Proof.
+  destruct a as [i|f], b as [j|g], ox as [z|l], oy as [w|r]; try discriminate.
+  injection D as <-. exact (float_division_formats ce m f g x y l r X Y).
+Qed.
+
 Theorem lowerScalar_correct t lookup le (M : integerMatches lookup le) ge e m obs
     (D : scalarMeaning lookup t = Some obs) :
     exists v, eval_expr ge e le m (lowerScalar t) v /\ representsScalar (scalarKind t) v obs.
 Proof.
-  revert obs D. induction t as [a|a|dst a IH|op a IH|op l IL r IR|op l IL r IR]; intros obs D; cbn [scalarMeaning] in D.
+  revert obs D. induction t as [a|a|dst a IH|op a IH|op l IL r IR|op l IL r IR|l IL r IR]; intros obs D; cbn [scalarMeaning] in D.
   { destruct (intMeaning lookup a) as [z|] eqn:V; [|discriminate]. injection D as <-.
     destruct (lowerInteger_correct _ _ _ M ge e m _ V) as [R E]. exists (intValue (integerKind a) z). split; [exact E|split; [exact R|reflexivity]]. }
   { destruct (floatMeaning lookup a) as [o|] eqn:V; [|discriminate]. injection D as <-.
@@ -96,7 +108,8 @@ Proof.
   all: destruct (scalarMeaning lookup l) as [x|], (scalarMeaning lookup r) as [y|]; try discriminate;
        destruct (IL _ eq_refl) as [vl [EL X]]; destruct (IR _ eq_refl) as [vr [ER Y]].
   all: first [destruct (compareObservation_correct (Clight.genv_cenv ge) m op _ _ _ _ _ _ _ X Y D) as [v [S R]]
-             |destruct (ringObservation_correct (Clight.genv_cenv ge) m op _ _ _ _ _ _ _ X Y D) as [v [S R]]];
+             |destruct (ringObservation_correct (Clight.genv_cenv ge) m op _ _ _ _ _ _ _ X Y D) as [v [S R]]
+             |destruct (divisionObservation_correct (Clight.genv_cenv ge) m _ _ _ _ _ _ _ X Y D) as [v [S R]]];
        exists v; split; [|exact R]; eapply eval_Ebinop; [exact EL|exact ER|]; rewrite !lowerScalar_type; exact S.
 Qed.
 
@@ -151,14 +164,14 @@ Fixpoint scalarInputsReady lookup t :=
   match t with
   | integerLeaf a => exists z, intMeaning lookup a = Some z
   | floatingLeaf a => exists obs, floatMeaning lookup a = Some obs
-  | scalarCompare _ l r | scalarRing _ l r => scalarInputsReady lookup l /\ scalarInputsReady lookup r
+  | scalarCompare _ l r | scalarRing _ l r | scalarDivide l r => scalarInputsReady lookup l /\ scalarInputsReady lookup r
   | scalarCast _ a | scalarUnary _ a => scalarInputsReady lookup a end.
 
 Local Fixpoint scalarTyped t : Prop :=
   match t with
   | integerLeaf _ | floatingLeaf _ => True
   | scalarCast _ a => scalarTyped a
-  | scalarCompare _ l r | scalarRing _ l r => scalarTyped l /\ scalarTyped r /\
+  | scalarCompare _ l r | scalarRing _ l r | scalarDivide l r => scalarTyped l /\ scalarTyped r /\
       exists f g, scalarKind l = scalarFloat f /\ scalarKind r = scalarFloat g
   | scalarUnary _ a => scalarTyped a /\ exists fmt, scalarKind a = scalarFloat fmt end.
 
@@ -190,6 +203,7 @@ Local Lemma decodeScalarPacket_typed p t (D : decodeScalarPacket p = Some t) : s
 Proof.
   revert t D. induction p; intros t D; cbn [decodeScalarPacket] in D; try discriminate.
   - refine (packet_pair_typed _ _ _ _ IHp1 IHp2 _ D). cbn [scalarTyped]; intuition.
+  - destruct op; [|discriminate]. refine (packet_pair_typed _ _ _ _ IHp1 IHp2 _ D). cbn [scalarTyped]; intuition.
   - destruct op; [injection D as <-; exact Logic.I|discriminate|discriminate].
   - destruct op, p1; try discriminate; destruct k; try discriminate.
     + unfold packetFloatLeaf in D. destruct (readFloatNode (tagNumber z) p2); [injection D as <-; exact Logic.I|discriminate].
@@ -215,7 +229,7 @@ Local Lemma scalar_stuck t lookup le (M : integerMatches lookup le) ge e m
     (Typed : scalarTyped t) (Ready : scalarInputsReady lookup t) (D : scalarMeaning lookup t = None) :
     forall v, ~ eval_expr ge e le m (lowerScalar t) v.
 Proof.
-  induction t as [a|a|dst a IH|op a IH|op l IL r IR|op l IL r IR].
+  induction t as [a|a|dst a IH|op a IH|op l IL r IR|op l IL r IR|l IL r IR].
   { destruct Ready as [z Z]. cbn [scalarMeaning] in D. rewrite Z in D. discriminate. }
   { destruct Ready as [o O]. cbn [scalarMeaning] in D. rewrite O in D. discriminate. }
   { cbn [scalarMeaning] in D. intros v E. cbn [lowerScalar] in E. inversion E; subst.

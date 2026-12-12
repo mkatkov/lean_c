@@ -7,7 +7,7 @@ Local Open Scope Z_scope.
 Local Lemma digits_positive p : digits2_pos p = Pos.size p.
 Proof. induction p; cbn; congruence. Qed.
 
-Local Lemma digits_correct m (M : 0 <= m) : Zdigits radix2 m = digitsOf m.
+Lemma digits_correct m (M : 0 <= m) : Zdigits radix2 m = digitsOf m.
 Proof.
   rewrite <- Zdigits2_Zdigits. destruct m as [|p|p]; [reflexivity| |lia].
   unfold digitsOf, magnitudeLog, zeroZ, zadd. rewrite Z.abs_eq by lia.
@@ -15,11 +15,11 @@ Proof.
     reflexivity || lia.
 Qed.
 
-Local Lemma preferred_correct fmt m e (M : 0 <= m) :
+Lemma preferred_correct fmt m e (M : 0 <= m) :
     fexp (floatPrecision fmt) (floatMaxExponent fmt) (Zdigits radix2 m + e) = preferredExponent fmt m e.
 Proof. rewrite digits_correct by exact M. destruct fmt; reflexivity. Qed.
 
-Local Lemma nearest_location s q r d (P : 0 < d) (E : Z.even d = true) :
+Lemma nearest_location s q r d (P : 0 < d) (E : Z.even d = true) :
     choice_mode mode_NE s q (Bracket.new_location d r loc_Exact) = nearestQuotient q r d.
 Proof.
   unfold Bracket.new_location. rewrite E. unfold Bracket.new_location_even, nearestQuotient, choice_mode,
@@ -35,7 +35,7 @@ Qed.
 
 (* One explicit quotient/remainder step agrees with Flocq's shift and sticky
    bit record. The unrounded quotient is also used to normalize a carry. *)
-Local Lemma shift_stage fmt s m e (M : 0 <= m) :
+Lemma shift_stage fmt s m e (M : 0 <= m) :
   let k := dropCount fmt m e in let d := shiftScale k in
   let '(rs, e') := shr_fexp (floatPrecision fmt) (floatMaxExponent fmt) m e loc_Exact in
   shr_m rs = m / d /\ e' = e + k /\
@@ -55,8 +55,24 @@ Proof.
     split; [reflexivity|split; [lia|reflexivity]].
 Qed.
 
-Local Lemma scale_positive k : 0 <= k -> 0 < shiftScale k.
+Lemma scale_positive k : 0 <= k -> 0 < shiftScale k.
 Proof. intro K. rewrite shiftScale_power by exact K. apply Z.pow_pos_nonneg; lia. Qed.
+
+Lemma rounded_carry fmt s q ex (N : 0 <= q) :
+  classifyFull (SF2FF (let '(r, e') := shr_fexp (floatPrecision fmt) (floatMaxExponent fmt) q ex loc_Exact in
+    match shr_m r with
+    | Z0 => S754_zero s | Zpos p => BinarySingleNaN.binary_fit_aux (floatPrecision fmt) (floatMaxExponent fmt) mode_NE s p e'
+    | Zneg _ => S754_nan end)) = normalizeCarry fmt s q ex.
+Proof.
+  pose proof (shift_stage fmt s q ex N) as B.
+  destruct (shr_fexp _ _ q ex loc_Exact) as [r2 ex2]. destruct B as [V2 [-> _]]. rewrite V2.
+  unfold normalizeCarry, fitCarry, fitDyadic, floorDiv, zadd, zeroZ, leZ.
+  set (n := q / shiftScale (dropCount fmt q ex)).
+  assert (0 <= n) by (apply Z.div_pos; [exact N|apply scale_positive, Z.le_max_l]).
+  destruct n as [|p|p]; [reflexivity| |lia]. unfold BinarySingleNaN.binary_fit_aux.
+  replace (floatMaxExponent fmt - floatPrecision fmt) with (topExponent fmt) by (destruct fmt; reflexivity).
+  destruct (ex + dropCount fmt q ex <=? topExponent fmt); reflexivity.
+Qed.
 
 Lemma aligned_correct fmt s m e (M : 0 <= m) :
   classifyFull (SF2FF (BinarySingleNaN.binary_round_aux (floatPrecision fmt) (floatMaxExponent fmt)
@@ -70,15 +86,7 @@ Proof.
   assert (N : 0 <= q).
   { pose proof (le_choice_mode_le mode_NE s (shr_m r) (loc_of_shr_record r)). rewrite Q, V in H.
     pose proof (Z.div_pos m _ M (scale_positive _ K)); lia. }
-  set (ex := e + dropCount fmt m e).
-  pose proof (shift_stage fmt s q ex N) as B.
-  destruct (shr_fexp _ _ q ex loc_Exact) as [r2 ex2]. destruct B as [V2 [-> _]]. rewrite V2.
-  unfold normalizeCarry, fitCarry, fitDyadic, floorDiv, zadd, zeroZ, leZ. fold q ex.
-  set (n := q / shiftScale (dropCount fmt q ex)).
-  assert (0 <= n) by (apply Z.div_pos; [exact N|apply scale_positive, Z.le_max_l]).
-  destruct n as [|p|p]; [reflexivity| |lia]. unfold BinarySingleNaN.binary_fit_aux.
-  replace (floatMaxExponent fmt - floatPrecision fmt) with (topExponent fmt) by (destruct fmt; reflexivity).
-  destruct (ex + dropCount fmt q ex <=? topExponent fmt); reflexivity.
+  apply rounded_carry, N.
 Qed.
 
 Lemma iter_double p k : Zpos (Pos.iter xO p k) = Zpos p * 2 ^ Zpos k.

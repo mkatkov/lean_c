@@ -77,7 +77,7 @@ Both shifts require a nonnegative count below the promoted left width. Unsigned 
 
 `FloatLiteral` takes a 32- or 64-bit vector. Lean proves that its typed `CExpr` and its encoded word carry the same format and payload. Rocq’s `certifyFloatLiteral` decodes the word and returns a Clight constant together with its type and evaluation proof. For every environment and memory, the constant evaluates and its unique result has exactly the input bits. This observation distinguishes signed zeros and retains every NaN sign and payload, including signaling NaNs. The certificate also covers subnormals, finite extrema and infinities. F16 has no literal in this certified interface. [Lean constructor](../LeanC/Clight/Float.lean) · [Shared decoder](../Clight/FloatModel.v) · [Clight literal theorem](../Clight/FloatLiteral.v)
 
-The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Floating division still needs proofs for finite quotient rounding and exceptional results. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
+The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
 
 ## Integer-to-floating casts
 
@@ -113,7 +113,13 @@ The decoder checks that each floating unary operator has a floating operand. Onc
 
 `CheckedScalarExpr.floatArithmetic` takes two computed expressions and returns their sum, difference or product in the common floating format. The shared model adds signed significands at a common exponent or multiplies significands and adds their exponents. Rocq proves that rounding to nearest with ties to even, underflow and overflow produce the same bits as Clight. Exact finite cancellation yields positive zero. Multiplying positive zero by infinity yields the target’s default NaN. When operands contain NaNs, AArch64 quiets the first signaling payload if present, otherwise it uses the first NaN. Subtraction examines both original payloads before applying its sign change. [Floating arithmetic proofs](../Clight/FloatArithmetic.v)
 
-The constructor needs only the checked operands. Its scalar certificate gives the target type, existence and unique result for every admitted input. A comparison can consume an arithmetic result directly. Floating division remains open. [Lean constructor](../LeanC/Clight/ScalarExpr.lean) · [Clight expression theorem](../Clight/ScalarExpr.v)
+The constructor needs only the checked operands. Its scalar certificate gives the target type, existence and unique result for every admitted input. A comparison can consume an arithmetic result directly. [Lean constructor](../LeanC/Clight/ScalarExpr.lean) · [Clight expression theorem](../Clight/ScalarExpr.v)
+
+## Floating division
+
+`CheckedScalarExpr.floatDivide` accepts any two checked floating operands. Binary32 operands produce a binary32 quotient. If either operand is binary64 the common format is binary64. Clight defines division by signed zero. A nonzero finite numerator produces a signed infinity, and zero divided by zero produces a NaN. [Clight division proof](../Clight/FloatDivision.v) · [Checked constructor](../LeanC/Clight/ScalarExpr.lean)
+
+For finite nonzero operands, the evaluator divides the scaled integer significands and retains the quotient and remainder. A nonzero remainder can turn an apparent halfway case into a value strictly above halfway. Rocq proves that this calculation agrees with CompCert at every exponent, including subnormal underflow and overflow. `scalarWord_domain_exact` extends the result to nested expressions over initialized leaves. The current floating leaves are exact literals and conversions of checked integer expressions. Typed object reads and pointer-derived loads belong to the lvalue and memory milestones. [Shared model](../Clight/FloatModel.v) · [Rounding and boundary proofs](../Clight/FloatDivision.v) · [Expression domain](../Clight/ScalarExpr.v)
 
 ## Build the proofs
 
