@@ -20,7 +20,7 @@ theorem lookup_exact (v : Bool) (ds : MemberEncodings fs) (i : Nat) (s : Selecti
     s.1 = v ∧ ds.checked[i]? = some ⟨s.2.2.spec, s.2.2.valid⟩ ∧
       ∀ r ∈ s.2.2.collect row, r ∈ ds.collect row := by
   induction ds using MemberEncodings.rec (motive_1 := fun _ _ => True) generalizing i with
-  | scalar | composite | bits => trivial
+  | scalar | composite | bits | array => trivial
   | nil => cases h
   | cons hd tl _ ih =>
     cases i with
@@ -41,6 +41,7 @@ def declared (s : Selection) : Type :=
 def resultType : Selection → Type
   | (parent, ⟨_, .bits c w _ _⟩) => c.resultType w parent
   | (parent, ⟨_, .scalar d⟩) => d.data.type parent
+  | (parent, ⟨_, @MemberEncoding.array _ _ d n _⟩) => CGlobalStaticMemoryBlock (d.data.type parent) n
   | (parent, ⟨_, .composite (fields := fs) u tag v _⟩) => nativeAggregateType fs u tag (v || parent)
 
 variable {Γ : Type u} [CContext Γ]

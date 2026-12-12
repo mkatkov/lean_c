@@ -81,7 +81,7 @@ theorem read_layout (ok : readable s = some r) (slice : Slice s.2.2.spec bf) :
   rw [Bool.eq_false_iff.mpr h]
   generalize s.2.2.spec = spec at *
   cases spec with
-  | compositeField => cases ok
+  | compositeField | arrayField => cases ok
   | scalarField m =>
     obtain ⟨k, v⟩ := m
     cases v

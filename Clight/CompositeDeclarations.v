@@ -11,6 +11,7 @@ Definition nativeMember (id : ident) (d : NativeMember) : option Ctypes.member :
   match d with
   | scalarField s => Some (scalarMember id s)
   | compositeField u tag v => Some (Member_plain id (schemaType u tag v))
+  | arrayField k n v => Some (Member_plain id (Tarray (qualifiedScalar k v) (Z.of_N n) (qualification v)))
   | bitField k n v p =>
       if bitWidthOK k n p then
         match intType k with
@@ -40,7 +41,7 @@ Definition memberValid d :=
 Theorem nativeMember_exists id d (V : memberValid d) :
   exists m, nativeMember id d = Some m /\ name_member m = id.
 Proof.
-  destruct d as [s|u tag v|k n v pad]; try (eexists; split; reflexivity).
+  destruct d as [s|u tag v|k n v pad|k n v]; try (eexists; split; reflexivity).
   cbn [memberValid] in V. cbn [nativeMember]. rewrite V.
   destruct k; try discriminate; eexists; split; reflexivity.
 Qed.
@@ -167,13 +168,14 @@ Local Lemma readyMember_complete ce prior (K : tracksTags ce prior) d id m
     (Ready : memberReady prior d) (M : nativeMember id d = Some m) :
   complete_type ce (type_member m) = true.
 Proof.
-  destruct d as [[k v]|u tag v|k n v p].
+  destruct d as [[k v]|u tag v|k n v p|k n v].
   - injection M as <-. destruct k as [[]|[]]; reflexivity.
   - injection M as <-. destruct Ready as [_ I].
     assert (F : In tag (map snd prior)) by (apply in_map_iff; exists (u,tag); auto).
     destruct (proj2 (K tag) F) as [co C]. destruct u; cbn; now rewrite C.
   - destruct Ready as [V _]. cbn [nativeMember] in M. cbn [memberValid] in V. rewrite V in M.
     destruct k; try discriminate; injection M as <-; reflexivity.
+  - injection M as <-. destruct k as [[]|[]]; reflexivity.
 Qed.
 
 Local Lemma readyMembers_complete ce prior (K : tracksTags ce prior) ds (V : Forall (memberReady prior) ds) :
@@ -233,6 +235,7 @@ Qed.
    members; their ordinary integer result is encoded by its scalar type. *)
 Definition resultTypeWord word :=
   match decodeMemberPair word with
+  | Some (arrayField k n v) => Some (Tarray (qualifiedScalar k v) (Z.of_N n) (qualification v))
   | Some (scalarField s) => Some (qualifiedScalar (memberKind s) (memberVolatile s))
   | Some (compositeField u tag v) => Some (schemaType u tag v)
   | _ => None end.

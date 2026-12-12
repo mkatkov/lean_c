@@ -52,6 +52,10 @@ private theorem complete_member (built : Built rows ce) (i : Nat) (d : CheckedMe
     cases k with
     | scalarInt k => cases k <;> rfl
     | scalarFloat fmt => cases fmt <;> rfl
+  | arrayField k n v =>
+    cases k with
+    | scalarInt k => cases k <;> rfl
+    | scalarFloat fmt => cases fmt <;> rfl
   | bitField k w v p =>
     simp only [lowerMember, type_member]
     split <;> rfl

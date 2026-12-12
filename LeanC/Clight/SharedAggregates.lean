@@ -80,6 +80,8 @@ example (role tag w : Nat) :
     readBitWidth role tag w = (object_shared% "readBitWidth") := rfl
 example (header payload : String) :
     readScalarPayload header payload = (object_shared% "readScalarPayload") := rfl
+example (role tag n : Nat) :
+    readArraySize role tag n = (object_shared% "readArraySize") := rfl
 example (role tag : Nat) (header payload : String) :
     readMemberPayload role tag header payload = (object_shared% "readMemberPayload") := rfl
 example (header payload : String) :

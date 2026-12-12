@@ -36,6 +36,8 @@ theorem bitSize_width (k : IntKind) (h : bitCarrierOK k = true) :
 
 def lowerMember (i : Nat) : CheckedMember → member
   | ⟨.scalarField (.plainMember k v), _⟩ => .Member_plain (tempId i) (qualifiedScalar k v)
+  | ⟨.arrayField k n v, _⟩ =>
+      .Member_plain (tempId i) (.Tarray (qualifiedScalar k v) (zOfInt n) ⟨v,none⟩)
   | ⟨.compositeField u tag v, _⟩ => .Member_plain (tempId i) (schemaType u tag v)
   | ⟨.bitField k w v p, h⟩ =>
       .Member_bitfield (tempId i) (bitSize k (Bool.and_eq_true_iff.mp h).1)
@@ -44,7 +46,7 @@ def lowerMember (i : Nat) : CheckedMember → member
 theorem member_info (i : Nat) (d : CheckedMember) :
     name_member (lowerMember i d) = tempId i ∧
     member_is_padding (lowerMember i d) = padding d.val := by
-  obtain ⟨(_|_|_), h⟩ := d
+  obtain ⟨(_|_|_|_), h⟩ := d
   · rename_i m; cases m; exact ⟨rfl,rfl⟩
   all_goals exact ⟨rfl,rfl⟩
 
@@ -55,6 +57,7 @@ def memberResult (parentVol : Bool) (m : member) :=
 
 def selectedType (parentVol : Bool) : NativeMember → Ctypes.type
   | .scalarField (.plainMember k v) => qualifiedScalar k (v || parentVol)
+  | .arrayField k n v => .Tarray (qualifiedScalar k v) (zOfInt n) ⟨v || parentVol,none⟩
   | .compositeField u tag v => schemaType u tag (v || parentVol)
   | .bitField k w v _ => qualifiedScalar (.scalarInt (bitResultKind k w)) (v || parentVol)
 
@@ -67,6 +70,7 @@ theorem member_result (i : Nat) (d : CheckedMember) (parent : Bool) :
     cases k with
     | scalarInt k => cases k <;> rfl
     | scalarFloat f => cases f <;> rfl
+  | arrayField => rfl
   | compositeField u tag v => cases u <;> rfl
   | bitField k w v p =>
     have carrier : bitCarrierOK k = true := (Bool.and_eq_true_iff.mp h).1

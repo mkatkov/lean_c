@@ -133,7 +133,8 @@ Definition staticElement (form : StaticLiteralForm) (words : list string) (ref :
 Inductive NativeMember :=
   | scalarField (d : PlainMember)
   | compositeField (isUnion : bool) (tag : N) (vol : bool)
-  | bitField (k : IntKind) (width : N) (vol : bool) (padding : bool).
+  | bitField (k : IntKind) (width : N) (vol : bool) (padding : bool)
+  | arrayField (k : ScalarKind) (count : N) (vol : bool).
 Definition readCompositeRole (c tag : N) :=
   if sameN c 83 then Some (compositeField false tag false) else
   if sameN c 115 then Some (compositeField false tag true) else
@@ -161,8 +162,12 @@ Definition readScalarPayload (header payload : string) :=
   match letters payload with
   | nil => bind1 (fun d => Some (scalarField d)) (decodeMember header)
   | _ => None end.
+Definition readArraySize (role tag n : N) :=
+  if lessZ 0 (toZ n) then bind1 (fun k => Some (arrayField k n (sameN role 97))) (scalarCastTag tag)
+  else None.
 Definition readMemberPayload (role tag : N) (header payload : string) :=
   if either (sameN role 70) (sameN role 86) then readScalarPayload header payload
+  else if either (sameN role 65) (sameN role 97) then bind1 (readArraySize role tag) (decodeAddressIndex payload)
   else bind1 (readBitWidth role tag) (decodeAddressIndex payload).
 Definition decodeNativeMember (header payload : string) :=
   match letters header with

@@ -51,10 +51,9 @@ instance {n : Nat} : CIndex (CFixedIndex n) where
   isIndex := True
   value := n
 
-/-- Global static memory block (should be inimialized outside any function)
-We are assuming that compiler put it in the data/bss segment of program, and it is
-loaded together with the program.
- -/
+/-- Fixed array shape with a statically known extent. A global literal
+is initialized with the program. An array field has the lifetime of
+its enclosing object. Bounds alone do not establish a live Clight load. -/
 inductive CGlobalStaticMemoryBlock (α : Type u) [IsPointedCType α] (n:Nat) where
 | mk
 instance (α : Type u) [IsPointedCType α] (n:Nat) :

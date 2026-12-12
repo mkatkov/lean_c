@@ -6,11 +6,13 @@ open IntegerModel ScalarModel ObjectModel
 deriving instance DecidableEq for ScalarKind, PlainMember, NativeMember
 
 def ObjectModel.NativeMember.Valid : NativeMember → Prop
+  | .arrayField _ n _ => 0 < n
   | .bitField k w _ p => bitWidthOK k w p = true
   | _ => True
 
 theorem MemberEncoding.valid (d : MemberEncoding α) : d.spec.Valid := by
   cases d with
+  | array _ _ h => exact h
   | bits c w p h => exact (bit_width_agrees c w p).trans h
   | _ => trivial
 
@@ -88,7 +90,7 @@ private theorem deps (ds : MemberEncodings fs) :
     Follows (ds.collect row) ∧ ∀ d ∈ ds.checked, Earlier (ds.collect row) d.val := by
   induction ds using MemberEncodings.rec
     (motive_1 := fun _ d => Follows (d.collect row) ∧ Earlier (d.collect row) d.spec) with
-  | scalar | bits => exact ⟨fun _ h => by simpa [MemberEncoding.collect] using h, trivial⟩
+  | scalar | bits | array => exact ⟨fun _ h => by simpa [MemberEncoding.collect] using h, trivial⟩
   | composite u tag vol children ih =>
     rw [MemberEncoding.collect]
     refine ⟨?_, ⟨children.checked, List.mem_append_right _ (.head _)⟩⟩

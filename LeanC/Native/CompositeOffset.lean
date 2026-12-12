@@ -22,7 +22,7 @@ theorem layout_exists (ce : composite_env) (pos : Z) (i : Nat) (d : CheckedMembe
   obtain ⟨m, h⟩ := d
   cases m with
   | scalarField m => cases m; exact ⟨_, _, rfl, rfl⟩
-  | compositeField => exact ⟨_, _, rfl, rfl⟩
+  | compositeField | arrayField => exact ⟨_, _, rfl, rfl⟩
   | bitField k w v p =>
     change p = false at selectable
     subst p

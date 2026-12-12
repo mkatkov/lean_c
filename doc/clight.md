@@ -248,6 +248,14 @@ For an existing local struct or union selection, Lean takes the final `CExpr.fie
 
 For an individual field in an initialized writable carrier, `local_bitfield_assignment` proves the actual Clight `Sassign` has a unique final memory and an empty trace. Reading the field back yields the converted right-hand value reduced to the destination bit width. `adjacent_bitfield_kept` preserves the observed value of any disjoint bit slice in the same carrier. These assignment laws start from an evaluated right-hand expression and a successful Clight assignment conversion. General native assignment lowering, volatile accesses, pointer dereferences and the relation to dynamic heap generations remain open. [Bit-field assignment and adjacent slices](../Clight/FieldUpdates.v) · [Expression milestones](expression_hardening.md#implementation-order-and-completion-criteria)
 
+## Array fields and computed subscripts
+
+The [member encoding](../LeanC/Clight/CompositeDeclarations.lean) derives a Clight array from an existing `CGlobalStaticMemoryBlock α n` member of a struct or union. The positive length and scalar type determine its size and alignment. The enclosing object determines lifetime. [Element layout](../LeanC/Native/ArrayField.lean) proves containment in the selected array and in its parent, even at a nonzero offset. [Array decay and loads](../LeanC/Native/ArrayElement.lean) use the actual Clight field expression, cast the checked index to U64 and scale by the size of the element. Both inherited and explicit volatility exclude a plain read.
+
+[Initialization](../LeanC/Native/ArrayContents.lean) stores the elements in order and proves that stores to distinct elements preserve earlier values. [Fixed and computed reads](../LeanC/Native/CertifiedArrayField.lean) only require the selected element to be initialized. A runtime index must be nonnegative and strictly below the array length before the U64 conversion. In [the nested example](../Examples/NativeArrayField.lean), three U16 elements occupy bytes 6 through 11. Byte 12 is outside the array even though another member starts there. The enclosing block’s permissions alone would allow crossing this boundary.
+
+[Effectful subscripts](../LeanC/Native/EffectfulIndex.lean) run once. For every possible result, the proof must establish the bound and the load in the resulting memory. For a literal global, the contents must still agree with the literal. A member's value may depend on the call's effects. [The linked example](../Examples/NativeArrayAfter.lean) uses a local array and a function with a real I32 parameter. Lean derives the value, trace and budget, proves frame release remains possible, and rules out all element reads after release. The proof covers the expression in an initialized frame. It does not claim program startup, a generated initializer or a machine-code cost bound.
+
 ## Static strings and integer tables
 
 A string occupies its UTF-8 byte length plus one. The initializer preserves every encoded byte, including embedded zeros, and appends the final zero. For example, `"é"` has bytes 195, 169 and 0, and the empty string has one byte. The expression type and literal storage cost use the same extent. An integer table contains exactly the declared vector of in-range elements. The selected 64-bit target bounds the static byte extent. [Lean literal representation](../LeanC/Literals.lean) · [Checked storage and indexing](../LeanC/Clight/StaticLiterals.lean)
@@ -363,7 +371,7 @@ These proofs fix evaluation order in the returned Clight statements. The C text 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeLimits
+lake build +Examples.NativeArrayAfter
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

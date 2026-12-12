@@ -206,7 +206,7 @@ theorem fits {i : Nat} {d : CheckedMember} (nn : 0 ≤ intOfZ pos)
   obtain ⟨m,h⟩ := d
   cases m with
   | scalarField m => cases m; exact plain_fits nn room layout
-  | compositeField => exact plain_fits nn room layout
+  | compositeField | arrayField => exact plain_fits nn room layout
   | bitField k w v p =>
     have width : ∀ h : bitCarrierOK k = true,
         bitsize_intsize (bitSize k h) = bitalignof_intsize (bitSize k h) := by

@@ -62,7 +62,7 @@ private theorem located_child (built : Built rows ge.genv_cenv) {slot : Nat}
       Located ge slot first s (.Efield a (tempId i) (annotation s)) := by
   obtain ⟨v, _, member⟩ := parent
   cases member with
-  | scalar | bits => cases selected
+  | scalar | bits | array => cases selected
   | composite u tag vol ds =>
     obtain ⟨same, atIndex, deps⟩ := lookup_exact (vol || v) ds i s selected
     have declared := present (row u tag ds) (List.mem_append_right _ (.head _))

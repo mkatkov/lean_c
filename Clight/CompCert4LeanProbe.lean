@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeLimits
+import Examples.NativeArrayAfter
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -563,3 +563,53 @@ end LeanCPortCheck
 #print axioms Examples.NativeLimits.within_iff
 #print axioms Examples.NativeLimits.deliver
 #print axioms Examples.NativeLimits.exact_code
+#print axioms LeanC.Clight.MemberEncoding.inherited_spec
+#print axioms LeanC.Clight.MemberEncoding.word_decodes
+#print axioms LeanC.Clight.MemberEncodings.words_decode
+#print axioms LeanC.Native.Aggregate.PlainArray.layout
+#print axioms LeanC.Native.Aggregate.PlainArray.full
+#print axioms LeanC.Native.Aggregate.PlainArray.element
+#print axioms LeanC.Native.Aggregate.PlainArray.outside
+#print axioms LeanC.Native.Aggregate.PlainArray.inside
+#print axioms LeanC.Native.Aggregate.LiveField.element_access
+#print axioms LeanC.Native.Aggregate.LiveField.initialize_element
+#print axioms LeanC.Native.Aggregate.LiveField.element_revoked
+#print axioms LeanC.Native.Aggregate.PlainArray.decay
+#print axioms LeanC.Native.Aggregate.array_add
+#print axioms LeanC.Native.Aggregate.PlainArray.address
+#print axioms LeanC.Native.Aggregate.PlainArray.load
+#print axioms LeanC.Native.Aggregate.element_before
+#print axioms LeanC.Native.Aggregate.load_other_element
+#print axioms LeanC.Native.Aggregate.PlainArray.index_range
+#print axioms LeanC.Native.Aggregate.LiveField.element_after_release
+#print axioms LeanC.Native.Aggregate.LiveField.fill
+#print axioms LeanC.Native.Aggregate.ArrayEntry.unchanged
+#print axioms LeanC.Native.Aggregate.PathCorrect.initialize_array
+#print axioms LeanC.Native.Aggregate.PathCorrect.element_value
+#print axioms LeanC.Native.Resource.certifyArrayIndexIn
+#print axioms LeanC.Native.Resource.array_index_domain
+#print axioms LeanC.Native.Resource.certifyArrayIndexAtIn
+#print axioms LeanC.Native.Resource.Index.costs
+#print axioms LeanC.Native.Resource.Index.execute
+#print axioms LeanC.Native.Resource.Index.delivers
+#print axioms LeanC.Native.Resource.certifyArrayAfterIn
+#print axioms LeanC.Native.Resource.certifyStaticAfterIn
+#print axioms Examples.NativeArrayField.selection
+#print axioms Examples.NativeArrayField.path
+#print axioms Examples.NativeArrayField.layout
+#print axioms Examples.NativeArrayField.small
+#print axioms Examples.NativeArrayField.plain
+#print axioms Examples.NativeArrayField.past
+#print axioms Examples.NativeArrayField.selected
+#print axioms Examples.NativeArrayField.matched
+#print axioms Examples.NativeArrayField.fresh
+#print axioms Examples.NativeArrayField.costs
+#print axioms Examples.NativeArrayField.all_inputs
+#print axioms Examples.NativeArrayAfter.returns
+#print axioms Examples.NativeArrayAfter.named
+#print axioms Examples.NativeArrayAfter.costs
+#print axioms Examples.NativeArrayAfter.eval
+#print axioms Examples.NativeArrayAfter.ready
+#print axioms Examples.NativeArrayAfter.result
+#print axioms Examples.NativeArrayAfter.resolves
+#print axioms Examples.NativeArrayAfter.all_inputs

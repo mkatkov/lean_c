@@ -21,6 +21,7 @@ inductive NativeMember where
   | scalarField (d : PlainMember)
   | compositeField (isUnion : Bool) (tag : Nat) (vol : Bool)
   | bitField (k : IntKind) (w : Nat) (vol padding : Bool)
+  | arrayField (k : ScalarKind) (count : Nat) (vol : Bool)
 open NativeMember IntKind ScalarKind
 def readCompositeRole (c tag : Nat) : Option NativeMember :=
   if sameN c 83 then Some (compositeField false tag false) else
@@ -50,8 +51,12 @@ def readScalarPayload (header payload : String) : Option NativeMember :=
   match letters payload with
   | nil => bind1 (fun d => Some (scalarField d)) (decodeMember header)
   | _ => None
+def readArraySize (role tag n : Nat) : Option NativeMember :=
+  if lessZ 0 (toZ n) then bind1 (fun k => Some (arrayField k n (sameN role 97))) (scalarCastTag tag)
+  else None
 def readMemberPayload (role tag : Nat) (header payload : String) : Option NativeMember :=
   if either (sameN role 70) (sameN role 86) then readScalarPayload header payload
+  else if either (sameN role 65) (sameN role 97) then bind1 (readArraySize role tag) (decodeAddressIndex payload)
   else bind1 (readBitWidth role tag) (decodeAddressIndex payload)
 def decodeNativeMember (header payload : String) : Option NativeMember :=
   match letters header with
@@ -78,6 +83,8 @@ mutual
 Type class search builds the evidence from the original declaration, recursively. -/
 inductive MemberEncoding : Type → Type 1 where
   | scalar {α : Type} (d : ScalarMemberEncoding α) : MemberEncoding α
+  | array {α : Type} [IsPointedCType α] (d : ScalarMemberEncoding α) (n : Nat) (positive : 0 < n) :
+      MemberEncoding (CGlobalStaticMemoryBlock α n)
   | bits {α : Type} (c : CBitfieldCarrier α) (n : Nat) (padding : Bool) (h : c.widthOK n padding = true) :
       MemberEncoding (@CBitfield α c n padding h)
   | composite {fields : List Type} (isUnion : Bool) (tag : Nat) (vol : Bool) (contents : MemberEncodings fields) :
@@ -90,6 +97,8 @@ end
 attribute [class] MemberEncoding MemberEncodings
 
 instance [d : ScalarMemberEncoding α] : MemberEncoding α := .scalar d
+instance [IsPointedCType α] [d : ScalarMemberEncoding α] (n : Nat) [NeZero n] :
+    MemberEncoding (CGlobalStaticMemoryBlock α n) := .array d n (Nat.pos_of_ne_zero (NeZero.ne n))
 instance [c : CBitfieldCarrier α] (n padding) (h : c.widthOK n padding = true) :
     MemberEncoding (CBitfield α n padding h) := .bits c n padding h
 instance [ds : MemberEncodings fs] (tag : Nat) : MemberEncoding (CStructType fs (some tag)) :=
@@ -109,11 +118,13 @@ private theorem slotWord_decode (i : Nat) : decodeAddressIndex (slotWord i) = so
 
 def MemberEncoding.spec : MemberEncoding α → NativeMember
   | .scalar d => .scalarField d.data.spec
+  | @MemberEncoding.array _ _ d n _ => .arrayField d.data.scalar.kind n d.data.volatile
   | .bits c w p _ => .bitField (.ofCType c.size c.signed) w c.volatile p
   | .composite u tag v _ => .compositeField u tag v
 
 def MemberEncoding.word : MemberEncoding α → String × String
   | .scalar d => (d.data.word, "")
+  | @MemberEncoding.array _ _ d n _ => (String.ofList [if d.data.volatile then 'a' else 'A', FrameDecl.scalarTag d.data.scalar], slotWord n)
   | .bits c w p _ =>
     let role := if p then (if c.volatile then 'p' else 'P') else (if c.volatile then 'b' else 'B')
     let k := IntKind.ofCType c.size c.signed
@@ -129,17 +140,20 @@ def MemberEncodings.specs : MemberEncodings fs → List NativeMember
     and width. A padding field stays padding. -/
 def MemberEncoding.inheritVolatile : MemberEncoding α → Type
   | .scalar d => d.data.type true
+  | @MemberEncoding.array _ _ d n _ => CGlobalStaticMemoryBlock (d.data.type true) n
   | .bits c n p h => CBitfield (CTypeQualificationVolatile (CIntType c.size c.signed)) n p h
   | .composite (fields := fs) u tag _ _ => nativeAggregateType fs u tag true
 
 def MemberEncoding.withVolatile : (d : MemberEncoding α) → MemberEncoding d.inheritVolatile
   | .scalar d => .scalar ⟨⟨d.data.scalar, true⟩, by simp [inheritVolatile, ScalarMemberDecl.type]⟩
+  | @MemberEncoding.array _ _ d n h => .array ⟨⟨d.data.scalar, true⟩, by simp [ScalarMemberDecl.type]⟩ n h
   | .bits c n p h => .bits (inferInstance : CBitfieldCarrier (CTypeQualificationVolatile (CIntType c.size c.signed))) n p h
   | .composite u tag _ ds => .composite u tag true ds
 
 theorem MemberEncoding.inherited_spec (d : MemberEncoding α) :
     d.withVolatile.spec = match d.spec with
       | .scalarField (.plainMember k _) => .scalarField (.plainMember k true)
+      | .arrayField k n _ => .arrayField k n true
       | .compositeField u tag _ => .compositeField u tag true
       | .bitField k n _ p => .bitField k n true p := by
   cases d <;> rfl
@@ -210,10 +224,24 @@ private theorem bit_member_decode (k : IntKind) (w : Nat) (v p : Bool)
     rw [slotWord_decode] <;> cases k <;> first | contradiction |
     change (if bitWidthOK _ w _ then _ else _) = _ <;> rw [if_pos valid]
 
+private theorem array_member_decode (d : ScalarDecl) (n : Nat) (positive : 0 < n) (v : Bool) :
+    decodeMemberPair (String.ofList [if v then 'a' else 'A', FrameDecl.scalarTag d], slotWord n) =
+      some (.arrayField d.kind n v) := by
+  have ok : lessZ 0 (toZ n) = true := by unfold lessZ toZ; simp [positive]
+  simp only [decodeMemberPair, decodeNativeMember, ObjectModel.letters, String.toList_ofList]
+  cases v <;> change Model.bind1 (readArraySize _ _) (decodeAddressIndex (slotWord n)) = _ <;>
+    rw [slotWord_decode] <;> simp only [Model.bind1,readArraySize,ok,ite_true]
+  all_goals cases d with
+    | floating f => cases f <;> rfl
+    | integer k => cases k with
+      | character => rfl
+      | fixed k => cases k <;> rfl
+
 theorem MemberEncoding.word_decodes (d : MemberEncoding α) :
     decodeMemberPair d.word = some d.spec := by
   cases d with
   | scalar m => exact scalar_member_decode m.data
+  | array d n h => exact array_member_decode d.data.scalar n h d.data.volatile
   | bits c w p h => exact bit_member_decode _ w _ p (by rw [bit_width_agrees]; exact h)
   | composite u tag v ds =>
     cases u <;> cases v <;> change Model.bind1 _ (decodeAddressIndex (slotWord tag)) = _ <;>
@@ -240,7 +268,7 @@ abbrev MemberEncodings.Visitor (R : Type) :=
 mutual
 def MemberEncoding.collect {R : Type} (visit : MemberEncodings.Visitor R) :
     MemberEncoding α → List R
-  | .scalar _ | .bits .. => []
+  | .scalar _ | @MemberEncoding.array .. | .bits .. => []
   | .composite u tag _ ds => ds.collect visit ++ [visit u tag ds]
 def MemberEncodings.collect {R : Type} (visit : MemberEncodings.Visitor R) :
     MemberEncodings fs → List R
