@@ -25,6 +25,7 @@ inductive ScalarTerm (Γ : Type u) [CContext Γ] : ScalarDecl → Type (u+1) whe
   | integer {d} (a : IntegerTerm Γ d) : ScalarTerm Γ (.integer d)
   | floating {fmt} (a : FloatTerm Γ fmt) : ScalarTerm Γ (.floating fmt)
   | intCast (k : IntKind) {d} (a : ScalarTerm Γ (.integer d)) : ScalarTerm Γ (.integer (.fixed k))
+  | floatCast (dst : BinaryFloatFormat) {src} (a : ScalarTerm Γ (.floating src)) : ScalarTerm Γ (.floating dst)
   | fromInteger (fmt : BinaryFloatFormat) {d} (a : ScalarTerm Γ (.integer d)) : ScalarTerm Γ (.floating fmt)
   | fromFloat (k : IntKind) {fmt} (a : ScalarTerm Γ (.floating fmt)) : ScalarTerm Γ (.integer (.fixed k))
 
@@ -38,6 +39,7 @@ def expr : {d : ScalarDecl} → ScalarTerm Γ d → CExpr Γ d.type
   | _, .integer a => a.expr
   | _, .floating a => a.expr
   | _, .intCast k a => .cast a.expr (intCastWitness k _)
+  | _, .floatCast fmt a => .cast a.expr (.floatFormat _ fmt)
   | _, .fromInteger fmt a => .cast a.expr (FloatTerm.castWitness _ fmt)
   | _, .fromFloat k a => .cast a.expr (.floatToInteger _ k.size k.signed)
 
@@ -45,6 +47,7 @@ def tree : {d : ScalarDecl} → ScalarTerm Γ d → ScalarTree
   | _, .integer a => .integerLeaf a.tree
   | _, .floating a => .floatingLeaf a.tree
   | _, .intCast k a => .scalarCast (.scalarInt k) a.tree
+  | _, .floatCast fmt a => .scalarCast (.scalarFloat fmt) a.tree
   | _, .fromInteger fmt a => .scalarCast (.scalarFloat fmt) a.tree
   | _, .fromFloat k a => .scalarCast (.scalarInt k) a.tree
 
@@ -52,7 +55,7 @@ theorem tree_kind (a : ScalarTerm Γ d) : scalarKind a.tree = d.kind := by
   cases a with
   | integer i => exact congrArg ScalarKind.scalarInt i.tree_kind
   | floating f => cases f <;> rfl
-  | intCast | fromInteger | fromFloat => rfl
+  | intCast | fromInteger | fromFloat | floatCast => rfl
 
 private def intTag (k : IntKind) := Char.ofNat (48 + kindNumber k)
 private def floatTag : BinaryFloatFormat → Char | .binary32 => 'S' | .binary64 => 'D'
@@ -62,6 +65,7 @@ def chars : {d : ScalarDecl} → ScalarTerm Γ d → List Char
   | _, .floating a => 'F' :: a.word.toList
   | _, .intCast k a => intTag k :: a.chars
   | _, .fromFloat k a => intTag k :: a.chars
+  | _, .floatCast fmt a => floatTag fmt :: a.chars
   | _, .fromInteger fmt a => floatTag fmt :: a.chars
 def word (a : ScalarTerm Γ d) := String.mk a.chars
 
@@ -70,7 +74,7 @@ theorem word_ascii (a : ScalarTerm Γ d) : a.chars.all (fun c => decide (c.toNat
   | integer a => exact a.tree.word_ascii
   | floating a => exact a.word_ascii
   | intCast k _ ih | fromFloat k _ ih => cases k <;> exact ih
-  | fromInteger fmt _ ih => cases fmt <;> exact ih
+  | floatCast fmt _ ih | fromInteger fmt _ ih => cases fmt <;> exact ih
 
 theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.tree := by
   induction a with
@@ -82,10 +86,8 @@ theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.
     rw [a.word_decodes]; rfl
   | intCast k a ih | fromFloat k a ih =>
     cases k <;> change bind1 _ (decodeScalarChars a.chars) = _ <;> rw [ih] <;> rfl
-  | fromInteger fmt a ih =>
-    cases fmt <;> change bind1 _ (decodeScalarChars a.chars) = _ <;> rw [ih]
-    all_goals change (match scalarKind a.tree with | .scalarInt _ => some _ | _ => none) = _
-    all_goals rw [a.tree_kind]; rfl
+  | floatCast fmt a ih | fromInteger fmt a ih =>
+    cases fmt <;> change bind1 _ (decodeScalarChars a.chars) = _ <;> rw [ih] <;> rfl
 
 inductive Evaluates (env : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ d → ScalarObservation → Prop
   | integer {d} {a : IntegerTerm Γ d} (h : a.Evaluates env z) : Evaluates env (.integer a) (.integerResult z)
@@ -94,6 +96,8 @@ inductive Evaluates (env : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ
       Evaluates env (.intCast k a) (.integerResult (convertInt k z))
   | fromInteger (fmt) {d} {a : ScalarTerm Γ (.integer d)} (h : Evaluates env a (.integerResult z)) :
       Evaluates env (.fromInteger fmt a) (.floatResult (integerObservation fmt z))
+  | floatCast (dst) {src} {a : ScalarTerm Γ (.floating src)} (h : Evaluates env a (.floatResult v)) :
+      Evaluates env (.floatCast dst a) (.floatResult (changeFormat src dst v))
   | fromFloat (k) {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v))
       (defined : floatToInt fmt k v = some z) : Evaluates env (.fromFloat k a) (.integerResult z)
 
@@ -101,7 +105,7 @@ theorem Evaluates.correct {a : ScalarTerm Γ d} (h : a.Evaluates env v) : scalar
   induction h with
   | integer h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
   | floating h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
-  | intCast k _ ih | fromInteger k _ ih =>
+  | intCast k _ ih | fromInteger k _ ih | floatCast k _ ih =>
     simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation]
   | fromFloat k _ defn ih =>
     simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation, defn]
@@ -127,6 +131,10 @@ def intCast (k : IntKind) (a : CheckedScalarExpr Γ env (.integer d) f) :
 def toFloat (fmt : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.integer d) f) :
     CheckedScalarExpr Γ env (.floating fmt) (fun x => integerObservation fmt (f x)) :=
   ⟨.fromInteger fmt a.term, fun x => .fromInteger fmt (a.evaluates x)⟩
+
+def floatCast (dst : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.floating src) f) :
+    CheckedScalarExpr Γ env (.floating dst) (fun x => changeFormat src dst (f x)) :=
+  ⟨.floatCast dst a.term, fun x => .floatCast dst (a.evaluates x)⟩
 
 /-- For each admitted input the truncated value must fit the destination's conversion register. -/
 def toInteger (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f)

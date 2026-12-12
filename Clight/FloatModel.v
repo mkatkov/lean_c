@@ -110,6 +110,71 @@ Definition narrowTruncated (k : IntKind) (z : Z) :=
 Definition floatToInt (fmt : BinaryFloatFormat) (k : IntKind) (obs : FloatObservation) :=
   bind1 (narrowTruncated k) (truncateFloat fmt obs).
 
+(* Normalize a positive dyadic at the destination precision. Left alignment
+   supplies precision for an exact widening. Right shifts use a quotient,
+   remainder and an even tie. A carry can move the rounded value up one binade. *)
+Definition maxZ := Z.max.
+Definition digitsOf (m : Z) := if zeroZ m then 0 else zadd (magnitudeLog m) 1.
+Definition preferredExponent (fmt : BinaryFloatFormat) (m e : Z) :=
+  maxZ (zsub (zadd (digitsOf m) e) (floatPrecision fmt)) (leastExponent fmt).
+Definition topExponent (fmt : BinaryFloatFormat) : Z :=
+  match fmt with | binary32 => 104 | binary64 => 971 end.
+Definition dropCount (fmt : BinaryFloatFormat) (m e : Z) :=
+  maxZ 0 (zsub (preferredExponent fmt m e) e).
+Definition roundedQuotient (m d : Z) := nearestQuotient (floorDiv m d) (zmod m d) d.
+Definition fitDyadic (fmt : BinaryFloatFormat) (s : bool) (m e : Z) :=
+  if zeroZ m then ieeeZero s else if leZ e (topExponent fmt) then ieeeFinite s m e else ieeeInfinity s.
+Definition fitCarry (fmt : BinaryFloatFormat) (s : bool) (m e k : Z) :=
+  fitDyadic fmt s (floorDiv m (shiftScale k)) (zadd e k).
+Definition normalizeCarry (fmt : BinaryFloatFormat) (s : bool) (q e : Z) :=
+  fitCarry fmt s q e (dropCount fmt q e).
+Definition roundShift (fmt : BinaryFloatFormat) (s : bool) (m e k : Z) :=
+  normalizeCarry fmt s (roundedQuotient m (shiftScale k)) (zadd e k).
+Definition roundAligned (fmt : BinaryFloatFormat) (s : bool) (m e : Z) :=
+  roundShift fmt s m e (dropCount fmt m e).
+Definition alignDyadic (fmt : BinaryFloatFormat) (s : bool) (m e target : Z) :=
+  if lessZ target e then roundAligned fmt s (zmul m (shiftScale (zsub e target))) target
+  else roundAligned fmt s m e.
+Definition normalizeDyadic (fmt : BinaryFloatFormat) (s : bool) (m e : Z) :=
+  if zeroZ m then ieeeZero s else alignDyadic fmt s m e (preferredExponent fmt m e).
+
+Definition fieldBits (fmt : BinaryFloatFormat) (s : bool) (frac exp : Z) :=
+  zadd (zmul (zadd (if s then exponentSpan fmt else 0) exp) (fractionSpan fmt)) frac.
+Definition encodeClass (fmt : BinaryFloatFormat) (c : FloatClass) :=
+  match c with
+  | ieeeZero s => fieldBits fmt s 0 0
+  | ieeeInfinity s => fieldBits fmt s 0 (zsub (exponentSpan fmt) 1)
+  | ieeeNaN s p => fieldBits fmt s p (zsub (exponentSpan fmt) 1)
+  | ieeeFinite s m e => if lessZ m (fractionSpan fmt) then fieldBits fmt s m 0
+    else fieldBits fmt s (zsub m (fractionSpan fmt)) (zadd (zsub e (leastExponent fmt)) 1)
+  end.
+
+Definition absZ := Z.abs.
+Definition observationClass (fmt : BinaryFloatFormat) (v : FloatObservation) :=
+  match v with
+  | bitPattern bits => decodeBits fmt bits
+  | roundedValue z s => if zeroZ z then ieeeZero s else normalizeDyadic fmt (lessZ z 0) (absZ z) 0 end.
+
+(* AArch64 preserves the NaN sign and quiets a NaN when changing format. *)
+Definition quietPayload (fmt : BinaryFloatFormat) (p : Z) :=
+  maxZ 1 (zmod (toZ (orBits (naturalBits p) (naturalBits (floorDiv (fractionSpan fmt) 2)))) (fractionSpan fmt)).
+Definition widenPayload (p : Z) := quietPayload binary64 (zmul p 536870912).
+Definition narrowPayload (p : Z) := quietPayload binary32 (maxZ 1 (floorDiv (quietPayload binary64 p) 536870912)).
+Definition convertPayload (dst : BinaryFloatFormat) (p : Z) :=
+  match dst with | binary32 => narrowPayload p | binary64 => widenPayload p end.
+Definition convertClass (dst : BinaryFloatFormat) (c : FloatClass) :=
+  match c with
+  | ieeeZero s => ieeeZero s | ieeeInfinity s => ieeeInfinity s
+  | ieeeFinite s m e => normalizeDyadic dst s m e
+  | ieeeNaN s p => ieeeNaN s (convertPayload dst p)
+  end.
+Definition crossFormat (src dst : BinaryFloatFormat) (v : FloatObservation) :=
+  bitPattern (encodeClass dst (convertClass dst (observationClass src v))).
+Definition changeFormat (src dst : BinaryFloatFormat) (v : FloatObservation) :=
+  match src, dst with
+  | binary32, binary64 => crossFormat src dst v | binary64, binary32 => crossFormat src dst v
+  | _, _ => v end.
+
 Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat).
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
@@ -123,6 +188,7 @@ Definition scalarKind (t : ScalarTree) := match t with
 
 Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
   match src, dst, v with
+  | scalarFloat srcFmt, scalarFloat dstFmt, floatResult obs => Some (floatResult (changeFormat srcFmt dstFmt obs))
   | scalarFloat fmt, scalarInt k, floatResult obs => bind1 (fun z => Some (integerResult z)) (floatToInt fmt k obs)
   | scalarInt _, scalarFloat fmt, integerResult z => Some (floatResult (integerObservation fmt z))
   | scalarInt _, scalarInt k, integerResult z => Some (integerResult (convertInt k z))
@@ -136,8 +202,6 @@ Fixpoint scalarMeaning (lookup : N -> option (IntKind * Z)) (t : ScalarTree) : o
   end.
 
 Local Open Scope N_scope.
-Definition addFloatCast (fmt : BinaryFloatFormat) (a : ScalarTree) :=
-  match scalarKind a with | scalarInt _ => Some (scalarCast (scalarFloat fmt) a) | _ => None end.
 Definition scalarCastTag (c : N) :=
   match c with
   | 48 => Some (scalarInt s8) | 49 => Some (scalarInt u8)
@@ -148,8 +212,7 @@ Definition scalarCastTag (c : N) :=
   | _ => None end.
 Definition addScalarCast (c : N) (a : ScalarTree) :=
   match scalarCastTag c with
-  | Some (scalarInt k) => Some (scalarCast (scalarInt k) a)
-  | Some (scalarFloat fmt) => addFloatCast fmt a
+  | Some dst => Some (scalarCast dst a)
   | None => None end.
 Fixpoint decodeScalarChars (w : list ascii) : option ScalarTree :=
   match w with

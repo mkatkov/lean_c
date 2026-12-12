@@ -1,7 +1,7 @@
 From Stdlib Require Import ZArith.
 From compcert Require Import Values Memory Ctypes Cop Clight.
 From LeanCProof Require Import I32Model IntegerModel IntegerConversions Execution FloatModel
-  FloatLiteral FloatInteger FloatExpr FloatToInteger.
+  FloatLiteral FloatInteger FloatExpr FloatToInteger FloatFormat.
 Local Open Scope Z_scope.
 
 Definition scalarType k := match k with scalarInt i => intType i | scalarFloat f => floatType f end.
@@ -37,6 +37,7 @@ Proof.
     exists (intValue k z). split.
     + cbn [scalarType]. rewrite (float_integer_operation _ _ _ m _ R), V. reflexivity.
     + apply floatToInt_some in V as [n [_ [_ <-]]]. split; [apply convert_range|reflexivity].
+  - injection D as <-. exact (float_format_cast f g v o m R).
 Qed.
 
 Theorem lowerScalar_correct t lookup le (M : integerMatches lookup le) ge e m obs
@@ -106,36 +107,14 @@ Fixpoint scalarInputsReady lookup t :=
   | floatingLeaf a => exists obs, floatMeaning lookup a = Some obs
   | scalarCast _ a => scalarInputsReady lookup a end.
 
-Local Definition supportedCast src dst :=
-  match src, dst with scalarFloat _, scalarFloat _ => False | _, _ => True end.
-Local Fixpoint supportedCasts t :=
-  match t with
-  | scalarCast dst a => supportedCasts a /\ supportedCast (scalarKind a) dst
-  | _ => True end.
-
-Local Lemma decoded_casts w t (D : decodeScalar w = Some t) : supportedCasts t.
-Proof.
-  unfold decodeScalar in D. revert t D. induction (letters w) as [|c cs IH]; intros t D; [discriminate|].
-  cbn [decodeScalarChars] in D. destruct (sameN (byteCode c) 73).
-  - destruct (decodeInt (fromLetters cs)); [injection D as <-; exact I|discriminate].
-  - destruct (sameN (byteCode c) 70).
-    + destruct (decodeFloat (fromLetters cs)); [injection D as <-; exact I|discriminate].
-    + destruct (decodeScalarChars cs) as [a|] eqn:A; [|discriminate].
-      pose proof (IH a eq_refl) as H. cbn [bind1] in D. unfold addScalarCast in D.
-      destruct (scalarCastTag (byteCode c)) as [[k|fmt]|]; [| |discriminate].
-      * injection D as <-. split; [exact H|destruct (scalarKind a); exact I].
-      * unfold addFloatCast in D. destruct (scalarKind a) eqn:K; [|discriminate].
-        injection D as <-. split; [exact H|unfold supportedCast; rewrite K; exact I].
-Qed.
-
 Local Lemma scalar_stuck t lookup le (M : integerMatches lookup le) ge e m
-    (C : supportedCasts t) (Ready : scalarInputsReady lookup t) (D : scalarMeaning lookup t = None) :
+    (Ready : scalarInputsReady lookup t) (D : scalarMeaning lookup t = None) :
     forall v, ~ eval_expr ge e le m (lowerScalar t) v.
 Proof.
   induction t as [a|a|dst a IH].
   - destruct Ready as [z Z]. cbn [scalarMeaning] in D. rewrite Z in D. discriminate.
   - destruct Ready as [o O]. cbn [scalarMeaning] in D. rewrite O in D. discriminate.
-  - destruct C as [CS S]. cbn [scalarMeaning] in D. intros v E. cbn [lowerScalar] in E. inversion E; subst.
+  - cbn [scalarMeaning] in D. intros v E. cbn [lowerScalar] in E. inversion E; subst.
     + destruct (scalarMeaning lookup a) as [o|] eqn:O.
       * destruct (lowerScalar_correct _ _ _ M ge e m o O) as [u [U R]].
         match goal with A : eval_expr _ _ _ _ (lowerScalar a) ?w, F : sem_cast ?w _ _ _ = Some _ |- _ =>
@@ -145,7 +124,7 @@ Proof.
           try contradiction; try discriminate.
         cbn [castObservation] in D. destruct (floatToInt fmt j obs) eqn:K; [discriminate|].
         pose proof (float_integer_operation fmt j u m obs R) as N. rewrite K in N. cbn [scalarType option_map] in *. congruence.
-      * exact (IH CS Ready eq_refl _ H1).
+      * exact (IH Ready eq_refl _ H1).
     + match goal with L : eval_lvalue _ _ _ _ (Ecast _ _) _ _ _ |- _ => inversion L end.
 Qed.
 
@@ -159,6 +138,6 @@ Proof.
   - destruct (W obs eq_refl) as [_ V]. rewrite V. split; [eauto|].
     intros [u [E R]]. injection E as <-. exact R.
   - unfold scalarWordValue in D. rewrite syntax in D.
-    split; [intro E; exfalso; exact (scalar_stuck _ _ _ M _ _ _ (decoded_casts _ _ syntax) Ready D v E)|].
+    split; [intro E; exfalso; exact (scalar_stuck _ _ _ M _ _ _ Ready D v E)|].
     intros [u [E R]]. discriminate.
 Qed.

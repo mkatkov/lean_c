@@ -200,6 +200,15 @@ example (a : CheckedFloat Γ env fmt f) (g : Input → Int)
     ScalarModel.scalarWordValue (env x) (a.scalar.toIntegerExact .s8 g truncates fits).term.word =
       some (.integerResult (g x)) :=
   (a.scalar.toIntegerExact .s8 g truncates fits).word_correct.2.2 x
+
+-- A format change quiets a signaling NaN. An identity cast preserves its bits.
+example : changeFormat .binary32 .binary32 (.bitPattern 0xff800001) = .bitPattern 0xff800001 := rfl
+example : changeFormat .binary32 .binary64 (.bitPattern 0xff800001) = .bitPattern 0xfff8000020000000 := rfl
+example : changeFormat .binary64 .binary32 (.bitPattern 0xfff0000000000001) = .bitPattern 0xffc00000 := rfl
+example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (x : Input) :
+    ScalarModel.scalarWordValue (env x) ((a.floatCast .binary64).floatCast .binary32).term.word =
+      some (.floatResult (changeFormat .binary64 .binary32 (changeFormat .binary32 .binary64 (f x)))) :=
+  ((a.floatCast .binary64).floatCast .binary32).word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

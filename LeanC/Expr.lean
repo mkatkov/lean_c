@@ -42,6 +42,7 @@ inductive ValidCast : (α β : Type) → Type where
 | integer {src : CIntSize} {signed : Bool} (dst : CIntSize) (dstSigned : Bool) :
     ValidCast (CIntType src signed) (CIntType dst dstSigned)
 | charToInt (dst : CIntSize) (signed : Bool) : ValidCast (CCharType Unit) (CIntType dst signed)
+| floatFormat (src dst : BinaryFloatFormat) : ValidCast (CFloatType src.size) (CFloatType dst.size)
 | floatToInteger (fmt : BinaryFloatFormat) (sz : CIntSize) (signed : Bool) :
     ValidCast (CFloatType fmt.size) (CIntType sz signed)
 | integerToFloat {sz : CIntSize} {signed : Bool} (fmt : BinaryFloatFormat) :
@@ -64,8 +65,8 @@ def ValidCast.targetName {α β} : ValidCast α β → String
   | .widen16_32 => "int32_t"
   | .widen32_64 => "int64_t"
   | .toUnsigned32 => "uint32_t"
-  | .toFloat32 | .integerToFloat .binary32 | .charToFloat .binary32 => "float"
-  | .integerToFloat .binary64 | .charToFloat .binary64 => "double"
+  | .floatFormat _ .binary32 | .toFloat32 | .integerToFloat .binary32 | .charToFloat .binary32 => "float"
+  | .floatFormat _ .binary64 | .integerToFloat .binary64 | .charToFloat .binary64 => "double"
 
 /-- P2 E3c struct-field membership (home: `Expr.lean`). `HasStructField`
 is a `Prop`-valued class: only types with an instance can form `field`.
