@@ -221,7 +221,8 @@ Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloat
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
   | scalarCast (dst : ScalarKind) (a : ScalarTree)
-  | scalarUnary (op : FloatUnaryOp) (a : ScalarTree).
+  | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
+  | scalarCompare (op : CmpOp) (l r : ScalarTree).
 Inductive ScalarObservation := integerResult (z : Z) | floatResult (v : FloatObservation).
 
 Definition unaryKind (op : FloatUnaryOp) (k : ScalarKind) :=
@@ -229,6 +230,7 @@ Definition unaryKind (op : FloatUnaryOp) (k : ScalarKind) :=
 Fixpoint scalarKind (t : ScalarTree) := match t with
   | integerLeaf a => scalarInt (integerKind a)
   | floatingLeaf a => scalarFloat (floatKind a)
+  | scalarCompare _ _ _ => scalarInt s32
   | scalarCast dst _ => dst | scalarUnary op a => unaryKind op (scalarKind a) end.
 
 Definition castObservation (src dst : ScalarKind) (v : ScalarObservation) :=
@@ -246,10 +248,17 @@ Definition unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarOb
   | scalarFloat fmt, floatResult v => Some (evalFloatUnary op fmt v)
   | _, _ => None end.
 
+Definition compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObservation) :=
+  match a, b, x, y with
+  | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (integerResult (compareFormats op f g ox oy))
+  | _, _, _, _ => None end.
+
 Fixpoint scalarMeaning (lookup : N -> option (IntKind * Z)) (t : ScalarTree) : option ScalarObservation :=
   match t with
   | integerLeaf a => bind1 (fun z => Some (integerResult z)) (intMeaning lookup a)
   | floatingLeaf a => bind1 (fun v => Some (floatResult v)) (floatMeaning lookup a)
+  | scalarCompare op l r => bind2 (compareObservation op (scalarKind l) (scalarKind r))
+                                  (scalarMeaning lookup l) (scalarMeaning lookup r)
   | scalarUnary op a => bind1 (unaryObservation op (scalarKind a)) (scalarMeaning lookup a)
   | scalarCast dst a => bind1 (castObservation (scalarKind a) dst) (scalarMeaning lookup a)
   end.
@@ -272,12 +281,30 @@ Definition addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) :=
 Definition addScalarOp (c : N) (a : ScalarTree) :=
   if sameN c 78 then addFloatUnary floatNeg a else
   if sameN c 33 then addFloatUnary floatNot a else addScalarCast c a.
+Definition addFloatCompare (op : CmpOp) (l r : ScalarTree) :=
+  match scalarKind l, scalarKind r with
+  | scalarFloat _, scalarFloat _ => Some (scalarCompare op l r) | _, _ => None end.
+
+(* The B envelope reuses the integer tree's self-delimiting postfix encoding.
+   Its internal nodes frame syntax only. Integer leaves retain their original
+   tree, and floating leaves use the same literal and conversion decoder. *)
+Definition tagNumber := Z.to_N.
+Definition packetFloatLeaf (tag : Z) (a : IntTree) :=
+  bind1 (fun f => Some (floatingLeaf f)) (readFloatNode (tagNumber tag) a).
+Fixpoint decodeScalarPacket (p : IntTree) : option ScalarTree :=
+  match p with
+  | intUnary opposite a => Some (integerLeaf a)
+  | intBit bitAnd (intLit u8 tag) a => packetFloatLeaf tag a
+  | intBit bitOr (intLit u8 tag) a => bind1 (addScalarOp (tagNumber tag)) (decodeScalarPacket a)
+  | intCompare op l r => bind2 (addFloatCompare op) (decodeScalarPacket l) (decodeScalarPacket r)
+  | _ => None end.
 Fixpoint decodeScalarChars (w : list ascii) : option ScalarTree :=
   match w with
   | nil => None
   | c :: rest =>
     if sameN (byteCode c) 73 then bind1 (fun a => Some (integerLeaf a)) (decodeInt (fromLetters rest)) else
     if sameN (byteCode c) 70 then bind1 (fun a => Some (floatingLeaf a)) (decodeFloat (fromLetters rest)) else
+    if sameN (byteCode c) 66 then bind1 decodeScalarPacket (decodeInt (fromLetters rest)) else
     bind1 (addScalarOp (byteCode c)) (decodeScalarChars rest)
   end.
 Definition decodeScalar (w : string) := decodeScalarChars (letters w).

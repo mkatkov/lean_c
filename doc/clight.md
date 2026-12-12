@@ -77,7 +77,7 @@ Both shifts require a nonnegative count below the promoted left width. Unsigned 
 
 `FloatLiteral` takes a 32- or 64-bit vector. Lean proves that its typed `CExpr` and its encoded word carry the same format and payload. Rocq’s `certifyFloatLiteral` decodes the word and returns a Clight constant together with its type and evaluation proof. For every environment and memory, the constant evaluates and its unique result has exactly the input bits. This observation distinguishes signed zeros and retains every NaN sign and payload, including signaling NaNs. The certificate also covers subnormals, finite extrema and infinities. F16 has no literal in this certified interface. [Lean constructor](../LeanC/Clight/Float.lean) · [Shared decoder](../Clight/FloatModel.v) · [Clight literal theorem](../Clight/FloatLiteral.v)
 
-The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Floating arithmetic and comparisons have further obligations for rounding and NaN results. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
+The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Floating binary arithmetic has further obligations for rounding and NaN results. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
 
 ## Integer-to-floating casts
 
@@ -107,7 +107,7 @@ The decoder checks that each floating unary operator has a floating operand. Onc
 
 ## Floating comparisons
 
-`float_comparison_formats` proves all six CompCert comparisons on two observed operands, for all four pairs of binary32 and binary64 formats. Either signed zero compares equal to the other. If either operand is a NaN, only inequality returns one. Mixed formats compare in binary64 after widening the binary32 operand. Finite values compare by sign and magnitude, including adjacent subnormals. The signed I32 result is always zero or one. This operation theorem is available for composing a checked two-operand expression constructor. [Shared comparison model](../Clight/FloatModel.v) · [Clight comparison theorem](../Clight/FloatComparison.v)
+`float_comparison_formats` proves all six CompCert comparisons on two observed operands, for all four pairs of binary32 and binary64 formats. Either signed zero compares equal to the other. If either operand is a NaN, only inequality returns one. Mixed formats compare in binary64 after widening the binary32 operand. Finite values compare by sign and magnitude, including adjacent subnormals. The signed I32 result is always zero or one. `CheckedScalarExpr.floatCompare` takes two checked expressions over the same input environment and inserts their conversions to the common type. Its result can feed another cast or comparison. The Lean word theorem and Rocq expression theorem cover arbitrary nesting. An undefined cast in either operand prevents the comparison from evaluating. [Shared comparison model](../Clight/FloatModel.v) · [Clight comparison theorem](../Clight/FloatComparison.v) · [Checked constructor](../LeanC/Clight/ScalarExpr.lean) · [Expression theorem](../Clight/ScalarExpr.v)
 
 ## Build the proofs
 

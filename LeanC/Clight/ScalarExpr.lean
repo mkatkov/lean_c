@@ -1,7 +1,7 @@
 import LeanC.Clight.ScalarModel
 namespace LeanC.Clight
 open IntegerModel FloatModel ScalarModel ScalarModel.ScalarObservation
-open Model (bind1)
+open Model (bind1 bind2)
 
 inductive ScalarDecl where
   | integer (d : IntegerDecl) | floating (fmt : BinaryFloatFormat)
@@ -20,10 +20,11 @@ def ScalarDecl.Value : ScalarDecl → Type
 def ScalarDecl.observe : (d : ScalarDecl) → d.Value → ScalarObservation
   | .integer _, z => .integerResult z | .floating _, v => .floatResult v
 
-/-- Typed leaves retain their original proofs. Casts and floating unary operators can nest on computed operands. -/
+/-- Typed leaves retain their original proofs. Casts, unary operators and comparisons compose on computed operands. -/
 inductive ScalarTerm (Γ : Type u) [CContext Γ] : ScalarDecl → Type (u+1) where
   | integer {d} (a : IntegerTerm Γ d) : ScalarTerm Γ (.integer d)
   | floating {fmt} (a : FloatTerm Γ fmt) : ScalarTerm Γ (.floating fmt)
+  | floatCompare (op : CmpOp) {fmt} (l r : ScalarTerm Γ (.floating fmt)) : ScalarTerm Γ (.integer (.fixed .s32))
   | floatNeg {fmt} (a : ScalarTerm Γ (.floating fmt)) : ScalarTerm Γ (.floating fmt)
   | floatNot {fmt} (a : ScalarTerm Γ (.floating fmt)) : ScalarTerm Γ (.integer (.fixed .s32))
   | intCast (k : IntKind) {d} (a : ScalarTerm Γ (.integer d)) : ScalarTerm Γ (.integer (.fixed k))
@@ -37,7 +38,18 @@ variable {Γ : Type u} [CContext Γ]
 private def intCastWitness (k : IntKind) : (d : IntegerDecl) → ValidCast d.type (IntegerDecl.fixed k).type
   | .fixed _ => .integer k.size k.signed | .character => .charToInt k.size k.signed
 
+private def comparisonExpr (op : CmpOp) (fmt : BinaryFloatFormat) (l r : CExpr Γ (CFloatType fmt.size)) :
+    CExpr Γ CInt32Type :=
+  let make {Op : Type} [IsCmpBinOp Op] (operator : Op) : CExpr Γ CInt32Type :=
+    letI : BinOpSig Op (CFloatType fmt.size) CInt32Type := {}
+    .binop operator l r
+  match op with
+  | .equalTo => make CEqOp.eq | .differentFrom => make CNeOp.ne
+  | .lessThan => make CLtOp.lt | .atMost => make CLeOp.le
+  | .greaterThan => make CGtOp.gt | .atLeast => make CGeOp.ge
+
 def expr : {d : ScalarDecl} → ScalarTerm Γ d → CExpr Γ d.type
+  | _, .floatCompare op l r => comparisonExpr op _ l.expr r.expr
   | _, .integer a => a.expr
   | _, .floating a => a.expr
   | _, .floatNeg (fmt := fmt) a => .unop (In := CFloatType fmt.size) (Out := CFloatType fmt.size) CNegOp.neg a.expr
@@ -48,6 +60,7 @@ def expr : {d : ScalarDecl} → ScalarTerm Γ d → CExpr Γ d.type
   | _, .fromFloat k a => .cast a.expr (.floatToInteger _ k.size k.signed)
 
 def tree : {d : ScalarDecl} → ScalarTerm Γ d → ScalarTree
+  | _, .floatCompare op l r => .scalarCompare op l.tree r.tree
   | _, .integer a => .integerLeaf a.tree
   | _, .floating a => .floatingLeaf a.tree
   | _, .floatNeg a => .scalarUnary .floatNeg a.tree
@@ -62,12 +75,63 @@ theorem tree_kind (a : ScalarTerm Γ d) : scalarKind a.tree = d.kind := by
   | integer i => exact congrArg ScalarKind.scalarInt i.tree_kind
   | floating f => cases f <;> rfl
   | floatNeg _ ih => exact ih
-  | intCast | fromInteger | fromFloat | floatCast | floatNot => rfl
+  | intCast | fromInteger | fromFloat | floatCast | floatNot | floatCompare => rfl
 
 private def intTag (k : IntKind) := Char.ofNat (48 + kindNumber k)
 private def floatTag : BinaryFloatFormat → Char | .binary32 => 'S' | .binary64 => 'D'
 
+private def packetTag (c : Char) : IntTree := .intLit .u8 c.toNat
+private def packetOp (c : Char) (a : IntTree) : IntTree := .intBit .bitOr (packetTag c) a
+
+private def floatingPacket : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → IntTree
+  | fmt, .literal a => .intBit .bitAnd (packetTag (match fmt with | .binary32 => 'f' | .binary64 => 'd'))
+      (.intLit (floatBitsKind fmt) a.bits.toNat)
+  | fmt, .fromInteger _ a => .intBit .bitAnd (packetTag (match fmt with | .binary32 => 'F' | .binary64 => 'D')) a.tree
+
+private theorem floatingPacket_decodes (a : FloatTerm Γ fmt) : decodeScalarPacket (floatingPacket a) = some (.floatingLeaf a.tree) := by
+  cases a with
+  | fromInteger a => cases fmt <;> rfl
+  | literal a =>
+    have h := a.word_correct.2
+    unfold floatLiteralBits FloatLiteral.word at h
+    rw [IntegerModel.decode_word] at h
+    simp only [bind1] at h
+    cases fmt <;> change bind1 _ (bind1 _ (readFloatBits _ _)) = _ <;> rw [h] <;> rfl
+
+private def packet : {d : ScalarDecl} → ScalarTerm Γ d → IntTree
+  | _, .integer a => .intUnary .opposite a.tree
+  | _, .floating a => floatingPacket a
+  | _, .floatCompare op l r => .intCompare op l.packet r.packet
+  | _, .floatNeg a => packetOp 'N' a.packet
+  | _, .floatNot a => packetOp '!' a.packet
+  | _, .intCast k a | _, .fromFloat k a => packetOp (intTag k) a.packet
+  | _, .floatCast fmt a | _, .fromInteger fmt a => packetOp (floatTag fmt) a.packet
+
+private theorem packet_decodes (a : ScalarTerm Γ d) : decodeScalarPacket a.packet = some a.tree := by
+  induction a with
+  | integer a => rfl
+  | floating a => exact floatingPacket_decodes a
+  | floatCompare op l r il ir =>
+    change bind2 _ (decodeScalarPacket l.packet) (decodeScalarPacket r.packet) = _
+    rw [il, ir]
+    simp [bind2, addFloatCompare, tree_kind, ScalarDecl.kind, tree]
+  | floatNeg a ih =>
+    change bind1 _ (decodeScalarPacket a.packet) = _
+    rw [ih]
+    change addFloatUnary .floatNeg a.tree = _
+    simp [addFloatUnary, tree_kind, ScalarDecl.kind, tree]
+  | floatNot a ih =>
+    change bind1 _ (decodeScalarPacket a.packet) = _
+    rw [ih]
+    change addFloatUnary .floatNot a.tree = _
+    simp [addFloatUnary, tree_kind, ScalarDecl.kind, tree]
+  | intCast k a ih | fromFloat k a ih =>
+    cases k <;> change bind1 _ (decodeScalarPacket a.packet) = _ <;> rw [ih] <;> rfl
+  | floatCast fmt a ih | fromInteger fmt a ih =>
+    cases fmt <;> change bind1 _ (decodeScalarPacket a.packet) = _ <;> rw [ih] <;> rfl
+
 def chars : {d : ScalarDecl} → ScalarTerm Γ d → List Char
+  | _, .floatCompare op l r => 'B' :: (IntTree.intCompare op l.packet r.packet).word.toList
   | _, .integer a => 'I' :: a.tree.word.toList
   | _, .floating a => 'F' :: a.word.toList
   | _, .floatNeg a => 'N' :: a.chars
@@ -80,6 +144,7 @@ def word (a : ScalarTerm Γ d) := String.mk a.chars
 
 theorem word_ascii (a : ScalarTerm Γ d) : a.chars.all (fun c => decide (c.toNat < 128)) = true := by
   induction a with
+  | floatCompare op l r _ _ => exact (IntTree.intCompare op l.packet r.packet).word_ascii
   | integer a => exact a.tree.word_ascii
   | floating a => exact a.word_ascii
   | floatNeg _ ih | floatNot _ ih => exact ih
@@ -88,6 +153,10 @@ theorem word_ascii (a : ScalarTerm Γ d) : a.chars.all (fun c => decide (c.toNat
 
 theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.tree := by
   induction a with
+  | floatCompare op l r _ _ =>
+    change bind1 decodeScalarPacket (decodeInt (IntTree.intCompare op l.packet r.packet).word) = _
+    rw [IntegerModel.decode_word]
+    exact packet_decodes (.floatCompare op l r)
   | integer a =>
     change bind1 _ (decodeInt a.tree.word) = _
     rw [IntegerModel.decode_word]; rfl
@@ -112,6 +181,9 @@ theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.
 inductive Evaluates (env : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ d → ScalarObservation → Prop
   | integer {d} {a : IntegerTerm Γ d} (h : a.Evaluates env z) : Evaluates env (.integer a) (.integerResult z)
   | floating {fmt} {a : FloatTerm Γ fmt} (h : a.Evaluates env v) : Evaluates env (.floating a) (.floatResult v)
+  | floatCompare (op : CmpOp) {fmt} {l r : ScalarTerm Γ (.floating fmt)}
+      (hl : Evaluates env l (.floatResult x)) (hr : Evaluates env r (.floatResult y)) :
+      Evaluates env (.floatCompare op l r) (.integerResult (compareFloat op fmt x y))
   | floatNeg {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v)) :
       Evaluates env (.floatNeg a) (.floatResult (negFloat fmt v))
   | floatNot {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v)) :
@@ -129,6 +201,9 @@ theorem Evaluates.correct {a : ScalarTerm Γ d} (h : a.Evaluates env v) : scalar
   induction h with
   | integer h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
   | floating h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
+  | @floatCompare x y op fmt l r _ _ il ir =>
+    cases fmt <;> simp only [tree, scalarMeaning, il, ir, bind2, tree_kind, ScalarDecl.kind, compareObservation]
+    all_goals rfl
   | floatNeg _ ih | floatNot _ ih =>
     simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, unaryObservation, evalFloatUnary]
   | intCast k _ ih | fromInteger k _ ih | floatCast k _ ih =>
@@ -169,6 +244,15 @@ def toFloat (fmt : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.integer d)
 def floatCast (dst : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.floating src) f) :
     CheckedScalarExpr Γ env (.floating dst) (fun x => changeFormat src dst (f x)) :=
   ⟨.floatCast dst a.term, fun x => .floatCast dst (a.evaluates x)⟩
+
+/-- Compare both operands at their common Clight floating type. -/
+def floatCompare (op : CmpOp) (a : CheckedScalarExpr Γ env (.floating src) f)
+    (b : CheckedScalarExpr Γ env (.floating dst) g) :
+    CheckedScalarExpr Γ env (.integer (.fixed .s32)) (fun x => compareFormats op src dst (f x) (g x)) :=
+  let fmt := commonFloatFormat src dst
+  let l := a.floatCast fmt
+  let r := b.floatCast fmt
+  ⟨.floatCompare op l.term r.term, fun x => .floatCompare op (l.evaluates x) (r.evaluates x)⟩
 
 /-- For each admitted input the truncated value must fit the destination's conversion register. -/
 def toInteger (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f)

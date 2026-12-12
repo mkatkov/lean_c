@@ -227,6 +227,19 @@ example : compareFormats .equalTo .binary32 .binary64 (.bitPattern 0x80000000) (
 example : compareFloat .differentFrom .binary32 (.bitPattern 0x7f800001) (.bitPattern 0x7f800001) = 1 := rfl
 example : compareFloat .atMost .binary64 (.bitPattern 0xfff8000000000001) (.bitPattern 0) = 0 := rfl
 example : compareFloat .greaterThan .binary32 (.bitPattern 0x80000001) (.bitPattern 0xbf800000) = 1 := rfl
+-- The public constructor works on arbitrary computed operands, and its I32 result
+-- can itself become an operand of another checked comparison.
+example (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g) (x : Input) :
+    ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatCompare .lessThan a.floatNeg b).term.word =
+      some (.integerResult (compareFormats .lessThan src dst (negFloat src (f x)) (g x))) :=
+  (CheckedScalarExpr.floatCompare .lessThan a.floatNeg b).word_correct.2.2 x
+example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (b : CheckedScalarExpr Γ env (.floating .binary64) g)
+    (x : Input) :
+    let c := CheckedScalarExpr.floatCompare .differentFrom a b
+    ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatCompare .equalTo (c.toFloat .binary64) b).term.word =
+      some (.integerResult (compareFormats .equalTo .binary64 .binary64
+        (integerObservation .binary64 (compareFormats .differentFrom .binary32 .binary64 (f x) (g x))) (g x))) := by
+  exact (CheckedScalarExpr.floatCompare .equalTo ((CheckedScalarExpr.floatCompare .differentFrom a b).toFloat .binary64) b).word_correct.2.2 x
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

@@ -1,7 +1,7 @@
 import LeanC.Clight.FloatExpr
 namespace LeanC.Clight
 open IntegerModel FloatModel
-open Model (bind1)
+open Model (bind1 bind2)
 
 namespace FloatModel
 open BinaryFloatFormat IntKind FloatObservation
@@ -118,7 +118,7 @@ theorem floatToInt_exact {fmt k v z} (truncated : truncateFloat fmt v = some z) 
 end FloatModel
 
 namespace ScalarModel
-open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp
+open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp IntTree UnaryIntOp BitOp
 @[match_pattern] private abbrev Some {α} := @Option.some α
 @[match_pattern] private abbrev None {α} := @Option.none α
 private abbrev sameN (a b : Nat) := decide (a = b)
@@ -130,6 +130,7 @@ inductive ScalarKind where | scalarInt (k : IntKind) | scalarFloat (fmt : Binary
 inductive ScalarTree where
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree) | scalarCast (dst : ScalarKind) (a : ScalarTree)
   | scalarUnary (op : FloatUnaryOp) (a : ScalarTree)
+  | scalarCompare (op : CmpOp) (l r : ScalarTree)
 inductive ScalarObservation where | integerResult (z : Int) | floatResult (v : FloatObservation)
 open ScalarKind ScalarTree ScalarObservation
 
@@ -141,11 +142,17 @@ def evalFloatUnary (op : FloatUnaryOp) (fmt : BinaryFloatFormat) (v : FloatObser
   float_shared% "evalFloatUnary"
 def unaryObservation (op : FloatUnaryOp) (src : ScalarKind) (o : ScalarObservation) : Option ScalarObservation :=
   float_shared% "unaryObservation"
+def compareObservation (op : CmpOp) (a b : ScalarKind) (x y : ScalarObservation) : Option ScalarObservation :=
+  float_shared% "compareObservation"
 def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation := float_shared% "scalarMeaning"
 def scalarCastTag (c : Nat) : Option ScalarKind := float_shared% "scalarCastTag"
 def addScalarCast (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarCast"
 def addFloatUnary (op : FloatUnaryOp) (a : ScalarTree) : Option ScalarTree := float_shared% "addFloatUnary"
 def addScalarOp (c : Nat) (a : ScalarTree) : Option ScalarTree := float_shared% "addScalarOp"
+def addFloatCompare (op : CmpOp) (l r : ScalarTree) : Option ScalarTree := float_shared% "addFloatCompare"
+private abbrev tagNumber := Int.toNat
+def packetFloatLeaf (tag : Int) (a : IntTree) : Option ScalarTree := float_shared% "packetFloatLeaf"
+def decodeScalarPacket (p : IntTree) : Option ScalarTree := float_shared% "decodeScalarPacket"
 def decodeScalarChars (w : List Char) : Option ScalarTree := float_shared% "decodeScalarChars"
 def decodeScalar (w : String) : Option ScalarTree := float_shared% "decodeScalar"
 def scalarWordValue (lookup : IntegerBindings) (w : String) : Option ScalarObservation :=

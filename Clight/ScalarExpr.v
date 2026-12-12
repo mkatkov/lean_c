@@ -1,7 +1,7 @@
 From Stdlib Require Import ZArith.
 From compcert Require Import Values Memory Ctypes Cop Clight.
 From LeanCProof Require Import I32Model IntegerModel IntegerConversions Execution FloatModel
-  FloatLiteral FloatInteger FloatExpr FloatToInteger FloatFormat FloatUnary IntegerComparison.
+  FloatLiteral FloatInteger FloatExpr FloatToInteger FloatFormat FloatUnary IntegerComparison FloatComparison.
 Local Open Scope Z_scope.
 
 Definition scalarType k := match k with scalarInt i => intType i | scalarFloat f => floatType f end.
@@ -9,10 +9,11 @@ Fixpoint lowerScalar t : expr :=
   match t with
   | integerLeaf a => lowerInteger a | floatingLeaf a => lowerFloat a
   | scalarCast dst a => Ecast (lowerScalar a) (scalarType dst)
+  | scalarCompare op l r => Ebinop (comparisonOperator op) (lowerScalar l) (lowerScalar r) (intType s32)
   | scalarUnary op a => Eunop (floatUnaryOperator op) (lowerScalar a) (scalarType (unaryKind op (scalarKind a))) end.
 
 Lemma lowerScalar_type t : typeof (lowerScalar t) = scalarType (scalarKind t).
-Proof. destruct t; [apply lowerInteger_type|apply lowerFloat_type|reflexivity|reflexivity]. Qed.
+Proof. destruct t; [apply lowerInteger_type|apply lowerFloat_type|reflexivity|reflexivity|reflexivity]. Qed.
 
 Definition representsScalar k v obs :=
   match k, obs with
@@ -53,11 +54,23 @@ Proof.
     split; [apply truth_range|reflexivity].
 Qed.
 
+Lemma compareObservation_correct ce m op a b x y ox oy out
+    (X : representsScalar a x ox) (Y : representsScalar b y oy)
+    (D : compareObservation op a b ox oy = Some out) :
+    exists u, sem_binary_operation ce (comparisonOperator op) x (scalarType a) y (scalarType b) m = Some u /\
+              representsScalar (scalarInt s32) u out.
+Proof.
+  destruct a as [i|f], b as [j|g], ox as [z|l], oy as [w|r]; try discriminate.
+  injection D as <-. exists (intValue s32 (compareFormats op f g l r)).
+  split; [exact (float_comparison_formats ce m op f g x y l r X Y)|].
+  split; [apply truth_range|reflexivity].
+Qed.
+
 Theorem lowerScalar_correct t lookup le (M : integerMatches lookup le) ge e m obs
     (D : scalarMeaning lookup t = Some obs) :
     exists v, eval_expr ge e le m (lowerScalar t) v /\ representsScalar (scalarKind t) v obs.
 Proof.
-  revert obs D. induction t as [a|a|dst a IH|op a IH]; intros obs D; cbn [scalarMeaning] in D.
+  revert obs D. induction t as [a|a|dst a IH|op a IH|op l IL r IR]; intros obs D; cbn [scalarMeaning] in D.
   - destruct (intMeaning lookup a) as [z|] eqn:V; [|discriminate]. injection D as <-.
     destruct (lowerInteger_correct _ _ _ M ge e m _ V) as [R E]. exists (intValue (integerKind a) z). split; [exact E|split; [exact R|reflexivity]].
   - destruct (floatMeaning lookup a) as [o|] eqn:V; [|discriminate]. injection D as <-.
@@ -68,6 +81,10 @@ Proof.
   - destruct (scalarMeaning lookup a) as [o|]; [|discriminate]. destruct (IH o eq_refl) as [v [E R]].
     destruct (unaryObservation_correct _ _ _ _ _ m R D) as [u [S U]]. exists u. split; [|exact U].
     eapply eval_Eunop; [exact E|]. rewrite lowerScalar_type. exact S.
+  - destruct (scalarMeaning lookup l) as [x|], (scalarMeaning lookup r) as [y|]; try discriminate.
+    destruct (IL _ eq_refl) as [vl [EL X]]. destruct (IR _ eq_refl) as [vr [ER Y]].
+    destruct (compareObservation_correct (Clight.genv_cenv ge) m op _ _ _ _ _ _ _ X Y D) as [v [S R]].
+    exists v. split; [|exact R]. eapply eval_Ebinop; [exact EL|exact ER|]. rewrite !lowerScalar_type. exact S.
 Qed.
 
 Definition ScalarWordCorrect w kind ast :=
@@ -121,12 +138,15 @@ Fixpoint scalarInputsReady lookup t :=
   match t with
   | integerLeaf a => exists z, intMeaning lookup a = Some z
   | floatingLeaf a => exists obs, floatMeaning lookup a = Some obs
+  | scalarCompare _ l r => scalarInputsReady lookup l /\ scalarInputsReady lookup r
   | scalarCast _ a | scalarUnary _ a => scalarInputsReady lookup a end.
 
 Local Fixpoint scalarTyped t : Prop :=
   match t with
   | integerLeaf _ | floatingLeaf _ => True
   | scalarCast _ a => scalarTyped a
+  | scalarCompare _ l r => scalarTyped l /\ scalarTyped r /\
+      exists f g, scalarKind l = scalarFloat f /\ scalarKind r = scalarFloat g
   | scalarUnary _ a => scalarTyped a /\ exists fmt, scalarKind a = scalarFloat fmt end.
 
 Local Lemma addFloatUnary_typed op a t (H : scalarTyped a) (D : addFloatUnary op a = Some t) : scalarTyped t.
@@ -134,6 +154,27 @@ Proof.
   unfold addFloatUnary in D. destruct (scalarKind a) eqn:K; [discriminate|].
   injection D as <-. split; eauto.
 Qed.
+Local Lemma addScalarOp_typed c a t (H : scalarTyped a) (D : addScalarOp c a = Some t) : scalarTyped t.
+Proof.
+  unfold addScalarOp in D.
+  destruct (sameN c 78); [eapply addFloatUnary_typed; eassumption|].
+  destruct (sameN c 33); [eapply addFloatUnary_typed; eassumption|].
+  unfold addScalarCast in D. destruct (scalarCastTag c); [injection D as <-; exact H|discriminate].
+Qed.
+
+Local Lemma decodeScalarPacket_typed p t (D : decodeScalarPacket p = Some t) : scalarTyped t.
+Proof.
+  revert t D. induction p; intros t D; cbn [decodeScalarPacket] in D; try discriminate.
+  - destruct op; [injection D as <-; exact Logic.I|discriminate|discriminate].
+  - destruct op, p1; try discriminate; destruct k; try discriminate.
+    + unfold packetFloatLeaf in D. destruct (readFloatNode (tagNumber z) p2); [injection D as <-; exact Logic.I|discriminate].
+    + destruct (decodeScalarPacket p2) eqn:P; [|discriminate]. eapply addScalarOp_typed; [apply IHp2; reflexivity|exact D].
+  - destruct (decodeScalarPacket p1) as [l|], (decodeScalarPacket p2) as [r|]; try discriminate.
+    cbn [bind2] in D. unfold addFloatCompare in D.
+    destruct (scalarKind l) eqn:L, (scalarKind r) eqn:R; try discriminate.
+    injection D as <-. split; [apply IHp1; reflexivity|]. split; [apply IHp2; reflexivity|]. eauto.
+Qed.
+
 Local Lemma decode_scalarTyped w t (D : decodeScalar w = Some t) : scalarTyped t.
 Proof.
   unfold decodeScalar in D. remember (letters w) as cs. clear Heqcs w.
@@ -142,18 +183,17 @@ Proof.
   - destruct (decodeInt (fromLetters rest)); [injection D as <-; exact Logic.I|discriminate].
   - destruct (sameN (byteCode c) 70).
     + destruct (decodeFloat (fromLetters rest)); [injection D as <-; exact Logic.I|discriminate].
-    + destruct (decodeScalarChars rest) as [a|] eqn:A; [|discriminate]. specialize (IH a eq_refl).
-      cbn [bind1] in D. unfold addScalarOp in D.
-      destruct (sameN (byteCode c) 78); [eapply addFloatUnary_typed; eassumption|].
-      destruct (sameN (byteCode c) 33); [eapply addFloatUnary_typed; eassumption|].
-      unfold addScalarCast in D. destruct (scalarCastTag (byteCode c)); [injection D as <-; exact IH|discriminate].
+    + destruct (sameN (byteCode c) 66).
+      * destruct (decodeInt (fromLetters rest)); [eapply decodeScalarPacket_typed; exact D|discriminate].
+      * destruct (decodeScalarChars rest) as [a|]; [|discriminate].
+        eapply addScalarOp_typed; [apply IH; reflexivity|exact D].
 Qed.
 
 Local Lemma scalar_stuck t lookup le (M : integerMatches lookup le) ge e m
     (Typed : scalarTyped t) (Ready : scalarInputsReady lookup t) (D : scalarMeaning lookup t = None) :
     forall v, ~ eval_expr ge e le m (lowerScalar t) v.
 Proof.
-  induction t as [a|a|dst a IH|op a IH].
+  induction t as [a|a|dst a IH|op a IH|op l IL r IR].
   - destruct Ready as [z Z]. cbn [scalarMeaning] in D. rewrite Z in D. discriminate.
   - destruct Ready as [o O]. cbn [scalarMeaning] in D. rewrite O in D. discriminate.
   - cbn [scalarMeaning] in D. intros v E. cbn [lowerScalar] in E. inversion E; subst.
@@ -175,6 +215,15 @@ Proof.
     + intros v E. cbn [lowerScalar] in E. inversion E; subst.
       * eapply IH; eauto.
       * match goal with L : eval_lvalue _ _ _ _ (Eunop _ _ _) _ _ _ |- _ => inversion L end.
+  - destruct Typed as [TL [TR [f [g [FL FR]]]]]. destruct Ready as [RL RR].
+    intros v E. cbn [lowerScalar] in E. inversion E; subst.
+    + cbn [scalarMeaning] in D. rewrite FL, FR in D.
+      destruct (scalarMeaning lookup l) as [x|] eqn:L; [|eapply IL; eauto].
+      destruct (scalarMeaning lookup r) as [y|] eqn:R; [|eapply IR; eauto].
+      destruct (lowerScalar_correct _ _ _ M ge e m _ L) as [vl [_ X]].
+      destruct (lowerScalar_correct _ _ _ M ge e m _ R) as [vr [_ Y]].
+      rewrite FL in X. rewrite FR in Y. destruct x,y; contradiction || discriminate.
+    + match goal with H : eval_lvalue _ _ _ _ (Ebinop _ _ _ _) _ _ _ |- _ => inversion H end.
 Qed.
 
 Theorem scalarWord_domain_exact w t (syntax : decodeScalar w = Some t) lookup le (M : integerMatches lookup le)
