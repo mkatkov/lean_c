@@ -51,20 +51,15 @@ structure FloatLiteralCorrect (source : CExpr Γ (CFloatType fmt.size))
   type_correct : typeof code = floatType fmt
   evaluate : ∀ ge e le m v, eval_expr ge e le m code v ↔ observeFloat fmt v = some bits
 
-def certifyFloatLiteral (Γ : Type u) [CContext Γ] (a : FloatLiteral fmt) :
-    { code : expr // FloatLiteralCorrect (fmt := fmt) (a.expr Γ) a.bits code } := by
-  refine ⟨floatConstant fmt a.bits, rfl, ?_, ?_⟩
-  · cases fmt <;> rfl
-  · intro ge e le m v
-    exact (float_constant_exact fmt a.bits ge e le m v).trans observe_float.symm
-
-/-- The public literal constructor and the checked literal deliver the same
-expression for every possible bit vector. -/
+/-- The raw literal law also applies when the literal is a subterm. -/
 theorem float_literal_coverage (Γ : Type u) [CContext Γ] (fmt : BinaryFloatFormat)
     (bits : BitVec fmt.width) :
     FloatLiteralCorrect (fmt := fmt)
       (.lit (.floatBits fmt bits rfl) rfl : CExpr Γ (CFloatType fmt.size)) bits
-      (certifyFloatLiteral Γ (fmt := fmt) ⟨bits⟩).val :=
-  (certifyFloatLiteral Γ (fmt := fmt) ⟨bits⟩).property
+      (floatConstant fmt bits) := by
+  refine ⟨rfl, ?_, ?_⟩
+  · cases fmt <;> rfl
+  · intro ge e le m v
+    exact (float_constant_exact fmt bits ge e le m v).trans observe_float.symm
 
 end LeanC.Native

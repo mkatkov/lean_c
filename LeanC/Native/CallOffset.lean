@@ -164,13 +164,13 @@ def StoreAt.assign (s : h.StoreAt contents rhs) (ids : I → Blocks)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.operand size extras (tempId (scope.length+1)) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :=
-  let right := certifyScalarExpr rhs.inScope
+  have right := scalar_expr_lowering rhs.inScope
   h.atAddress size extras ids (member d ptr callee a body) s.resources
-    (fun loc => .Sassign (loadCode d loc) right.val)
+    (fun loc => .Sassign (loadCode d loc) (lowerScalarExpr rhs.term))
     (fun src action => src = member d ptr callee a body ∧
       ∃ arg, ScalarExprCorrect d rhs.term.expr (fun i => (bindings i).inScope scope) value arg ∧
         action = fun loc => statement.Sassign (loadCode d loc) arg)
-    ⟨rfl,_,right.property,rfl⟩ (fun i m => Agrees (heap i) (contents i) (ids i) m)
+    ⟨rfl,_,right,rfl⟩ (fun i m => Agrees (heap i) (contents i) (ids i) m)
     (fun _ _ _ agree same => agree.unchanged same)
     (fun i le m tr last after =>
       let datum := d.stored (value i)
@@ -181,11 +181,11 @@ def StoreAt.assign (s : h.StoreAt contents rhs) (ids : I → Blocks)
       Address (ids i) (ref i) (cell i).val after)
     tick limits (by
       intro i xi ge fn cont e le m ready agree code loc tests bound _ ptr addr steps
-      obtain ⟨_,rep,eval⟩ := (right.property.evaluate i).result
+      obtain ⟨_,rep,eval⟩ := (right.evaluate i).result
       cases scalar_stored rep
       have range := d.stored_range (value i)
       have cast := scalar_cast d range m
-      rw [← right.property.type_correct,scalar_unqualified] at cast
+      rw [← right.type_correct,scalar_unqualified] at cast
       obtain ⟨after,stored,world,updated⟩ := agree.initialize ready.world (ref i) (cell i) range
       have place := Static.deref_exact (scalarExprType d) ptr
       have step := assign_step place (layout_exact ge.genv_cenv d).2.2.2.1 (eval ready.ints ge e m)

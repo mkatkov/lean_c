@@ -89,10 +89,11 @@ structure IntegerCorrect (d : IntegerDecl) (source : CExpr Γ d.type)
     ∀ {le : temp_env}, IntegerMatches (bindings i) le →
       ∀ ge e m, ExactValue ge e le m code (intValue d.kind (value i))
 
-def certifyInteger {bindings : Input → IntegerBindings} {value : Input → Int} {d : IntegerDecl}
+/-- An operand lemma for use under the enclosing operation's contract. -/
+theorem integer_lowering {bindings : Input → IntegerBindings} {value : Input → Int} {d : IntegerDecl}
     (a : CheckedInteger Γ bindings d value) :
-    { code : expr // IntegerCorrect d a.term.expr bindings value code } := by
-  refine ⟨lowerInteger a.term.tree, ⟨a.term, rfl, rfl, a.evaluates⟩, ?_, ?_⟩
+    IntegerCorrect d a.term.expr bindings value (lowerInteger a.term.tree) := by
+  refine ⟨⟨a.term, rfl, rfl, a.evaluates⟩, ?_, ?_⟩
   · rw [lowerInteger_type, IntegerTerm.tree_kind]
   · intro i
     have run := a.evaluates i

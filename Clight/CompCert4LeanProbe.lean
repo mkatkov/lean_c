@@ -1342,12 +1342,12 @@ theorem signed_construction_in_integer {scope : List Type} {ctx : ScopedDraft sc
     {bindings : I → I32Bindings (ScopedDraft scope)} {result : I → Int}
     (h : source.DefinedI32 ctx bindings result) :
     ∃ a : CheckedInteger (ScopedDraft scope) (fun i => Control.signedBindings (bindings i)) (.fixed .s32) result,
-      a.term.expr = source ∧ CExpr.ResourceProof ctx a.term.expr ∧
-      (certifyInteger a).val = h.lower := by
+      a.term.expr = source ∧ ∃ ready : a.scalar.Prepared ctx,
+      (certifyInteger a ready).val = h.lower := by
   obtain ⟨t,rfl⟩ := h.admitted
   refine ⟨⟨asInteger t,fun i => asInteger_eval t (bindings i) (h.value i).agrees⟩,
-    asInteger_expr t,?_,?_⟩
-  · rw [asInteger_expr t]; exact h.resources
+    asInteger_expr t,⟨?_,h.domain⟩,?_⟩
+  · change CExpr.ResourceProof ctx (asInteger t).expr; rw [asInteger_expr t]; exact h.resources
   · change lowerInteger (asInteger t).tree = Native.lower (I32.reify t.toExpr h.admitted)
     rw [I32.reify_exact, asInteger_tree]
     rfl
@@ -1424,7 +1424,7 @@ theorem byte_add_routes :
       .literal .u8 2
     let wide : CheckedInteger DraftCtx (fun (_ : Unit) _ => none) (.fixed .s32) (fun _ => 3) :=
       CheckedInteger.ring .sumOp a b
-    (certifyScalar (ctx := CExpr.constantLimits []) small sourceResources).val ≠ (certifyInteger wide).val ∧
+    (certifyScalar (ctx := CExpr.constantLimits []) small sourceResources).val ≠ (certifyInteger wide wide.scalar.prepareConstant).val ∧
       ∀ n, exprTimeFn small.expr n = 1 ∧ exprTimeFn wide.term.expr n = 3 := by
   dsimp only
   refine ⟨?_,fun _ => ⟨rfl,rfl⟩⟩
@@ -1444,10 +1444,10 @@ theorem float_builder_code {I : Type v} {env : I → IntegerBindings}
     (b : CheckedScalarExpr Γ env (.floating dst) g) (op : CmpOp) :
     let x := FloatCode.ofScalar a
     let y := FloatCode.ofScalar b
-    x.neg.code = (certifyScalarExpr a.floatNeg).val ∧
-    x.logicalNot.code = (certifyScalarExpr a.floatNot).val ∧
-    (x.cast dst).code = (certifyScalarExpr (a.floatCast dst)).val ∧
-    (FloatCode.compareMixed op x y).code = (certifyScalarExpr (a.floatCompare op b)).val :=
+    x.neg.code = lowerScalarExpr a.floatNeg.term ∧
+    x.logicalNot.code = lowerScalarExpr a.floatNot.term ∧
+    (x.cast dst).code = lowerScalarExpr (a.floatCast dst).term ∧
+    (FloatCode.compareMixed op x y).code = lowerScalarExpr (a.floatCompare op b).term :=
   ⟨rfl,rfl,rfl,rfl⟩
 
 #print axioms float_builder_code
@@ -1470,3 +1470,12 @@ end LeanCPortCheck
 #print axioms LeanC.Native.ScalarCorrect.assign
 #print axioms LeanC.Native.ScalarCorrect.covered
 #print axioms Examples.ClightAllocation.byte_delivered
+
+#print axioms LeanC.Native.integer_lowering
+#print axioms LeanC.Native.scalar_expr_lowering
+#print axioms LeanC.Native.certified_literal_bits
+#print axioms LeanC.Clight.CheckedInteger.inScope
+#print axioms Examples.NativeScalar.mixed_cost
+#print axioms Examples.NativeScalar.mixed_rejected
+#print axioms Examples.NativeScalar.mixedDelivery
+#print axioms Examples.NativeScalar.mixed_delivered

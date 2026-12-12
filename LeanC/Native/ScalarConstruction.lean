@@ -72,12 +72,12 @@ variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
     {a : CheckedScalarExpr (ScopedDraft scope) bindings d result .x86_64}
 
 /-- One expression, fixed for the whole input domain. -/
-def lower (_ : Prepared ctx a) : expr := lowerScalarExpr a.term
+def lower (h : Prepared ctx a) : expr := (certifyScalarExpr a h).val
 
 variable (h : Prepared ctx a)
 
 theorem correct : ScalarExprCorrect d a.term.expr bindings result h.lower :=
-  (certifyScalarExpr a).property
+  scalar_expr_lowering a
 
 /-- Every input has a matching environment, with no constraints on lookup
 outside the scope. The assignment preserves all the input slots. -/
@@ -93,7 +93,7 @@ theorem implements (i : I) :
         ExactValue ge e le m h.lower v ∧
         IntegerMatches ((bindings i).inScope scope) (PTree.set dst v le) ∧
         standard.Guarantees pureCosts size xi ge start (Resource.Pure start 1 finish) := by
-  obtain ⟨v,obs,run⟩ := ((certifyScalarExpr a.inScope).property.evaluate i).result
+  obtain ⟨v,obs,run⟩ := ((certifyScalarExpr a h).property.2.2.evaluate i).result
   refine ⟨h.correct.type_correct,IntegerBindings.initialized _ _,v,obs,?_⟩
   intro le matched ge e m xi fn k size
   have eval := run matched ge e m

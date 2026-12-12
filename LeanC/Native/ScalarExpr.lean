@@ -169,20 +169,44 @@ structure ScalarExprCorrect (d : ScalarDecl) (source : CExpr Γ d.type)
   type_correct : typeof code = scalarExprType d
   evaluate : ∀ i, ScalarRun (bindings i) code d (d.observe (value i))
 
-def certifyScalarExpr (a : CheckedScalarExpr Γ bindings d value .x86_64) :
-    { code : expr // ScalarExprCorrect d a.term.expr bindings value code } :=
-  ⟨lowerScalarExpr a.term, ⟨a.term, rfl, rfl, a.evaluates⟩,
-    lowerScalarExpr_type _, fun i => scalar_expr_exact (a.evaluates i)⟩
+/-- A subterm of a larger operation can be used under that operation's
+source proof. This lemma proves the exact lowering of the operand. -/
+theorem scalar_expr_lowering (a : CheckedScalarExpr Γ bindings d value .x86_64) :
+    ScalarExprCorrect d a.term.expr bindings value (lowerScalarExpr a.term) :=
+  ⟨⟨a.term, rfl, rfl, a.evaluates⟩,lowerScalarExpr_type _,fun i => scalar_expr_exact (a.evaluates i)⟩
 
-/-- Any original expression with a scalar term and source derivations on the
-whole domain has a certified lowering. No target success premise is needed. -/
-theorem scalar_expr_coverage {source : CExpr Γ d.type}
-    (admitted : ∃ a : ScalarTerm Γ d, a.expr = source ∧
-      ∀ i, a.Evaluates .x86_64 (bindings i) (d.observe (value i))) :
-    ∃ code, ScalarExprCorrect d source bindings value code := by
-  obtain ⟨a, rfl, run⟩ := admitted
-  let c := certifyScalarExpr (Γ := Γ) (bindings := bindings) (value := value) ⟨a, run⟩
-  exact ⟨c.val, c.property⟩
+/-- A standalone expression requires its own inhabited domain and budget
+proof. Its compiled expression uses only slots declared in the source. -/
+def certifyScalarExpr {scope : List Type} {ctx : ScopedDraft scope}
+    (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64)
+    (ready : a.Prepared ctx) :
+    { code : expr // a.Prepared ctx ∧ code = lowerScalarExpr a.term ∧
+      ScalarExprCorrect d a.term.expr (fun i => (bindings i).inScope scope) value code } :=
+  ⟨lowerScalarExpr a.term,ready,rfl,scalar_expr_lowering a.inScope⟩
+
+/-- The integer and floating fragments have the same admission rule and
+the same compiler as their embeddings into the scalar language. -/
+abbrev certifyInteger {scope : List Type} {ctx : ScopedDraft scope}
+    {k : IntegerDecl} {f : Input → Int}
+    (a : CheckedInteger (ScopedDraft scope) bindings k f) (ready : a.scalar.Prepared ctx) :=
+  certifyScalarExpr a.scalar ready
+
+abbrev certifyFloat {scope : List Type} {ctx : ScopedDraft scope}
+    {fmt : BinaryFloatFormat} {f : Input → FloatObservation}
+    (a : CheckedFloat (ScopedDraft scope) bindings fmt f) (ready : a.scalar.Prepared ctx) :=
+  certifyScalarExpr a.scalar ready
+
+abbrev certifyFloatLiteral {scope : List Type} {ctx : ScopedDraft scope}
+    {fmt : BinaryFloatFormat} (a : FloatLiteral fmt)
+    (ready : (a.checked (env := bindings)).scalar.Prepared ctx) :=
+  certifyFloat a.checked ready
+
+theorem certified_literal_bits {scope : List Type} {ctx : ScopedDraft scope}
+    {fmt : BinaryFloatFormat} (a : FloatLiteral fmt)
+    (ready : (a.checked (env := bindings)).scalar.Prepared ctx) :
+    FloatLiteralCorrect (fmt := fmt) (a.expr (ScopedDraft scope)) a.bits
+      (certifyFloatLiteral a ready).val :=
+  float_literal_coverage _ _ _
 
 /-- For each admitted input one value works in every matching state.
 Assigning it to a temporary takes a single silent step with unchanged memory. -/
@@ -201,12 +225,10 @@ theorem ScalarExprCorrect.execute {source : CExpr Γ d.type} {code : expr}
 /-- The compositional interfaces can consume any certified scalar result. -/
 def FloatCode.ofScalar {fmt : BinaryFloatFormat} {f : Input → FloatObservation}
     (a : CheckedScalarExpr Γ bindings (.floating fmt) f) : FloatCode a :=
-  let c := certifyScalarExpr a
-  ⟨c.val, c.property.type_correct, c.property.evaluate⟩
+  ⟨lowerScalarExpr a.term, (scalar_expr_lowering a).type_correct, (scalar_expr_lowering a).evaluate⟩
 
 def ScalarIntegerCode.ofScalar {k : IntegerDecl} {f : Input → Int}
     (a : CheckedScalarExpr Γ bindings (.integer k) f) : ScalarIntegerCode a :=
-  let c := certifyScalarExpr a
-  ⟨c.val, c.property.type_correct, c.property.evaluate⟩
+  ⟨lowerScalarExpr a.term, (scalar_expr_lowering a).type_correct, (scalar_expr_lowering a).evaluate⟩
 
 end LeanC.Native

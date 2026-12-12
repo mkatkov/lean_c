@@ -113,4 +113,15 @@ theorem guardReady : FloatControl.Prepared
       (.memory MemoryComplexity_O1)) guardedFloat bindings guardedValue :=
   guardedFloat.prepareConstant defined
 
+/-- The two mixed operations include all operand conversions. The source
+derivation fixes the charge before any target is selected. -/
+theorem mixed_cost (n t m : Nat) :
+    checked.term.expr.usage n t m ↔ t = 11 ∧ m = 0 :=
+  (checked.term.scalarCost n).2.2 t m
+
+theorem mixed_rejected (ctx : Scope) :
+    ¬ checked.Prepared (ctx.requiring (fun work _ => ∀ n, work.val n ≤ 10)) := by
+  intro h
+  exact (by decide : ¬ 11 ≤ 10) (h.resources.accepted.2 0)
+
 end Examples.NativeScalar

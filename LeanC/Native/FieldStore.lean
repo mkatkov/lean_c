@@ -162,14 +162,14 @@ def PreparedStore.assign (h : field.PreparedStore ctx rhs)
           code = .Sassign field.lower.val.2.2 arg) size
       (fun i _ ge e le m => IntegerMatches ((env i).inScope scope) le ∧ field.writable ge e m (blocks i))
       (fun i => field.storePost (value i) (blocks i)) := by
-  let arg := certifyScalarExpr rhs.inScope
-  refine ⟨h.resources.transfer rfl,.Sassign field.lower.val.2.2 arg.val,oneStepCosts,
-    ⟨field.lower.property,field.readable_field,field.small,_,arg.property,rfl⟩,?_⟩
+  have arg := scalar_expr_lowering rhs.inScope
+  refine ⟨h.resources.transfer rfl,.Sassign field.lower.val.2.2 (lowerScalarExpr rhs.term),oneStepCosts,
+    ⟨field.lower.property,field.readable_field,field.small,_,arg,rfl⟩,?_⟩
   rintro i xi ge fn k e le m ⟨ints,dest⟩
-  obtain ⟨v',rep,eval⟩ := (arg.property.evaluate i).result
+  obtain ⟨v',rep,eval⟩ := (arg.evaluate i).result
   cases scalar_stored rep
   have cast := scalar_cast d (d.stored_range (value i)) m
-  rw [← arg.property.type_correct] at cast
+  rw [← arg.type_correct] at cast
   exact write_step (value i) dest rep (eval ints ge e m) cast ctx extras _ xi fn k
 
 theorem PreparedStore.covered (h : field.PreparedStore ctx rhs)

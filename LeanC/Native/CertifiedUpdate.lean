@@ -85,11 +85,11 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         InitializedAt base.toNat (root u' tag v ds) ce out.2 (.sliceRead k w) (raw i.1) ge e m i.2 off bf ∧
         Mem.valid_access m (readChunk (.sliceRead k w)) i.2 (zOfInt off) .Writable)
       (fun i le m => updatePost base.toNat (root u' tag v ds) ce out.2 k w (value i.1) i.2 le m) := by
-  let arg := certifyInteger rhs
-  refine ⟨resources.transfer rfl, .Sassign out.2 arg.val, oneStepCosts, ⟨cert, ok, small, _, arg.property, rfl⟩, ?_⟩
+  have arg := integer_lowering rhs
+  refine ⟨resources.transfer rfl, .Sassign out.2 (lowerInteger rhs.term.tree), oneStepCosts, ⟨cert, ok, small, _, arg, rfl⟩, ?_⟩
   rintro ⟨i,b⟩ xi ge fn c e le m ⟨matchesEnv,_,_,ready,writable⟩
-  obtain ⟨inRange,_,eval⟩ := arg.property.evaluate i
+  obtain ⟨inRange,_,eval⟩ := arg.evaluate i
   exact bitUpdateStep ctx extras (size i) cert small ok ready writable
-    arg.property.type_correct inRange (eval matchesEnv ge e m) xi fn c
+    arg.type_correct inRange (eval matchesEnv ge e m) xi fn c
 
 end LeanC.Native.Resource

@@ -61,7 +61,7 @@ theorem request [SupportsPure extras ctx.store]
       (branchExtras extras ctx.store (extra extras ctx.store take move drop) ctx.store))
       (offset d (countValue i).toNat) xi ge fn k e le m
       (branchCode p (code allocId freeId slot toId fromId prev d
-        (certifyInteger x).val (certifyInteger y).val) .Sskip)
+        (lowerInteger x.term.tree) (lowerInteger y.term.tree)) .Sskip)
       (requested outcome ids contents m slot toId le) := by
   apply Executes.branch (guardCost := ctx.store) (noCost := ctx.store) run start
   · intro granted
@@ -69,8 +69,8 @@ theorem request [SupportsPure extras ctx.store]
     obtain ⟨init,mallocLink,freeLink,ptr⟩ := ready granted
     have kept : IntegerMatches (bindings i) (allocatedTemps le toId m) :=
       fun j kind z found => (PTree.gso _ _ (fresh j kind z found)).trans (init j kind z found)
-    have cx := (certifyInteger x).property
-    have cy := (certifyInteger y).property
+    have cx := integer_lowering x
+    have cy := integer_lowering y
     obtain ⟨rx,_,oldArg⟩ := cx.evaluate i
     obtain ⟨ry,_,newArg⟩ := cy.evaluate i
     apply Total.weaken (execute (take := take) (move := move) (drop := drop)

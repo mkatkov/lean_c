@@ -66,7 +66,7 @@ theorem rejected (i : Input) (off : i.1.val ≤ 0 ∨ i.2.val = 0)
   have no : decision i = 0 := by unfold decision; exact ite_eq_right (by omega)
   rw [no] at cond
   exact (pure_steps (Heap.request_skipped cond (Heap.resultId slots) (tempId 3) element
-    (certifyInteger count).val xi ge fn k e m (init := init))).weaken
+    (lowerInteger count.term.tree) xi ge fn k e m (init := init))).weaken
       fun _ _ result => ⟨result.result,result.silent,result.length,result.budget⟩
 
 /-- A nonpositive count does not require an initialized reply temporary

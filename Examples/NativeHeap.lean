@@ -26,7 +26,8 @@ instance (cap : EventLimit) (ef) : HistoryLaw (callHistory ef) observable cap wh
     obtain ⟨_, _, _, _, _, rfl⟩ := h
     exact Nat.zero_le _
 
-def allocate := Heap.mallocCode (tempId 1) (tempId 3) element (certifyInteger count).val
+def countCode := certifyInteger count (count.scalar.prepare ctx)
+def allocate := Heap.mallocCode (tempId 1) (tempId 3) element countCode.val
 abbrev releaseCtx := (ctx.requiring (.time TimeComplexity_O1)).requiring (.memory MemoryComplexity_O1)
 def releasedCode := (Heap.prepareRelease releaseCtx ptr).deliver rules
 def release := releasedCode.val
@@ -73,7 +74,7 @@ instance (cap : EventLimit) (limit : Nat) : HistoryLaw (guardedStoreHistory limi
 variable {left right : CExpr (ScopedDraft slots) (CPointerType element.type)}
 
 def bodyAt (writeAt : Heap.Pointer element left) (readAt : Heap.Pointer element right) :=
-  statement.Ssequence allocate (.Ssequence (writeAt.storeCode (certifyInteger count).val)
+  statement.Ssequence allocate (.Ssequence (writeAt.storeCode countCode.val)
     (.Ssequence (readAt.readCode (tempId slots.length)) release))
 
 abbrev tested (limit : Nat) := withExtras (testedCosts limit) ctx.store
@@ -110,8 +111,8 @@ theorem runAt {ge : genv} {e : env}
     exact ite_eq_left (outcome.2.fresh_generation grant).1
   let dest : Heap.Destination element :=
     ⟨outcome.1,n.val,ref,index,Heap.forget contents h.nextId,mapped⟩
-  have checked := (certifyInteger count).property
-  obtain ⟨range, _, exactCount⟩ := checked.evaluate n
+  have checked := countCode.property.2.2
+  obtain ⟨range, exactCount⟩ := checked.evaluate n
   let Q : Post := fun _ le after =>
     le = finalTemps n m.nextblock ∧ Heap.Dead after m.nextblock ∧ Extra m after 0
   let rhs : CheckedInteger (ScopedDraft slots) (fun _ : Unit => bindings n) (.fixed .s64)
@@ -137,7 +138,8 @@ theorem runAt {ge : genv} {e : env}
       (size n) xi ge fn k e (startTemps n) m (bodyAt writeAt readAt) Q := by
     apply Executes.seq (tick n) (Heap.allocate_statement (ctx := ctx) (extras := rules)
       (Heap.Realizes.empty ids m) (show Heap.Agrees h contents ids m from Heap.Agrees.empty) outcome.2 grant malloc
-      checked.type_correct range (exactCount (matched n (startTemps n) (PTree.gss _ _ _)) ge e m))
+      checked.type_correct range (exactCount
+        (IntegerBindings.restrict (matched n (startTemps n) (PTree.gss _ _ _)) slots) ge e m))
     rintro _ le₁ acquired ⟨rfl,rfl,world,agree,_,other,_⟩
     have init : IntegerMatches (bindings n)
         (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n)) :=

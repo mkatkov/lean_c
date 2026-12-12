@@ -38,10 +38,6 @@ private theorem linked :
     Linked allocatorGlobals empty_env (tempId 4) .EF_free [voidPtr] .Tvoid :=
   ⟨⟨rfl,tempId 0,rfl,rfl⟩,⟨rfl,tempId 1,rfl,rfl⟩⟩
 
-private def restrictCount (y : CheckedInteger (ScopedDraft scope) env b count) :
-    CheckedInteger (ScopedDraft scope) (fun i => (env i).inScope scope) b count :=
-  ⟨y.term,fun i => (y.evaluates i).inScope⟩
-
 abbrev resultId (scope : List Type) := tempId (scope.length+2)
 abbrev copyId (scope : List Type) := tempId (scope.length+3)
 
@@ -69,14 +65,14 @@ def PreparedFresh.deliver (q : PreparedFresh ctx p test d y reply size capacity)
           (branchExtras rules ctx.store ctx.store ctx.store))
         (offset d (count i).toNat) xi ge fn k e le m code
         (requested outcome ids contents m (resultId scope) le)} := by
-  let arg := restrictCount y
-  refine ⟨requestCode p (resultId scope) (tempId 3) d (certifyInteger arg).val,?_⟩
+  let arg := y.inScope
+  refine ⟨requestCode p (resultId scope) (tempId 3) d (lowerInteger arg.term.tree),?_⟩
   intro i h h' ids contents m ge e le xi fn k world agree outcome init link
   obtain ⟨_,run⟩ := q.decision.run i
-  have correct := (certifyInteger arg).property
+  have correct := integer_lowering arg
   obtain ⟨range,_,val⟩ := correct.evaluate i
   exact request_statement (ctx := ctx) (extras := rules)
-    (a := (certifyInteger arg).val) (src := b.kind) world agree outcome run.inScope init
+    (a := (lowerInteger arg.term.tree)) (src := b.kind) world agree outcome run.inScope init
     (q.decision.agrees i outcome) (fun on => ⟨link on,correct.type_correct,range,val init ge e m⟩)
 
 
@@ -102,10 +98,10 @@ def PreparedResize.deliver (q : PreparedResize ctx p test base x d y reply size 
         (branchExtras rules ctx.store (Resize.extra rules ctx.store ctx.store ctx.store ctx.store) ctx.store))
         (offset d (count i).toNat) xi ge fn k e le m code
         (Resize.requested outcome ids contents m (copyId scope) (resultId scope) le)} := by
-  let fromArg := restrictCount x
-  let toArg := restrictCount y
+  let fromArg := x.inScope
+  let toArg := y.inScope
   refine ⟨branchCode p (Resize.code (tempId 3) (tempId 4) (copyId scope) (resultId scope)
-    (tempId base.toNat) prev d (certifyInteger fromArg).val (certifyInteger toArg).val) .Sskip,?_⟩
+    (tempId base.toNat) prev d (lowerInteger fromArg.term.tree) (lowerInteger toArg.term.tree)) .Sskip,?_⟩
   intro i h h' ids contents m ge e le xi fn k original world agree outcome init ready
   obtain ⟨_,run⟩ := q.decision.run i
   obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp base.declared

@@ -118,12 +118,12 @@ def certifyVolatileIntegerStoreIn {src dst : IntegerDecl}
         code = Volatile.put r arg)
       size (fun i _ ge e le m => Volatile.Ready r ge e m ∧ IntegerMatches (bindings i) le)
       (fun i => Volatile.sent (.scalarInt dst.kind) (Volatile.name r) Ptrofs.zero (convertInt dst.kind (value i))) := by
-  let arg := certifyInteger rhs
-  refine ⟨resources.transfer rfl, Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
+  have arg := integer_lowering rhs
+  refine ⟨resources.transfer rfl, Volatile.put r (lowerInteger rhs.term.tree), oneStepCosts, ⟨rfl,_,arg,rfl⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨⟨visible,b,bound⟩,init⟩
-  obtain ⟨range,_,ev⟩ := arg.property.evaluate i
+  obtain ⟨range,_,ev⟩ := arg.evaluate i
   have cast := int_cast src.kind dst.kind range m
-  rw [← arg.property.type_correct, ← show qualifiedScalar (.scalarInt dst.kind) false = intType dst.kind from
+  rw [← arg.type_correct, ← show qualifiedScalar (.scalarInt dst.kind) false = intType dst.kind from
     scalar_unqualified (.integer dst)] at cast
   exact Volatile.execute_write (ctx := ctx) (extras := extras) (x := convertInt dst.kind (value i))
     (bound.ready visible le) (convert_range _ _) (ev init ge e m) cast xi fn c (size i)
@@ -143,13 +143,13 @@ def certifyVolatileStoreIn {bindings : I → IntegerBindings} {value : I → d.V
       (fun i le m tr le' after => ∃ x, scalarRange d.kind x ∧
         ScalarResult d (d.observe (value i)) (scalarDatum d.kind x) ∧
         Volatile.sent d.kind (Volatile.name r) Ptrofs.zero x le m tr le' after) := by
-  let arg := certifyScalarExpr rhs
-  refine ⟨resources.transfer rfl, Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
+  have arg := scalar_expr_lowering rhs
+  refine ⟨resources.transfer rfl, Volatile.put r (lowerScalarExpr rhs.term), oneStepCosts, ⟨rfl,_,arg,rfl⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨⟨visible,b,bound⟩,init⟩
-  obtain ⟨v,rep,ev⟩ := (arg.property.evaluate i).result
+  obtain ⟨v,rep,ev⟩ := (arg.evaluate i).result
   obtain ⟨x,range,rfl⟩ := scalar_result rep
   have cast := scalar_cast d range m
-  rw [← arg.property.type_correct] at cast
+  rw [← arg.type_correct] at cast
   apply Total.weaken (Volatile.execute_write (ctx := ctx) (extras := extras) (x := x)
     (bound.ready visible le) range (ev init ge e m) cast xi fn c (size i))
   rintro xs last ⟨⟨le',after,eq,done⟩,cost⟩

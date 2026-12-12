@@ -46,4 +46,12 @@ theorem guarded_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindin
   rw [eq,← observe_float.mp read]
   exact ⟨silent,rfl⟩
 
+/-- Delivery needs only the source construction. Its result is the
+expression whose bits are specified by `mixed_exact`. -/
+def mixedDelivery := (checked.prepareConstant.covered (fun _ => 64) .nil).deliver
+
+theorem mixed_delivered :
+    mixedDelivery.val = .Sset (tempId 1) (certifyScalarExpr checked checked.prepareConstant).val :=
+  rfl
+
 end Examples.NativeScalar

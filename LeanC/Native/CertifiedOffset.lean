@@ -120,13 +120,13 @@ def certifyPointerStoreIn {src dst : IntegerDecl} {value : I → Int}
         path.Ready (bindings i) x.ids x.ref (start i) le' after ∧
         Heap.Agrees x.heap (Heap.write x.contents x.ref x.index z) x.ids after ∧
         Heap.read? (Heap.write x.contents x.ref x.index z) x.ref x.index.val = some z) := by
-  let arg := certifyInteger rhs
-  refine ⟨resources.transfer rfl, path.storeCode arg.val, testedCosts path.testsBound,
-    ⟨rfl,⟨_,arg.property,rfl⟩,run⟩, ?_⟩
+  have arg := integer_lowering rhs
+  refine ⟨resources.transfer rfl, path.storeCode (lowerInteger rhs.term.tree), testedCosts path.testsBound,
+    ⟨rfl,⟨_,arg,rfl⟩,run⟩, ?_⟩
   rintro i xi ge fn k e le m ⟨ready,agree⟩
-  obtain ⟨range, _, eval⟩ := arg.property.evaluate i
+  obtain ⟨range, _, eval⟩ := arg.evaluate i
   have cast := int_cast src.kind dst.kind range m
-  rw [← arg.property.type_correct] at cast
+  rw [← arg.type_correct] at cast
   obtain ⟨after, _, store, kept, updated, _, _, steps, step⟩ :=
     Heap.Pointer.assign (dest := dest i) (run i) ready agree (z := convertInt dst.kind (value i))
       (convert_range _ _) (eval ready.ints ge e m) cast xi fn k

@@ -159,8 +159,7 @@ theorem written (a : FieldAccess base source path u' tag v ds (.sliceRead k w))
 def PreparedUpdate.assign (h : field.PreparedUpdate ctx raw rhs)
     (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (blocks : I → block) :=
-  let arg : CheckedInteger (ScopedDraft scope) (fun i => (env i).inScope scope) d value :=
-    ⟨rhs.term,fun i => (rhs.evaluates i).inScope⟩
+  let arg := rhs.inScope
   let c := certifyBitUpdateIn ctx extras size raw field.lower.property arg h.resources
     field.small field.readable_field
   (c.atInputs (fun i => (i,blocks i))).mapPost

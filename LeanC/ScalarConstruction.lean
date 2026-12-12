@@ -194,6 +194,14 @@ theorem ScalarTerm.Evaluates.inScope {a : ScalarTerm (ScopedDraft scope) d}
   | floatCast dst _ ih => exact .floatCast dst ih
   | fromFloat k _ ok ih => exact .fromFloat k ih ok
 
+/-- A finite prefix of the lookup suffices for every integer operand.
+This is the same restriction used by mixed scalars, stores and allocation. -/
+def CheckedInteger.inScope {I : Type v} {bindings : I → IntegerBindings}
+    {d : IntegerDecl} {result : I → Int}
+    (a : CheckedInteger (ScopedDraft scope) bindings d result) :
+    CheckedInteger (ScopedDraft scope) (fun i => (bindings i).inScope scope) d result :=
+  ⟨a.term,fun i => (a.evaluates i).inScope⟩
+
 namespace CheckedScalarExpr
 variable {I : Type v} {bindings : I → IntegerBindings} {d : ScalarDecl}
     {result : I → d.Value} {target : FloatTarget}

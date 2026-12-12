@@ -256,9 +256,9 @@ theorem ScalarIntegerCode.correct {d : IntegerDecl} {f : Input → Int}
 
 def ScalarIntegerCode.ofInteger {d : IntegerDecl} {f : Input → Int}
     (a : CheckedInteger Γ bindings d f) : ScalarIntegerCode a.scalar := by
-  let compiled := certifyInteger a
-  refine ⟨compiled.val, compiled.property.type_correct, fun i => ?_⟩
-  obtain ⟨range, _, evaluated⟩ := compiled.property.evaluate i
+  have compiled := integer_lowering a
+  refine ⟨lowerInteger a.term.tree, compiled.type_correct, fun i => ?_⟩
+  obtain ⟨range, _, evaluated⟩ := compiled.evaluate i
   exact ⟨range, evaluated⟩
 
 def FloatCode.logicalNot {a : CheckedScalarExpr Γ bindings (.floating fmt) value}

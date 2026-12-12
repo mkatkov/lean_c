@@ -166,4 +166,31 @@ theorem Native.ScalarCorrect.covered (h : ScalarCorrect (k := k) ctx source look
   obtain ⟨le,init⟩ := (h.implements i).1
   exact ⟨Main.noProviders,emptyGlobals,empty_env,le,Mem.empty,init⟩
 
+
+/-- A scalar can be delivered on exactly the inhabited domains where one
+source term implements the specified function within the context's limits.
+Every supported target context receives that very expression at a fresh slot. -/
+theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
+    (source : CExpr (ScopedDraft scope) d.type) (env : I → IntegerBindings)
+    (f : I → d.Value) :
+    (∃ (a : CheckedScalarExpr (ScopedDraft scope) env d f .x86_64) (ready : a.Prepared ctx),
+      a.term.expr = source ∧
+      ScalarExprCorrect d source (fun i => (env i).inScope scope) f (certifyScalarExpr a ready).val ∧
+      (∀ i, IntegerMatches ((env i).inScope scope) ((env i).temps scope.length)) ∧
+      ∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
+        ∃ h : (ready.assign size extras).Covered,
+          h.deliver.val = .Sset (tempId scope.length) (certifyScalarExpr a ready).val) ↔
+    Nonempty I ∧ ctx.admits source ∧
+      ∃ t : ScalarTerm (ScopedDraft scope) d, t.expr = source ∧
+        ∀ i, t.Evaluates .x86_64 (env i) (d.observe (f i)) := by
+  constructor
+  · rintro ⟨a,h,rfl,_,_⟩
+    exact ⟨h.domain,h.resources.accepted,a.term,rfl,a.evaluates⟩
+  · rintro ⟨domain,allowed,t,rfl,run⟩
+    let a : CheckedScalarExpr (ScopedDraft scope) env d f .x86_64 := ⟨t,run⟩
+    have ready : a.Prepared ctx := ⟨.derive allowed,domain⟩
+    exact ⟨a,ready,rfl,(certifyScalarExpr a ready).property.2.2,
+      fun i => (env i).initialized scope,
+      fun size extras _ => ⟨ready.covered size extras,ready.assign_exact size extras⟩⟩
+
 end LeanC

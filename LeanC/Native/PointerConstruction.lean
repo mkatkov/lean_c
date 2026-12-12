@@ -103,9 +103,8 @@ def PreparedStore.assign (h : PreparedStore ctx path out first element contents 
     (size : I → Nat) (extras : Rules ctx.rs)
     [Supports (guardedStoreHistory path.testsBound) extras ctx.store]
     (ids : I → Blocks) :=
-  let arg : CheckedInteger (ScopedDraft scope) (fun i => (env i).inScope scope) src z :=
-    ⟨rhs.term,fun i => (rhs.evaluates i).inScope⟩
-  Certified.fromProof (path.storeCode (certifyInteger arg).val) (testedCosts path.testsBound)
+  let arg := rhs.inScope
+  Certified.fromProof (path.storeCode (lowerInteger arg.term.tree)) (testedCosts path.testsBound)
     ⟨certifyPointerStoreIn ctx extras path size
       (fun i => ⟨heap i,len i,out i,element i,contents i,ids i⟩)
       arg h.resources (start := first) (tests := fun i => (h.defined.run i).choose)
@@ -154,15 +153,15 @@ def PreparedScalarStore.assign (h : PreparedScalarStore ctx path out first eleme
         Ready path ((env i).inScope scope) (ids i) (out i) (first i) le' after ∧
         Agrees (heap i) (h.updated i).contents (ids i) after ∧
         read? (h.updated i).contents (out i) (element i).val = some z) := by
-  let arg := certifyScalarExpr rhs.inScope
-  refine ⟨h.resources.transfer rfl,path.storeCode arg.val,testedCosts path.testsBound,
-    ⟨rfl,⟨_,arg.property,rfl⟩,fun i => ⟨_,evaluation h.defined i⟩⟩,?_⟩
+  have arg := scalar_expr_lowering rhs.inScope
+  refine ⟨h.resources.transfer rfl,path.storeCode (lowerScalarExpr rhs.term),testedCosts path.testsBound,
+    ⟨rfl,⟨_,arg,rfl⟩,fun i => ⟨_,evaluation h.defined i⟩⟩,?_⟩
   rintro i xi ge fn k e le m ⟨ready,agree⟩
-  obtain ⟨_,rep,eval⟩ := (arg.property.evaluate i).result
+  obtain ⟨_,rep,eval⟩ := (arg.evaluate i).result
   cases scalar_stored rep
   have range := d.stored_range (value i)
   have cast := scalar_cast d range m
-  rw [← arg.property.type_correct,scalar_unqualified] at cast
+  rw [← arg.type_correct,scalar_unqualified] at cast
   have ev := evaluation h.defined i
   let target : Destination d := ⟨heap i,len i,out i,element i,contents i,ids i⟩
   obtain ⟨after,_,stored,kept,updated,_,_,steps,step⟩ :=

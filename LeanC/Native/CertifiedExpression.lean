@@ -189,10 +189,10 @@ def certifyScalarIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     Certified ctx extras a.term.expr (scalarOrigin d bindings value dst) size
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => scalarPost d value dst i le m tr le' m' ∧ IntegerMatches (bindings i) le') := by
-  let result := certifyScalarExpr a
-  refine ⟨resources.transfer rfl, .Sset dst result.val, pureCosts, ⟨_, rfl, result.property⟩, ?_⟩
+  have result := scalar_expr_lowering a
+  refine ⟨resources.transfer rfl, .Sset dst (lowerScalarExpr a.term), pureCosts, ⟨_, rfl, result⟩, ?_⟩
   intro i xi ge fn k e le m init
-  obtain ⟨v, observed, all⟩ := scalar_resources result.property i
+  obtain ⟨v, observed, all⟩ := scalar_resources result i
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)
     (all init ge e m (size i) xi fn dst k))
   intro xs last h

@@ -117,13 +117,13 @@ def certifyHeapStoreIn {scope : List Type} {src dst : IntegerDecl}
         Heap.Realizes a.heap a.ids after ∧
         Heap.Agrees a.heap (Heap.write a.contents a.ref a.index z) a.ids after ∧
         Heap.Matches r (a.written z (convert_range _ _)) le' after) := by
-  let arg := certifyInteger rhs
-  refine ⟨resources.transfer rfl, .Sassign (Heap.deref r) arg.val, oneStepCosts,
-    ⟨_, _, Heap.correct r, arg.property, rfl⟩, ?_⟩
+  have arg := integer_lowering rhs
+  refine ⟨resources.transfer rfl, .Sassign (Heap.deref r) (lowerInteger rhs.term.tree), oneStepCosts,
+    ⟨_, _, Heap.correct r, arg, rfl⟩, ?_⟩
   rintro ⟨i,a⟩ xi ge fn k e le m ⟨env,ready⟩
-  obtain ⟨range, _, run⟩ := arg.property.evaluate i
+  obtain ⟨range, _, run⟩ := arg.evaluate i
   have cast := int_cast src.kind dst.kind range m
-  rw [← arg.property.type_correct] at cast
+  rw [← arg.type_correct] at cast
   obtain ⟨after, store, world, agree, matched, step⟩ :=
     Heap.Destination.assign ready (z := convertInt dst.kind (value i)) (convert_range _ _)
       (run env ge e m) cast

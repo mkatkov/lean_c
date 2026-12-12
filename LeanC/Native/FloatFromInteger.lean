@@ -78,10 +78,6 @@ theorem float_exact {env : IntegerBindings} {a : FloatTerm Γ fmt} {v : FloatObs
     rw [lowerInteger_type, IntegerTerm.tree_kind]
     exact integer_float_cast _ arg.range _
 
-def certifyFloat {value : Input → FloatObservation} (a : CheckedFloat Γ bindings fmt value) :
-    FloatCode a.scalar :=
-  ⟨lowerFloat a.term, lowerFloat_type _, fun i => float_exact (a.evaluates i)⟩
-
 /-- Cast computed scalar integer results, including earlier floating-point
 comparisons or truncations, without rebuilding a separate integer tree. -/
 def ScalarIntegerCode.toFloat (fmt : BinaryFloatFormat)
