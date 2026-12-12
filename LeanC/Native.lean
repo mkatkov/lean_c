@@ -19,6 +19,7 @@ import LeanC.Native.HeapCalls
 import LeanC.Native.CertifiedOffset
 import LeanC.Native.CertifiedBranch
 import LeanC.Native.AllocationBranch
+import LeanC.Native.ResizeBranch
 import LeanC.Native.CertifiedVolatile
 import LeanC.Native.EffectfulBranch
 import LeanC.Native.ShortCircuit

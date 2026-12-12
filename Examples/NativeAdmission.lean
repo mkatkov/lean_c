@@ -56,8 +56,8 @@ variable {h h' : CHeap Heap.scalarTarget} {ids : Heap.Blocks} {contents : Heap.C
 
 /-- For U16 even the largest positive I64 count fits a U64 byte count.
 The reply is the source allocator's admission input. -/
-theorem agrees (i : Input)
-    (outcome : CAllocationResult (.fresh (heap := h)) (request i) (response i) h') :
+theorem agrees (i : Input) {action : CAllocationAction h}
+    (outcome : CAllocationResult action (request i) (response i) h') :
     decision i ≠ 0 ↔ ∃ ref, outcome.block? = some ref := by
   constructor
   · intro granted

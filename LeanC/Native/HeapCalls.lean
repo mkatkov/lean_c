@@ -41,12 +41,12 @@ def freeCode (id : ident) (a : expr) :=
 
 def allocationCost : CellCost := ⟨fun bytes => bytes + 8⟩
 
-theorem allocation_args {a : expr} {src : IntKind}
+theorem allocation_value {a : expr} {src : IntKind}
     (prepared : CPreparedAllocation scalarTarget ⟨d,count⟩)
     (ty : typeof a = intType src) (range : InRange src count)
     (arg : ExactValue ge e le m a (intValue src count)) :
-    ExactArgs ge e le m [allocationSize d a] [intType .u64]
-      [Vptrofs (sizeWord (offset d count.toNat))] := by
+    InRange .u64 (offset d count.toNat) ∧
+    ExactValue ge e le m (allocationSize d a) (intValue .u64 (offset d count.toNat)) := by
   have positive : 0 < count := prepared.positive
   have fits : offset d count.toNat ≤ 18446744073709551615 :=
     Nat.le_trans (Nat.le_of_eq (payload_eq prepared)) prepared.fits
@@ -73,6 +73,17 @@ theorem allocation_args {a : expr} {src : IntKind}
   have size : ExactValue ge e le m (allocationSize d a) (intValue .u64 (offset d count.toNat)) :=
     binary_exact (intType .u64) (cast_exact (intType .u64) arg cast)
       (integerLiteral_exact .u64 (stride d)) mul
+  exact ⟨inSize,size⟩
+
+theorem allocation_args {a : expr} {src : IntKind}
+    (prepared : CPreparedAllocation scalarTarget ⟨d,count⟩)
+    (ty : typeof a = intType src) (range : InRange src count)
+    (arg : ExactValue ge e le m a (intValue src count)) :
+    ExactArgs ge e le m [allocationSize d a] [intType .u64]
+      [Vptrofs (sizeWord (offset d count.toNat))] := by
+  obtain ⟨_,size⟩ := allocation_value prepared ty range arg
+  have fits : offset d count.toNat ≤ 18446744073709551615 :=
+    Nat.le_trans (Nat.le_of_eq (payload_eq prepared)) prepared.fits
   refine ExactArgs.cons size ?_ .nil
   change some (val.Vlong (longWord (offset d count.toNat))) =
     some (.Vlong (Int64.repr (Ptrofs.unsigned (sizeWord (offset d count.toNat)))))
