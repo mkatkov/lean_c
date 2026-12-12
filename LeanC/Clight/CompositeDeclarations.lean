@@ -90,7 +90,7 @@ def MemberEncoding.word : MemberEncoding α → String × String
   | .bits c w p _ =>
     let role := if p then (if c.volatile then 'p' else 'P') else (if c.volatile then 'b' else 'B')
     let k := IntKind.ofCType c.size c.signed
-    (String.mk [role, FrameDecl.scalarTag (.integer (.fixed k))], slotWord w)
+    (String.ofList [role, FrameDecl.scalarTag (.integer (.fixed k))], slotWord w)
   | .composite u tag v _ => (if u then (if v then "u" else "U") else (if v then "s" else "S"), slotWord tag)
 
 def MemberEncodings.words : MemberEncodings fs → List (String × String)
@@ -107,7 +107,7 @@ def MemberEncoding.inheritVolatile : MemberEncoding α → Type
 
 def MemberEncoding.withVolatile : (d : MemberEncoding α) → MemberEncoding d.inheritVolatile
   | .scalar d => .scalar ⟨⟨d.data.scalar, true⟩, by simp [inheritVolatile, ScalarMemberDecl.type]⟩
-  | .bits c n p h => .bits (inferInstanceAs (CBitfieldCarrier (CTypeQualificationVolatile (CIntType c.size c.signed)))) n p h
+  | .bits c n p h => .bits (inferInstance : CBitfieldCarrier (CTypeQualificationVolatile (CIntType c.size c.signed))) n p h
   | .composite u tag _ ds => .composite u tag true ds
 
 theorem MemberEncoding.inherited_spec (d : MemberEncoding α) :
@@ -132,7 +132,14 @@ instance [ds : MemberEncodings fs] (tag : Option Nat) :
 private theorem scalar_member_decode (d : ScalarMemberDecl) :
     decodeMemberPair (d.word, "") = some (.scalarField d.spec) := by
   obtain ⟨s, v⟩ := d
-  cases v <;> exact congrArg (Option.map NativeMember.scalarField) (ScalarMemberDecl.word_decodes _)
+  have h : readScalarPayload (ScalarMemberDecl.word ⟨s, v⟩) "" =
+      some (.scalarField (ScalarMemberDecl.spec ⟨s, v⟩)) := by
+    change Model.bind1 (fun d => some (NativeMember.scalarField d)) (decodeMember _) = _
+    rw [ScalarMemberDecl.word_decodes]
+    rfl
+  simp only [decodeMemberPair, decodeNativeMember, ObjectModel.letters, ScalarMemberDecl.word,
+    String.toList_ofList]
+  cases v <;> exact h
 
 private theorem bit_width_agrees (c : CBitfieldCarrier α) (w : Nat) (p : Bool) :
     bitWidthOK (.ofCType c.size c.signed) w p = c.widthOK w p := by
@@ -169,7 +176,8 @@ private theorem bit_member_decode (k : IntKind) (w : Nat) (v p : Bool)
     (valid : bitWidthOK k w p = true) :
     let role := if p then (if v then 'p' else 'P') else (if v then 'b' else 'B')
     let tag := FrameDecl.scalarTag (.integer (.fixed k))
-    decodeMemberPair (String.mk [role, tag], slotWord w) = some (.bitField k w v p) := by
+    decodeMemberPair (String.ofList [role, tag], slotWord w) = some (.bitField k w v p) := by
+  simp only [decodeMemberPair, decodeNativeMember, ObjectModel.letters, String.toList_ofList]
   cases p <;> cases v <;>
     change Model.bind1 _ (decodeAddressIndex (slotWord w)) = _ <;>
     rw [slotWord_decode] <;> cases k <;> first | contradiction |

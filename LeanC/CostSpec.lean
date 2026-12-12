@@ -568,7 +568,7 @@ theorem callMem_in_o1 {am dm : Nat → Nat}
   have hmax : BigO (fun n => Nat.max (am n) (dm n)) (fun n => Nat.max (g1 n) (g1 n)) :=
     BigO.max_bound ham hdm
   have hfold : BigO (fun n => Nat.max (g1 n) (g1 n)) g1 := by
-    simpa [g1] using BigO.refl g1
+    exact BigO.refl g1
   exact BigO.trans hmax hfold
 
 /-- Unop `+1` preserves `O1` (shared by unop/cast/deref/index/field). -/
@@ -600,7 +600,7 @@ theorem o1_tern_add {fg ft fe : Nat → Nat}
     BigO.max_bound ht he
   have hmax1 : BigO (fun n => Nat.max (ft n) (fe n)) g1 := by
     have hfold : BigO (fun n => Nat.max (g1 n) (g1 n)) g1 := by
-      simpa [g1] using BigO.refl g1
+      exact BigO.refl g1
     exact BigO.trans hmax hfold
   have hadd : BigO (fun n => fg n + Nat.max (ft n) (fe n)) (fun n => g1 n + g1 n) :=
     BigO.add hg hmax1
@@ -835,7 +835,7 @@ theorem assignMem_in_o1 {rhs : CellCost}
   have hmax : BigO (fun n => Nat.max (rhs.val n) 0) (fun n => Nat.max (g1 n) (g1 n)) :=
     BigO.max_bound h h0
   have hfold : BigO (fun n => Nat.max (g1 n) (g1 n)) g1 := by
-    simpa [g1] using BigO.refl g1
+    exact BigO.refl g1
   exact BigO.trans hmax hfold
 
 theorem declTime_in_o1 {init : StepCost}

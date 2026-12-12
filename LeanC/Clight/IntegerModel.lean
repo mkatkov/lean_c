@@ -1,4 +1,4 @@
-import LeanC.Clight.Model
+import LeanC.Clight.Shared
 
 namespace LeanC.Clight.IntegerModel
 open LeanC.Clight.Model (zmod floorDiv)
@@ -216,10 +216,10 @@ def IntTree.chars : IntTree → List Char
   | .intCompare op l r => l.chars ++ r.chars ++ [op.symbol]
   | .intShift op l r => l.chars ++ r.chars ++ [op.symbol]
 
-def IntTree.word (t : IntTree) := String.mk t.chars
+def IntTree.word (t : IntTree) := String.ofList t.chars
 
 theorem IntTree.word_ascii (t : IntTree) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
-  change t.chars.all _ = true
+  rw [IntTree.word, String.toList_ofList]
   induction t with
   | intLit k z => cases z <;> rw [IntTree.chars, List.all_append, Model.bits_ascii] <;> cases k <;> rfl
   | intSlot k i => rw [IntTree.chars, List.all_append, Model.bits_ascii]; cases k <;> rfl

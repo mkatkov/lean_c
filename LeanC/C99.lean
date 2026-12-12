@@ -39,8 +39,8 @@ abbrev Stmt := Statement Expr
 unit during certification, independently of the native string implementation. -/
 private def splitAtChar (s : String) (separator : Char) : List String :=
   let rec scan (word : List Char) : List Char → List String
-    | [] => [String.mk word.reverse]
-    | c :: cs => if c == separator then String.mk word.reverse :: scan [] cs
+    | [] => [String.ofList word.reverse]
+    | c :: cs => if c == separator then String.ofList word.reverse :: scan [] cs
                  else scan (c :: word) cs
   scan [] s.toList
 
@@ -58,7 +58,7 @@ private def between? (s left right : String) : Option String := do
   let chars := s.toList
   guard (left.toList.isPrefixOf chars && right.toList.reverse.isPrefixOf chars.reverse &&
     left.length + right.length ≤ chars.length)
-  return String.mk ((chars.drop left.length).take (chars.length - left.length - right.length))
+  return String.ofList ((chars.drop left.length).take (chars.length - left.length - right.length))
 
 private def expr? (s : String) : Option Expr := do
   if let some a := atom? s then return .atom a

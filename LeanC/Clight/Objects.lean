@@ -49,7 +49,7 @@ def scalarTag : ScalarDecl → Char
   | .integer d => Char.ofNat (48 + kindNumber d.kind)
   | .floating .binary32 => 'S' | .floating .binary64 => 'D'
 def word : FrameDecl → String
-  | .localVar d => String.mk ['L', scalarTag d] | .temp d => String.mk ['T', scalarTag d]
+  | .localVar d => String.ofList ['L', scalarTag d] | .temp d => String.ofList ['T', scalarTag d]
 
 theorem word_decodes (d : FrameDecl) : decodeEntry d.word = some d.entry := by
   cases d with

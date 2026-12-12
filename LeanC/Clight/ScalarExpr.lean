@@ -163,7 +163,7 @@ def chars : {d : ScalarDecl} → ScalarTerm Γ d → List Char
   | _, .fromFloat k a => intTag k :: a.chars
   | _, .floatCast fmt a => floatTag fmt :: a.chars
   | _, .fromInteger fmt a => floatTag fmt :: a.chars
-def word (a : ScalarTerm Γ d) := String.mk a.chars
+def word (a : ScalarTerm Γ d) := String.ofList a.chars
 
 theorem word_ascii (a : ScalarTerm Γ d) : a.chars.all (fun c => decide (c.toNat < 128)) = true := by
   induction a with
@@ -179,23 +179,23 @@ theorem word_ascii (a : ScalarTerm Γ d) : a.chars.all (fun c => decide (c.toNat
 theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.tree := by
   induction a with
   | floatDivide l r _ _ =>
-    change bind1 decodeScalarPacket (decodeInt (IntTree.intDiv .quotient l.packet r.packet).word) = _
-    rw [IntegerModel.decode_word]
+    change bind1 decodeScalarPacket (decodeInt (String.ofList (IntTree.intDiv .quotient l.packet r.packet).word.toList)) = _
+    rw [String.ofList_toList, IntegerModel.decode_word]
     exact packet_decodes (.floatDivide l r)
   | floatRing op l r _ _ =>
-    change bind1 decodeScalarPacket (decodeInt (IntTree.intRing op l.packet r.packet).word) = _
-    rw [IntegerModel.decode_word]
+    change bind1 decodeScalarPacket (decodeInt (String.ofList (IntTree.intRing op l.packet r.packet).word.toList)) = _
+    rw [String.ofList_toList, IntegerModel.decode_word]
     exact packet_decodes (.floatRing op l r)
   | floatCompare op l r _ _ =>
-    change bind1 decodeScalarPacket (decodeInt (IntTree.intCompare op l.packet r.packet).word) = _
-    rw [IntegerModel.decode_word]
+    change bind1 decodeScalarPacket (decodeInt (String.ofList (IntTree.intCompare op l.packet r.packet).word.toList)) = _
+    rw [String.ofList_toList, IntegerModel.decode_word]
     exact packet_decodes (.floatCompare op l r)
   | integer a =>
-    change bind1 _ (decodeInt a.tree.word) = _
-    rw [IntegerModel.decode_word]; rfl
+    change bind1 _ (decodeInt (String.ofList a.tree.word.toList)) = _
+    rw [String.ofList_toList, IntegerModel.decode_word]; rfl
   | floating a =>
-    change bind1 _ (decodeFloat a.word) = _
-    rw [a.word_decodes]; rfl
+    change bind1 _ (decodeFloat (String.ofList a.word.toList)) = _
+    rw [String.ofList_toList, a.word_decodes]; rfl
   | floatNeg a ih =>
     change bind1 _ (decodeScalarChars a.chars) = _
     rw [ih]
@@ -326,9 +326,11 @@ def toIntegerExact (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f
 theorem word_correct (a : CheckedScalarExpr Γ env d f) :
     decodeScalar a.term.word = some a.term.tree ∧ scalarKind a.term.tree = d.kind ∧
     ∀ x, scalarWordValue (env x) a.term.word = some (d.observe (f x)) := by
-  refine ⟨a.term.decode_chars, a.term.tree_kind, fun x => ?_⟩
-  change bind1 _ (decodeScalarChars a.term.chars) = _
-  rw [a.term.decode_chars]
+  have decoded : decodeScalar a.term.word = some a.term.tree := by
+    change decodeScalarChars (String.ofList a.term.chars).toList = _
+    rw [String.toList_ofList, a.term.decode_chars]
+  refine ⟨decoded, a.term.tree_kind, fun x => ?_⟩
+  rw [scalarWordValue, decoded]
   exact (a.evaluates x).correct
 end CheckedScalarExpr
 end LeanC.Clight

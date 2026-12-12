@@ -54,7 +54,7 @@ def floatMeaning (lookup : IntegerBindings) (t : FloatTree) : Option FloatObserv
 
 private abbrev letters := String.toList
 private abbrev byteCode := Char.toNat
-private abbrev fromLetters := String.mk
+private abbrev fromLetters := String.ofList
 
 def readFloatNode (c : Nat) (t : IntTree) : Option FloatTree := float_shared% "readFloatNode"
 def decodeFloat (w : String) : Option FloatTree := float_shared% "decodeFloat"
@@ -86,13 +86,13 @@ def tree : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → FloatTree
   | _, .fromInteger fmt a => .floatIntNode fmt a.tree
 
 def word : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → String
-  | fmt, .literal a => String.mk ((match fmt with | .binary32 => 'f' | .binary64 => 'd') :: a.word.toList)
-  | _, .fromInteger fmt a => String.mk ((match fmt with | .binary32 => 'F' | .binary64 => 'D') :: a.tree.word.toList)
+  | fmt, .literal a => String.ofList ((match fmt with | .binary32 => 'f' | .binary64 => 'd') :: a.word.toList)
+  | _, .fromInteger fmt a => String.ofList ((match fmt with | .binary32 => 'F' | .binary64 => 'D') :: a.tree.word.toList)
 
 theorem word_ascii (t : FloatTerm Γ fmt) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
   cases t with
-  | literal a => cases fmt <;> exact a.word_correct.1
-  | fromInteger a => cases fmt <;> exact a.tree.word_ascii
+  | literal a => cases fmt <;> rw [word, String.toList_ofList] <;> exact a.word_correct.1
+  | fromInteger a => cases fmt <;> rw [word, String.toList_ofList] <;> exact a.tree.word_ascii
 
 theorem word_decodes (t : FloatTerm Γ fmt) : decodeFloat t.word = some t.tree := by
   cases t with
@@ -101,11 +101,13 @@ theorem word_decodes (t : FloatTerm Γ fmt) : decodeFloat t.word = some t.tree :
     unfold floatLiteralBits FloatLiteral.word at h
     rw [IntegerModel.decode_word] at h
     simp only [Model.bind1] at h
+    simp only [decodeFloat, word, FloatModel.letters, fromLetters, String.toList_ofList, String.ofList_toList]
     cases fmt <;> change (Model.bind1 _ (decodeInt (IntTree.intLit _ _).word)) = _ <;> rw [IntegerModel.decode_word]
     all_goals
       change (Model.bind1 _ (readFloatBits _ _)) = _
       rw [h]; rfl
   | fromInteger a =>
+    simp only [decodeFloat, word, FloatModel.letters, fromLetters, String.toList_ofList, String.ofList_toList]
     cases fmt <;> change (Model.bind1 _ (decodeInt a.tree.word)) = _ <;> rw [IntegerModel.decode_word] <;> rfl
 
 inductive Evaluates (env : IntegerBindings) : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → FloatObservation → Prop

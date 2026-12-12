@@ -1,11 +1,20 @@
 name = "lean_c"
 version = "0.1.0"
-defaultTargets = ["test", "emitClightAllocation"]
+defaultTargets = ["test", "emitClightAllocation", "LeanC", "Examples"]
+
+[[require]]
+name = "compcert4lean"
+git = "https://github.com/fanlong/compcert4lean.git"
+rev = "7bf26a4c66bd06d91c8dae9256e02415c7925c68"
 
 [[lean_lib]]
 name = "LeanC"
-globs = ["LeanC.*"]
-needs = ["@/i32ModelSource", "@/integerModelSource", "@/floatModelSource", "@/objectModelSource"]
+globs = ["LeanC.+"]
+
+[[lean_lib]]
+name = "RocqModels"
+srcDir = "Clight"
+needs = ["@/i32ModelSource", "@/integerModelSource", "@/floatModelSource", "@/objectModelSource", "@/clightProgramSource"]
 
 [[input_file]]
 name = "i32ModelSource"
@@ -29,8 +38,7 @@ globs = ["Tests.*"]
 
 [[lean_lib]]
 name = "Examples"
-globs = ["Examples.*"]
-needs = ["@/clightProgramSource"]
+globs = ["Examples.+"]
 
 [[input_file]]
 name = "clightProgramSource"

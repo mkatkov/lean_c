@@ -157,7 +157,7 @@ open IntKind BinaryFloatFormat List FloatObservation FloatUnaryOp IntTree UnaryI
 @[match_pattern] private abbrev None {α} := @Option.none α
 private abbrev sameN (a b : Nat) := decide (a = b)
 private abbrev byteCode := Char.toNat
-private abbrev fromLetters := String.mk
+private abbrev fromLetters := String.ofList
 private abbrev letters := String.toList
 
 inductive ScalarKind where | scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat)

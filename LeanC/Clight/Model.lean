@@ -1,4 +1,3 @@
-import LeanC.Clight.Shared
 import LeanC.Verification
 
 namespace LeanC.Clight.Model
@@ -18,38 +17,52 @@ open Op Tree Kind
 
 open List
 
-@[match_pattern] private abbrev Some {α} := @Option.some α
-@[match_pattern] private abbrev None {α} := @Option.none α
-private abbrev zadd := Int.add
-private abbrev zsub := Int.sub
-private abbrev zmul := Int.mul
-private abbrev zquot := Int.tdiv
-private abbrev zrem := Int.tmod
-private abbrev zneg := Int.neg
-private abbrev toZ := Int.ofNat
+/- Interpret the shared models' Rocq `Z.div` and `Z.modulo` with floor
+division, including negative divisors. The source C operators use tdiv/tmod. -/
+abbrev floorDiv := Int.fdiv
+abbrev zmod := Int.fmod
+
 private abbrev leZ (x y : Int) := decide (x ≤ y)
 private abbrev zeroZ (z : Int) := decide (z = 0)
 private abbrev both := Bool.and
 
-def checked (z : Int) : Option Int := i32_shared% "checked"
+def checked (z : Int) : Option Int :=
+  if both (leZ (Int.neg 2147483648) z) (leZ z 2147483647) then some z else none
 theorem checked_eq (z : Int) : checked z = checkedI32 z := by
-  simp [checkedI32, checked, intFits, intMinMax, leZ, both, zneg] <;> rfl
+  change (if (decide (-2147483648 ≤ z) && decide (z ≤ 2147483647)) then some z else none) =
+    (if decide (-2147483648 ≤ z ∧ z ≤ 2147483647) then some z else none)
+  simp
 
-def bind1 (f : α → Option β) (x : Option α) : Option β := i32_shared% "bind1"
-def bind2 (f : α → α → Option β) (x y : Option α) : Option β := i32_shared% "bind2"
-def division (x y result : Int) : Option Int := i32_shared% "division"
+def bind1 (f : α → Option β) (x : Option α) : Option β := match x with | some v => f v | none => none
+def bind2 (f : α → α → Option β) (x y : Option α) : Option β :=
+  match x, y with | some l, some r => f l r | _, _ => none
+def division (x y result : Int) : Option Int :=
+  if zeroZ y then none else bind1 (fun _ => checked result) (checked (Int.tdiv x y))
 theorem division_eq (x y result : Int) : division x y result =
     (if y = 0 then none else (checkedI32 (x.tdiv y)).bind fun _ => checkedI32 result) := by
-  by_cases d : y = 0 <;> simp [division, zeroZ, d, zquot, checked_eq]
+  by_cases d : y = 0 <;> simp [division, zeroZ, d, checked_eq]
   cases checkedI32 (x.tdiv y) <;> rfl
 
-def chooseOp (op : Op) (a s m q r : α) : α := i32_shared% "chooseOp"
-def applyOp (op : Op) (x y : Int) : Option Int := i32_shared% "applyOp"
-def checkedNeg (z : Int) := i32_shared% "checkedNeg"
-def checkedByte (z : Int) : Option Int := i32_shared% "checkedByte"
-def byteValue (z : Int) : Int := i32_shared% "byteValue"
-def resultKind (t : Tree) : Kind := i32_shared% "resultKind"
-def meaning (lookup : Nat → Option Int) (t : Tree) : Option Int := i32_shared% "meaning"
+def chooseOp (op : Op) (a s m q r : α) : α :=
+  match op with | plusOp => a | minusOp => s | timesOp => m | quotOp => q | remOp => r
+def applyOp (op : Op) (x y : Int) : Option Int :=
+  chooseOp op (checked (Int.add x y)) (checked (Int.sub x y)) (checked (Int.mul x y))
+              (division x y (Int.tdiv x y)) (division x y (Int.tmod x y))
+def checkedNeg (z : Int) := checked (Int.neg z)
+def checkedByte (z : Int) : Option Int := if both (leZ 0 z) (leZ z 255) then some z else none
+def byteValue (z : Int) : Int := zmod z 256
+def resultKind (t : Tree) : Kind :=
+  match t with
+  | byteSlot _ => unsignedByte | byteLiteral _ => unsignedByte | narrow _ => unsignedByte
+  | _ => signedInt
+def meaning (lookup : Nat → Option Int) (t : Tree) : Option Int :=
+  match t with
+  | slot i => bind1 checked (lookup i) | literal z => checked z
+  | neg a => bind1 checkedNeg (meaning lookup a)
+  | binary op l r => bind2 (applyOp op) (meaning lookup l) (meaning lookup r)
+  | byteSlot i => bind1 checkedByte (lookup i) | byteLiteral n => checkedByte (Int.ofNat n)
+  | narrow a => bind1 (fun z => some (byteValue z)) (meaning lookup a)
+  | promote a => meaning lookup a
 
 theorem checkedByte_eq (z : Int) :
     checkedByte z = (if 0 ≤ z ∧ z ≤ 255 then some z else none) := by
@@ -59,23 +72,39 @@ structure State where
   digits : Option Nat
   stack : List Tree
 open State
-@[match_pattern] private abbrev state := State.mk
 
-def magnitude (s : State) : Nat := i32_shared% "magnitude"
-def digit (bit : Nat) (s : State) : Option State := i32_shared% "digit"
-def push (leaf : Nat → Tree) (s : State) : Option State := i32_shared% "push"
-def positiveLit (n : Nat) : Tree := i32_shared% "positiveLit"
-def negativeLit (n : Nat) : Tree := i32_shared% "negativeLit"
-def unary (operation : Tree → Tree) (s : State) : Option State := i32_shared% "unary"
-def pairOp (op : Op) (s : State) : Option State := i32_shared% "pairOp"
-def wireStep (c : Nat) (s : State) : Option State := i32_shared% "wireStep"
+def magnitude (s : State) : Nat := match digits s with | some n => n | none => 0
+def digit (bit : Nat) (s : State) : Option State :=
+  some (State.mk (some (2 * magnitude s + bit)) (stack s))
+def push (leaf : Nat → Tree) (s : State) : Option State := some (State.mk none (leaf (magnitude s) :: stack s))
+def positiveLit (n : Nat) : Tree := literal (Int.ofNat n)
+def negativeLit (n : Nat) : Tree := literal (Int.sub (Int.neg 1) (Int.ofNat n))
+def unary (operation : Tree → Tree) (s : State) : Option State :=
+  match digits s, stack s with
+  | none, t :: rest => some (State.mk none (operation t :: rest)) | _, _ => none
+def pairOp (op : Op) (s : State) : Option State :=
+  match digits s, stack s with
+  | none, r :: l :: rest => some (State.mk none (binary op l r :: rest)) | _, _ => none
+def wireStep (c : Nat) (s : State) : Option State :=
+  match c with
+  | 48 => digit 0 s | 49 => digit 1 s
+  | 118 => push slot s | 105 => push positiveLit s | 106 => push negativeLit s
+  | 126 => unary neg s
+  | 98 => push byteSlot s | 117 => push byteLiteral s
+  | 110 => unary narrow s | 112 => unary promote s
+  | 43 => pairOp plusOp s | 45 => pairOp minusOp s | 42 => pairOp timesOp s
+  | 47 => pairOp quotOp s | 37 => pairOp remOp s
+  | _ => none
 
-private abbrev byteCode := Char.toNat
-private abbrev letters := String.toList
-def scan (w : List Char) (s : State) : Option State := i32_shared% "scan"
-def decode (w : String) : Option Tree := i32_shared% "decode"
+def scan (w : List Char) (s : State) : Option State :=
+  match w with
+  | nil => some s
+  | c :: rest => bind1 (scan rest) (wireStep (c.toNat) s)
+def decode (w : String) : Option Tree :=
+  match scan (w.toList) (State.mk none nil) with
+  | some (State.mk none (t :: nil)) => some t | _ => none
 
-def wordValue (lookup : Nat → Option Int) (w : String) : Option Int := i32_shared% "wordValue"
+def wordValue (lookup : Nat → Option Int) (w : String) : Option Int := bind1 (meaning lookup) (decode w)
 
 private def bitDigits : Nat → Nat → List Char
   | 0, _ => []
@@ -98,7 +127,7 @@ def Tree.chars : Tree → List Char
   | .neg t => t.chars ++ ['~']
   | .binary op l r => l.chars ++ r.chars ++ [op.symbol]
 
-def Tree.word (t : Tree) := String.mk t.chars
+def Tree.word (t : Tree) := String.ofList t.chars
 
 private theorem bitDigits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c => decide (c.toNat < 128)) = true := by
   induction fuel generalizing n with
@@ -110,9 +139,12 @@ private theorem bitDigits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c =
     · rw [List.all_append, ih]
       split <;> rfl
 
+private theorem word_toList (t : Tree) : t.word.toList = t.chars := by
+  exact String.toList_ofList
+
 /-- Every character at the interchange boundary fits in one ASCII byte. -/
 theorem Tree.word_ascii (t : Tree) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
-  change t.chars.all _ = true
+  rw [word_toList]
   induction t with
   | slot i | byteSlot i | byteLiteral i => rw [Tree.chars, List.all_append, bits, bitDigits_ascii]; rfl
   | literal z =>
@@ -196,7 +228,7 @@ private theorem scan_chars (t : Tree) (stack : List Tree) :
 /-- The public word identifies this exact constructor tree, including every
 operand slot, signed literal and operand order. -/
 theorem decode_word (t : Tree) : decode t.word = some t := by
-  simp [decode, Tree.word, scan_chars]
+  simp only [decode, word_toList, scan_chars]
 
 theorem word_injective {l r : Tree} (same : l.word = r.word) : l = r := by
   have h := congrArg decode same

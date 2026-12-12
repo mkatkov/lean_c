@@ -27,7 +27,8 @@ def stringExtent (s : String) : Nat := s.utf8ByteSize + 1
 def stringBytes (s : String) : List UInt8 := s.toUTF8.data.toList ++ [0]
 
 theorem stringBytes_length (s : String) : (stringBytes s).length = stringExtent s := by
-  simp [stringBytes, stringExtent, ← String.size_toUTF8, ByteArray.size]
+  simp only [stringBytes, stringExtent, List.length_append, Array.length_toList, List.length_cons, List.length_nil]
+  rfl
 
 /-- Fixed-width octal escapes cannot consume a digit from the following byte. -/
 private def stringByteChars (b : UInt8) : List Char :=
@@ -35,7 +36,7 @@ private def stringByteChars (b : UInt8) : List Char :=
   if 32 ≤ n && n ≤ 126 && n != 34 && n != 92 && n != 63 then [Char.ofNat n]
   else ['\\', Char.ofNat (48 + n / 64), Char.ofNat (48 + n / 8 % 8), Char.ofNat (48 + n % 8)]
 
-def emitString (s : String) : String := String.mk ('"' :: s.toUTF8.data.toList.flatMap stringByteChars ++ ['"'])
+def emitString (s : String) : String := String.ofList ('"' :: s.toUTF8.data.toList.flatMap stringByteChars ++ ['"'])
 
 /-- Intrinsically typed C literal. Equality proofs are trailing `α = …` args
 so `rfl` discharges them at use sites.

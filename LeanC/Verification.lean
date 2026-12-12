@@ -59,7 +59,8 @@ theorem I32EvaluatesIn.inRange {e : CExpr Γ CInt32Type} {v} (evaluated : I32Eva
     cases evaluated <;> try assumption
     case div h => exact h.2
     case var => exact (env.valid _ _ ‹_›).2
-  simpa [intFits, intMinMax] using fits
+  change decide (-2147483648 ≤ v ∧ v ≤ 2147483647) = true at fits
+  exact of_decide_eq_true fits
 
 /-- Accept exactly the values representable as a signed 32-bit integer. -/
 def checkedI32 (v : Int) : Option Int :=

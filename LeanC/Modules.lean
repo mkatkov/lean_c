@@ -14,7 +14,7 @@ a proof that every member fits the envelope).
 P2 E4: vacuous True soundness field deleted; only real
 `moduleAllBodiesFit` remains. -/
 structure CModule where
-  (funcs : List CFunc)
+  (funcs : List CFunc.{u})
   (pool : List LiteralPoolEntry)
 
 /-- Worst declared time over member funcs (module envelope, N1

@@ -62,7 +62,7 @@ structure ScalarMemberDecl where
 
 namespace ScalarMemberDecl
 def spec (d : ScalarMemberDecl) : PlainMember := .plainMember d.scalar.kind d.volatile
-def word (d : ScalarMemberDecl) := String.mk [if d.volatile then 'V' else 'F', FrameDecl.scalarTag d.scalar]
+def word (d : ScalarMemberDecl) := String.ofList [if d.volatile then 'V' else 'F', FrameDecl.scalarTag d.scalar]
 def type (parentVol : Bool) (d : ScalarMemberDecl) : Type :=
   if d.volatile || parentVol then CTypeQualificationVolatile d.scalar.type else d.scalar.type
 

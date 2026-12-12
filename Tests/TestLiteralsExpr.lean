@@ -214,7 +214,7 @@ private def fractional : CheckedFloat Γ env .binary32 (fun _ => .bitPattern 0x4
 example (x : Input) : ScalarModel.scalarWordValue (env x)
     (((fractional (Γ := Γ) (env := env)).scalar.toInteger .u8).toFloat .binary64).term.word =
       some (.floatResult (.roundedValue 44 false)) := by
-  rw [CheckedScalarExpr.word_correct _ |>.2.2 x]
+  rw [(((fractional (Γ := Γ) (env := env)).scalar.toInteger .u8).toFloat .binary64).word_correct.2.2 x]
   change some (ScalarModel.ScalarObservation.floatResult (.roundedValue (roundInteger .binary64 44) false)) = _
   rw [roundInteger_of_binade _ 5 (by decide) (by decide)]; rfl
 
@@ -541,8 +541,8 @@ private def table : CheckedStaticLiteral := ⟨.table .s16 #v[-32768, 2, 32767] 
 
 example : (StaticLiteral.string "é").values = [195, 169, 0] := rfl
 example : stringExtent "" = 1 := rfl
-example : stringBytes (String.mk ['a', Char.ofNat 0, 'b']) = [97, 0, 98, 0] := rfl
-example : emitString (String.mk [Char.ofNat 0, '7', '"', Char.ofNat 92]) = "\"\\0007\\042\\134\"" := rfl
+example : stringBytes (String.ofList ['a', Char.ofNat 0, 'b']) = [97, 0, 98, 0] := rfl
+example : emitString (String.ofList [Char.ofNat 0, '7', '"', Char.ofNat 92]) = "\"\\0007\\042\\134\"" := rfl
 example : ObjectModel.decodeStorage utf8.source.form utf8.source.words = some [195, 169, 0] := utf8.word_correct
 example : ObjectModel.staticElement utf8.source.form utf8.source.words (CheckedStaticLiteral.indexWord 2) = some 0 :=
   utf8.index_correct ⟨2, by decide⟩

@@ -228,7 +228,7 @@ theorem time_seq_o1 (K₁ K₂ : Nat) :
   show BigO _ g1
   have h : BigO (fun n => K₁ + K₂) g1 :=
     BigO.const_le_one _ (fun _ => Nat.le_refl _)
-  simpa using h
+  exact h
 
 /-- Branching two `O1` times stays `O1` (`max 1 1 + 1 = 2 =O 1`). -/
 theorem time_branch_o1 :
@@ -237,6 +237,6 @@ theorem time_branch_o1 :
   show BigO _ g1
   have h : BigO (fun _ : Nat => Nat.max 1 1 + 1) g1 :=
     BigO.const_le_one _ (K := 2) (fun _ => by decide)
-  simpa using h
+  exact h
 
 end LeanC

@@ -66,11 +66,6 @@ private theorem I32.read_toExpr {Γ} [CContext Γ] (t : I32 Γ) :
   induction t <;> simp_all [toExpr, readTree, tree, emitUnOp, emitBinOp,
     IsCUnOp.emitUn, IsCBinOp.emitBin]
 
-/-- Input-independent encoding of an existing expression. Its preservation
-theorem below requires the built-in signed-I32 evaluation judgment. -/
-private def i32Word? {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) : Option String :=
-  Model.Tree.word <$> readTree e
-
 /-- Every existing derivation on a CExpr has an exact representative in the
 scoped syntax, even if the client built the CExpr directly. -/
 theorem I32.covers {Γ} [CContext Γ] {env : I32Bindings Γ} {e z}
@@ -168,6 +163,22 @@ theorem I32.word_correct {Γ} [CContext Γ] (t : I32 Γ) {env : I32Bindings Γ} 
 def I32.Admitted {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) : Prop :=
   ∃ t : I32 Γ, t.toExpr = e
 
+/-- Reify the original expression once. Membership ensures that every node
+uses the built-in signed operators, including on inputs where they are undefined. -/
+def I32.reify {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) (h : Admitted e) : Model.Tree :=
+  (readTree e).get (by obtain ⟨t, rfl⟩ := h; simp [t.read_toExpr])
+
+theorem I32.reify_exact {Γ} [CContext Γ] (t : I32 Γ) (h : Admitted t.toExpr) :
+    reify t.toExpr h = t.tree := by
+  simp [reify, t.read_toExpr]
+
+theorem I32.reify_iff {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) (h : Admitted e)
+    (env : I32Bindings Γ) (z : Int) :
+    Model.meaning env.lookup (reify e h) = some z ↔ I32EvaluatesIn env e z := by
+  obtain ⟨t, rfl⟩ := h
+  rw [reify_exact t ⟨t, rfl⟩, t.meaning_agrees]
+  exact ⟨t.evaluates_of_eval env, I32EvaluatesIn.agrees⟩
+
 /-- On the built-in syntax, decoding and evaluation recover exactly the native
 source derivations, including their definedness domain. -/
 theorem I32.word_iff {Γ} [CContext Γ] (t : I32 Γ) (env : I32Bindings Γ) (z : Int) :
@@ -182,19 +193,16 @@ theorem I32.word_iff {Γ} [CContext Γ] (t : I32 Γ) (env : I32Bindings Γ) (z :
 original public expression. Its certificate covers every environment and value. -/
 def I32.encode {Γ} [CContext Γ] (e : CExpr Γ CInt32Type) (h : Admitted e) :
     { w : String // ∀ env z, Model.wordValue env.lookup w = some z ↔ I32EvaluatesIn env e z } := by
-  have present : (i32Word? e).isSome := by
-    obtain ⟨t, rfl⟩ := h
-    simp [i32Word?, t.read_toExpr]
-  refine ⟨(i32Word? e).get present, ?_⟩
-  obtain ⟨t, rfl⟩ := h
-  simpa only [i32Word?, t.read_toExpr, Option.map_some, Option.get_some] using t.word_iff
+  refine ⟨(reify e h).word, fun env z => ?_⟩
+  rw [Model.wordValue, Model.decode_word]
+  exact reify_iff e h env z
 
 theorem I32.encode_exact {Γ} [CContext Γ] {e : CExpr Γ CInt32Type} (h : Admitted e) :
     ∃ t : I32 Γ, t.toExpr = e ∧ (encode e h).val = t.tree.word ∧
       Model.decode (encode e h).val = some t.tree := by
   obtain ⟨t, rfl⟩ := h
   have word : (encode t.toExpr ⟨t, rfl⟩).val = t.tree.word := by
-    simp [encode, i32Word?, t.read_toExpr]
+    exact congrArg Model.Tree.word (reify_exact t _)
   exact ⟨t, rfl, word, word.symm ▸ Model.decode_word _⟩
 
 /-- Compatibility entry point for callers with a defined source run. -/
@@ -254,7 +262,8 @@ theorem word_correct {f} (a : CheckedI32 env f) (x) :
 
 private theorem remainder_fits (x y : Int) (nonzero : y ≠ 0)
     (range : -2147483648 ≤ y ∧ y ≤ 2147483647) : intFits .I32 true (x.tmod y) = true := by
-  simp only [intFits, intMinMax, decide_eq_true_eq]
+  apply decide_eq_true
+  change -2147483648 ≤ x.tmod y ∧ x.tmod y ≤ 2147483647
   by_cases positive : 0 < y
   · have upper := Int.tmod_lt_of_pos x positive
     have lower := Int.lt_tmod_of_pos x positive

@@ -20,7 +20,7 @@ namespace LeanC
 stored site list — call-site lists are computed `flatMap` defs below,
 D9. P2 E4: vacuous True soundness field deleted). -/
 structure CProgram where
-  (mods : List CModule)
+  (mods : List CModule.{u})
   (main : String)
   (pool : List LiteralPoolEntry)
 

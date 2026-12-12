@@ -74,7 +74,7 @@ theorem o1_max_o1_mem {f h : Nat → Nat}
   have hmax : BigO (fun n => Nat.max (f n) (h n)) (fun n => Nat.max (g1 n) (g1 n)) :=
     BigO.max_bound hf hh
   have hfold : BigO (fun n => Nat.max (g1 n) (g1 n)) g1 := by
-    simpa [g1] using BigO.refl g1
+    exact BigO.refl g1
   exact BigO.trans hmax hfold
 
 /-- Fixed-`iters` loop of `O1` bodies stays `O1` (time, iterated `add`). -/
@@ -84,7 +84,7 @@ theorem forNTime_in_o1 (iters : Nat) (body : Nat → StepCost)
   induction iters with
   | zero =>
     show BigO (fun n => forNTimeAux 0 body n) g1
-    simpa [forNTimeAux] using (bigO_zero_le_one : BigO gZero g1)
+    exact bigO_zero_le_one
   | succ k ih =>
     show BigO (fun n => forNTimeAux (k + 1) body n) g1
     simp only [forNTimeAux]
@@ -97,7 +97,7 @@ theorem forNMem_in_o1 (iters : Nat) (body : Nat → CellCost)
   induction iters with
   | zero =>
     show BigO (fun n => forNMemAux 0 body n) g1
-    simpa [forNMemAux] using (bigO_zero_le_one : BigO gZero g1)
+    exact bigO_zero_le_one
   | succ k ih =>
     show BigO (fun n => Nat.max (forNMemAux k body n) ((body k).val n)) g1
     exact o1_max_o1_mem ih (h k)

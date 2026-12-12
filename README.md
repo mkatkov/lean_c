@@ -2,15 +2,28 @@
 
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
-Lean and Rocq check source and target theorems separately. Applying them together to a general Lean expression assumes the two interpretations of its encoded word agree. The published allocation program has an independent Rocq proof for its exact Clight AST. [Proof boundary](doc/clight.md#how-the-two-kernels-interact)
+**The primary target is x86-64 Linux Clight in CompCert4Lean.** Lean checks the original signed-I32 arithmetic expressions and the checked U8/I32 constructors against the exact Clight expressions returned by the compiler interface. For each defined input the target has the declared type and a unique value. This includes truncating division and remainder, byte promotion and narrowing modulo 256. The theorem applies to the AST under the pinned semantics. Compiling printed C or running a binary involves additional steps. [Native proofs](doc/clight.md#clight-in-the-lean-kernel)
 
-For every defined signed-I32 expression over variables, literals, negation, addition, subtraction, multiplication, division and remainder, the lowered Clight expression has the same unique value. The U8/I32 extension proves that adding two bytes produces their exact signed-int sum and that explicit narrowing reduces it modulo 256. The checked integer interface covers signed and unsigned 8-, 16-, 32- and 64-bit conversions, and pure integer operators. It proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the value of every admitted operation. Lean and Rocq check these theorems for arbitrary admitted trees and inputs before export. [Integer theorems](doc/clight.md#integer-conversions-at-all-four-widths)
+Signed-I32 conditionals, `&&` and `||` have a native statement lowering. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
+
+The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
+
+```bash
+lake build +Examples.NativeControl
+lake env lean Clight/CompCert4LeanProbe.lean
+```
+
+## Coverage being migrated from Rocq
+
+The remaining AArch64 work uses separate Lean source and Rocq target proofs. Their common expression encoding leaves a mathematical correspondence obligation when combining them. The published allocation program has its own Rocq proof for its exact Clight AST. The [migration plan](doc/expression_hardening.md#retiring-the-rocq-build) tracks what must be preserved before deleting the `.v` files. [Proof boundary](doc/clight.md#how-the-two-kernels-interact)
+
+The checked integer interface covers signed and unsigned 8-, 16-, 32- and 64-bit conversions, and pure integer operators. It proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the value of every admitted operation. Lean and Rocq check these theorems for arbitrary admitted trees and inputs before export. [Integer theorems](doc/clight.md#integer-conversions-at-all-four-widths)
 
 Binary32 and binary64 literals now carry a proof that their Clight value preserves every bit, including signed zero and NaN payloads. Checked integer and floating expressions support nested casts in both directions. The proofs cover nearest-even rounding, truncation, the exact failure domain and narrowing, including conversion between the two floating formats. Floating negation, logical negation, all six comparisons, addition, subtraction, multiplication and division are certified on arbitrary checked operands. [Floating literals and casts](doc/clight.md#floating-point-literals) · [Unary operators](doc/clight.md#floating-unary-operators) · [Comparisons](doc/clight.md#floating-comparisons) · [Arithmetic](doc/clight.md#floating-addition-subtraction-and-multiplication) · [Division](doc/clight.md#floating-division)
 
 A checked local address identifies the fresh block allocated by Clight and the extent released at scope exit. For structs and unions with ordinary scalar members, Lean field selection checks the declared member and Rocq certifies the resulting Clight declaration, qualified type, offset and live storage range. [Local addresses](doc/clight.md#addressable-locals) · [Member projections](doc/clight.md#struct-and-union-member-locations)
 
-The allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
+The Rocq allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
 
 ```bash
 lake build Examples.ClightAllocation
