@@ -79,6 +79,29 @@ theorem binary (l : ScalarCost a b p) (r : ScalarCost c d q) :
   exact (l.seq r).op
 
 end ScalarCost
+
+/-- Charge both expressions and the store, using the same rule for
+an indirect destination and a member selected from a local. -/
+theorem constantAssignment {scope : List Type} {α β : Type} [IsCType α] [IsCType β]
+    {dst : CExpr (ScopedDraft scope) α} {arg : CExpr (ScopedDraft scope) β}
+    (left : ∀ n, exprTimeFn dst n = exprTimeFn dst 0 ∧ exprMemFn dst n = 0)
+    (right : arg.scalarCost) :
+    ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) dst (storeRhs arg) := by
+  refine .derive ⟨⟨True.intro,?_⟩,?_⟩
+  · apply constant_work
+    intro n
+    change (dst.resource work).val n + ((arg.resource work).val n + 1) ≤
+      (dst.resource work).val 0 + ((arg.resource work).val 0 + 1)
+    rw [(dst.standard n).1,(dst.standard 0).1,(arg.standard n).1,(arg.standard 0).1,
+      (right n).1,(left n).1]
+    exact Nat.le_refl _
+  · apply constant_cells
+    intro n
+    change max ((dst.resource scratch).val n) (max ((arg.resource scratch).val n) 0) ≤ _
+    rw [(dst.standard n).2,(arg.standard n).2,(right n).2.1,(left n).2]
+    simp only [Nat.max_self,Nat.zero_le]
+
 end CExpr
 
 namespace Clight

@@ -11,8 +11,10 @@ import LeanC.Native.CertifiedExpression
 import LeanC.Native.Construction
 import LeanC.Native.CertifiedField
 import LeanC.Native.CertifiedArrayField
+import LeanC.Native.ArrayConstruction
 import LeanC.Native.EffectfulIndex
 import LeanC.Native.CertifiedUpdate
+import LeanC.Native.FieldConstruction
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic
 import LeanC.Native.CertifiedComputedIndex

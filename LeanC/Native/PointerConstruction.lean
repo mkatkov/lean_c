@@ -44,27 +44,10 @@ private theorem evaluation (h : Defined p env ref first atPos) (i : I) :
     EvalIn ((env i).inScope scope) (len i).toNat (first i) p (atPos i) (h.run i).choose :=
   (h.run i).choose_spec.inScope
 
-/-- Keep proof-only indices out of executable data. The certificate
-provides the original semantics and the execution proof for these exact
-structurally computed fields. -/
-private def fromProof {α : Type} [IsCType α] {a : CExpr (ScopedDraft scope) α}
-    {extras : Rules ctx.rs} {size : I → Nat}
-    {correct : CExpr (ScopedDraft scope) α → statement → Prop}
-    {pre : Entry I} {post : I → temp_env → mem → Post} {write : Option (StoreRhs scope)}
-    (code : statement) (bounds : RStore [StepCost, Storage])
-    (proof : ∃ c : Certified ctx extras a correct size pre post write,
-      c.code = code ∧ c.bounds = bounds) :
-    Certified ctx extras a correct size pre post write where
-  code := code
-  bounds := bounds
-  resources := by obtain ⟨c,_⟩ := proof; exact c.resources
-  original := by obtain ⟨c,rfl,_⟩ := proof; exact c.original
-  execute := by obtain ⟨c,rfl,rfl⟩ := proof; exact c.execute
-
 /-- Correct for every matching heap, with arbitrary generation identities. -/
 def Prepared.assign (h : Prepared ctx p env ref first atPos)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
-  fromProof (p.addressCode (tempId scope.length)) (testedCosts p.testsBound)
+  Certified.fromProof (p.addressCode (tempId scope.length)) (testedCosts p.testsBound)
     ⟨certifyPointerIn ctx h.resources extras size p (tempId scope.length)
       (bindings := fun i => (env i).inScope scope) (start := first) (pos := atPos)
       (tests := fun i => (h.defined.run i).choose) ref (evaluation h.defined)
@@ -74,7 +57,7 @@ variable {input : I → Input d}
 
 def PreparedRead.assign (h : PreparedRead ctx p env first input)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
-  fromProof (p.readCode (tempId scope.length)) (testedCosts p.testsBound)
+  Certified.fromProof (p.readCode (tempId scope.length)) (testedCosts p.testsBound)
     ⟨certifyPointerReadIn ctx h.resources extras size p (tempId scope.length) input
       (bindings := fun i => (env i).inScope scope) (start := first)
       (tests := fun i => (h.defined.run i).choose) (evaluation h.defined)
@@ -121,7 +104,7 @@ def PreparedStore.assign (h : PreparedStore ctx path out first element contents 
     (ids : I → Blocks) :=
   let arg : CheckedInteger (ScopedDraft scope) (fun i => (env i).inScope scope) src z :=
     ⟨rhs.term,fun i => (rhs.evaluates i).inScope⟩
-  fromProof (path.storeCode (certifyInteger arg).val) (testedCosts path.testsBound)
+  Certified.fromProof (path.storeCode (certifyInteger arg).val) (testedCosts path.testsBound)
     ⟨certifyPointerStoreIn ctx extras path size
       (fun i => ⟨heap i,len i,out i,element i,contents i,ids i⟩)
       arg h.resources (start := first) (tests := fun i => (h.defined.run i).choose)

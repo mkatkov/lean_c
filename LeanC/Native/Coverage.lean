@@ -24,6 +24,20 @@ variable {extras : Rules ctx.rs} {size : I → Nat}
     {pre : Entry I} {post : I → temp_env → mem → Post}
     {write : Option (StoreRhs scope)}
 
+/-- Keep proof-only indices out of executable data. The certificate
+provides the original semantics and the execution proof for these exact
+structurally computed fields. -/
+def fromProof
+    (code : statement) (bounds : RStore [StepCost, Storage])
+    (proof : ∃ c : Certified ctx extras source correct size pre post write,
+      c.code = code ∧ c.bounds = bounds) :
+    Certified ctx extras source correct size pre post write where
+  code := code
+  bounds := bounds
+  resources := by obtain ⟨c,_⟩ := proof; exact c.resources
+  original := by obtain ⟨c,rfl,_⟩ := proof; exact c.original
+  execute := by obtain ⟨c,rfl,rfl⟩ := proof; exact c.execute
+
 /-- Fix state witnesses computed by the library independently of the
 client. Keep the same source, code, execution law and costs. -/
 def atInputs {J : Type v} (c : Certified ctx extras source correct size pre post write)
@@ -31,6 +45,22 @@ def atInputs {J : Type v} (c : Certified ctx extras source correct size pre post
     Certified ctx extras source correct (fun j => size (inputs j))
       (fun j => pre (inputs j)) (fun j => post (inputs j)) write :=
   ⟨c.resources,c.code,c.bounds,c.original,fun j => c.execute (inputs j)⟩
+
+/-- Express a lowering's postcondition in the client's source terms.
+All execution bounds, context obligations and entry states remain intact. -/
+def mapPost (c : Certified ctx extras source correct size pre post write)
+    (next : I → temp_env → mem → Post)
+    (implies : ∀ i le m tr after final, post i le m tr after final → next i le m tr after final) :
+    Certified ctx extras source correct size pre next write where
+  code := c.code
+  bounds := c.bounds
+  resources := c.resources
+  original := c.original
+  execute := by
+    intro i xi ge fn k e le m ready
+    apply Total.weaken (c.execute i xi ge fn k e le m ready)
+    rintro xs last ⟨⟨after,final,eq,h⟩,limits⟩
+    exact ⟨⟨after,final,eq,implies i le m _ after final h⟩,limits⟩
 
 structure Covered (_c : Certified ctx extras source correct size pre post write) : Prop where
   domain : Nonempty I

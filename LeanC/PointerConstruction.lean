@@ -158,22 +158,9 @@ theorem prepareStoreConstant (defined : Defined path env out first (fun i => (el
     (valid : ∀ i, ValidContents (heap i) (contents i))
     (rhs : CheckedInteger (ScopedDraft scope) env src z) :
     PreparedStore (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
-      (.memory MemoryComplexity_O1)) path out first element contents rhs := by
-  refine ⟨defined,valid,.derive ⟨⟨True.intro,?_⟩,?_⟩⟩
-  · apply constant_work
-    intro n
-    change ((CExpr.deref dest).resource CExpr.work).val n +
-      ((rhs.term.expr.resource CExpr.work).val n + 1) ≤
-      ((CExpr.deref dest).resource CExpr.work).val 0 + ((rhs.term.expr.resource CExpr.work).val 0 + 1)
-    rw [((CExpr.deref dest).standard n).1,((CExpr.deref dest).standard 0).1,
-      (rhs.term.expr.standard n).1,(rhs.term.expr.standard 0).1,(rhs.term.scalarCost n).1]
-    simp only [exprTimeFn,(path.constant n).1,Nat.le_refl]
-  · apply constant_cells
-    intro n
-    change max (((CExpr.deref dest).resource CExpr.scratch).val n)
-      (max ((rhs.term.expr.resource CExpr.scratch).val n) 0) ≤ _
-    rw [((CExpr.deref dest).standard n).2,(rhs.term.expr.standard n).2,(rhs.term.scalarCost n).2.1]
-    simp only [exprMemFn,(path.constant n).2,Nat.max_self,Nat.zero_le]
+      (.memory MemoryComplexity_O1)) path out first element contents rhs :=
+  ⟨defined,valid,CExpr.constantAssignment (fun n =>
+    ⟨congrArg Nat.succ (path.constant n).1,(path.constant n).2⟩) rhs.term.scalarCost⟩
 
 theorem PreparedStore.written (h : PreparedStore ctx path out first element contents rhs) (i : I) :
     let v := convertInt dst.kind (z i)

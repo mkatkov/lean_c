@@ -28,7 +28,7 @@ def lowerPath (first : Selection) {β : Type} [IsCType β] : CExpr Γ β → Opt
       return (s, .Efield a (tempId i) (annotation s))
   | _ => none
 
-private theorem lowerPath_ok (p : LocalSelection base source path) (first : Selection)
+theorem lowerPath_ok (p : LocalSelection base source path) (first : Selection)
     (ok : Agrees first source) :
     ∃ s code, lowerPath first source = some (s,code) ∧ inspect first source = some s ∧
       resultType s = α ∧ typeof code = annotation s := by

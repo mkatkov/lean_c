@@ -1,4 +1,4 @@
-import LeanC.HeapSource
+import LeanC.FieldLayout
 import LeanC.Native.BitWindow
 import LeanC.Native.FieldStorage
 
@@ -17,11 +17,6 @@ open LeanC.Clight.FloatModel
 open CompCert4Lean.Common.AST (memory_chunk)
 open CompCert4Lean.Common.Memdata (size_chunk align_chunk)
 open CompCert4Lean.Common.Memtype (permission)
-
-/-- The parent qualifier participates in the check, even for a plain
-member of a volatile container. -/
-def readable (s : Selection) : Option FieldRead :=
-  if s.1 then none else fieldReadOf s.2.2.spec
 
 def scalarChunk : ScalarKind → memory_chunk
   | .scalarInt .s8 => .Mint8signed
@@ -46,10 +41,6 @@ def scalarDatum : ScalarKind → Int → val
 def carrier : FieldRead → Int → val
   | .plainRead k, raw => scalarDatum k raw
   | .sliceRead .., raw => represent raw
-
-def rawRange : FieldRead → Int → Prop
-  | .plainRead k, z => scalarRange k z
-  | .sliceRead k _, z => 0 ≤ z ∧ z < span k
 
 def positionOf : bitfield → Int
   | .Full => 0

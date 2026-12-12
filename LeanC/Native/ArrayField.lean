@@ -15,11 +15,6 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 open CompCert4Lean.Common.Memdata (size_chunk align_chunk)
 open CompCert4Lean.Common.Memtype (permission)
 
-/-- The original member must be a nonvolatile array and no enclosing
-selection may have introduced volatility. -/
-def PlainArray (s : Selection) (d : ScalarDecl) (n : Nat) :=
-  s.1 = false ∧ s.2.2.spec = .arrayField d.kind n false
-
 variable {s first : Selection} {d : ScalarDecl} {n : Nat} {bf : bitfield}
     {ge : genv} {e : env} {m : mem} {b : block} {a : expr} {off : Int}
 

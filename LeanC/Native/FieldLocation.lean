@@ -86,7 +86,7 @@ def coordinates (ce : composite_env) : expr → Option (Int × bitfield)
     | .Error _ => none
   | _ => none
 
-private theorem coordinates_field {ce : composite_env} {x : Int}
+theorem coordinates_field {ce : composite_env} {x : Int}
     (prior : coordinates ce a = some (x,.Full)) (ty : typeof a = schemaType u tag v)
     (found : PTree.get (tempId tag) ce = some co)
     (layout : offsetFrom ce u .Z0 id co.co_members = .OK (off,bf)) (result : Ctypes.type) :
