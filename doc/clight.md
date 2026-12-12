@@ -129,6 +129,12 @@ For finite nonzero operands, the evaluator divides the scaled integer significan
 
 The allocation proof works for any list of Clight local types with distinct names. It derives freshness and the exact byte extent from `alloc_variables`. Initially each byte in the extent has freeable permission. A freshly allocated frame can be released by Clight’s `free_list`, and any successful release of that frame removes every permission within each local’s extent. Taking an address requires no initial value in the object. [Allocation and release proofs](../Clight/LocalObjects.v)
 
+## Struct and union member locations
+
+Given an aggregate expression and a field identifier, `certifyField` derives the Clight `Efield` and its type from the registered composite. The certificate proves which block, byte offset and bit slice the resulting lvalue designates on every evaluation of the base to a pointer. CompCert’s member typing rule supplies the selected type, including inherited volatility. Missing, ambiguous and padding names are rejected. [Field certificate](../Clight/CompositeFields.v)
+
+For a live, suitably aligned parent whose extent fits in the address space, the proof transfers permissions and alignment to the whole selected storage unit. Distinct struct members occupy disjoint bit ranges, including adjacent bit-fields that share a byte. Union members start at offset zero. Clight can take a member’s address exactly when its designation is a full object. For an automatic aggregate, `local_field_live` derives the block and permissions from Clight’s frame allocation. The target certificate works directly on registered Clight composites. The Lean declaration and membership interface is still open. [Location, alignment and separation proofs](../Clight/CompositeFields.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)
