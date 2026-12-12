@@ -254,7 +254,7 @@ def litMemFn {α : Type} [IsCType α] : CLiteral α → Nat → Nat
   | .intLit _ _ _ _ => fun _ => 0
   | .charLit _ _ => fun _ => 0
   | .floatLit _ _ _ | .floatBits _ _ _ => fun _ => 0
-  | .strLit s _ => fun _ => s.length
+  | .strLit s _ => fun _ => stringExtent s
   | @CLiteral.tableLit _ _ _ _ n _ _ => fun _ => n
 
 /-- Width-parameterized memory shape (Fix 2): `table` = `cellSize * n`,
@@ -263,7 +263,7 @@ def litMemFnWithWidth {α : Type} [IsCType α] (cellSize : Nat) : CLiteral α �
   | .intLit _ _ _ _, _ => 0
   | .charLit _ _, _ => 0
   | .floatLit _ _ _, _ | .floatBits _ _ _, _ => 0
-  | .strLit s _, _ => s.length
+  | .strLit s _, _ => stringExtent s
   | @CLiteral.tableLit _ _ _ _ n _ _, _ => tableMemCells cellSize n
 
 theorem litMemFn_width1 {α : Type} [IsCType α] (l : CLiteral α) (n : Nat) :
@@ -295,7 +295,7 @@ def litMemBound {α : Type} [IsCType α] : CLiteral α → Nat
   | .intLit _ _ _ _ => 0
   | .charLit _ _ => 0
   | .floatLit _ _ _ | .floatBits _ _ _ => 0
-  | .strLit s _ => s.length
+  | .strLit s _ => stringExtent s
   | @CLiteral.tableLit _ _ _ _ n _ _ => n
 
 theorem litTime_le_bound {α : Type} [IsCType α] (l : CLiteral α) (n : Nat) :

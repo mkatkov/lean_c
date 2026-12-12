@@ -20,6 +20,23 @@ Costs (if any) are assigned per resource type via `CContext.setResource`
 
 namespace LeanC
 
+/-- Storage of a narrow string on the UTF-8 execution target, including its trailing zero. -/
+def stringExtent (s : String) : Nat := s.utf8ByteSize + 1
+
+/-- The initializer preserves embedded zero bytes. -/
+def stringBytes (s : String) : List UInt8 := s.toUTF8.data.toList ++ [0]
+
+theorem stringBytes_length (s : String) : (stringBytes s).length = stringExtent s := by
+  simp [stringBytes, stringExtent, ← String.size_toUTF8, ByteArray.size]
+
+/-- Fixed-width octal escapes cannot consume a digit from the following byte. -/
+private def stringByteChars (b : UInt8) : List Char :=
+  let n := b.toNat
+  if 32 ≤ n && n ≤ 126 && n != 34 && n != 92 && n != 63 then [Char.ofNat n]
+  else ['\\', Char.ofNat (48 + n / 64), Char.ofNat (48 + n / 8 % 8), Char.ofNat (48 + n % 8)]
+
+def emitString (s : String) : String := String.mk ('"' :: s.toUTF8.data.toList.flatMap stringByteChars ++ ['"'])
+
 /-- Intrinsically typed C literal. Equality proofs are trailing `α = …` args
 so `rfl` discharges them at use sites.
 NOTE (universe): `α : Type` (i.e. `Type 0`), not `Type u` — the scalar and static-block
@@ -30,7 +47,7 @@ inductive CLiteral (α : Type) [IsCType α] where
 | charLit  : (v : UInt8) → α = CCharType Unit → CLiteral α
 | floatLit : (sz : CFloatSize) → (v : Float) → α = CFloatType sz → CLiteral α
 | floatBits : (fmt : BinaryFloatFormat) → BitVec fmt.width → α = CFloatType fmt.size → CLiteral α
-| strLit   : (s : String) → α = CGlobalStaticMemoryBlock (CCharType Unit) s.length → CLiteral α
+| strLit   : (s : String) → α = CGlobalStaticMemoryBlock (CCharType Unit) (stringExtent s) → CLiteral α
 | tableLit : (sz : CIntSize) → (signed : Bool) → (n : Nat) → (elems : Vector Int n)
     → α = CGlobalStaticMemoryBlock (CIntType sz signed) n → CLiteral α
 
@@ -81,7 +98,7 @@ def emitLit {α} [IsCType α] : CLiteral α → String
       | .binary32 => (CIntSize.I32, "float") | .binary64 => (.I64, "double")
     let payload := emitInt size false bits.toNat
     "((union { " ++ size.cName false ++ " bits; " ++ ty ++ " value; }){ .bits = " ++ payload ++ " }).value"
-| .strLit s _ => "\"" ++ s ++ "\""
+| .strLit s _ => emitString s
 | .tableLit sz signed _ elems _ =>
     "((" ++ sz.cName signed ++ "[]){" ++
       String.intercalate ", " (elems.toList.map (emitInt sz signed)) ++ "})"

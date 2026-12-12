@@ -1,4 +1,5 @@
 import LeanC.Clight.Aggregates
+import LeanC.Clight.StaticLiterals
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
@@ -390,15 +391,34 @@ example : ¬ HasStructField (DeclaredAggregate (sample false) false) 2 CInt32Typ
   fun h => by have bad := h.declared; contradiction
 end AggregateProjection
 
+namespace StaticLiteralStorage
+open LeanC.Clight
+
+private def utf8 : CheckedStaticLiteral := ⟨.string "é", by decide⟩
+private def table : CheckedStaticLiteral := ⟨.table .s16 #v[-32768, 2, 32767] (by decide), by decide⟩
+
+example : (StaticLiteral.string "é").values = [195, 169, 0] := rfl
+example : stringExtent "" = 1 := rfl
+example : stringBytes (String.mk ['a', Char.ofNat 0, 'b']) = [97, 0, 98, 0] := rfl
+example : emitString (String.mk [Char.ofNat 0, '7', '"', Char.ofNat 92]) = "\"\\0007\\042\\134\"" := rfl
+example : ObjectModel.decodeStorage utf8.source.form utf8.source.words = some [195, 169, 0] := utf8.word_correct
+example : ObjectModel.staticElement utf8.source.form utf8.source.words (CheckedStaticLiteral.indexWord 2) = some 0 :=
+  utf8.index_correct ⟨2, by decide⟩
+example : ObjectModel.staticElement table.source.form table.source.words (CheckedStaticLiteral.indexWord 0) = some (-32768) :=
+  table.index_correct ⟨0, by decide⟩
+example : CExpr DraftCtx CInt16Type := table.indexExpr DraftCtx ⟨0, by decide⟩
+
+end StaticLiteralStorage
+
 /-! ## Pilot: hello (str literal in pool + puts call) -/
 
 /-- `hello` literal: `"hello"` (5 chars). -/
-def helloLit : CLiteral (CGlobalStaticMemoryBlock (CCharType Unit) 5) :=
+def helloLit : CLiteral (CGlobalStaticMemoryBlock (CCharType Unit) 6) :=
   CLiteral.strLit "hello" rfl
 
-/-- `hello` pool entry: 5 cells. -/
+/-- `hello` pool entry: 6 bytes including the terminator. -/
 def helloEntry : LiteralPoolEntry :=
-  { ty := CGlobalStaticMemoryBlock (CCharType Unit) 5, cells := 5 }
+  { ty := CGlobalStaticMemoryBlock (CCharType Unit) 6, cells := 6 }
 
 /-- `hello` pool has exactly 1 entry. -/
 def helloPool : List LiteralPoolEntry := [helloEntry]
@@ -408,13 +428,13 @@ example : helloPool.length = 1 := rfl
 /-- `hello` call: `puts("hello")` returning I32.
 
 N1 parametric: `call` stores `argTime/argMem` + `declaredTime/declaredMem`
-as `Nat → Nat` (here const `fun _ => 1`/`5` for the single `"hello"` arg
+as `Nat → Nat` (here const `fun _ => 1`/`6` for the single `"hello"` arg
 + external `puts` spec `fun _ => 10`/`fun _ => 0`, discharged by
 `Program.callResolves`). Emission unchanged. Checked construction via
-`mkCallWithRaw` computes `1`/`5` from `[.strLit "hello"]`; the explicit
+`mkCallWithRaw` computes `1`/`6` from `[.strLit "hello"]`; the explicit
 form below is the leaf/external spelling (`fun _ => K`). -/
 def helloCall : CExpr DraftCtx (CIntType .I32 true) :=
-  CExpr.call "puts" ["\"hello\""] (fun _ => 1) (fun _ => 5) (fun _ => 10) (fun _ => 0)
+  CExpr.call "puts" ["\"hello\""] (fun _ => 1) (fun _ => 6) (fun _ => 10) (fun _ => 0)
 
 /-- Same call via the checked `RawExpr` path (sums by construction, N1
 `declared : Nat → Nat`, P2 E2 first-order proof `by simp`). -/

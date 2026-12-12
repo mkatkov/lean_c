@@ -17,7 +17,7 @@ open Lean IO
 Compile-time `example`s lock the unification (exact + `O1` in one
 value, statements preserve `O1`); the `IO` runner replays the closed
 bounds budgets actually check (`add2` time `1` / mem `0`, `"hello"`
-mem `5`, tiny-device accept/reject).
+mem `6`, tiny-device accept/reject).
 -/
 
 namespace TestCostSpec
@@ -30,8 +30,8 @@ def add2 : CExpr DraftCtx (CIntType .I32 true) :=
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 2 rfl) rfl)
 
-/-- `"hello"` literal (5 cells). -/
-def hello : CLiteral (CGlobalStaticMemoryBlock (CCharType Unit) 5) :=
+/-- `"hello"` literal (6 bytes including the terminator). -/
+def hello : CLiteral (CGlobalStaticMemoryBlock (CCharType Unit) 6) :=
   CLiteral.strLit "hello" rfl
 
 /-- ATtiny-class envelope: 2KB SRAM, 100k cycles, 512 stack, 32KB flash. -/
@@ -70,7 +70,7 @@ example : costInClass (axis := .time) StepCost TimeComplexity_O1
 `n`; N1 `Nat → Nat`). -/
 example (n : Nat) : exprTimeBound add2 n = 1 := rfl
 example (n : Nat) : exprMemBound add2 n = 0 := rfl
-example : litMemBound hello = 5 := rfl
+example : litMemBound hello = 6 := rfl
 example : litTimeBound hello = 1 := rfl
 
 /-- Budget soundness: accept gives all four inequalities (Fix 2:
@@ -97,9 +97,7 @@ example : rawTimeBound (.intLit 5) = 0 := by simp [rawTimeBound]
 example : rawMemBound (.intLit 5) = 0 := by simp [rawMemBound]
 example : rawArgsTime [.intLit 5] = 0 := by simp [rawArgsTime, rawTimeBound]
 example : rawArgsMem [.intLit 5] = 0 := by simp [rawArgsMem, rawMemBound]
--- `strLit` mem is `s.length` (kernel-opaque `String.length`, so no
--- closed numeric `example` — runtime `test` below evaluates it to `2`
--- via compiled code; see `putsCall` mem `2` check). -/
+example : rawMemBound (.strLit "hi") = 3 := by rw [rawMemBound]; rfl
 
 /-- N1 gating for `putsCall`: arg fns const `O1` + declared const `O1`. -/
 def putsCallO1Time : exprCallsO1Time putsCall :=
@@ -215,17 +213,17 @@ example : poolCells [] = 0 := rfl
 example : tableMemCells 1 4 = 4 := rfl
 example : tableMemCells 4 4 = 16 := rfl
 
-/-- `hello` pool (5 cells) fits `attiny.flash`, rejects tiny flash. -/
+/-- `hello` pool (6 bytes including the terminator) fits `attiny.flash`, rejects tiny flash. -/
 def tinyFlash : DeviceSpec :=
   { flash := 4, sram := 2048, stack := 512, maxCycles := 100000 }
 
-example : poolCells [{ ty := CGlobalStaticMemoryBlock (CCharType Unit) 5, cells := 5 }] = 5 := rfl
-example : fitsBudget attiny 1 0 5 0 = true := rfl
-example : fitsBudget tinyFlash 1 0 5 0 = false := rfl
+example : poolCells [{ ty := CGlobalStaticMemoryBlock (CCharType Unit) 6, cells := 6 }] = 6 := rfl
+example : fitsBudget attiny 1 0 6 0 = true := rfl
+example : fitsBudget tinyFlash 1 0 6 0 = false := rfl
 
-example (h : fitsBudget attiny 1 0 5 0 = true) :
+example (h : fitsBudget attiny 1 0 6 0 = true) :
     (1 : Nat) ≤ attiny.maxCycles ∧ (0 : Nat) ≤ attiny.sram ∧
-      (5 : Nat) ≤ attiny.flash ∧ (0 : Nat) ≤ attiny.stack :=
+      (6 : Nat) ≤ attiny.flash ∧ (0 : Nat) ≤ attiny.stack :=
   fitsBudget_true h
 
 /-! ## N1: parametric call varies with `n` (fails before N1) -/
@@ -250,16 +248,16 @@ example : rawMemBound (.callRaw "f" [.strLit "hi"]) =
     rawMemBound (.strLit "hi") := by
   simp [rawMemBound]
 
-example : rawMemBound (.callRaw "f" [.strLit "hi"]) = ("hi".length) := by
+example : rawMemBound (.callRaw "f" [.strLit "hi"]) = (stringExtent "hi") := by
   simp [rawMemBound, Nat.max_eq_right, Nat.zero_le]
 
 /-- Nested `puts(f(x))` via `RawExpr`: inner high-water kept. -/
 def nestedRaw : RawExpr := .callRaw "puts" [.callRaw "f" [.strLit "hi"]]
 
-example : rawMemBound nestedRaw = ("hi".length) := by
+example : rawMemBound nestedRaw = (stringExtent "hi") := by
   simp [nestedRaw, rawMemBound, Nat.max_eq_right, Nat.zero_le]
 
-example : rawArgsMem [.callRaw "f" [.strLit "hi"]] = ("hi".length) := by
+example : rawArgsMem [.callRaw "f" [.strLit "hi"]] = (stringExtent "hi") := by
   simp [rawArgsMem, rawMemBound, Nat.max_eq_right, Nat.zero_le]
 
 /-! ## P1-A3/A4: bogus-in-body — omission impossible + first-order nested rule -/
@@ -423,29 +421,29 @@ def test : IO UInt32 := do
   -- parametric exact bounds at input size 0 (not asymptotics; N1 `Nat → Nat`)
   ok := (← assertEq "1" (toString (exprTimeBound add2 0))) && ok
   ok := (← assertEq "0" (toString (exprMemBound add2 0))) && ok
-  ok := (← assertEq "5" (toString (litMemBound hello))) && ok
+  ok := (← assertEq "6" (toString (litMemBound hello))) && ok
   ok := (← assertEq "1" (toString (litTimeBound hello))) && ok
   -- tiny-device accept / reject at input size 0 (Fix 2: flash/stack explicit)
   ok := (← assertEq "true" (toString (fitsExprAt attiny add2 0 0 0))) && ok
   ok := (← assertEq "false" (toString (fitsExprAt noCycles add2 0 0 0))) && ok
   ok := (← assertEq "true" (toString (fitsBudget attiny 1 0 0 0))) && ok
   ok := (← assertEq "false" (toString (fitsBudget noCycles 1 0 0 0))) && ok
-  -- N1 checked call bounds at 0 (1 + 10 + 1 = 12 time, max 2 0 = 2 mem)
+  -- N1 checked call bounds at 0 (1 + 10 + 1 = 12 time, max 3 0 = 3 mem)
   ok := (← assertEq "12" (toString (exprTimeBound putsCall 0))) && ok
-  ok := (← assertEq "2" (toString (exprMemBound putsCall 0))) && ok
+  ok := (← assertEq "3" (toString (exprMemBound putsCall 0))) && ok
   ok := (← assertEq "11" (toString (programWorstTime progPuts 0))) && ok
   ok := (← assertEq "true" (toString (programFitsDevice progPuts attiny 0 0))) && ok
   -- Fix 2: pool + width + full budget
-  ok := (← assertEq "5" (toString (poolCells [{ ty := CGlobalStaticMemoryBlock (CCharType Unit) 5, cells := 5 }]))) && ok
+  ok := (← assertEq "6" (toString (poolCells [{ ty := CGlobalStaticMemoryBlock (CCharType Unit) 6, cells := 6 }]))) && ok
   ok := (← assertEq "16" (toString (tableMemCells 4 4))) && ok
-  ok := (← assertEq "true" (toString (fitsBudget attiny 1 0 5 0))) && ok
-  ok := (← assertEq "false" (toString (fitsBudget tinyFlash 1 0 5 0))) && ok
+  ok := (← assertEq "true" (toString (fitsBudget attiny 1 0 6 0))) && ok
+  ok := (← assertEq "false" (toString (fitsBudget tinyFlash 1 0 6 0))) && ok
   -- N1: parametric call varies with n (6 vs 11)
   ok := (← assertEq "6" (toString (exprTimeFn linearCall 5))) && ok
   ok := (← assertEq "11" (toString (exprTimeFn linearCall 10))) && ok
-  -- N3: nested-call mem = max (2), not 0
-  ok := (← assertEq "2" (toString (rawMemBound (.callRaw "f" [.strLit "hi"])))) && ok
-  ok := (← assertEq "2" (toString (rawMemBound nestedRaw))) && ok
+  -- N3: nested-call mem = max (3), not 0
+  ok := (← assertEq "3" (toString (rawMemBound (.callRaw "f" [.strLit "hi"])))) && ok
+  ok := (← assertEq "3" (toString (rawMemBound nestedRaw))) && ok
   -- N4: bounded loop computes (0 iters → 0; n=5 iters of K=1 → 5)
   ok := (← assertEq "0" (toString ((forNTime 0 (constStepBody 1)).val 7))) && ok
   ok := (← assertEq "5" (toString ((forNDiagTime (constStepBody 1)).val 5))) && ok

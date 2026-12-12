@@ -126,12 +126,12 @@ def rawTimeBound : RawExpr → Nat
 | .callRaw _ args => (args.map rawTimeBound).sum + 1
 
 /-- Closed memory bound of untyped syntax: high-water `max`
-(`strLit` = Lean character count, others `0` except `add` max; `callRaw` maxes
+(`strLit` = UTF-8 byte extent including the terminator, others `0` except `add` max; `callRaw` maxes
 over args — callee mem added at `CExpr` level via `declaredMem`,
 so nested `puts(f(x))` keeps the inner high-water, not `0`). -/
 def rawMemBound : RawExpr → Nat
 | .intLit _ => 0
-| .strLit s => s.length
+| .strLit s => stringExtent s
 | .var _ => 0
 | .add l r => Nat.max (rawMemBound l) (rawMemBound r)
 | .callRaw _ args => (args.map rawMemBound).foldl (fun acc m => Nat.max acc m) 0
@@ -139,7 +139,7 @@ def rawMemBound : RawExpr → Nat
 /-- Emit untyped syntax (proof-free, for `argStrs` construction). -/
 def emitRaw : RawExpr → String
 | .intLit v => toString v
-| .strLit s => "\"" ++ s ++ "\""
+| .strLit s => emitString s
 | .var idx => s!"x{idx}"
 | .add l r => s!"({emitRaw l} + {emitRaw r})"
 | .callRaw f args => s!"{f}({String.intercalate ", " (args.map emitRaw)})"

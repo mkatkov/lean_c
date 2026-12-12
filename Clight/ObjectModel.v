@@ -95,3 +95,36 @@ Definition projectSlot (isUnion parentVol : bool) (ds : list PlainMember) (i : N
   bind1 (projectMember isUnion parentVol ds i) (memberSlot ds i).
 Definition decodeProjection (isUnion parentVol : bool) (words : list string) (ref : string) :=
   bind1 (fun ds => bind1 (projectSlot isUnion parentVol ds) (decodeAddressIndex ref)) (decodeMembers words).
+
+(* A string word omits the implicit terminator. The decoder supplies it, so
+   embedded zero bytes and the empty payload have their normal extents. *)
+Inductive StaticLiteralForm := stringStorage | tableStorage (k : IntKind).
+Definition literalKind (form : StaticLiteralForm) :=
+  match form with | stringStorage => u8 | tableStorage k => k end.
+Definition integerBytes (k : IntKind) := scalarObjectBytes (scalarInt k).
+Definition readStaticValue (k : IntKind) (t : IntTree) :=
+  match t with
+  | intLit src z => if sameN (kindNumber src) (kindNumber k) then checkInt k z else None
+  | _ => None end.
+Definition decodeStaticValue (k : IntKind) (w : string) := bind1 (readStaticValue k) (decodeInt w).
+Fixpoint decodeStaticValues (k : IntKind) (words : list string) : option (list Z) :=
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun z => bind1 (fun zs => Some (z :: zs)) (decodeStaticValues k rest)) (decodeStaticValue k w) end.
+Definition terminateBytes (zs : list Z) := List.app zs (0 :: nil).
+Definition storageValues (form : StaticLiteralForm) (zs : list Z) :=
+  match form with | stringStorage => terminateBytes zs | tableStorage _ => zs end.
+Definition elementCount (zs : list Z) := Z.of_nat (List.length zs).
+Definition staticBytes (k : IntKind) (zs : list Z) := zmul (integerBytes k) (elementCount zs).
+Definition fitsStatic (k : IntKind) (zs : list Z) :=
+  both (lessZ 0 (elementCount zs)) (leZ (staticBytes k zs) 18446744073709551615).
+Definition checkStorageValues (k : IntKind) (zs : list Z) :=
+  if fitsStatic k zs then Some zs else None.
+Definition finishStorage (form : StaticLiteralForm) (zs : list Z) :=
+  checkStorageValues (literalKind form) (storageValues form zs).
+Definition decodeStorage (form : StaticLiteralForm) (words : list string) :=
+  bind1 (finishStorage form) (decodeStaticValues (literalKind form) words).
+
+Definition staticElementAt (zs : list Z) (i : N) := nth_error zs (N.to_nat i).
+Definition staticElement (form : StaticLiteralForm) (words : list string) (ref : string) :=
+  bind1 (fun zs => bind1 (staticElementAt zs) (decodeAddressIndex ref)) (decodeStorage form words).
