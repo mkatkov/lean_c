@@ -379,6 +379,7 @@ def exprTimeFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => fun _ => 1
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => fun n => exprTimeFn e n + 1
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => exprTimeFn l n + exprTimeFn r n + 1
   | @CExpr.cast _ _ _ _ _ _ e _ => fun n => exprTimeFn e n + 1
   | @CExpr.deref _ _ _ _ _ e => fun n => exprTimeFn e n + 1
@@ -397,6 +398,7 @@ def exprMemFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => fun _ => 0
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprMemFn e
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => Nat.max (exprMemFn l n) (exprMemFn r n)
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMemFn e
   | @CExpr.deref _ _ _ _ _ e => exprMemFn e
@@ -419,6 +421,7 @@ def exprTimeBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => fun _ => 1
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => fun n => exprTimeBound e n + 1
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => exprTimeBound l n + exprTimeBound r n + 1
   | @CExpr.cast _ _ _ _ _ _ e _ => fun n => exprTimeBound e n + 1
   | @CExpr.deref _ _ _ _ _ e => fun n => exprTimeBound e n + 1
@@ -434,6 +437,7 @@ def exprMemBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => fun _ => 0
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprMemBound e
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => Nat.max (exprMemBound l n) (exprMemBound r n)
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMemBound e
   | @CExpr.deref _ _ _ _ _ e => exprMemBound e
@@ -467,6 +471,7 @@ theorem exprTime_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprTimeFn, exprTimeBound]
     omega
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => by
     have ihl := exprTime_le_bound l n
     have ihr := exprTime_le_bound r n
@@ -508,6 +513,7 @@ theorem exprMem_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
   | .var _ => Nat.le_refl _
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprMem_le_bound e n
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => max_mono (exprMem_le_bound l n) (exprMem_le_bound r n)
   | @CExpr.cast _ _ _ _ _ _ e _ => exprMem_le_bound e n
   | @CExpr.deref _ _ _ _ _ e => exprMem_le_bound e n
@@ -530,6 +536,7 @@ def exprCallsO1Time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => True
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprCallsO1Time e
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => exprCallsO1Time l ∧ exprCallsO1Time r
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCallsO1Time e
   | @CExpr.deref _ _ _ _ _ e => exprCallsO1Time e
@@ -546,6 +553,7 @@ def exprCallsO1Mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | .var _ => True
   | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprCallsO1Mem e
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => exprCallsO1Mem l ∧ exprCallsO1Mem r
   | @CExpr.cast _ _ _ _ _ _ e _ => exprCallsO1Mem e
   | @CExpr.deref _ _ _ _ _ e => exprCallsO1Mem e
@@ -639,6 +647,7 @@ theorem exprTime_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprTimeFn] at *
     exact o1_add_one (exprTime_in_o1 e h)
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r =>
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn] at *
@@ -686,6 +695,7 @@ theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprMemFn] at *
     exact exprMem_in_o1 e h
   | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
   | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r =>
     simp only [exprCallsO1Mem] at h
     simp only [exprMemFn] at *

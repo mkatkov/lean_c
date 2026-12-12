@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeHeapMain
+import Examples.NativeOffset
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -334,3 +334,35 @@ end LeanCPortCheck
 #print axioms Examples.NativeHeap.complete
 #print axioms Examples.NativeHeap.all_starts
 #print axioms Examples.NativeHeap.execution
+#print axioms LeanC.Native.Control.selected
+#print axioms LeanC.Native.Control.join
+#print axioms LeanC.Native.Resource.guardedStoreHistory.budget
+#print axioms LeanC.Native.Resource.guardedStoreHistory.silent
+#print axioms LeanC.Native.Resource.Executes.guardedStore
+#print axioms LeanC.Native.Resource.certifyPointerIn
+#print axioms LeanC.Native.Resource.certifyPointerReadIn
+#print axioms LeanC.Native.Resource.certifyPointerStoreIn
+#print axioms LeanC.Native.Heap.shift_value
+#print axioms LeanC.Native.Heap.shift_exact
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.bounds
+#print axioms LeanC.Native.Heap.Pointer.add_domain
+#print axioms LeanC.Native.Heap.Pointer.selected
+#print axioms LeanC.Native.Heap.Pointer.Ready.keep
+#print axioms LeanC.Native.Heap.Pointer.address
+#print axioms LeanC.Native.Heap.Pointer.form
+#print axioms LeanC.Native.Heap.Pointer.read
+#print axioms LeanC.Native.Heap.Pointer.assign
+#print axioms LeanC.Native.Heap.Realizes.valid_address
+#print axioms LeanC.Native.Heap.Realizes.weak_valid
+#print axioms LeanC.Native.Heap.Realizes.alias_iff
+#print axioms LeanC.Native.Heap.Realizes.one_past_unwritable
+#print axioms Examples.NativeHeap.runAt
+#print axioms Examples.NativeHeap.completeAt
+#print axioms Examples.NativeOffset.difference
+#print axioms Examples.NativeOffset.past_source
+#print axioms Examples.NativeOffset.write_source
+#print axioms Examples.NativeOffset.read_source
+#print axioms Examples.NativeOffset.too_low
+#print axioms Examples.NativeOffset.form_past
+#print axioms Examples.NativeOffset.complete
+#print axioms Examples.NativeOffset.execution

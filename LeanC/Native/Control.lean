@@ -97,6 +97,16 @@ variable {b : IntegerBindings} {sz : CIntSize} {sg : Bool} {a : CExpr Γ (CIntTy
   {xi : ExternalCalls} {ge : genv} {e : env} {le : temp_env} {mem₀ : mem}
   {fn : function} {k : cont} {last : state}
 
+/-- Concatenate exact silent transitions without assuming anything about
+the statements on either side of the cut. -/
+theorem join {i j : Nat} {s t u : state} (left : Silent xi ge i s t) (right : Silent xi ge j t u) :
+    Silent xi ge (i+j) s u := by
+  induction left with
+  | done => rw [Nat.zero_add]; exact right
+  | next step same _ ih =>
+    rw [Nat.add_right_comm]
+    exact .next step same (ih right)
+
 /-- A consumer takes a typed value of the chosen branch and proves the
 remaining Clight steps. It may perform a load before storing the result. -/
 def Accept (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env)
@@ -104,11 +114,29 @@ def Accept (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env)
   ∀ v, typeof v = intType kind → InRange kind x → ExactValue ge e le mem₀ v (intValue kind x) →
     Silent xi ge q (.State fn (use v) k e le mem₀) last
 
+private def Reach (xi : ExternalCalls) (ge : genv) (finish : state → Prop) (n : Nat) (s : state) :=
+  ∃ t, Silent xi ge n s t ∧ finish t
+
+private def AcceptAt (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env)
+    (le : temp_env) (mem₀ : mem) (finish : state → Prop) (use : expr → statement)
+    (kind : IntKind) (x : Int) (q : Nat) :=
+  ∀ v, typeof v = intType kind → InRange kind x → ExactValue ge e le mem₀ v (intValue kind x) →
+    Reach xi ge finish q (.State fn (use v) k e le mem₀)
+
+variable {finish : state → Prop}
+
+private theorem reach_next {n : Nat} {s t : state}
+    (step : ∀ tr u, step1 xi ge s tr u ↔ tr = CompCert4Lean.Common.Events.E0 ∧ u = t)
+    (same : memoryOf t = memoryOf s) (tail : Reach xi ge finish n t) :
+    Reach xi ge finish (n+1) s := by
+  obtain ⟨u, next, done⟩ := tail
+  exact ⟨u, .next step same next, done⟩
+
 private theorem normalized {kind : IntKind} {use : expr → statement} {x : Int} {q}
-    (post : Accept xi ge fn k e le mem₀ last use .s32 (if x ≠ 0 then 1 else 0) q) :
-    Accept xi ge fn k e le mem₀ last (normalize use) kind x (q+1) := by
+    (post : AcceptAt xi ge fn k e le mem₀ finish use .s32 (if x ≠ 0 then 1 else 0) q) :
+    AcceptAt xi ge fn k e le mem₀ finish (normalize use) kind x (q+1) := by
   intro v ty fit res
-  refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+  refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
   by_cases nz : x ≠ 0
   · rw [ite_eq_left nz] at post ⊢
     exact post _ rfl (by decide) (literal_exact _ _)
@@ -121,9 +149,9 @@ private theorem signed_range {x} (fit : Fits x) : InRange .s32 x := by
   omega
 
 /-- Pass the chosen expression directly to a verified consumer. -/
-theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
-    {use : expr → statement} {q : Nat} (post : Accept xi ge fn k e le mem₀ last use (.ofCType sz sg) x q) :
-    Silent xi ge (n + q) (.State fn (p.emit use) k e le mem₀) last := by
+private theorem emittedAt {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
+    {use : expr → statement} {q : Nat} (post : AcceptAt xi ge fn k e le mem₀ finish use (.ofCType sz sg) x q) :
+    Reach xi ge finish (n + q) (.State fn (p.emit use) k e le mem₀) := by
   induction h generalizing use q with
   | i32 run included =>
     rw [emit, Nat.zero_add]
@@ -146,7 +174,7 @@ theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
     apply ig
     intro v ty fit res
     rw [Nat.add_right_comm]
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact it post
   | no _ _ ig iff =>
@@ -154,21 +182,21 @@ theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
     apply ig
     intro v ty fit res
     rw [Nat.add_right_comm]
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact iff post
   | andSkip _ il =>
     rw [emit, Nat.add_right_comm, Nat.add_assoc]
     apply il
     intro v ty fit res
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact post _ rfl (by decide) (literal_exact _ _)
   | orSkip _ nz il =>
     rw [emit, Nat.add_right_comm, Nat.add_assoc]
     apply il
     intro v ty fit res
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact post _ rfl (by decide) (literal_exact _ _)
   | andRight _ nz _ il ir =>
@@ -176,7 +204,7 @@ theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
     apply il
     intro v ty fit res
     rw [Nat.add_right_comm, Nat.add_assoc]
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact ir (normalized post)
   | orRight _ _ il ir =>
@@ -184,9 +212,34 @@ theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
     apply il
     intro v ty fit res
     rw [Nat.add_right_comm, Nat.add_assoc]
-    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
+    refine reach_next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact ir (normalized post)
+
+/-- Stop immediately before the selected consumer. Its next step can
+change memory, emit events or start a call. The tests themselves are
+silent and evaluate the guard on just the chosen path. -/
+theorem selected {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
+    (use : expr → statement) (xi : ExternalCalls) (ge : genv) (fn : function)
+    (k : cont) (e : env) (m : mem) :
+    ∃ v, typeof v = intType (.ofCType sz sg) ∧
+      ExactValue ge e le m v (intValue (.ofCType sz sg) x) ∧
+      Silent xi ge n (.State fn (p.emit use) k e le m) (.State fn (use v) k e le m) := by
+  let finish : state → Prop := fun s => ∃ v, typeof v = intType (.ofCType sz sg) ∧
+    ExactValue ge e le m v (intValue (.ofCType sz sg) x) ∧ s = .State fn (use v) k e le m
+  have stop : AcceptAt xi ge fn k e le m finish use (.ofCType sz sg) x 0 :=
+    fun v ty _ ev => ⟨_, .done _, v, ty, ev, rfl⟩
+  obtain ⟨_, steps, v, ty, ev, rfl⟩ := emittedAt h matchEnv stop
+  exact ⟨v, ty, ev, steps⟩
+
+/-- Pass the chosen expression directly to a verified consumer. -/
+theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b le)
+    {use : expr → statement} {q : Nat} (post : Accept xi ge fn k e le mem₀ last use (.ofCType sz sg) x q) :
+    Silent xi ge (n + q) (.State fn (p.emit use) k e le mem₀) last := by
+  have atLast : AcceptAt xi ge fn k e le mem₀ (· = last) use (.ofCType sz sg) x q :=
+    fun v ty fits ev => ⟨last, post v ty fits ev, rfl⟩
+  obtain ⟨_, steps, rfl⟩ := emittedAt h matchEnv atLast
+  exact steps
 
 theorem EvalIn.range {x n} (h : EvalIn b p x n) : InRange (.ofCType sz sg) x := by
   induction h with

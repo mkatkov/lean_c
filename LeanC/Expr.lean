@@ -107,6 +107,11 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     Op → CExpr Γ In → CExpr Γ Count → CExpr Γ Out
 | cast  {α β : Type} [IsCType α] [IsCType β] :
     CExpr Γ α → ValidCast α β → CExpr Γ β
+/-- Pointer addition counts elements. The certified path checks the live
+extent at each addition, including intermediate one-past positions. -/
+| ptrAdd {β γ : Type} {sz : CIntSize} {signed : Bool}
+    [IsCType β] [IsPointedCType β] [IsCType γ] :
+    CExpr Γ (CPointerType β) → CExpr Γ (CIntType sz signed) → γ = CPointerType β → CExpr Γ γ
 /-- A dereference is typed by its pointer operand. Its safety depends
 on the individual pointer and the current memory at evaluation. -/
 | deref {β : Type} [IsCType β] [IsPointedCType β] :
@@ -247,6 +252,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.shift _ _ Op In Count _ _ _ _ _ _ _ _ op l r =>
     s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := Count) r})"
 | @CExpr.cast _ _ _ _ _ _ e cast => s!"(({cast.targetName})({emitExpr e}))"
+| @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ base i _ => s!"({emitExpr base} + {emitExpr i})"
 | @CExpr.deref _ _ _ _ _ e => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
 | @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"

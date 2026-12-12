@@ -278,7 +278,11 @@ Install [`Static.global`](../LeanC/Native/StaticLayout.lean) under the identifie
 
 The [pointer read](../LeanC/Native/CertifiedPointer.lean) starts with `CExpr.deref (.var r)`. The source index is signed. The input must identify a live generation of the exact scalar declaration, a successful bounded lookup and a known value. The Clight temporary must contain the corresponding pointer. Lean proves the unsigned offset without wraparound and the unique result of `Ederef`. Integers use their declared signedness. Binary32 and binary64 reads preserve the exact bit pattern. [Exclusion proofs](../LeanC/Native/PointerRead.lean) rule out evaluation at null, at the one-past address, with insufficient alignment or through a retired generation. A fresh payload may load as `Vundef` in Clight. It cannot supply an initialized scalar.
 
-[`certifyHeapStoreIn`](../LeanC/Native/HeapAssignment.lean) accepts an integer pointer slot and a checked integer expression. The actual `Sassign` converts to the destination type and updates source contents and CompCert memory together. The proof establishes the next read's precondition, including for fresh storage. Other elements in the block and elements of distinct generations retain their known values. A read or store costs one transition and adds zero live bytes. Computing a pointer from arbitrary source arithmetic, type-punning and floating assignments require further proofs.
+[`certifyHeapStoreIn`](../LeanC/Native/HeapAssignment.lean) accepts an integer pointer slot and a checked integer expression. The actual `Sassign` converts to the destination type and updates source contents and CompCert memory together. The proof establishes the next read's precondition, including for fresh storage. Other elements in the block and elements of distinct generations retain their known values. A read or store through a variable costs one transition and adds zero live bytes.
+
+[`Heap.Pointer`](../LeanC/Native/PointerOffset.lean) covers pointer variables and nested `CExpr.ptrAdd` expressions. Each displacement can use checked integer operations, casts and conditional control. The source judgment adds the signed mathematical value in elements. The starting position and every intermediate result must be in the same allocation at an index between zero and the count, inclusive. An invalid intermediate address cannot be repaired by a later addition. Only the base pointer and integer bindings are inputs to the Clight proof. The actual `Oadd` scales by the pointee's CompCert size. Lean proves that the modular calculation, including the U64 conversion of negative displacements, yields the intended unsigned byte offset.
+
+[Address validity](../LeanC/Native/PointerValidity.lean) includes an alias theorem for live arrays of the same scalar declaration. Target addresses coincide exactly when the generation and element position agree. The one-past pointer is weakly valid. Its scalar load and every store fail. [`certifyPointerIn`, `certifyPointerReadIn` and `certifyPointerStoreIn`](../LeanC/Native/CertifiedOffset.lean) expose formation, initialized scalar reads and integer assignments. Each charges at most the sum of the displacement test bounds plus one transition and adds zero live bytes. Effectful displacements, general pointer subtraction, type-punning and floating assignments require further proofs.
 
 [`Executes.externalCall`](../LeanC/Native/ExternalCall.lean) requires a visible symbol resolving to the right function, the exact converted argument list and a proof of the silent external outcome. It accounts for the call, external transition and return. [The malloc and free proofs](../LeanC/Native/HeapCalls.lean) instantiate this rule with CompCert's semantics. A granted request supplies the bounds for converting the evaluated count to U64 and multiplying by the scalar stride. [The memory proof](../LeanC/Native/HeapBudget.lean) counts the header and payload exactly. This model measures transitions and accessible bytes at Clight states. Physical allocation latency and host allocator overhead need a separate model.
 
@@ -286,15 +290,17 @@ The [pointer read](../LeanC/Native/CertifiedPointer.lean) starts with `CExpr.der
 | --- | --- |
 | [`Examples.NativeHeap.run`](../Examples/NativeHeap.lean) | The same four statements for every positive signed 64-bit input in a temporary. In a linked environment, allocate `n` U16 elements, store `n` into the first element, read back the converted value and free the block. At most 14 transitions including sequencing. |
 | [`Examples.NativeHeap.all_starts`](../Examples/NativeHeapMain.lean) | A closed `main` for each such input. It sets the temporary from a literal. Every initial state reaches a final state returning `n % 65536` in at most 21 transitions. `initialized` and `execution` also exhibit initialization and a run without relying on any host provider. |
+| [`Examples.NativeHeap.runAt`](../Examples/NativeHeap.lean) | For arbitrary certified write and read paths reaching the same live element, charge 14 transitions plus both paths' test bounds. |
+| [`Examples.NativeOffset.complete`](../Examples/NativeOffset.lean) | A second closed program sets the same input, writes through `(p + n) + (n - 1 ? -2 : -1)` and reads through `p + (n - 1 ? n - 2 : 0)`. Both select the penultimate element or the only element. The program returns `n % 65536` within 23 transitions. |
 
-Both theorems prove an empty trace, a peak of at most `2n + 8` newly accessible bytes and zero retained bytes. The example context adds a zero-event limit. These programs take the granted path. The published AArch64 example below still has separate volatile-input and refusal paths. [Resize and remaining obligations](allocation_contract.md#compcert-memory-and-execution)
+These theorems prove an empty trace, a peak of at most `2n + 8` newly accessible bytes and zero retained bytes. The example context adds a zero-event limit. These programs take the granted path. The published AArch64 example below still has separate volatile-input and refusal paths. [Resize and remaining obligations](allocation_contract.md#compcert-memory-and-execution)
 
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeHeapMain
+lake build +Examples.NativeOffset
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
