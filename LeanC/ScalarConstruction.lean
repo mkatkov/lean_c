@@ -8,6 +8,19 @@ or generated programs enter this stage.
 namespace LeanC
 namespace CExpr
 
+/-- Fixed work and storage bounds need not be zero. In particular, static
+literals include the storage occupied by the original array. -/
+theorem fixedResources {scope : List Type} {α : Type} [IsCType α]
+    {e : CExpr (ScopedDraft scope) α}
+    (fixed : ∀ n, exprTimeFn e n = exprTimeFn e 0 ∧ exprMemFn e n = exprMemFn e 0) :
+    ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) e := by
+  refine .derive ((ScopedDraft.admits_iff _ _).mpr ⟨⟨True.intro,?_⟩,?_⟩)
+  · apply constant_work
+    exact fun n => Nat.le_of_eq (fixed n).1
+  · apply constant_cells
+    exact fun n => Nat.le_of_eq (fixed n).2
+
 /-- A size-independent work bound and zero scratch cells discharge both
 standard requirements before any target code exists. -/
 theorem constantResources {scope : List Type} {α : Type} [IsCType α]
@@ -15,11 +28,7 @@ theorem constantResources {scope : List Type} {α : Type} [IsCType α]
     (fixed : ∀ n, exprTimeFn e n = exprTimeFn e 0 ∧ exprMemFn e n = 0) :
     ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) e := by
-  refine .derive ((ScopedDraft.admits_iff _ _).mpr ⟨⟨True.intro,?_⟩,?_⟩)
-  · apply constant_work
-    exact fun n => Nat.le_of_eq (fixed n).1
-  · apply constant_cells
-    exact fun n => Nat.le_of_eq ((fixed n).2.trans (fixed 0).2.symm)
+  exact fixedResources fun n => ⟨(fixed n).1,(fixed n).2.trans (fixed 0).2.symm⟩
 
 /-- A fixed arithmetic tree has a single possible charge at every size.
 The storage projection here counts reusable source cells. -/

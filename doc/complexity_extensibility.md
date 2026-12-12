@@ -62,6 +62,10 @@ A resource author can use `Rules.measure_bound` with a typed slot, a numeric pro
 
 ### Checking limits before export
 
+[Coverage and delivery](../LeanC/Native/Coverage.lean) use the original input domain and entry predicate. The prepared scalar, pure control, local address and static literal families supply the nonempty domain and state witnesses automatically. For a computed read, `PreparedRead.implements` derives one global memory and one frame for all inputs. The origin, selected value, preserved input slots, empty trace and zero additional live bytes refer to the delivered code.
+
+[Static object costs](../LeanC/StaticConstruction.lean) include the table length or UTF-8 extent in source cells. `cellEntry` and `byteEntry` reuse `LiteralPoolEntry` for different units. `poolBytes` equates the byte total to the sum of the Clight initializer sizes, counting each declaration once. The separate [frame theorem](../LeanC/Native/ObjectConstruction.lean) charges automatic scalar objects once on frame entry and proves no growth remains after release. These measures exclude any machine-specific alignment gaps between blocks.
+
 [`Certified.withResource`](../LeanC/Native/CertifiedLimits.lean) can add a resource to an already certified expression. Its author proves a `HistoryLaw` using the actual Clight transitions, the existing postcondition and all bounds. Lean proves that the original statement, Clight step and byte bounds and previous context guarantees are preserved. This also works when there are no context resources yet.
 
 A resource can optionally define a decidable comparison and prove `Law.Check.sound`. `Certified.fitsAt` combines these comparisons for steps, peak and retained bytes and **every** context slot at the specified size. A missing comparison prevents using this check. A resource without a comparison can still participate in certification. `fitsAt_sound` transfers a successful comparison to the actual execution. A failed comparison means the derived bounds did not fit. An individual execution may use less.

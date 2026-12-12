@@ -22,6 +22,8 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyPath`](LeanC/Native/NestedFields.lean) checks local selections through the existing tagged structs, unions and bit-fields. Lean proves exactly when CompCert registers the declarations and which lvalue Clight selects given the root binding. [`PathCorrect.live`](LeanC/Native/FieldStorage.lean) proves alignment and containment of each field and its complete carrier under frame allocation. [`certifyFieldReadIn`](LeanC/Native/CertifiedField.lean) proves the value of initialized nonvolatile reads and supplies the same resource guarantees as the other certified constructors. [`certifyBitUpdateIn`](LeanC/Native/CertifiedUpdate.lean) assigns a checked integer to an initialized writable nonvolatile bit-field. It proves the stored result and preservation of disjoint slices in the same carrier.
 
+[Local and static objects](Examples/SourceObjects.lean) also have independent source contracts. [Coverage](LeanC/Native/Coverage.lean) constructs a matching state for each input. [Literal pools](LeanC/Native/StaticPool.lean) derive global names, distinct blocks and initializer byte totals. [The guarded read](Examples/NativeIndex.lean) uses the same installed table on all U64 inputs.
+
 [`certifyStaticIn` and `certifyStaticIndexIn`](LeanC/Native/CertifiedStatic.lean) cover UTF-8 strings and all eight fixed-width integer table types. Lean proves the global byte count, initialized contents, lifetime across local frames and the unique result of a fixed-index read. [Examples with a signed table and an embedded zero](Examples/NativeStatic.lean)
 
 [`certifyComputedIndexIn`](LeanC/Native/CertifiedComputedIndex.lean) also accepts a runtime integer index with a proof of bounds for every admitted input. The index may include conditional and short-circuit evaluation. [The guarded table example](Examples/NativeIndex.lean) proves `table[n && (n / n)]` reads the first element at zero in two Clight transitions and the second otherwise in three.
@@ -51,7 +53,7 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

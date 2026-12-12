@@ -1,4 +1,4 @@
-import LeanC.Clight.StaticLiterals
+import LeanC.StaticSource
 import LeanC.Native.FieldReadLayout
 
 namespace LeanC.Native.Static
@@ -42,21 +42,6 @@ def global (s : StaticLiteral) : globvar Ctypes.type :=
 def place (id : ident) (s : StaticLiteral) : expr := .Evar id (global s).gvar_info
 
 def access (s : StaticLiteral) : permission := if readOnly s.form then .Readable else .Writable
-
-theorem kind (s : StaticLiteral) : literalKind s.form = s.element.kind := by cases s <;> rfl
-
-theorem values_range (s : StaticLiteral) : ∀ z ∈ s.values, InRange (literalKind s.form) z := by
-  have h := s.payload_range
-  unfold StaticLiteral.values
-  generalize s.form = form at *
-  cases form with
-  | tableStorage k => exact h
-  | stringStorage =>
-    intro z hz
-    rcases List.mem_append.mp hz with mem | last
-    · exact h z mem
-    · cases List.mem_singleton.mp last
-      exact ⟨by decide, by decide⟩
 
 structure ElementLayout (ce : composite_env) (k : IntKind) (z : Int) : Prop where
   size : intOfZ (sizeof ce (intType k)) = integerBytes k

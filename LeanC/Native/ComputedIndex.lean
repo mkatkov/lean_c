@@ -1,3 +1,4 @@
+import LeanC.StaticConstruction
 import LeanC.Native.StaticCertificate
 import LeanC.Native.Control
 
@@ -18,34 +19,6 @@ open CompCert4Lean.Common.AST (globvar)
 variable {Γ : Type u} [CContext Γ] {γ : Type} [IsCType γ] {sz : CIntSize} {sg : Bool}
     {base : CExpr Γ γ} {ix : CExpr Γ (CIntType sz sg)} {p : Control ix}
     {id dst : ident} {s : StaticLiteral} {x z : Int} {n : Nat} {bindings : IntegerBindings}
-
-/-- The source uses the signed mathematical result of the subexpression.
-A negative index fails even if its unsigned conversion would be in range. -/
-def lookup (s : StaticLiteral) (x : Int) : Option Int :=
-  (boundedIndex? s.count x).map (element s)
-
-theorem lookup_domain (s : StaticLiteral) (x : Int) :
-    (lookup s x).isSome ↔ 0 ≤ x ∧ x < (s.count : Int) := by
-  rw [lookup, Option.isSome_map]
-  exact boundedIndex?_domain _ _
-
-theorem lookup_iff : lookup s x = some z ↔
-    ∃ i : Fin s.count, x = (i.val : Int) ∧ element s i = z := by
-  rw [lookup, Option.map_eq_some_iff]
-  simp only [boundedIndex?_some]
-
-theorem lookup_range (read : lookup s x = some z) : InRange s.element.kind z := by
-  obtain ⟨i, _, rfl⟩ := lookup_iff.mp read
-  rw [← kind]
-  exact values_range _ _ (List.mem_of_getElem? (element_at s i))
-
-/-- The computed source index selects the same existing static element
-as the corresponding constant index after evaluation. -/
-theorem lookup_selects (same : resolve base = some s) (read : lookup s x = some z) :
-    ∃ i : Fin s.count, x = (i.val : Int) ∧ element s i = z ∧
-      Selects s i (.index base ((resolve_type same).trans s.arrayType) i) := by
-  obtain ⟨i, eq, item⟩ := lookup_iff.mp read
-  exact ⟨i, eq, item, same, rfl, rfl, rfl⟩
 
 def consumeIndex (id dst : ident) (s : StaticLiteral) (v : expr) : statement :=
   .Sset dst (indexed id s (.Ecast v (intType .u64)))
@@ -74,33 +47,6 @@ theorem computed_load (lit : CheckedStaticLiteral) (ready : Initialized ge id li
   rw [Int.toNat_natCast, ← kind]
   exact ⟨rfl, unsigned, deref_exact _ location,
     (index_exact lit ready fresh rfl wide (element_at lit.source i)).2⟩
-
-/-- The same source operands and destination determine one program for
-all inputs, including when the index itself requires control flow. -/
-def computedExpr (base : CExpr Γ γ) (same : resolve base = some s)
-    (ix : CExpr Γ (CIntType sz sg)) : CExpr Γ s.element.type :=
-  .indexAt base ((resolve_type same).trans s.arrayType) ix
-
-/-- A source read evaluates the selected control path and then checks
-the signed result against the exact literal extent. -/
-def Reads (s : StaticLiteral) (bindings : IntegerBindings) (p : Control ix) (z : Int) (n : Nat) : Prop :=
-  ∃ x, Control.EvalIn bindings p x n ∧ lookup s x = some z
-
-theorem reads_domain :
-    (∃ z, Reads s bindings p z n) ↔
-    ∃ x, Control.EvalIn bindings p x n ∧ 0 ≤ x ∧ x < (s.count : Int) := by
-  constructor
-  · rintro ⟨_, x, run, read⟩
-    exact ⟨x, run, (lookup_domain _ _).mp (by rw [read]; rfl)⟩
-  · rintro ⟨x, run, bound⟩
-    exact ⟨_, x, run, (Option.some_get ((lookup_domain s x).mpr bound)).symm⟩
-
-def result (s : StaticLiteral) (x : Int) (ok : 0 ≤ x ∧ x < (s.count : Int)) : Int :=
-  (lookup s x).get ((lookup_domain s x).mpr ok)
-
-theorem reads_result (run : Control.EvalIn bindings p x n) (ok : 0 ≤ x ∧ x < (s.count : Int)) :
-    Reads s bindings p (result s x ok) n :=
-  ⟨x, run, (Option.some_get _).symm⟩
 
 structure ComputedCorrect (base : CExpr Γ γ) (s : StaticLiteral) (same : resolve base = some s)
     (p : Control ix) (source : CExpr Γ s.element.type) (id dst : ident)

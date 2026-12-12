@@ -20,6 +20,39 @@ variable {scope : List Type} {γ : Type} [IsCType γ] {sz : CIntSize} {sg : Bool
     {ix : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {Input : Type u} {bindings : Input → IntegerBindings} {value : Input → Int} {tests : Input → Nat}
 
+/-- The evaluation count and intermediate index occur only in proofs.
+The source result is the selected element on each input. -/
+def certifyReadIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    [SupportsPure extras ctx.store] (size : Input → Nat)
+    (base : CExpr (ScopedDraft scope) γ) (lit : CheckedStaticLiteral)
+    (p : Control ix) (id dst : ident)
+    (read : ∀ i, ∃ n, Reads lit.source (bindings i) p (value i) n)
+    (fresh : ∀ i, Control.FreshFor dst (bindings i))
+    (same : resolve base = some lit.source := by rfl)
+    (resources : CExpr.ResourceProof ctx (computedExpr base same ix)) :
+    Certified ctx extras (computedExpr base same ix)
+      (fun src code => ComputedCorrect base lit.source same p src id dst (global lit.source) code ∧
+        ∀ i, ∃ n, Reads lit.source (bindings i) p (value i) n)
+      (fun i : Input × block => size i.1)
+      (fun i xi ge e le m => staticEntry id lit.source i.2 xi ge e le m ∧ IntegerMatches (bindings i.1) le)
+      (fun i le m tr le' m' =>
+        let z := value i.1
+        tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i.1) le' ∧
+        le' = PTree.set dst (intValue lit.source.element.kind z) le ∧
+        (PTree.get dst le').bind (observeInt lit.source.element.kind) = some z) := by
+  have cert := computed_correct lit same p id dst
+  refine ⟨resources.transfer rfl, p.emit (consumeIndex id dst lit.source), controlCosts p, ⟨cert, read⟩, ?_⟩
+  rintro ⟨i, b⟩ xi ge fn k e le m ⟨⟨ready, visible⟩, matchEnv⟩
+  obtain ⟨tests,x,run,lookup⟩ := read i
+  obtain ⟨range, preserved, steps⟩ := cert.execute (bindings := bindings i)
+    (z := value i) (n := tests) ⟨x,run,lookup⟩ (fresh i) ready visible matchEnv
+  apply Total.weaken (include_context (ctx := ctx) (extras := extras)
+    (consume_resources run (steps xi fn k) (size i)))
+  intro xs last h
+  refine ⟨⟨_, _, h.1.result, h.1.silent, rfl, preserved, rfl, ?_⟩, h.2⟩
+  erw [PTree.gss, Option.bind_some]
+  exact observe_int range
+
 /-- One Clight statement for every input. The index is a checked source
 expression, including any control flow. The client supplies a proof
 that every selected index lies in the array before any conversion. -/
@@ -42,17 +75,11 @@ def certifyComputedIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i.1) le' ∧
         le' = PTree.set dst (intValue lit.source.element.kind z) le ∧
         (PTree.get dst le').bind (observeInt lit.source.element.kind) = some z) := by
-  have cert := computed_correct lit same p id dst
   have read := fun i => reads_result (run i) (s := lit.source) (inside i)
-  refine ⟨resources.transfer rfl, p.emit (consumeIndex id dst lit.source), controlCosts p, ⟨cert, read⟩, ?_⟩
-  rintro ⟨i, b⟩ xi ge fn k e le m ⟨⟨ready, visible⟩, matchEnv⟩
-  obtain ⟨range, preserved, steps⟩ := cert.execute (read i) (fresh i) ready visible matchEnv
-  apply Total.weaken (include_context (ctx := ctx) (extras := extras)
-    (consume_resources (run i) (steps xi fn k) (size i)))
-  intro xs last h
-  refine ⟨⟨_, _, h.1.result, h.1.silent, rfl, preserved, rfl, ?_⟩, h.2⟩
-  erw [PTree.gss, Option.bind_some]
-  exact observe_int range
+  let c := certifyReadIn ctx extras size base lit p id dst (bindings := bindings)
+    (value := fun i => Static.result lit.source (value i) (inside i))
+    (fun i => ⟨_,read i⟩) fresh same resources
+  exact ⟨resources,c.code,c.bounds,⟨c.original.1,read⟩,c.execute⟩
 
 /-- A checked integer needs only its signed bounds and a fresh destination.
 All index arithmetic is evaluated in the load transition. -/

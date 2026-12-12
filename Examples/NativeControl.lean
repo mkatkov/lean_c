@@ -1,5 +1,5 @@
+import Examples.SourceObjects
 import Examples.NativeAllocation
-import Examples.SourceScalar
 import LeanC.Native.Control
 
 namespace Examples.NativeControl
@@ -124,24 +124,6 @@ theorem selected_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindi
     starN (step1 xi) ge 2 (.State fn exported.val k e le m) tr last ↔
       tr = E0 ∧ last = .State fn .Sskip k e (PTree.set (tempId 1) (intValue .u64 (result n)) le) m :=
   ((exported.property n).2.2 init).2.2.2 xi ge fn k e m |>.exact tr last
-
-def guarded := Control.land (.integer input.term)
-  (.integer (.division .quotient .u64 rfl input.term input.term))
-
-theorem guarded_source (n : Input) : Control.EvalIn (bindings n) guarded
-    (if n.val = 0 then 0 else 1) (if n.val = 0 then 1 else 2) := by
-  have arg := Control.EvalIn.checked input n
-  unfold guarded
-  by_cases zero : n.val = 0
-  · rw [ite_eq_left zero, ite_eq_left zero]
-    rw [zero] at arg
-    exact .andSkip arg
-  · rw [ite_eq_right zero, ite_eq_right zero]
-    have safe : DivisionSafe .u64 n.val n.val := ⟨zero, fun eq => zero eq |>.elim⟩
-    have div := IntegerTerm.Evaluates.division .quotient rfl (input.evaluates n) (input.evaluates n) safe
-    change IntegerTerm.Evaluates _ _ (n.val.tdiv n.val) at div
-    rw [Int.tdiv_self zero] at div
-    exact .andRight arg zero (.integer div)
 
 def guardedCode := guarded.certifyFor (tempId 1) (bindings := bindings)
   (value := fun n => if n.val = 0 then 0 else 1)
