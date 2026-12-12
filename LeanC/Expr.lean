@@ -42,6 +42,9 @@ inductive ValidCast : (α β : Type) → Type where
 | integer {src : CIntSize} {signed : Bool} (dst : CIntSize) (dstSigned : Bool) :
     ValidCast (CIntType src signed) (CIntType dst dstSigned)
 | charToInt (dst : CIntSize) (signed : Bool) : ValidCast (CCharType Unit) (CIntType dst signed)
+| integerToFloat {sz : CIntSize} {signed : Bool} (fmt : BinaryFloatFormat) :
+    ValidCast (CIntType sz signed) (CFloatType fmt.size)
+| charToFloat (fmt : BinaryFloatFormat) : ValidCast (CCharType Unit) (CFloatType fmt.size)
 | promoteU8 : ValidCast CUInt8Type CInt32Type
 | narrowU8 : ValidCast CInt32Type CUInt8Type
 | widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)
@@ -59,7 +62,8 @@ def ValidCast.targetName {α β} : ValidCast α β → String
   | .widen16_32 => "int32_t"
   | .widen32_64 => "int64_t"
   | .toUnsigned32 => "uint32_t"
-  | .toFloat32 => "float"
+  | .toFloat32 | .integerToFloat .binary32 | .charToFloat .binary32 => "float"
+  | .integerToFloat .binary64 | .charToFloat .binary64 => "double"
 
 /-- P2 E3c struct-field membership (home: `Expr.lean`). `HasStructField`
 is a `Prop`-valued class: only types with an instance can form `field`.

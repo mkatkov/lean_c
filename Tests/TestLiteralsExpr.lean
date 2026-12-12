@@ -8,7 +8,7 @@ import LeanC.Ops
 import LeanC.Expr
 import LeanC.Clight.Scalar
 import LeanC.Clight.Integer
-import LeanC.Clight.Float
+import LeanC.Clight.FloatExpr
 import LeanC.Stmt
 import LeanC.Func
 
@@ -142,6 +142,33 @@ example : floatLiteralBits .binary32 (IntTree.intLit .u64 0).word = none := by
   rw [floatLiteralBits, decode_word]; rfl
 example : floatLiteralBits .binary32 (IntTree.intLit .u32 4294967296).word = none := by
   rw [floatLiteralBits, decode_word]; rfl
+
+-- Halfway cases round toward the even significand on either side of zero.
+example : roundInteger .binary32 16777217 = 16777216 := by
+  rw [roundInteger_of_binade _ 24 (by decide) (by decide)]; rfl
+example : roundInteger .binary32 16777219 = 16777220 := by
+  rw [roundInteger_of_binade _ 24 (by decide) (by decide)]; rfl
+example : roundInteger .binary32 (-16777219) = -16777220 := by
+  rw [roundInteger_of_binade _ 24 (by decide) (by decide)]; rfl
+example : roundInteger .binary64 18446744073709551615 = 18446744073709551616 := by
+  rw [roundInteger_of_binade _ 63 (by decide) (by decide)]; rfl
+
+variable {Γ : Type} [CContext Γ] {Input : Type} {env : Input → IntegerBindings}
+example (a : CheckedInteger Γ env (.fixed .s32) f) :
+    (a.toFloat .binary32).term.expr = CExpr.cast a.term.expr .toFloat32 := rfl
+
+example (a : CheckedInteger Γ env (.fixed .s32) f) (input : Input) :
+    floatWordValue (env input) (a.toFloat .binary32).term.word =
+      some (.roundedValue (roundInteger .binary32 (f input)) (decide (f input < 0))) :=
+  (a.toFloat .binary32).word_correct.2.2 input
+
+example (input : Input) : floatWordValue (env input)
+    (((CheckedInteger.literal (Γ := Γ) (env := env) .s32 16777216).ring .sumOp
+      (CheckedInteger.literal .u8 3)).toFloat .binary32).term.word = some (.roundedValue 16777220 false) :=
+  by
+    rw [CheckedFloat.word_correct _ |>.2.2 input]
+    change some (FloatObservation.roundedValue (roundInteger .binary32 16777219) false) = _
+    rw [roundInteger_of_binade _ 24 (by decide) (by decide)]; rfl
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/
