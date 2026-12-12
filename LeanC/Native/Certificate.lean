@@ -4,6 +4,7 @@ namespace LeanC.Native
 open LeanC.Clight
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Memory (mem)
+open CompCert4Lean.Common.Values (val)
 open CompCert4Lean.Common.Events (E0)
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Lib.Maps
@@ -12,10 +13,10 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 
 /-- Consuming a pure expression costs one Clight transition. The result goes
 to the requested temporary and the same memory is passed to the continuation. -/
-theorem Exact.step_set {ge : genv} {e : env} {le : temp_env} {m : mem} {a : expr} {x : Int}
-    (value : Exact ge e le m a x) (xi : ExternalCalls) f dst k tr next :
+theorem ExactValue.step_set {ge : genv} {e : env} {le : temp_env} {m : mem} {a : expr} {x : val}
+    (value : ExactValue ge e le m a x) (xi : ExternalCalls) f dst k tr next :
     step1 xi ge (.State f (.Sset dst a) k e le m) tr next ↔
-      tr = E0 ∧ next = .State f .Sskip k e (PTree.set dst (represent x) le) m := by
+      tr = E0 ∧ next = .State f .Sskip k e (PTree.set dst x le) m := by
   constructor
   · intro run
     cases run with

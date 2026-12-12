@@ -28,13 +28,13 @@ theorem signed_word {x : Int} (h : Fits x) : signed (word x) = zOfInt x := by
 theorem observe_word {x : Int} (h : Fits x) : intOfZ (signed (word x)) = x := by
   rw [signed_word h, intOfZ_zOfInt]
 
-private theorem word_neg (x : Int) : Integers.Int.neg (word x) = word (-x) := by
+theorem word_neg (x : Int) : Integers.Int.neg (word x) = word (-x) := by
   have eq := eqm_samerepr_proof _ _ (Zbits.eqmod_neg _ _ _ (eqm_unsigned_repr_proof (zOfInt x)))
   change repr (zOfInt (-intOfZ (zOfInt x))) = Integers.Int.neg (word x) at eq
   rw [intOfZ_zOfInt] at eq
   exact eq.symm
 
-private theorem word_add (x y : Int) : Integers.Int.add (word x) (word y) = word (x + y) := by
+theorem word_add (x y : Int) : Integers.Int.add (word x) (word y) = word (x + y) := by
   have eq := eqm_samerepr_proof _ _ (Integers.Int.eqm_add_proof _ _ _ _
     (eqm_unsigned_repr_proof (zOfInt x)) (eqm_unsigned_repr_proof (zOfInt y)))
   change repr (zOfInt (intOfZ (zOfInt x) + intOfZ (zOfInt y))) =
@@ -42,10 +42,10 @@ private theorem word_add (x y : Int) : Integers.Int.add (word x) (word y) = word
   rw [intOfZ_zOfInt, intOfZ_zOfInt] at eq
   exact eq.symm
 
-private theorem word_sub (x y : Int) : Integers.Int.sub (word x) (word y) = word (x - y) := by
+theorem word_sub (x y : Int) : Integers.Int.sub (word x) (word y) = word (x - y) := by
   rw [Integers.Int.sub_add_opp_proof, word_neg, word_add, Int.sub_eq_add_neg]
 
-private theorem word_mul (x y : Int) : Integers.Int.mul (word x) (word y) = word (x * y) := by
+theorem word_mul (x y : Int) : Integers.Int.mul (word x) (word y) = word (x * y) := by
   have eq := eqm_samerepr_proof _ _ (Zbits.eqmod_mult _ _ _ _ _
     (eqm_unsigned_repr_proof (zOfInt x)) (eqm_unsigned_repr_proof (zOfInt y)))
   change repr (zOfInt (intOfZ (zOfInt x) * intOfZ (zOfInt y))) =
@@ -53,13 +53,13 @@ private theorem word_mul (x y : Int) : Integers.Int.mul (word x) (word y) = word
   rw [intOfZ_zOfInt, intOfZ_zOfInt] at eq
   exact eq.symm
 
-private theorem word_div {x y : Int} (hx : Fits x) (hy : Fits y) :
+theorem word_div {x y : Int} (hx : Fits x) (hy : Fits y) :
     Integers.Int.divs (word x) (word y) = word (x.tdiv y) := by
   change repr (zOfInt ((intOfZ (signed (word x))).tdiv (intOfZ (signed (word y))))) = _
   rw [observe_word hx, observe_word hy]
   rfl
 
-private theorem word_rem {x y : Int} (hx : Fits x) (hy : Fits y) :
+theorem word_rem {x y : Int} (hx : Fits x) (hy : Fits y) :
     Integers.Int.mods (word x) (word y) = word (x.tmod y) := by
   let a := intOfZ (signed (word x))
   let b := intOfZ (signed (word y))

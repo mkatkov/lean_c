@@ -1,4 +1,4 @@
-import LeanC.Clight.Shared
+import LeanC.Clight.Model
 
 namespace LeanC.Clight.IntegerModel
 open LeanC.Clight.Model (zmod floorDiv)
@@ -20,16 +20,27 @@ private abbrev declValue := @Prod.snd IntKind Int
 open Model (bind1 bind2)
 open List
 
-def span (k : IntKind) : Int := integer_shared% "span"
-def lowerBound (k : IntKind) : Int := integer_shared% "lowerBound"
-def convertInt (k : IntKind) (z : Int) : Int := integer_shared% "convertInt"
-def promoteInt (k : IntKind) : IntKind := integer_shared% "promoteInt"
-def commonInt (a b : IntKind) : IntKind := integer_shared% "commonInt"
+def span (k : IntKind) : Int :=
+  match k with
+  | s8 | u8 => 256 | s16 | u16 => 65536
+  | s32 | u32 => 4294967296 | s64 | u64 => 18446744073709551616
+def lowerBound (k : IntKind) : Int :=
+  match k with
+  | s8 => -128 | s16 => -32768
+  | s32 => -2147483648 | s64 => -9223372036854775808 | _ => 0
+def convertInt (k : IntKind) (z : Int) : Int :=
+  zadd (zmod (zsub z (lowerBound k)) (span k)) (lowerBound k)
+def promoteInt (k : IntKind) : IntKind := match k with | s8 | u8 | s16 | u16 => s32 | _ => k
+def commonInt (a b : IntKind) : IntKind :=
+  match a, b with
+  | u64, _ | _, u64 => u64 | s64, _ | _, s64 => s64
+  | u32, _ | _, u32 => u32 | _, _ => s32
 
 inductive RingOp where | sumOp | differenceOp | productOp
 open RingOp
 private abbrev zmul (x y : Int) := x * y
-def ringValue (op : RingOp) (x y : Int) : Int := integer_shared% "ringValue"
+def ringValue (op : RingOp) (x y : Int) : Int :=
+  match op with | sumOp => zadd x y | differenceOp => zsub x y | productOp => zmul x y
 
 inductive DivOp where | quotient | remainder
 open DivOp
@@ -39,16 +50,21 @@ private abbrev zeroZ (z : Int) := decide (z = 0)
 private abbrev sameZ (x y : Int) := decide (x = y)
 private abbrev either := Bool.or
 private abbrev both := Bool.and
-def divValue (op : DivOp) (x y : Int) : Int := integer_shared% "divValue"
-def invalidDiv (k : IntKind) (x y : Int) : Bool := integer_shared% "invalidDiv"
-def divideValues (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divideValues"
-def divisionAt (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divisionAt"
+def divValue (op : DivOp) (x y : Int) : Int :=
+  match op with | quotient => zquot x y | remainder => zrem x y
+def invalidDiv (k : IntKind) (x y : Int) : Bool :=
+  either (zeroZ y) (both (sameZ x (lowerBound k)) (sameZ y (zneg 1)))
+def divideValues (op : DivOp) (k : IntKind) (x y : Int) : Option Int :=
+  if invalidDiv k x y then None else Some (divValue op x y)
+def divisionAt (op : DivOp) (k : IntKind) (x y : Int) : Option Int :=
+  divideValues op k (convertInt k x) (convertInt k y)
 
 inductive UnaryIntOp where | opposite | complement | logicalNot
 open UnaryIntOp
-def unaryResultKind (op : UnaryIntOp) (k : IntKind) : IntKind := integer_shared% "unaryResultKind"
-def truthInt (b : Bool) : Int := integer_shared% "truthInt"
-def complementValue (x : Int) : Int := integer_shared% "complementValue"
+def unaryResultKind (op : UnaryIntOp) (k : IntKind) : IntKind :=
+  match op with | logicalNot => s32 | _ => k
+def truthInt (b : Bool) : Int := if b then 1 else 0
+def complementValue (x : Int) : Int := zsub (zneg x) 1
 
 inductive BitOp where | bitAnd | bitOr | bitXor
 open BitOp
@@ -56,23 +72,33 @@ private abbrev naturalBits := Int.toNat
 private abbrev andBits := Nat.land
 private abbrev orBits := Nat.lor
 private abbrev xorBits := Nat.xor
-def bitValue (op : BitOp) (x y : Nat) : Nat := integer_shared% "bitValue"
-def unsignedBits (k : IntKind) (x : Int) : Nat := integer_shared% "unsignedBits"
-def bitAt (op : BitOp) (k : IntKind) (x y : Int) : Int := integer_shared% "bitAt"
+def bitValue (op : BitOp) (x y : Nat) : Nat :=
+  match op with | bitAnd => andBits x y | bitOr => orBits x y | bitXor => xorBits x y
+def unsignedBits (k : IntKind) (x : Int) : Nat := naturalBits (zmod x (span k))
+def bitAt (op : BitOp) (k : IntKind) (x y : Int) : Int :=
+  convertInt k (toZ (bitValue op (unsignedBits k x) (unsignedBits k y)))
 
 inductive CmpOp where | equalTo | differentFrom | lessThan | atMost | greaterThan | atLeast
 open CmpOp
 private abbrev lessZ (x y : Int) := decide (x < y)
 private abbrev boolNot := Bool.not
-def compareValues (op : CmpOp) (x y : Int) : Bool := integer_shared% "compareValues"
-def compareAt (op : CmpOp) (k : IntKind) (x y : Int) : Int := integer_shared% "compareAt"
+def compareValues (op : CmpOp) (x y : Int) : Bool :=
+  match op with
+  | equalTo => sameZ x y | differentFrom => boolNot (sameZ x y)
+  | lessThan => lessZ x y | atMost => leZ x y | greaterThan => lessZ y x | atLeast => leZ y x
+def compareAt (op : CmpOp) (k : IntKind) (x y : Int) : Int :=
+  truthInt (compareValues op (convertInt k x) (convertInt k y))
 
 inductive ShiftOp where | shiftLeft | shiftRight
   deriving DecidableEq
 open ShiftOp
-def width (k : IntKind) : Int := integer_shared% "width"
+def width (k : IntKind) : Int :=
+  match k with | s8 | u8 => 8 | s16 | u16 => 16 | s32 | u32 => 32 | s64 | u64 => 64
 private abbrev powerTwo (n : Nat) : Nat := 2 ^ n
-def floorPair (x y q r : Int) : Bool := integer_shared% "floorPair"
+def floorPair (x y q r : Int) : Bool :=
+  if zeroZ y then both (zeroZ q) (sameZ r x) else
+    both (sameZ (zadd r (zmul y q)) x)
+      (if lessZ 0 y then both (leZ 0 r) (lessZ r y) else both (lessZ y r) (leZ r 0))
 
 theorem floorPair_exact (x y q r : Int) :
     floorPair x y q r = true ↔ floorDiv x y = q ∧ zmod x y = r := by
@@ -87,8 +113,8 @@ theorem floorPair_exact (x y q r : Int) :
     · simpa [floorPair, zeroZ, sameZ, lessZ, leZ, both, zadd, zmul, zero, pos] using
         (Int.fdiv_fmod_unique' (a := x) (q := q) (r := r) (by omega : y < 0)).symm
 
-def shiftScale (n : Int) : Int := integer_shared% "shiftScale"
-def countOK (k : IntKind) (n : Int) : Bool := integer_shared% "countOK"
+def shiftScale (n : Int) : Int := toZ (powerTwo (naturalBits n))
+def countOK (k : IntKind) (n : Int) : Bool := both (leZ 0 n) (lessZ n (width k))
 
 inductive IntTree where
   | intLit (k : IntKind) (z : Int)
@@ -102,21 +128,58 @@ inductive IntTree where
   | intShift (op : ShiftOp) (l r : IntTree)
 open IntTree
 
-def integerKind (t : IntTree) : IntKind := integer_shared% "integerKind"
-def checkInt (k : IntKind) (z : Int) : Option Int := integer_shared% "checkInt"
-def finishInt (k : IntKind) (z : Int) : Option Int := integer_shared% "finishInt"
-def unaryAt (op : UnaryIntOp) (k : IntKind) (x : Int) : Option Int := integer_shared% "unaryAt"
-def shiftValues (op : ShiftOp) (k : IntKind) (x n : Int) : Option Int := integer_shared% "shiftValues"
-def shiftAt (op : ShiftOp) (k : IntKind) (x n : Int) : Option Int := integer_shared% "shiftAt"
-def ringAt (op : RingOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "ringAt"
-def kindNumber (k : IntKind) : Nat := integer_shared% "kindNumber"
+def integerKind (t : IntTree) : IntKind :=
+  match t with
+  | intLit k _ | intSlot k _ | intCast k _ => k
+  | intShift _ l _ => promoteInt (integerKind l)
+  | intCompare _ _ _ => s32
+  | intUnary op a => unaryResultKind op (promoteInt (integerKind a))
+  | intRing _ l r | intDiv _ l r | intBit _ l r => commonInt (integerKind l) (integerKind r)
+def checkInt (k : IntKind) (z : Int) : Option Int :=
+  if leZ (lowerBound k) z then
+    if leZ (zadd (lowerBound k) (span k)) z then None else Some z
+  else None
+def finishInt (k : IntKind) (z : Int) : Option Int :=
+  match k with
+  | u8 | u16 | u32 | u64 => Some (convertInt k z)
+  | _ => checkInt k z
+def unaryAt (op : UnaryIntOp) (k : IntKind) (x : Int) : Option Int :=
+  match op with
+  | opposite => finishInt k (zneg x)
+  | complement => Some (convertInt k (complementValue x))
+  | logicalNot => Some (truthInt (zeroZ x))
+def shiftValues (op : ShiftOp) (k : IntKind) (x n : Int) : Option Int :=
+  match op with
+  | shiftLeft => if leZ 0 x then finishInt k (zmul x (shiftScale n)) else None
+  | shiftRight => Some (floorDiv x (shiftScale n))
+def shiftAt (op : ShiftOp) (k : IntKind) (x n : Int) : Option Int :=
+  if countOK k n then shiftValues op k x n else None
+def ringAt (op : RingOp) (k : IntKind) (x y : Int) : Option Int :=
+  finishInt k (ringValue op (convertInt k x) (convertInt k y))
+def kindNumber (k : IntKind) : Nat :=
+  match k with | s8 => 0 | u8 => 1 | s16 => 2 | u16 => 3
+               | s32 => 4 | u32 => 5 | s64 => 6 | u64 => 7
 theorem invalidDiv_false {k x y} : invalidDiv k x y = false ↔
     y ≠ 0 ∧ (x = lowerBound k → y ≠ -1) := by
   simp [invalidDiv, either, both, zeroZ, sameZ, zneg]
 
-def readDeclared (k : IntKind) (entry : IntKind × Int) : Option Int := integer_shared% "readDeclared"
+def readDeclared (k : IntKind) (entry : IntKind × Int) : Option Int :=
+  if sameN (kindNumber k) (kindNumber (declKind entry)) then checkInt k (declValue entry) else None
 def intMeaning (lookup : Nat → Option (IntKind × Int)) (t : IntTree) : Option Int :=
-  integer_shared% "intMeaning"
+  match t with
+  | intLit k z => checkInt k z
+  | intSlot k i => bind1 (readDeclared k) (lookup i)
+  | intRing op l r => bind2 (ringAt op (commonInt (integerKind l) (integerKind r)))
+                            (intMeaning lookup l) (intMeaning lookup r)
+  | intDiv op l r => bind2 (divisionAt op (commonInt (integerKind l) (integerKind r)))
+                           (intMeaning lookup l) (intMeaning lookup r)
+  | intUnary op a => bind1 (unaryAt op (promoteInt (integerKind a))) (intMeaning lookup a)
+  | intBit op l r => bind2 (fun x y => Some (bitAt op (commonInt (integerKind l) (integerKind r)) x y))
+                           (intMeaning lookup l) (intMeaning lookup r)
+  | intCompare op l r => bind2 (fun x y => Some (compareAt op (commonInt (integerKind l) (integerKind r)) x y))
+                               (intMeaning lookup l) (intMeaning lookup r)
+  | intShift op l r => bind2 (shiftAt op (promoteInt (integerKind l))) (intMeaning lookup l) (intMeaning lookup r)
+  | intCast k a => bind1 (fun z => Some (convertInt k z)) (intMeaning lookup a)
 
 def InRange (k : IntKind) (z : Int) : Prop := lowerBound k ≤ z ∧ z < lowerBound k + span k
 instance (k : IntKind) (z : Int) : Decidable (InRange k z) :=
@@ -159,30 +222,60 @@ theorem convert_idem (k : IntKind) (z : Int) : convertInt k (convertInt k z) = c
 
 theorem promotion_value {k z} (h : InRange k z) : convertInt (promoteInt k) z = z := by
   apply convert_preserves
-  cases k <;> simp_all [InRange, promoteInt, lowerBound, span, zneg] <;> omega
+  cases k <;> simp_all [InRange, promoteInt, lowerBound, span] <;> omega
 
-def kindOfNumber (n : Nat) : IntKind := integer_shared% "kindOfNumber"
+def kindOfNumber (n : Nat) : IntKind :=
+  match n with | 0 => s8 | 1 => u8 | 2 => s16 | 3 => u16
+               | 4 => s32 | 5 => u32 | 6 => s64 | _ => u64
 structure IntState where
   numeral : Option Nat
   operands : List IntTree
 open IntState
 @[match_pattern] private abbrev intState := IntState.mk
-def currentNumber (s : IntState) : Nat := integer_shared% "currentNumber"
-def addDigit (s : IntState) (bit : Nat) : IntState := integer_shared% "addDigit"
+def currentNumber (s : IntState) : Nat := match numeral s with | Some n => n | None => 0
+def addDigit (s : IntState) (bit : Nat) : IntState :=
+  intState (Some (2 * currentNumber s + bit)) (operands s)
 private abbrev group (n : Nat) := n / 8
 private abbrev member (n : Nat) := n % 8
-def unaryTop (s : IntState) (make : IntTree → IntTree) : Option IntState := integer_shared% "unaryTop"
-def castTop (s : IntState) (k : IntKind) : Option IntState := integer_shared% "castTop"
-def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState := integer_shared% "readIntOp"
-def binaryTop (s : IntState) (make : IntTree → IntTree → IntTree) : Option IntState := integer_shared% "binaryTop"
-def ringTop (s : IntState) (op : RingOp) : Option IntState := integer_shared% "ringTop"
-def intStep (c : Nat) (s : IntState) : Option IntState := integer_shared% "intStep"
+def unaryTop (s : IntState) (make : IntTree → IntTree) : Option IntState :=
+  match numeral s, operands s with
+  | None, a :: rest => Some (intState None (make a :: rest)) | _, _ => None
+def castTop (s : IntState) (k : IntKind) : Option IntState := unaryTop s (intCast k)
+def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState :=
+  match g with
+  | 8 => Some (intState None (intLit k (toZ (currentNumber s)) :: operands s))
+  | 9 => Some (intState None (intLit k (zsub (zneg 1) (toZ (currentNumber s))) :: operands s))
+  | 10 => Some (intState None (intSlot k (currentNumber s) :: operands s))
+  | 11 => castTop s k
+  | _ => None
+def binaryTop (s : IntState) (make : IntTree → IntTree → IntTree) : Option IntState :=
+  match numeral s, operands s with
+  | None, r :: l :: rest => Some (intState None (make l r :: rest)) | _, _ => None
+def ringTop (s : IntState) (op : RingOp) : Option IntState := binaryTop s (intRing op)
+def intStep (c : Nat) (s : IntState) : Option IntState :=
+  match c with
+  | 43 => ringTop s sumOp | 45 => ringTop s differenceOp | 42 => ringTop s productOp
+  | 47 => binaryTop s (intDiv quotient) | 37 => binaryTop s (intDiv remainder)
+  | 110 => unaryTop s (intUnary opposite) | 126 => unaryTop s (intUnary complement)
+  | 33 => unaryTop s (intUnary logicalNot)
+  | 38 => binaryTop s (intBit bitAnd) | 124 => binaryTop s (intBit bitOr) | 120 => binaryTop s (intBit bitXor)
+  | 61 => binaryTop s (intCompare equalTo) | 100 => binaryTop s (intCompare differentFrom)
+  | 60 => binaryTop s (intCompare lessThan) | 108 => binaryTop s (intCompare atMost)
+  | 62 => binaryTop s (intCompare greaterThan) | 103 => binaryTop s (intCompare atLeast)
+  | 115 => binaryTop s (intShift shiftLeft) | 114 => binaryTop s (intShift shiftRight)
+  | 48 => Some (addDigit s 0) | 49 => Some (addDigit s 1)
+  | _ => readIntOp s (group c) (kindOfNumber (member c))
 private abbrev byteCode := Char.toNat
 private abbrev letters := String.toList
-def intScan (w : List Char) (s : IntState) : Option IntState := integer_shared% "intScan"
-def decodeInt (w : String) : Option IntTree := integer_shared% "decodeInt"
+def intScan (w : List Char) (s : IntState) : Option IntState :=
+  match w with
+  | nil => Some s
+  | c :: rest => bind1 (intScan rest) (intStep (byteCode c) s)
+def decodeInt (w : String) : Option IntTree :=
+  match intScan (letters w) (intState None nil) with
+  | Some (intState None (t :: nil)) => Some t | _ => None
 def intWordValue (lookup : Nat → Option (IntKind × Int)) (w : String) : Option Int :=
-  integer_shared% "intWordValue"
+  bind1 (intMeaning lookup) (decodeInt w)
 
 private def tag (g : Nat) (k : IntKind) := Char.ofNat (8 * g + kindNumber k)
 

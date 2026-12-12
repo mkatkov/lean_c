@@ -4,6 +4,8 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 **The primary target is x86-64 Linux Clight in CompCert4Lean.** Lean checks the original signed-I32 arithmetic expressions and the checked U8/I32 constructors against the exact Clight expressions returned by the compiler interface. For each defined input the target has the declared type and a unique value. This includes truncating division and remainder, byte promotion and narrowing modulo 256. The theorem applies to the AST under the pinned semantics. Compiling printed C or running a binary involves additional steps. [Native proofs](doc/clight.md#clight-in-the-lean-kernel)
 
+[`certifyInteger`](LeanC/Native/Integer.lean) covers every `CheckedInteger` tree, including all 64 pairs of signed and unsigned 8-, 16-, 32- and 64-bit conversions. Lean proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the unique value for every admitted input. Character bytes use U8 in this interface.
+
 Signed-I32 conditionals, `&&` and `||` have a native statement lowering. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
@@ -16,8 +18,6 @@ lake env lean Clight/CompCert4LeanProbe.lean
 ## Coverage being migrated from Rocq
 
 The remaining AArch64 work uses separate Lean source and Rocq target proofs. Their common expression encoding leaves a mathematical correspondence obligation when combining them. The published allocation program has its own Rocq proof for its exact Clight AST. The [migration plan](doc/expression_hardening.md#retiring-the-rocq-build) tracks what must be preserved before deleting the `.v` files. [Proof boundary](doc/clight.md#how-the-two-kernels-interact)
-
-The checked integer interface covers signed and unsigned 8-, 16-, 32- and 64-bit conversions, and pure integer operators. It proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the value of every admitted operation. Lean and Rocq check these theorems for arbitrary admitted trees and inputs before export. [Integer theorems](doc/clight.md#integer-conversions-at-all-four-widths)
 
 Binary32 and binary64 literals now carry a proof that their Clight value preserves every bit, including signed zero and NaN payloads. Checked integer and floating expressions support nested casts in both directions. The proofs cover nearest-even rounding, truncation, the exact failure domain and narrowing, including conversion between the two floating formats. Floating negation, logical negation, all six comparisons, addition, subtraction, multiplication and division are certified on arbitrary checked operands. [Floating literals and casts](doc/clight.md#floating-point-literals) · [Unary operators](doc/clight.md#floating-unary-operators) · [Comparisons](doc/clight.md#floating-comparisons) · [Arithmetic](doc/clight.md#floating-addition-subtraction-and-multiplication) · [Division](doc/clight.md#floating-division)
 

@@ -32,13 +32,16 @@ for intermediate results. -/
 def Matches (lookup : Nat → Option Int) (le : temp_env) : Prop :=
   ∀ i x, lookup i = some x → PTree.get (tempId i) le = some (represent x)
 
-def Exact (ge : genv) (e : env) (le : temp_env) (m : mem) (a : expr) (x : Int) : Prop :=
-  ∀ v, eval_expr ge e le m a v ↔ v = represent x
+def ExactValue (ge : genv) (e : env) (le : temp_env) (m : mem) (a : expr) (x : val) : Prop :=
+  ∀ v, eval_expr ge e le m a v ↔ v = x
+
+abbrev Exact (ge : genv) (e : env) (le : temp_env) (m : mem) (a : expr) (x : Int) : Prop :=
+  ExactValue ge e le m a (represent x)
 
 variable {ge : genv} {e : env} {le : temp_env} {m : mem}
 
-theorem temp_exact {i x} (ty : Ctypes.type) (init : PTree.get i le = some (represent x)) :
-    Exact ge e le m (.Etempvar i ty) x := by
+theorem temp_exact {i x} (ty : Ctypes.type) (init : PTree.get i le = some x) :
+    ExactValue ge e le m (.Etempvar i ty) x := by
   intro v
   constructor
   · intro ev
@@ -59,9 +62,9 @@ theorem literal_exact (ty : Ctypes.type) (x : Int) :
   · rintro rfl
     exact .const_int _ _
 
-theorem unary_exact {a : expr} {x z op} (ty : Ctypes.type) (operand : Exact ge e le m a x)
-    (operation : Cop.sem_unary_operation op (represent x) (typeof a) m = some (represent z)) :
-    Exact ge e le m (.Eunop op a ty) z := by
+theorem unary_exact {a : expr} {x z op} (ty : Ctypes.type) (operand : ExactValue ge e le m a x)
+    (operation : Cop.sem_unary_operation op x (typeof a) m = some z) :
+    ExactValue ge e le m (.Eunop op a ty) z := by
   intro v
   constructor
   · intro ev
@@ -74,10 +77,10 @@ theorem unary_exact {a : expr} {x z op} (ty : Ctypes.type) (operand : Exact ge e
     exact .unary _ _ _ _ _ ((operand _).mpr rfl) operation
 
 theorem binary_exact {a b : expr} {x y z op} (ty : Ctypes.type)
-    (lhs : Exact ge e le m a x) (rhs : Exact ge e le m b y)
+    (lhs : ExactValue ge e le m a x) (rhs : ExactValue ge e le m b y)
     (operation : Cop.sem_binary_operation ge.genv_cenv op
-      (represent x) (typeof a) (represent y) (typeof b) m = some (represent z)) :
-    Exact ge e le m (.Ebinop op a b ty) z := by
+      x (typeof a) y (typeof b) m = some z) :
+    ExactValue ge e le m (.Ebinop op a b ty) z := by
   intro v
   constructor
   · intro ev
@@ -89,9 +92,9 @@ theorem binary_exact {a b : expr} {x y z op} (ty : Ctypes.type)
   · rintro rfl
     exact .binary _ _ _ _ _ _ _ ((lhs _).mpr rfl) ((rhs _).mpr rfl) operation
 
-theorem cast_exact {a : expr} {x z} (ty : Ctypes.type) (operand : Exact ge e le m a x)
-    (operation : Cop.sem_cast (represent x) (typeof a) ty m = some (represent z)) :
-    Exact ge e le m (.Ecast a ty) z := by
+theorem cast_exact {a : expr} {x z} (ty : Ctypes.type) (operand : ExactValue ge e le m a x)
+    (operation : Cop.sem_cast x (typeof a) ty m = some z) :
+    ExactValue ge e le m (.Ecast a ty) z := by
   intro v
   constructor
   · intro ev

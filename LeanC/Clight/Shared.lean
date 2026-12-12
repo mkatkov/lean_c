@@ -1,5 +1,5 @@
 import RocqModels
-import LeanC.Clight.Model
+import LeanC.Clight.IntegerModel
 import Lean
 
 namespace LeanC.Clight
@@ -74,5 +74,84 @@ example (w : List Char) (s : State) : scan w s = (i32_shared% "scan") := by case
 example (w : String) : decode w = (i32_shared% "decode") := by rfl
 example (lookup : Nat → Option Int) (w : String) : wordValue lookup w = (i32_shared% "wordValue") := by rfl
 end Model
+
+namespace IntegerModel
+open IntKind RingOp DivOp UnaryIntOp BitOp CmpOp ShiftOp IntTree IntState List
+open Model (zmod floorDiv bind1 bind2)
+private abbrev zadd (x y : Int) := x + y
+private abbrev zsub (x y : Int) := x - y
+private abbrev zneg (x : Int) := -x
+private abbrev leZ (a b : Int) := decide (a ≤ b)
+private abbrev toZ := Int.ofNat
+private abbrev sameN (a b : Nat) := decide (a = b)
+private abbrev declKind := @Prod.fst IntKind Int
+private abbrev declValue := @Prod.snd IntKind Int
+@[match_pattern] private abbrev Some {α} := @Option.some α
+@[match_pattern] private abbrev None {α} := @Option.none α
+private abbrev zmul (x y : Int) := x * y
+private abbrev zquot := Int.tdiv
+private abbrev zrem := Int.tmod
+private abbrev zeroZ (z : Int) := decide (z = 0)
+private abbrev sameZ (x y : Int) := decide (x = y)
+private abbrev either := Bool.or
+private abbrev both := Bool.and
+private abbrev naturalBits := Int.toNat
+private abbrev andBits := Nat.land
+private abbrev orBits := Nat.lor
+private abbrev xorBits := Nat.xor
+private abbrev lessZ (x y : Int) := decide (x < y)
+private abbrev boolNot := Bool.not
+private abbrev powerTwo (n : Nat) : Nat := 2 ^ n
+@[match_pattern] private abbrev intState := IntState.mk
+private abbrev group (n : Nat) := n / 8
+private abbrev member (n : Nat) := n % 8
+private abbrev byteCode := Char.toNat
+private abbrev letters := String.toList
+
+example (k : IntKind) : span k = (integer_shared% "span") := by rfl
+example (k : IntKind) : lowerBound k = (integer_shared% "lowerBound") := by rfl
+example (k : IntKind) (z : Int) : convertInt k z = (integer_shared% "convertInt") := by rfl
+example (k : IntKind) : promoteInt k = (integer_shared% "promoteInt") := by rfl
+example (a b : IntKind) : commonInt a b = (integer_shared% "commonInt") := by rfl
+example (op : RingOp) (x y : Int) : ringValue op x y = (integer_shared% "ringValue") := by rfl
+example (op : DivOp) (x y : Int) : divValue op x y = (integer_shared% "divValue") := by rfl
+example (k : IntKind) (x y : Int) : invalidDiv k x y = (integer_shared% "invalidDiv") := by rfl
+example (op : DivOp) (k : IntKind) (x y : Int) : divideValues op k x y = (integer_shared% "divideValues") := by rfl
+example (op : DivOp) (k : IntKind) (x y : Int) : divisionAt op k x y = (integer_shared% "divisionAt") := by rfl
+example (op : UnaryIntOp) (k : IntKind) : unaryResultKind op k = (integer_shared% "unaryResultKind") := by rfl
+example (b : Bool) : truthInt b = (integer_shared% "truthInt") := by rfl
+example (x : Int) : complementValue x = (integer_shared% "complementValue") := by rfl
+example (op : BitOp) (x y : Nat) : bitValue op x y = (integer_shared% "bitValue") := by rfl
+example (k : IntKind) (x : Int) : unsignedBits k x = (integer_shared% "unsignedBits") := by rfl
+example (op : BitOp) (k : IntKind) (x y : Int) : bitAt op k x y = (integer_shared% "bitAt") := by rfl
+example (op : CmpOp) (x y : Int) : compareValues op x y = (integer_shared% "compareValues") := by rfl
+example (op : CmpOp) (k : IntKind) (x y : Int) : compareAt op k x y = (integer_shared% "compareAt") := by rfl
+example (k : IntKind) : width k = (integer_shared% "width") := by rfl
+example (x y q r : Int) : floorPair x y q r = (integer_shared% "floorPair") := by rfl
+example (n : Int) : shiftScale n = (integer_shared% "shiftScale") := by rfl
+example (k : IntKind) (n : Int) : countOK k n = (integer_shared% "countOK") := by rfl
+example (t : IntTree) : integerKind t = (integer_shared% "integerKind") := by cases t <;> rfl
+example (k : IntKind) (z : Int) : checkInt k z = (integer_shared% "checkInt") := by rfl
+example (k : IntKind) (z : Int) : finishInt k z = (integer_shared% "finishInt") := by rfl
+example (op : UnaryIntOp) (k : IntKind) (x : Int) : unaryAt op k x = (integer_shared% "unaryAt") := by rfl
+example (op : ShiftOp) (k : IntKind) (x n : Int) : shiftValues op k x n = (integer_shared% "shiftValues") := by rfl
+example (op : ShiftOp) (k : IntKind) (x n : Int) : shiftAt op k x n = (integer_shared% "shiftAt") := by rfl
+example (op : RingOp) (k : IntKind) (x y : Int) : ringAt op k x y = (integer_shared% "ringAt") := by rfl
+example (k : IntKind) : kindNumber k = (integer_shared% "kindNumber") := by rfl
+example (k : IntKind) (entry : IntKind × Int) : readDeclared k entry = (integer_shared% "readDeclared") := by rfl
+example (lookup : Nat → Option (IntKind × Int)) (t : IntTree) : intMeaning lookup t = (integer_shared% "intMeaning") := by cases t <;> rfl
+example (n : Nat) : kindOfNumber n = (integer_shared% "kindOfNumber") := by rfl
+example (s : IntState) : currentNumber s = (integer_shared% "currentNumber") := by rfl
+example (s : IntState) (bit : Nat) : addDigit s bit = (integer_shared% "addDigit") := by rfl
+example (s : IntState) (make : IntTree → IntTree) : unaryTop s make = (integer_shared% "unaryTop") := by rfl
+example (s : IntState) (k : IntKind) : castTop s k = (integer_shared% "castTop") := by rfl
+example (s : IntState) (g : Nat) (k : IntKind) : readIntOp s g k = (integer_shared% "readIntOp") := by rfl
+example (s : IntState) (make : IntTree → IntTree → IntTree) : binaryTop s make = (integer_shared% "binaryTop") := by rfl
+example (s : IntState) (op : RingOp) : ringTop s op = (integer_shared% "ringTop") := by rfl
+example (c : Nat) (s : IntState) : intStep c s = (integer_shared% "intStep") := by rfl
+example (w : List Char) (s : IntState) : intScan w s = (integer_shared% "intScan") := by cases w <;> rfl
+example (w : String) : decodeInt w = (integer_shared% "decodeInt") := by rfl
+example (lookup : Nat → Option (IntKind × Int)) (w : String) : intWordValue lookup w = (integer_shared% "intWordValue") := by rfl
+end IntegerModel
 
 end LeanC.Clight

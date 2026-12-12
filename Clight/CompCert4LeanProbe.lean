@@ -60,7 +60,11 @@ end LeanCPortCheck
 #print axioms LeanC.Native.certifyI32
 #print axioms LeanC.Native.i32_coverage
 #print axioms LeanC.Native.certifyScalar
-#print axioms LeanC.Native.Exact.step_set
+#print axioms LeanC.Native.int_cast
+#print axioms LeanC.Native.common_values
+#print axioms LeanC.Native.integer_exact
+#print axioms LeanC.Native.certifyInteger
+#print axioms LeanC.Native.ExactValue.step_set
 #print axioms Examples.ClightAllocation.operands_exact
 #print axioms Examples.ClightAllocation.byte_step
 #print axioms LeanC.Native.Control.certify

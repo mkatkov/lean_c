@@ -1,4 +1,4 @@
-import LeanC.Clight.IntegerModel
+import LeanC.Clight.Shared
 
 namespace LeanC.Clight
 open IntegerModel BinaryFloatFormat IntTree
