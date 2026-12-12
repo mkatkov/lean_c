@@ -24,6 +24,14 @@ variable {extras : Rules ctx.rs} {size : I → Nat}
     {pre : Entry I} {post : I → temp_env → mem → Post}
     {write : Option (StoreRhs scope)}
 
+/-- Fix state witnesses computed by the library independently of the
+client. Keep the same source, code, execution law and costs. -/
+def atInputs {J : Type v} (c : Certified ctx extras source correct size pre post write)
+    (inputs : J → I) :
+    Certified ctx extras source correct (fun j => size (inputs j))
+      (fun j => pre (inputs j)) (fun j => post (inputs j)) write :=
+  ⟨c.resources,c.code,c.bounds,c.original,fun j => c.execute (inputs j)⟩
+
 structure Covered (_c : Certified ctx extras source correct size pre post write) : Prop where
   domain : Nonempty I
   initialized : ∀ i, ∃ xi ge e le m, pre i xi ge e le m

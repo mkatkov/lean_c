@@ -19,18 +19,6 @@ open CompCert4Lean.Common.Memdata (size_chunk align_chunk)
 open CompCert4Lean.Common.Memtype (permission)
 open CompCert4Lean.Common.Events (E0)
 
-/-- A source pointer in the named input slot denotes an element of an
-existing live generation. The count, index and contents can all vary. -/
-structure Input (d : ScalarDecl) where
-  heap : CHeap scalarTarget
-  count : Int
-  ref : CDynamicMemoryBlock heap ⟨d,count⟩
-  contents : Contents
-  index : Int
-  value : Int
-  read : read? contents ref index = some value
-  range : scalarRange d.kind value
-
 variable {Γ : Type u} [CContext Γ] {d : ScalarDecl}
 
 def pointer (r : CVarRef Γ (CPointerType d.type)) : expr :=

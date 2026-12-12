@@ -17,27 +17,8 @@ open CompCert4Lean.Common.AST (memory_chunk)
 open CompCert4Lean.Common.Memdata (size_chunk align_chunk)
 open CompCert4Lean.Common.Memtype (permission)
 
-/-- Partial source contents indexed by allocation generation and element.
-An absent entry makes no claim about the corresponding bytes. -/
-abbrev Contents := Nat → Nat → Option Int
-
 variable {h : CHeap scalarTarget} {ids : Blocks} {m next : mem} {d : ScalarDecl} {n z x : Int}
     {ref : CDynamicMemoryBlock h ⟨d,n⟩} {i : Fin n.toNat} {contents : Contents}
-
-def read? (contents : Contents) (ref : CDynamicMemoryBlock h ⟨d,n⟩) (x : Int) :=
-  (ref.atIndex? x).bind fun j => contents ref.id j.val
-
-theorem read_some : read? contents ref x = some z ↔
-    ∃ j : Fin n.toNat, x = (j.val : Int) ∧ contents ref.id j.val = some z := by
-  rw [read?, CDynamicMemoryBlock.atIndex?, Option.bind_eq_some_iff]
-  simp only [boundedIndex?_some]
-
-def write (contents : Contents) (ref : CDynamicMemoryBlock h ⟨d,n⟩) (i : Fin n.toNat) (z : Int) :
-    Contents := fun g j => if g = ref.id ∧ j = i.val then some z else contents g j
-
-theorem read_write (contents : Contents) (ref : CDynamicMemoryBlock h ⟨d,n⟩)
-    (i : Fin n.toNat) (z : Int) : read? (write contents ref i z) ref i.val = some z :=
-  read_some.mpr ⟨i, rfl, ite_eq_left ⟨rfl,rfl⟩⟩
 
 /-- Every known element in a live block has a representable value in the
 source and exactly the corresponding bytes in the target memory. -/

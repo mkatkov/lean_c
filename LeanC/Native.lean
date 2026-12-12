@@ -20,6 +20,7 @@ import LeanC.Native.StaticConstruction
 import LeanC.Native.ObjectConstruction
 import LeanC.Native.HeapCalls
 import LeanC.Native.CertifiedOffset
+import LeanC.Native.PointerConstruction
 import LeanC.Native.CertifiedBranch
 import LeanC.Native.AllocationBranch
 import LeanC.Native.ResizeBranch

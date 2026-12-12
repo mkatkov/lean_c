@@ -30,7 +30,7 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyHeapReadIn`](LeanC/Native/CertifiedPointer.lean) and [`certifyHeapStoreIn`](LeanC/Native/HeapAssignment.lean) cover initialized scalar reads and checked integer assignments through live pointer variables. The [heap example](Examples/NativeHeap.lean) allocates `n` unsigned 16-bit elements, stores the converted count, reads it back and frees the block. Lean proves at most 14 Clight transitions, at most `2n + 8` new live bytes, zero retained bytes and zero events. A [closed program for each positive signed 64-bit count](Examples/NativeHeapMain.lean) supplies the input as a literal and returns `n % 65536` within 21 transitions. [Scope and assumptions](doc/clight.md#dynamic-storage-and-pointer-access)
 
-[Computed pointer certificates](LeanC/Native/CertifiedOffset.lean) allow nested additions with signed offsets and conditional operands. The [second heap program](Examples/NativeOffset.lean) writes by stepping back from one past the array and reads by counting forward from its base. Lean proves the addresses agree, including for a single element. The two branch decisions raise the bound to 23 transitions with the same memory and event limits.
+[Pointer construction](Examples/SourcePointers.lean) proves bounds for every intermediate offset, the selected element and constant work and temporary storage for each access. [The lowering](LeanC/Native/PointerConstruction.lean) constructs matching Clight states for all these inputs. The [second heap program](Examples/NativeOffset.lean) writes by stepping back from one past the array and reads by counting forward from its base. Lean proves the addresses agree, including for a single element. The two branch decisions raise the bound to 23 transitions with the same memory and event limits.
 
 [`certifyBranchIn`](LeanC/Native/CertifiedBranch.lean) combines two certified integer results and their resource proofs. In [`flag ? *ptr : -1`](Examples/NativeBranch.lean), a zero flag requires no pointer evidence. The [allocation example](Examples/NativeAdmission.lean) uses the same branch rule for a conditional call to `malloc`. A nonpositive count skips the admission input. A refused request leaves memory and temporaries unchanged.
 
@@ -53,7 +53,7 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

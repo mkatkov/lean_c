@@ -19,19 +19,6 @@ open CompCert4Lean.Common.AST (memory_chunk)
 open CompCert4Lean.Common.Memdata (size_chunk align_chunk)
 open CompCert4Lean.Common.Memtype (permission)
 
-def stride (d : ScalarDecl) := (scalarObjectBytes d.kind).toNat
-
-theorem stride_pos (d : ScalarDecl) : 0 < stride d := by
-  have h := (scalar_layout (PTree.empty _) d).2.2.1
-  unfold stride
-  omega
-
-def scalarLayout (d : ScalarDecl) : CObjectLayout :=
-  ⟨stride d, stride d, stride_pos d, stride_pos d, Nat.dvd_refl _⟩
-
-def scalarTarget : CAllocationTarget ScalarDecl :=
-  ⟨fun d => some (scalarLayout d), 18446744073709551615⟩
-
 theorem layout_exact (ce : composite_env) (d : ScalarDecl) :
     intOfZ (sizeof ce (scalarExprType d)) = (stride d : Int) ∧
     intOfZ (alignof ce (scalarExprType d)) = (stride d : Int) ∧
@@ -46,8 +33,6 @@ theorem layout_exact (ce : composite_env) (d : ScalarDecl) :
 
 variable {h : CHeap scalarTarget} {ids : Blocks} {m next : mem} {d : ScalarDecl} {n z : Int}
     {ref : CDynamicMemoryBlock h ⟨d,n⟩} {i : Fin n.toNat}
-
-def offset (d : ScalarDecl) (j : Nat) := j * stride d
 
 theorem element_range (ref : CDynamicMemoryBlock h ⟨d,n⟩) (i : Fin n.toNat) :
     offset d i.val + stride d ≤ offset d n.toNat ∧ stride d ∣ offset d i.val := by

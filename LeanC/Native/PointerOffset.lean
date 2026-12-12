@@ -1,3 +1,4 @@
+import LeanC.PointerConstruction
 import LeanC.Native.CertifiedPointer
 
 namespace LeanC.Native.Heap
@@ -59,21 +60,10 @@ theorem shift_exact {p index : expr} {kind : IntKind}
 
 variable {Γ : Type u} [CContext Γ]
 
-/-- Evidence on the original pointer expression. Pointer addition can
-nest, and each integer operand may itself have short-circuit control. -/
-inductive Pointer (d : ScalarDecl) : CExpr Γ (CPointerType d.type) → Type (u+1) where
-  | var (r : CVarRef Γ (CPointerType d.type)) : Pointer d (.var r)
-  | add {src : CExpr Γ (CPointerType d.type)} {sz sg} {ix : CExpr Γ (CIntType sz sg)}
-      (base : Pointer d src) (delta : Control ix) : Pointer d (.ptrAdd src ix rfl)
-
 namespace Pointer
 
 variable {a : CExpr Γ (CPointerType d.type)} {path : Pointer d a}
     {bindings : IntegerBindings} {count start pos tests : Nat}
-
-def root : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → CVarRef Γ (CPointerType d.type)
-  | _, .var r => r
-  | _, .add base _ => base.root
 
 def emit : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → (expr → statement) → statement
   | _, .var r, use => use (pointer r)
@@ -83,44 +73,12 @@ def testsBound : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → Nat
   | _, .var _ => 0
   | _, .add base delta => base.testsBound + maxTests delta
 
-/-- Every intermediate position, including the starting pointer, must
-belong to the same array or be exactly one past it. -/
-inductive EvalIn (bindings : IntegerBindings) (count start : Nat) :
-    {a : CExpr Γ (CPointerType d.type)} → Pointer d a → Nat → Nat → Prop where
-  | var {r : CVarRef Γ (CPointerType d.type)} (ok : start ≤ count) :
-      EvalIn bindings count start (.var r) start 0
-  | add {src : CExpr Γ (CPointerType d.type)} {sz sg} {ix : CExpr Γ (CIntType sz sg)}
-      {base : Pointer d src} {delta : Control ix} {i j : Nat} {x : Int} {l r : Nat}
-      (left : EvalIn bindings count start base i l)
-      (right : Control.EvalIn bindings delta x r)
-      (shift : (i : Int) + x = (j : Int)) (inside : j ≤ count) :
-      EvalIn bindings count start (.add base delta) j (l + r)
-
 theorem EvalIn.bounds (ev : EvalIn bindings count start path pos tests) :
     start ≤ count ∧ pos ≤ count ∧ tests ≤ path.testsBound := by
   induction ev with
   | var h => exact ⟨h,h,Nat.le_refl _⟩
   | add _ right _ inside ih =>
     exact ⟨ih.1,inside,Nat.add_le_add ih.2.2 (maxTests_sound right)⟩
-
-theorem add_domain {sz sg} {ix : CExpr Γ (CIntType sz sg)} {delta : Control ix}
-    {r : CVarRef Γ (CPointerType d.type)} :
-    (∃ j, EvalIn bindings count start (.add (.var r) delta) j tests) ↔
-    start ≤ count ∧ ∃ x, Control.EvalIn bindings delta x tests ∧
-      0 ≤ (start : Int) + x ∧ (start : Int) + x ≤ (count : Int) := by
-  constructor
-  · rintro ⟨j, ev⟩
-    cases ev with
-    | add base right shift inside =>
-      cases base with
-      | var ok =>
-        rw [Nat.zero_add]
-        exact ⟨ok,_,right,by omega,by omega⟩
-  · rintro ⟨ok,x,right,lo,hi⟩
-    refine ⟨((start : Int) + x).toNat, ?_⟩
-    simpa only [Nat.zero_add] using
-      (EvalIn.add (base := .var r) (j := ((start : Int) + x).toNat) (.var ok) right
-        (by omega) (by omega))
 
 theorem selected (ev : EvalIn bindings count start path pos tests)
     (ints : IntegerMatches bindings le)

@@ -1,3 +1,4 @@
+import LeanC.HeapSource
 import LeanC.Native.BitWindow
 import LeanC.Native.FieldStorage
 
@@ -45,10 +46,6 @@ def scalarDatum : ScalarKind → Int → val
 def carrier : FieldRead → Int → val
   | .plainRead k, raw => scalarDatum k raw
   | .sliceRead .., raw => represent raw
-
-def scalarRange : ScalarKind → Int → Prop
-  | .scalarInt k, z => InRange k z
-  | .scalarFloat f, z => InRange (floatBitsKind f) z
 
 def rawRange : FieldRead → Int → Prop
   | .plainRead k, z => scalarRange k z

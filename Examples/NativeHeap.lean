@@ -1,3 +1,4 @@
+import Examples.SourcePointers
 import LeanC.Construction
 import Examples.NativeIndex
 import LeanC.Native.HeapCalls
@@ -13,35 +14,15 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-abbrev Input := { x : Int // 0 < x ∧ x ≤ 9223372036854775807 }
-abbrev element := ScalarDecl.integer (.fixed .u16)
-abbrev slots := [CInt64Type, CPointerType CUInt16Type]
 abbrev ctx := CContext.setResource (ScopedDraft.empty slots) (EventLimit.mk 0)
 abbrev rules : Rules ctx.rs := .cons observable .nil
 
-def bindings (n : Input) : IntegerBindings := fun i => if i = 0 then some (.s64,n.val) else none
-
-def count : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) Subtype.val :=
-  .temp _ ⟨0,rfl⟩ (fun _ => rfl) (fun n => by
-    change -9223372036854775808 ≤ n.val ∧ n.val < 9223372036854775808
-    omega)
-
-def ptr : CVarRef (ScopedDraft slots) (CPointerType element.type) := ⟨1,rfl⟩
 def store := certifyHeapStoreIn (resources := sourceResources) ctx rules (dst := .fixed .u16) ptr count
 def read := certifyHeapReadIn (resources := sourceResources) ctx rules (d := element) ptr (tempId 2) (by decide)
 
 def allocate := Heap.mallocCode (tempId 1) (tempId 3) element (certifyInteger count).val
 def release := Heap.freeCode (tempId 4) (Heap.pointer ptr)
 def body := statement.Ssequence allocate (.Ssequence store.code (.Ssequence read.code release))
-
-def size (n : Input) := Heap.offset element n.val.toNat
-
-theorem size_eq (n : Input) : size n = n.val.toNat * 2 := rfl
-
-theorem prepared (n : Input) : Nonempty (CPreparedAllocation Heap.scalarTarget ⟨element,n.val⟩) :=
-  ⟨⟨Heap.scalarLayout element, rfl, n.property.1, by
-    change n.val.toNat * 2 ≤ 18446744073709551615
-    omega⟩⟩
 
 def locals := [(tempId 0, intType .s64),
   (tempId 1, CompCert4Lean.Cfrontend.Ctypes.type.Tpointer (intType .u16) CompCert4Lean.Cfrontend.Ctypes.noattr),

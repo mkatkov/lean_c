@@ -1,3 +1,4 @@
+import LeanC.Native.PointerConstruction
 import LeanC.Construction
 import Examples.NativeHeapMain
 
@@ -11,85 +12,6 @@ open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
-
-def difference (c : Int) (small : 1 ≤ c ∧ c ≤ 2) :
-    CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) (fun n => n.val - c) := by
-  have fits : InRange .s64 c := by
-    change -9223372036854775808 ≤ c ∧ c < 9223372036854775808
-    omega
-  refine ⟨.ring .differenceOp .s64 rfl count.term (.literal .s64 c fits), fun n => ?_⟩
-  apply IntegerTerm.Evaluates.ring .differenceOp rfl (count.evaluates n) (.literal .s64 c fits)
-  have range : InRange .s64 n.val := (count.evaluates n).range
-  rw [ringAt, convert_preserves range, convert_preserves fits]
-  apply checkInt_some.mpr
-  exact ⟨rfl, by
-    change -9223372036854775808 ≤ n.val - c ∧ n.val - c < 9223372036854775808
-    omega⟩
-
-def previous := difference 1 (by decide)
-def before := difference 2 (by decide)
-def minusOne : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) (fun _ => -1) :=
-  .literal .s64 (-1)
-def minusTwo : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) (fun _ => -2) :=
-  .literal .s64 (-2)
-def zero : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) (fun _ => 0) :=
-  .literal .s64 0
-
-def base := Heap.Pointer.var (d := element) ptr
-def past := base.add (.integer count.term)
-def back := Control.tern (.integer previous.term) (.integer minusTwo.term) (.integer minusOne.term) rfl
-def forward := Control.tern (.integer previous.term) (.integer before.term) (.integer zero.term) rfl
-
-/-- Write from the one-past pointer. Read from the base. For a singleton
-the selected element is the first, otherwise it is the penultimate. -/
-def writeAt := past.add back
-def readAt := base.add forward
-def index (n : Input) : Fin n.val.toNat := ⟨(n.val-2).toNat, by omega⟩
-
-theorem past_source (n : Input) :
-    Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 past n.val.toNat 0 :=
-  .add (.var (Nat.zero_le _)) (.checked count n) (by omega) (Nat.le_refl _)
-
-theorem write_source (n : Input) :
-    Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 writeAt (index n).val 1 := by
-  have test := Control.EvalIn.checked previous n
-  simp only [index]
-  by_cases h : n.val - 1 = 0
-  · rw [h] at test
-    exact .add (past_source n) (.no test (.checked minusOne n)) (by omega) (by omega)
-  · have pos : 2 ≤ n.val := by omega
-    exact .add (past_source n) (.yes test h (.checked minusTwo n)) (by omega) (by omega)
-
-theorem read_source (n : Input) :
-    Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 readAt (index n).val 1 := by
-  have test := Control.EvalIn.checked previous n
-  simp only [index]
-  by_cases h : n.val - 1 = 0
-  · rw [h] at test
-    exact .add (.var (Nat.zero_le _)) (.no test (.checked zero n)) (by omega) (by omega)
-  · have pos : 2 ≤ n.val := by omega
-    exact .add (.var (Nat.zero_le _)) (.yes test h (.checked before n)) (by omega) (by omega)
-
-private def integerResult {sz sg} {a : CExpr (ScopedDraft slots) (CIntType sz sg)}
-    (p : Control a) (n : Input) (x : Int) : Prop :=
-  match sz, sg, a, p with
-  | _, _, _, @Control.integer _ _ kind t => intMeaning (bindings n) t.tree = some x
-  | _, _, _, _ => True
-
-private theorem result_eq {sz sg} {a : CExpr (ScopedDraft slots) (CIntType sz sg)}
-    {p : Control a} {n : Input} {x : Int} {t : Nat} (run : Control.EvalIn (bindings n) p x t) :
-    integerResult p n x := by
-  cases run with
-  | integer h => exact h.correct
-  | _ => trivial
-
-theorem too_low (n : Input) (t : Nat) :
-    ¬ ∃ j, Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 (base.add (.integer minusOne.term)) j t := by
-  intro bad
-  obtain ⟨_,x,arg,lo,_⟩ := Heap.Pointer.add_domain.mp bad
-  have result : intMeaning (bindings n) minusOne.term.tree = some x := result_eq arg
-  have eq : x = -1 := Option.some.inj (result.symm.trans (minusOne.evaluates n).correct)
-  omega
 
 /-- Forming p + n produces a pointer without touching the end of the array.
 Use an independent temporary so that the original base remains available. -/
@@ -121,6 +43,18 @@ theorem form_past (n : Input) {h : CHeap Heap.scalarTarget} {ids : Heap.Blocks}
   exact ⟨eq, addr, budget, silent⟩
 
 def code := bodyAt writeAt readAt
+
+def endPointer := (pastReady.covered size .nil).deliver
+def writeElement := (storeReady.covered size .nil).deliver
+def readElement := (readReady.covered size .nil).deliver
+
+/-- The independently delivered statements are the ones in the whole program. -/
+theorem delivered_body :
+    code = .Ssequence allocate (.Ssequence writeElement.val
+      (.Ssequence readElement.val release)) := rfl
+
+theorem delivered_past :
+    endPointer.val = past.addressCode (tempId 2) := rfl
 
 theorem complete (n : Input) (xi : ExternalCalls) :
     ∃ s, initial_state (harness n code) s ∧

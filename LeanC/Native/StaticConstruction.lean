@@ -19,28 +19,18 @@ variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
     {α : Type} [IsCType α] {base : CExpr (ScopedDraft scope) α}
     {lit : CheckedStaticLiteral} {j : Fin lit.source.count}
 
-/-- Fix the storage witness supplied by the global environment. Preserve
-the original expression, code, postcondition and every resource. -/
-private def specialize {J : Type v} {extras : Rules ctx.rs} {size : I → Nat}
-    {correct : CExpr (ScopedDraft scope) α → statement → Prop}
-    {pre : Entry I} {post : I → temp_env → mem → Post}
-    (c : Certified ctx extras base correct size pre post) (env : J → I) :
-    Certified ctx extras base correct (fun j => size (env j))
-      (fun j => pre (env j)) (fun j => post (env j)) :=
-  ⟨c.resources,c.code,c.bounds,c.original,fun j => c.execute (env j)⟩
-
 def Prepared.assign (h : Prepared ctx base lit)
     (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     (lits : List CheckedStaticLiteral := [lit]) (pos : Nat := 0)
     (found : lits[pos]? = some lit := by rfl) :=
-  specialize (certifyStaticIn ctx extras base h.resources lit (poolId scope.length pos)
+  Certified.atInputs (certifyStaticIn ctx extras base h.resources lit (poolId scope.length pos)
     (tempId scope.length) h.same) (fun _ : Unit => poolBlock scope.length found)
 
 def PreparedIndex.assign (h : PreparedIndex ctx base lit j)
     (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     (lits : List CheckedStaticLiteral := [lit]) (pos : Nat := 0)
     (found : lits[pos]? = some lit := by rfl) :=
-  specialize (certifyStaticIndexIn ctx extras base h.resources lit j (poolId scope.length pos)
+  Certified.atInputs (certifyStaticIndexIn ctx extras base h.resources lit j (poolId scope.length pos)
     (tempId scope.length) h.same) (fun _ : Unit => poolBlock scope.length found)
 
 variable {sz sg} {idx : CExpr (ScopedDraft scope) (CIntType sz sg)} {tree : Control idx}
@@ -50,7 +40,7 @@ def PreparedRead.assign (h : PreparedRead ctx base lit tree env value)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     (lits : List CheckedStaticLiteral := [lit]) (pos : Nat := 0)
     (found : lits[pos]? = some lit := by rfl) :=
-  specialize (certifyReadIn ctx extras size base lit tree (poolId scope.length pos)
+  Certified.atInputs (certifyReadIn ctx extras size base lit tree (poolId scope.length pos)
     (tempId scope.length) (bindings := fun i => (env i).inScope scope) (value := value)
     h.inScope (fun i => (env i).fresh scope) h.same h.resources)
     (fun i : I => (i,poolBlock scope.length found))
