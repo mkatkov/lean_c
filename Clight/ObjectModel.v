@@ -128,3 +128,61 @@ Definition decodeStorage (form : StaticLiteralForm) (words : list string) :=
 Definition staticElementAt (zs : list Z) (i : N) := nth_error zs (N.to_nat i).
 Definition staticElement (form : StaticLiteralForm) (words : list string) (ref : string) :=
   bind1 (fun zs => bind1 (staticElementAt zs) (decodeAddressIndex ref)) (decodeStorage form words).
+
+(* CompCert member references emitted from the original Lean field types. *)
+Inductive NativeMember :=
+  | scalarField (d : PlainMember)
+  | compositeField (isUnion : bool) (tag : N) (vol : bool)
+  | bitField (k : IntKind) (width : N) (vol : bool) (padding : bool).
+Definition readCompositeRole (c tag : N) :=
+  if sameN c 83 then Some (compositeField false tag false) else
+  if sameN c 115 then Some (compositeField false tag true) else
+  if sameN c 85 then Some (compositeField true tag false) else
+  if sameN c 117 then Some (compositeField true tag true) else None.
+Definition bitCarrierOK (k : IntKind) :=
+  match k with | s64 | u64 => false | _ => true end.
+Definition bitWidthOK (k : IntKind) (w : N) (padding : bool) :=
+  both (bitCarrierOK k) (both (leZ (toZ w) (width k)) (either padding (lessZ 0 (toZ w)))).
+Definition signedBitKind (k : IntKind) :=
+  match k with | u8 => s8 | u16 => s16 | u32 => s32 | u64 => s64 | _ => k end.
+Definition bitResultKind (k : IntKind) (w : N) :=
+  if lessZ (toZ w) (width k) then signedBitKind k else k.
+Definition readBitTag (role : N) (k : ScalarKind) (w : N) :=
+  match k with
+  | scalarFloat _ => None
+  | scalarInt i =>
+      if sameN role 66 then (if bitWidthOK i w false then Some (bitField i w false false) else None) else
+      if sameN role 98 then (if bitWidthOK i w false then Some (bitField i w true false) else None) else
+      if sameN role 80 then (if bitWidthOK i w true then Some (bitField i w false true) else None) else
+      if sameN role 112 then (if bitWidthOK i w true then Some (bitField i w true true) else None) else None
+  end.
+Definition readBitWidth (role tag : N) (w : N) := bind1 (fun k => readBitTag role k w) (scalarCastTag tag).
+Definition readScalarPayload (header payload : string) :=
+  match letters payload with
+  | nil => bind1 (fun d => Some (scalarField d)) (decodeMember header)
+  | _ => None end.
+Definition readMemberPayload (role tag : N) (header payload : string) :=
+  if either (sameN role 70) (sameN role 86) then readScalarPayload header payload
+  else bind1 (readBitWidth role tag) (decodeAddressIndex payload).
+Definition decodeNativeMember (header payload : string) :=
+  match letters header with
+  | c :: nil => bind1 (readCompositeRole (byteCode c)) (decodeAddressIndex payload)
+  | role :: tag :: nil => readMemberPayload (byteCode role) (byteCode tag) header payload
+  | _ => None end.
+Definition decodeMemberPair (p : string * string) := decodeNativeMember (fst p) (snd p).
+Fixpoint decodeNativeMembers (words : list (string * string)) : option (list NativeMember) :=
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun d => bind1 (fun ds => Some (d :: ds)) (decodeNativeMembers rest)) (decodeMemberPair w) end.
+
+Record DeclarationWord := declarationWord {
+  unionWord : bool; tagWord : string; memberWords : list (string * string)
+}.
+
+(* Shared input for the native nested-field example. Both kernels check
+   this exact table, including the volatility on the bit-field carrier. *)
+Local Open Scope string_scope.
+Definition nestedFieldExample : list DeclarationWord :=
+  declarationWord false "Q" (pair "F1" "" :: pair "b5" "11Q" :: nil) ::
+  declarationWord true "1Q" (pair "S" "Q" :: pair "F2" "" :: nil) ::
+  declarationWord false "10Q" (pair "F1" "" :: pair "U" "1Q" :: nil) :: nil.

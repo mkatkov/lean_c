@@ -10,6 +10,10 @@ def IntegerModel.IntKind.size : IntKind → CIntSize
 def IntegerModel.IntKind.signed : IntKind → Bool
   | s8 | s16 | s32 | s64 => true | _ => false
 
+def IntegerModel.IntKind.ofCType : CIntSize → Bool → IntKind
+  | .I8, true => .s8 | .I8, false => .u8 | .I16, true => .s16 | .I16, false => .u16
+  | .I32, true => .s32 | .I32, false => .u32 | .I64, true => .s64 | .I64, false => .u64
+
 /-- The source distinguishes a character from a fixed-width integer. Clight
 uses the unsigned byte representation for plain char on this target. -/
 inductive IntegerDecl where

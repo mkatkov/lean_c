@@ -1,6 +1,6 @@
 From Stdlib Require Import List ZArith Lia.
 From compcert Require Import Coqlib Maps Errors AST Integers Values Memory Ctypes Clight.
-From LeanCProof Require Import CompositeFields.
+From LeanCProof Require Import LocalObjects CompositeFields.
 Import ListNotations.
 Local Open Scope Z_scope.
 
@@ -72,6 +72,36 @@ Proof.
     rewrite Offset, <- Z.add_assoc in IH. exact IH.
 Qed.
 
+Lemma path_parent_layout ge base ids out (P : FieldPath ge base ids out) :
+    access_mode (typeof base) = By_copy /\ sizeof ge (typeof base) <= Ptrofs.modulus.
+Proof.
+  destruct P as [base id l D|base id l next ids rest D F Mode Tail]; split;
+    try (rewrite (field_parent _ _ _ _ D); destruct (fieldForm l); reflexivity);
+    rewrite (parent_extent _ _ _ _ D); exact (proj1 (proj2 (checked_field_layout _ _ _ _ D))).
+Qed.
+
+Theorem path_allocated_local ge id ty ids out (P : FieldPath ge (Evar id ty) ids out)
+    vars n e0 before e after (A : alloc_variables ge e0 before vars e after)
+    (N : NoDup (map fst vars)) (I : nth_error vars n = Some (id,ty)) :
+  let b := frameBlock (Mem.nextblock before) n in
+  Ptrofs.unsigned (Ptrofs.repr (nestedOffset out)) = nestedOffset out /\
+  Mem.range_perm after b (nestedOffset out) (nestedOffset out + nestedBytes out) Cur Freeable /\
+  forall le b' o' bf, eval_lvalue ge e le after (nestedCode out) b' o' bf <->
+    b'=b /\ o'=Ptrofs.repr (nestedOffset out) /\ bf=nestedSlice out.
+Proof.
+  cbn zeta. set (b := frameBlock (Mem.nextblock before) n).
+  destruct (local_allocation _ _ _ _ _ _ _ _ _ A N I) as [L [_ Extent]].
+  destruct (path_parent_layout _ _ _ _ P) as [Mode Bound].
+  assert (B : forall le, eval_expr ge e le after (Evar id ty) (Vptr b Ptrofs.zero)).
+  { intro le. eapply eval_Elvalue; [apply eval_Evar_local, L|apply deref_loc_copy, Mode]. }
+  assert (Range : Mem.range_perm after b 0 (sizeof ge ty) Cur Freeable).
+  { intros z Z. apply Extent, Z. }
+  assert (All : forall le, _) by
+    (intro le; exact (path_live_location _ _ _ _ P e le after b Ptrofs.zero Cur Freeable (B le) Bound Range)).
+  destruct (All (PTree.empty val)) as [O [Live _]].
+  split; [exact O|]. split; [exact Live|]. intro le. exact (proj2 (proj2 (All le))).
+Qed.
+
 Definition composable l := match fieldSlice l, access_mode (fieldType l) with
   | Full, By_copy => true | _, _ => false end.
 
@@ -98,6 +128,18 @@ Proof.
     destruct (resolvePath ge (fieldCode base id l) (next :: ids)) as [rest|] eqn:R; [|discriminate]. injection D as <-.
     unfold composable in C. destruct (fieldSlice l) eqn:F, (access_mode (fieldType l)) eqn:M; try discriminate.
     eapply path_step; eauto.
+Qed.
+
+Theorem resolvePath_complete ge base ids out (P : FieldPath ge base ids out) :
+    resolvePath ge base ids = Some out.
+Proof.
+  induction P as [base id l D|base id l next ids rest D F Mode P IH].
+  - cbn [resolvePath]. now rewrite (resolveField_complete _ _ _ _ D).
+  - change (match resolveField ge (typeof base) id with
+      | Some found => if composable found then
+          option_map (prependField found) (resolvePath ge (fieldCode base id found) (next :: ids)) else None
+      | None => None end = Some (prependField l rest)).
+    rewrite (resolveField_complete _ _ _ _ D). unfold composable. now rewrite F,Mode,IH.
 Qed.
 
 Local Definition certifyResolvedPath ge base ids opt (D : resolvePath ge base ids = opt) :

@@ -90,6 +90,15 @@ Record FieldDeclared (ce : composite_env) parent field l : Prop := {
   field_bounds_checked : fieldBounds ce l = true
 }.
 
+Theorem resolveField_complete ce parent field l (D : FieldDeclared ce parent field l) :
+    resolveField ce parent field = Some l.
+Proof.
+  destruct l as [su tag a co m ofs bf].
+  destruct D as [Paren C U Name Off T Bounds]. cbn in Paren,C,U,Name,Off,T. subst parent.
+  destruct su; cbn [aggregateType resolveField]; unfold resolveComposite; rewrite C,U;
+    unfold resolveMember; rewrite Name,Off,T; cbn [andb]; rewrite Bounds; reflexivity.
+Qed.
+
 Local Lemma resolveMember_sound ce su tag a field co l (C : PTree.get tag ce = Some co) (F : co_su co = su)
     (D : resolveMember ce su tag a field co = Some l) : FieldDeclared ce (aggregateType su tag a) field l.
 Proof.

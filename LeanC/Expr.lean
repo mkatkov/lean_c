@@ -80,6 +80,15 @@ instance (fields : List Type) (tag : Option Nat) : CFieldTypes (CUnionType field
 class HasStructField (S : Type) (idx : Nat) (α : Type) [CFieldTypes S] : Prop where
   declared : CFieldTypes.fieldType S idx = some α
 
+/-- A field access keeps the declaration used for lookup. A named bit-field
+has the integer result type that CompCert derives from its width and carrier. -/
+class inductive CFieldResult : Type → Type → Prop where
+  | ordinary (α : Type) [IsCType α] : CFieldResult α α
+  | bitfield {α : Type} (c : CBitfieldCarrier α) (n : Nat) (valid : c.widthOK n false = true) :
+      CFieldResult (@CBitfield α c n false valid) (c.resultType n false)
+
+attribute [instance] CFieldResult.ordinary
+
 /-- Expression syntax indexed by its draft C result type. The equality
 witnesses guide dependent elimination. The other premises use
 `litFitsType`, operator signatures, `ValidCast`, scope, array and field
@@ -103,7 +112,8 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
 | index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] :
     CExpr Γ γ → γ = CGlobalStaticMemoryBlock β n → Fin n → CExpr Γ β
 | field {S α : Type} [IsCType S] [IsCType α] [CFieldTypes S] :
-    CExpr Γ S → (idx : Nat) → [HasStructField S idx α] → CExpr Γ α
+    CExpr Γ S → (idx : Nat) → (member : Type := α) → [HasStructField S idx member] →
+    [CFieldResult member α] → CExpr Γ α
 | tern  {α : Type} [IsCType α] :
     CExpr Γ (CIntType .I32 true) → CExpr Γ α → CExpr Γ α → CExpr Γ α
 | call  {α : Type} [IsCType α] :
@@ -122,6 +132,16 @@ def CUnionType.field {ts : List Type} {tag : Option Nat} (_ : CUnionType ts tag)
     (member : ts[i]? = some α := by rfl) : CExpr Γ α :=
   letI : HasStructField (CUnionType ts tag) i α := ⟨member⟩
   .field base i
+
+/-- Project a named bit-field from a source aggregate using its original declaration. -/
+def CExpr.bitfield {Γ : Type v} [CContext Γ] {S : Type} [IsCType S] [CFieldTypes S]
+    (base : CExpr Γ S) (i : Nat) {α : Type} [c : CBitfieldCarrier α] {n : Nat}
+    {valid : c.widthOK n false = true}
+    (member : CFieldTypes.fieldType S i = some (CBitfield α n false valid)) :
+    CExpr Γ (c.resultType n false) :=
+  letI : HasStructField S i (CBitfield α n false valid) := ⟨member⟩
+  letI := CFieldResult.bitfield c n valid
+  .field base i (CBitfield α n false valid)
 
 /-- Untyped argument syntax used by `mkCallWithRaw` to render arguments and
 compute their modeled costs. Direct `CExpr.call` construction accepts the
@@ -223,7 +243,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
 | @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
-| @CExpr.field _ _ _ _ _ _ _ base idx _ => s!"{emitExpr base}.f{idx}"
+| @CExpr.field _ _ _ _ _ _ _ base idx _ _ _ => s!"{emitExpr base}.f{idx}"
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"
 

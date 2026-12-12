@@ -155,10 +155,41 @@ inductive CPointerType (α : Type u) [IsPointedCType α] where
 instance (α : Type u) [IsPointedCType α] : IsCType (CPointerType α) where
   isCType := True
 
-inductive CBitfield (α :Type ) [IsIntegerType α] (n:Nat) where
-| mk
-instance {α : Type} {n : Nat } [IsIntegerType α] : IsStructType (CBitfield α n) where
- isStructType := True
+/-- A bit-field's storage type is the existing integer type, possibly volatile. -/
+class CBitfieldCarrier (α : Type) where
+  size : CIntSize
+  signed : Bool
+  volatile : Bool
+  represents : (if volatile then CTypeQualificationVolatile (CIntType size signed)
+    else CIntType size signed) = α
+
+instance (sz : CIntSize) (sg : Bool) : CBitfieldCarrier (CIntType sz sg) :=
+  ⟨sz, sg, false, rfl⟩
+instance (sz : CIntSize) (sg : Bool) : CBitfieldCarrier (CTypeQualificationVolatile (CIntType sz sg)) :=
+  ⟨sz, sg, true, rfl⟩
+
+def CBitfieldCarrier.widthOK (c : CBitfieldCarrier α) (n : Nat) (padding : Bool) : Bool :=
+  let fits := match c.size with
+    | .I8 => decide (n ≤ 8) | .I16 => decide (n ≤ 16) | .I32 => decide (n ≤ 32) | .I64 => false
+  fits && (padding || decide (0 < n))
+
+/-- A zero-width field denotes padding. Clight supports 8-, 16- and 32-bit carriers. -/
+inductive CBitfield (α : Type) [c : CBitfieldCarrier α] (n : Nat) (padding : Bool := false)
+    (valid : c.widthOK n padding = true := by decide) where
+  | mk
+
+instance {α : Type} [c : CBitfieldCarrier α] (n padding) (valid : c.widthOK n padding = true) :
+    IsStructType (CBitfield α n padding valid) where
+  isStructType := True
+
+/-- CompCert reads a narrower unsigned bit-field as signed at its carrier size. -/
+def CBitfieldCarrier.resultType (c : CBitfieldCarrier α) (n : Nat) (parentVolatile : Bool) : Type :=
+  let sg := c.signed || decide (n < 8 * CTypeSize.size_of c.size)
+  if c.volatile || parentVolatile then CTypeQualificationVolatile (CIntType c.size sg) else CIntType c.size sg
+
+instance (c : CBitfieldCarrier α) (n : Nat) (v : Bool) : IsCType (c.resultType n v) := by
+  unfold CBitfieldCarrier.resultType
+  split <;> infer_instance
 
 structure CStructType (τs : List (Type u)) (tag : Option Nat := none) : Type where
   private ofMembers ::
@@ -190,9 +221,11 @@ example :CStructType [CUInt32Type] := CStructType.cons CUInt32Type CStructType.n
 /-- CUnion is similat to CStruct Type-/
 inductive CUnionType (α : List (Type u)) (tag : Option Nat := none) where
   | mk : CVarScope α → CUnionType α tag
+  /-- Structs and unions share member eligibility, including bit-fields and padding. -/
+  | ofFields : CStructType α → CUnionType α tag
 
 def CUnionType.named {τs : List (Type u)} (d : CUnionType τs old) (tag : Nat) : CUnionType τs (some tag) :=
-  match d with | .mk fields => .mk fields
+  match d with | .mk fields => .mk fields | .ofFields fields => .ofFields fields
 
 instance {α : List (Type u)} {tag : Option Nat} : IsCType (CUnionType α tag) where
   isCType := True

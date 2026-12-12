@@ -168,18 +168,15 @@ class ScalarMemberEncoding (α : Type) where
   data : ScalarMemberDecl
   source : data.type false = α
 
-private def integerKindOf : CIntSize → Bool → IntKind
-  | .I8, true => .s8 | .I8, false => .u8 | .I16, true => .s16 | .I16, false => .u16
-  | .I32, true => .s32 | .I32, false => .u32 | .I64, true => .s64 | .I64, false => .u64
 instance (sz : CIntSize) (sgn : Bool) : ScalarMemberEncoding (CIntType sz sgn) where
-  data := ⟨.integer (.fixed (integerKindOf sz sgn)), false⟩
+  data := ⟨.integer (.fixed (IntKind.ofCType sz sgn)), false⟩
   source := by cases sz <;> cases sgn <;> rfl
 instance : ScalarMemberEncoding (CCharType Unit) := ⟨⟨.integer .character, false⟩, rfl⟩
 instance : ScalarMemberEncoding (CFloatType .F32) := ⟨⟨.floating .binary32, false⟩, rfl⟩
 instance : ScalarMemberEncoding (CFloatType .F64) := ⟨⟨.floating .binary64, false⟩, rfl⟩
 
 instance (sz : CIntSize) (sgn : Bool) : ScalarMemberEncoding (CTypeQualificationVolatile (CIntType sz sgn)) where
-  data := ⟨.integer (.fixed (integerKindOf sz sgn)), true⟩
+  data := ⟨.integer (.fixed (IntKind.ofCType sz sgn)), true⟩
   source := by cases sz <;> cases sgn <;> rfl
 instance : ScalarMemberEncoding (CTypeQualificationVolatile (CCharType Unit)) := ⟨⟨.integer .character, true⟩, rfl⟩
 instance : ScalarMemberEncoding (CTypeQualificationVolatile (CFloatType .F32)) := ⟨⟨.floating .binary32, true⟩, rfl⟩

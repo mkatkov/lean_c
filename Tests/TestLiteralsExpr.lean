@@ -1,4 +1,4 @@
-import LeanC.Clight.Aggregates
+import LeanC.Clight.CompositeDeclarations
 import LeanC.Clight.StaticLiterals
 import LeanC.Types
 import LeanC.TypeClasses
@@ -422,6 +422,77 @@ example (x : CExpr (ScopedDraft [Inner]) Inner) : CExpr (ScopedDraft [Inner]) CI
 
 example : DeclaredAggregate (.ofStruct record) false = Inner := rfl
 end AggregateProjection
+
+namespace NativeBitfield
+open LeanC.Clight
+
+private abbrev Carrier := CTypeQualificationVolatile CUInt32Type
+private abbrev Bits := CBitfield Carrier 3
+private abbrev Inner := CStructType [CUInt8Type, Bits] (some 0)
+private abbrev Choice := CUnionType [Inner, CInt16Type] (some 1)
+private abbrev Outer := CStructType [CUInt8Type, Choice] (some 2)
+private def outer : Outer := (CStructType.cons _ (.cons _ .nil)).named 2
+private def base : CVarRef (ScopedDraft [Outer]) Outer := ⟨0, rfl⟩
+private def term : CExpr (ScopedDraft [Outer]) (CTypeQualificationVolatile CInt32Type) :=
+  let unionField := outer.field (.var base) 1 (α := Choice)
+  let innerField := (CUnionType.mk (.cons Inner (.cons CInt16Type .nil)) : Choice).field unionField 0 (α := Inner)
+  CExpr.bitfield innerField 1 (α := Carrier) (n := 3) (valid := by decide) rfl
+
+private theorem selected : LocalSelection base term [1,0,1] := by
+  letI : HasStructField Outer 1 Choice := ⟨rfl⟩
+  letI : HasStructField Choice 0 Inner := ⟨rfl⟩
+  letI : HasStructField Inner 1 Bits := ⟨rfl⟩
+  letI : CFieldResult Bits (CTypeQualificationVolatile CInt32Type) :=
+    .bitfield (inferInstance : CBitfieldCarrier Carrier) 3 (by decide)
+  exact .field (.field (.field .here 1 Choice) 0 Inner) 1 Bits
+
+private abbrev pair {α β : Type} := @Prod.mk α β
+private abbrev declarationWord := CompositeEncoding.mk
+open List
+private def exampleRows : List CompositeEncoding := object_shared% "nestedFieldExample"
+
+-- Both kernels use the same fixture. The rows come from the original source
+-- types and the field ordinals and result come from the actual source term.
+example : (selected.fromStruct outer).map FieldRequest.declarations = some exampleRows := rfl
+example : (selected.fromStruct outer).map (fun r => (r.selection.rootSlot, r.selection.path, r.result)) =
+    some ("Q", ["1Q", "Q", "1Q"], ("V4", "")) := rfl
+
+private abbrev Vol (α : Type) [IsCType α] := CTypeQualificationVolatile α
+private def volatileBase : CVarRef (ScopedDraft [Vol Outer]) (Vol Outer) := ⟨0, rfl⟩
+
+private def inheritedByte : CExpr (ScopedDraft [Vol Outer]) (Vol CUInt8Type) :=
+  letI : HasStructField (Vol Outer) 1 (Vol Choice) := ⟨rfl⟩
+  letI : HasStructField (Vol Choice) 0 (Vol Inner) := ⟨rfl⟩
+  letI : HasStructField (Vol Inner) 0 (Vol CUInt8Type) := ⟨rfl⟩
+  let choice : CExpr _ (Vol Choice) := .field (.var volatileBase) 1
+  let inner : CExpr _ (Vol Inner) := .field choice 0
+  .field inner 0
+
+private theorem inherited : LocalSelection volatileBase inheritedByte [1,0,0] := by
+  letI : HasStructField (Vol Outer) 1 (Vol Choice) := ⟨rfl⟩
+  letI : HasStructField (Vol Choice) 0 (Vol Inner) := ⟨rfl⟩
+  letI : HasStructField (Vol Inner) 0 (Vol CUInt8Type) := ⟨rfl⟩
+  apply LocalSelection.field (path := [1,0]) (α := Vol CUInt8Type) (β := Vol Inner) _ 0 (Vol CUInt8Type)
+  apply LocalSelection.field (path := [1]) (α := Vol Inner) (β := Vol Choice) _ 0 (Vol Inner)
+  exact .field .here 1 (Vol Choice)
+
+example : (inherited.fromStruct outer true).map (fun r => (r.volatileRoot, r.selection.path, r.result)) =
+    some (true, ["1Q", "Q", "Q"], ("V1", "")) := rfl
+
+example (x : CExpr (ScopedDraft []) (Vol (CUnionType [CBitfield CUInt32Type 3] (some 8)))) :
+    CExpr (ScopedDraft []) (Vol CInt32Type) :=
+  CExpr.bitfield x 0 (α := Carrier) (n := 3) (valid := by decide) rfl
+
+example : IsStructType (CBitfield CUInt8Type 0 true) := inferInstance
+example : CUnionType [CBitfield CUInt16Type 16, CBitfield CUInt16Type 0 true] :=
+  .ofFields (.cons _ (.cons _ .nil))
+example : True := by
+  fail_if_success have _ : IsStructType (CBitfield CUInt8Type 9) := inferInstance
+  fail_if_success have _ : IsStructType (CBitfield CUInt8Type 0) := inferInstance
+  fail_if_success have _ : IsStructType (CBitfield CUInt64Type 1) := inferInstance
+  fail_if_success have _ : IsCType (CBitfield CUInt8Type 0 true) := inferInstance
+  trivial
+end NativeBitfield
 
 namespace StaticLiteralStorage
 open LeanC.Clight
