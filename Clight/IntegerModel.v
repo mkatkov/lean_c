@@ -88,6 +88,20 @@ Definition compareValues (op : CmpOp) (x y : Z) :=
 Definition compareAt (op : CmpOp) (k : IntKind) (x y : Z) :=
   truthInt (compareValues op (convertInt k x) (convertInt k y)).
 
+Inductive ShiftOp := shiftLeft | shiftRight.
+Definition width (k : IntKind) : Z :=
+  match k with | s8 | u8 => 8 | s16 | u16 => 16 | s32 | u32 => 32 | s64 | u64 => 64 end.
+Definition powerTwo := N.pow 2. Definition floorDiv := Z.div.
+Definition shiftScale (n : Z) := toZ (powerTwo (naturalBits n)).
+Definition countOK (k : IntKind) (n : Z) := both (leZ 0 n) (lessZ n (width k)).
+Definition shiftValues (op : ShiftOp) (k : IntKind) (x n : Z) :=
+  match op with
+  | shiftLeft => if leZ 0 x then finishInt k (zmul x (shiftScale n)) else None
+  | shiftRight => Some (floorDiv x (shiftScale n))
+  end.
+Definition shiftAt (op : ShiftOp) (k : IntKind) (x n : Z) :=
+  if countOK k n then shiftValues op k x n else None.
+
 Inductive IntTree :=
   | intLit (k : IntKind) (z : Z)
   | intSlot (k : IntKind) (i : N)
@@ -96,11 +110,13 @@ Inductive IntTree :=
   | intDiv (op : DivOp) (l r : IntTree)
   | intUnary (op : UnaryIntOp) (a : IntTree)
   | intBit (op : BitOp) (l r : IntTree)
-  | intCompare (op : CmpOp) (l r : IntTree).
+  | intCompare (op : CmpOp) (l r : IntTree)
+  | intShift (op : ShiftOp) (l r : IntTree).
 
 Fixpoint integerKind (t : IntTree) : IntKind :=
   match t with
   | intLit k _ | intSlot k _ | intCast k _ => k
+  | intShift _ l _ => promoteInt (integerKind l)
   | intCompare _ _ _ => s32
   | intUnary op a => unaryResultKind op (promoteInt (integerKind a))
   | intRing _ l r | intDiv _ l r | intBit _ l r => commonInt (integerKind l) (integerKind r) end.
@@ -124,6 +140,7 @@ Fixpoint intMeaning (lookup : N -> option (IntKind * Z)) (t : IntTree) : option 
                            (intMeaning lookup l) (intMeaning lookup r)
   | intCompare op l r => bind2 (fun x y => Some (compareAt op (commonInt (integerKind l) (integerKind r)) x y))
                                (intMeaning lookup l) (intMeaning lookup r)
+  | intShift op l r => bind2 (shiftAt op (promoteInt (integerKind l))) (intMeaning lookup l) (intMeaning lookup r)
   | intCast k a => bind1 (fun z => Some (convertInt k z)) (intMeaning lookup a)
   end.
 
@@ -170,6 +187,7 @@ Definition intStep (c : N) (s : IntState) :=
   | 61 => binaryTop s (intCompare equalTo) | 100 => binaryTop s (intCompare differentFrom)
   | 60 => binaryTop s (intCompare lessThan) | 108 => binaryTop s (intCompare atMost)
   | 62 => binaryTop s (intCompare greaterThan) | 103 => binaryTop s (intCompare atLeast)
+  | 115 => binaryTop s (intShift shiftLeft) | 114 => binaryTop s (intShift shiftRight)
   | 48 => Some (addDigit s 0) | 49 => Some (addDigit s 1)
   | _ => readIntOp s (group c) (kindOfNumber (member c))
   end.

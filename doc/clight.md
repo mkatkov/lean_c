@@ -67,6 +67,12 @@ Integer negation and complement act at the promoted operand width. For example, 
 
 All six comparisons compute an I32 zero or one after the usual conversions. Thus signed I32 −1 compares greater than U32 1, whereas signed I64 −1 compares less than U32 1. The type and unique value theorems apply to nested checked expressions and open inputs. [Clight comparison proof](../Clight/IntegerComparison.v) · [Lean constructors](../LeanC/Clight/Integer.lean)
 
+## Integer shifts
+
+`CheckedInteger.shift` promotes each operand independently. The promoted left operand determines the result type and the allowed count. For example, shifting U8 1 left by U64 8 gives signed I32 256. A U64 count of 4,294,967,297 on a U32 left operand exceeds its 32-bit width, even though narrowing the count to U32 would give 1. [Source constructor and domain](../LeanC/Clight/Integer.lean)
+
+Both shifts require a nonnegative count below the promoted left width. Unsigned left shift wraps. The checked signed left shift requires a nonnegative input and a representable product. Right shift divides by the power of two and rounds down, so signed I64 −3 shifted right by one gives −2. Rocq proves these results for the target’s actual signed and unsigned shifts, including mixed 32- and 64-bit register widths. The word certificate gives unique Clight evaluation on the admitted domain. [Clight shift proof](../Clight/IntegerShift.v) · [Expression certificate](../Clight/IntegerConversions.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)

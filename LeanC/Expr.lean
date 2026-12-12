@@ -79,6 +79,9 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     Op → CExpr Γ In → CExpr Γ Out
 | binop {Op In Out : Type} [IsCType In] [IsCType Out] [IsCBinOp Op] [BinOpSig Op In Out] :
     Op → CExpr Γ In → CExpr Γ In → CExpr Γ Out
+| shift {Op In Count Out : Type} [IsCType In] [IsCType Count] [IsCType Out]
+    [IsIntegerType In] [IsIntegerType Count] [IsShiftBinOp Op] [BinOpSig Op In Out] :
+    Op → CExpr Γ In → CExpr Γ Count → CExpr Γ Out
 | cast  {α β : Type} [IsCType α] [IsCType β] :
     CExpr Γ α → ValidCast α β → CExpr Γ β
 | deref {γ β : Type} [IsCType γ] [IsCType β] [IsPointedCType β] [CArray γ] :
@@ -189,6 +192,8 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     s!"({emitUnOp (Op := Op) op}({emitExpr (α := In) e}))"
 | @CExpr.binop _ _ Op In _ _ _ _ _ op l r =>
     s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := In) r})"
+| @CExpr.shift _ _ Op In Count _ _ _ _ _ _ _ _ op l r =>
+    s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := Count) r})"
 | @CExpr.cast _ _ _ _ _ _ e cast => s!"(({cast.targetName})({emitExpr e}))"
 | @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"

@@ -13,7 +13,7 @@ mkdir -p "$library"
 stage=$(mktemp -d "$library/build.XXXXXXXX")
 trap 'if [ -n "$stage" ]; then rm -rf "$stage"; fi' EXIT
 trap 'exit 1' HUP INT TERM
-units="AllocationProgram I32Model IntegerModel CertifiedExpr Execution I32Lowering IntegerValues IntegerArithmetic IntegerDivision IntegerBitwise IntegerComparison IntegerConversions AllocationProof"
+units="AllocationProgram I32Model IntegerModel CertifiedExpr Execution I32Lowering IntegerValues IntegerArithmetic IntegerDivision IntegerBitwise IntegerComparison IntegerShift IntegerConversions AllocationProof"
 for unit in $units; do cp "Clight/$unit.v" "$stage/"; done
 if [ "$mode" = export ]; then
   # The executable embeds the source used by the Lean kernel. Refuse a stale

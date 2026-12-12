@@ -36,11 +36,6 @@ private theorem common_promoted (a b : IntKind) : promoteInt (commonInt a b) = c
 private theorem common_self {k : IntKind} (h : promoteInt k = k) : commonInt k k = k := by
   cases k <;> first | rfl | contradiction
 
-private theorem finish_range {k x z} (h : finishInt k x = some z) : InRange k z := by
-  cases k <;> first
-    | exact (checkInt_some.mp h).1 ▸ (checkInt_some.mp h).2
-    | cases Option.some.inj h; apply convert_range
-
 private theorem character_range (c : UInt8) : InRange u8 c.toNat :=
   ⟨Int.natCast_nonneg _, Int.ofNat_lt.mpr c.toFin.isLt⟩
 
@@ -63,6 +58,8 @@ inductive IntegerTerm (Γ : Type u) [CContext Γ] : IntegerDecl → Type (u+1) w
       (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
   | compare (op : CmpOp) (k : IntKind) (wide : promoteInt k = k)
       (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed s32)
+  | shift (op : ShiftOp) (k j : IntKind) (wide : promoteInt k = k)
+      (left : IntegerTerm Γ (.fixed k)) (right : IntegerTerm Γ (.fixed j)) : IntegerTerm Γ (.fixed k)
 
 namespace IntegerTerm
 variable {Γ : Type u} [CContext Γ]
@@ -109,6 +106,15 @@ private def comparisonExpr (op : CmpOp) (k : IntKind)
   | greaterThan => exact .binop CGtOp.gt l r
   | atLeast => exact .binop CGeOp.ge l r
 
+private def shiftExpr (op : ShiftOp) (k j : IntKind) (wide : promoteInt k = k)
+    (l : CExpr Γ (IntegerDecl.fixed k).type) (r : CExpr Γ (IntegerDecl.fixed j).type) :
+    CExpr Γ (IntegerDecl.fixed k).type := by
+  cases k <;> try contradiction
+  all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
+  all_goals cases op with
+    | shiftLeft => exact .shift CShlOp.shl l r
+    | shiftRight => exact .shift CShrOp.shr l r
+
 def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .literal k z fits => .lit (.intLit k.size k.signed z rfl) ((integer_literal_range k z).mpr fits)
   | _, .character c => .lit (.charLit c rfl) rfl
@@ -118,6 +124,7 @@ def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .unary op k _ a => unaryExpr op k a.expr
   | _, .bitwise op k _ l r => bitExpr op k l.expr r.expr
   | _, .compare op k _ l r => comparisonExpr op k l.expr r.expr
+  | _, .shift op k j h l r => shiftExpr op k j h l.expr r.expr
   | _, @IntegerTerm.cast _ _ dst (.fixed _) a => .cast a.expr (.integer dst.size dst.signed)
   | _, @IntegerTerm.cast _ _ dst .character a => .cast a.expr (.charToInt dst.size dst.signed)
 
@@ -131,6 +138,7 @@ def tree : {d : IntegerDecl} → IntegerTerm Γ d → IntTree
   | _, .unary op _ _ a => .intUnary op a.tree
   | _, .bitwise op _ _ l r => .intBit op l.tree r.tree
   | _, .compare op _ _ l r => .intCompare op l.tree r.tree
+  | _, .shift op _ _ _ l r => .intShift op l.tree r.tree
 
 theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by
   induction a with
@@ -138,6 +146,7 @@ theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by
   | ring op k h l r hl hr | division op k h l r hl hr | bitwise op k h l r hl hr =>
     simp only [tree, integerKind, hl, hr, IntegerDecl.kind, common_self h]
   | unary op k h a ha => simp only [tree, integerKind, ha, IntegerDecl.kind, h]
+  | shift op k j h l r hl hr => simp only [tree, integerKind, hl, IntegerDecl.kind, h]
 
 /-- Source judgments are indexed by the scoped term and mathematical value.
 Temporary reads require a matching initialized declaration. -/
@@ -162,6 +171,10 @@ inductive Evaluates (env : IntegerBindings) : {d : IntegerDecl} → IntegerTerm 
   | compare (op : CmpOp) {k : IntKind} (wide : promoteInt k = k)
       {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y) :
       Evaluates env (.compare op k wide l r) (truthInt (compareValues op x y))
+  | shift (op : ShiftOp) {k j : IntKind} (wide : promoteInt k = k)
+      {l : IntegerTerm Γ (.fixed k)} {r : IntegerTerm Γ (.fixed j)}
+      (left : Evaluates env l x) (right : Evaluates env r n) (defined : shiftAt op k x n = some z) :
+      Evaluates env (.shift op k j wide l r) z
 
 theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange d.kind z := by
   induction h with
@@ -173,6 +186,7 @@ theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange
   | unary _ _ _ defined => exact unary_range defined
   | bitwise => exact convert_range _ _
   | compare => exact truthInt_range _
+  | shift _ _ _ _ defined hx _ => exact shift_range hx defined
 
 theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     intMeaning env a.tree = some z := by
@@ -204,6 +218,9 @@ theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     simp only [IntegerDecl.kind] at hx hy
     simp only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr,
       Model.bind2, compareAt, convert_preserves hx, convert_preserves hy]
+
+  | shift op wide left right defined hl hr =>
+    simpa only [tree, intMeaning, tree_kind, IntegerDecl.kind, wide, hl, hr, Model.bind2] using defined
 
 end IntegerTerm
 
@@ -328,6 +345,36 @@ def compare (op : CmpOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ 
   let wide := common_promoted l.kind r.kind
   exact ⟨.compare op k wide (a.cast k).term (b.cast k).term,
     fun x => .compare op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x)⟩
+
+/-- Count bounds use the promoted left width. Left shift additionally requires
+a nonnegative operand and a representable signed product. -/
+def ShiftSafe (op : ShiftOp) (k : IntKind) (x n : Int) : Prop :=
+  (0 ≤ n ∧ n < width k) ∧ (op = .shiftLeft → 0 ≤ x ∧ (k.signed = true → InRange k (x * shiftScale n)))
+
+instance (op k x n) : Decidable (ShiftSafe op k x n) :=
+  inferInstanceAs (Decidable ((_ ∧ _) ∧ (_ → _ ∧ (_ → _))))
+
+def shiftValue (op : ShiftOp) (k : IntKind) (x n : Int) : Int :=
+  match op with
+  | .shiftLeft => arithmeticResult k (x * shiftScale n)
+  | .shiftRight => x / shiftScale n
+
+def shift (op : ShiftOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g)
+    (safe : ∀ x, ShiftSafe op (promoteInt l.kind) (f x) (g x) := by intro; decide) :
+    CheckedInteger Γ env (.fixed (promoteInt l.kind)) (fun x => shiftValue op (promoteInt l.kind) (f x) (g x)) := by
+  let k := promoteInt l.kind
+  have wide : promoteInt k = k := by dsimp [k]; cases l.kind <;> rfl
+  refine ⟨.shift op k _ wide a.promote.term b.promote.term, fun x =>
+    .shift op wide (a.promote.evaluates x) (b.promote.evaluates x) ?_⟩
+  obtain ⟨count, domain⟩ := safe x
+  rw [shiftAt, countOK_true.mpr count]
+  cases op with
+  | shiftLeft =>
+    obtain ⟨nonneg, fits⟩ := domain rfl
+    change (if decide (0 ≤ f x) then finishInt k (f x * shiftScale (g x)) else none) = _
+    rw [if_pos (decide_eq_true nonneg)]
+    exact finish_result k _ fits
+  | shiftRight => rfl
 
 end CheckedInteger
 end LeanC.Clight

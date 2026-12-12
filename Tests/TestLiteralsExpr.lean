@@ -102,6 +102,30 @@ example (x : Input) : intWordValue (env x)
     ((CheckedInteger.literal (Γ := Γ) (env := env) s32 (-1)).compare .lessThan
       (CheckedInteger.literal u32 1)).term.tree.word = some 0 :=
   ((CheckedInteger.literal s32 (-1)).compare .lessThan (CheckedInteger.literal u32 1)).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) u8 1).shift .shiftLeft
+      (CheckedInteger.literal u64 8)).term.tree.word = some 256 :=
+  ((CheckedInteger.literal u8 1).shift .shiftLeft (CheckedInteger.literal u64 8)).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) s64 (-3)).shift .shiftRight
+      (CheckedInteger.literal u32 1)).term.tree.word = some (-2) :=
+  ((CheckedInteger.literal s64 (-3)).shift .shiftRight (CheckedInteger.literal u32 1)).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) u32 4294967295).shift .shiftLeft
+      (CheckedInteger.literal s8 1)).term.tree.word = some 4294967294 :=
+  ((CheckedInteger.literal u32 4294967295).shift .shiftLeft (CheckedInteger.literal s8 1)).word_correct.2.2 x
+
+example (op : ShiftOp) : shiftAt op u32 1 4294967297 = none := rfl
+example (op : ShiftOp) : shiftAt op s64 1 (-1) = none := rfl
+example (op : ShiftOp) : shiftAt op u64 1 64 = none := rfl
+example : shiftAt .shiftLeft (promoteInt u8) 1 31 = none := rfl
+example : shiftAt .shiftLeft s64 (-1) 0 = none := rfl
+
+example (a : CExpr Γ (CIntType .I8 false)) (b : CExpr Γ (CIntType .I64 true)) :
+    CExpr Γ (CIntType .I32 true) := CExpr.shift CShlOp.shl a b
 end
 
 /-! ## Pilot: add2 (binop) -/

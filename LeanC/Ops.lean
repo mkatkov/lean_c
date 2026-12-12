@@ -149,8 +149,16 @@ instance [IsIntegerType α] : BinOpSig CNeOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CAndOp α α where
 instance [IsIntegerType α] : BinOpSig COrOp α α where
 instance [IsIntegerType α] : BinOpSig CXorOp α α where
-instance [IsIntegerType α] : BinOpSig CShlOp α α where
-instance [IsIntegerType α] : BinOpSig CShrOp α α where
+/-- A shift inherits the promoted left operand's type. Its count can be
+represented at a different width. -/
+abbrev PromotedInteger (sz : CIntSize) (signed : Bool) :=
+  match sz with
+  | .I8 | .I16 => CInt32Type
+  | .I32 => CIntType .I32 signed
+  | .I64 => CIntType .I64 signed
+
+instance : BinOpSig CShlOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CShrOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : BinOpSig CLandOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CLorOp α (CIntType .I32 true) where
 
