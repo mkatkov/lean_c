@@ -211,126 +211,129 @@ theorem decode_chars (a : ScalarTerm Γ d) : decodeScalarChars a.chars = some a.
   | floatCast fmt a ih | fromInteger fmt a ih =>
     cases fmt <;> change bind1 _ (decodeScalarChars a.chars) = _ <;> rw [ih] <;> rfl
 
-inductive Evaluates (env : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ d → ScalarObservation → Prop
-  | integer {d} {a : IntegerTerm Γ d} (h : a.Evaluates env z) : Evaluates env (.integer a) (.integerResult z)
-  | floating {fmt} {a : FloatTerm Γ fmt} (h : a.Evaluates env v) : Evaluates env (.floating a) (.floatResult v)
+inductive Evaluates (target : FloatTarget) (env : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ d → ScalarObservation → Prop
+  | integer {d} {a : IntegerTerm Γ d} (h : a.Evaluates env z) : Evaluates target env (.integer a) (.integerResult z)
+  | floating {fmt} {a : FloatTerm Γ fmt} (h : a.Evaluates env v) : Evaluates target env (.floating a) (.floatResult v)
   | floatDivide {fmt} {l r : ScalarTerm Γ (.floating fmt)}
-      (hl : Evaluates env l (.floatResult x)) (hr : Evaluates env r (.floatResult y)) :
-      Evaluates env (.floatDivide l r) (.floatResult (floatQuotient fmt x y))
+      (hl : Evaluates target env l (.floatResult x)) (hr : Evaluates target env r (.floatResult y)) :
+      Evaluates target env (.floatDivide l r) (.floatResult (floatQuotientFor target fmt x y))
   | floatRing (op : RingOp) {fmt} {l r : ScalarTerm Γ (.floating fmt)}
-      (hl : Evaluates env l (.floatResult x)) (hr : Evaluates env r (.floatResult y)) :
-      Evaluates env (.floatRing op l r) (.floatResult (FloatModel.floatRing op fmt x y))
+      (hl : Evaluates target env l (.floatResult x)) (hr : Evaluates target env r (.floatResult y)) :
+      Evaluates target env (.floatRing op l r) (.floatResult (FloatModel.floatRingFor target op fmt x y))
   | floatCompare (op : CmpOp) {fmt} {l r : ScalarTerm Γ (.floating fmt)}
-      (hl : Evaluates env l (.floatResult x)) (hr : Evaluates env r (.floatResult y)) :
-      Evaluates env (.floatCompare op l r) (.integerResult (compareFloat op fmt x y))
-  | floatNeg {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v)) :
-      Evaluates env (.floatNeg a) (.floatResult (negFloat fmt v))
-  | floatNot {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v)) :
-      Evaluates env (.floatNot a) (.integerResult (notFloat fmt v))
-  | intCast (k) {d} {a : ScalarTerm Γ (.integer d)} (h : Evaluates env a (.integerResult z)) :
-      Evaluates env (.intCast k a) (.integerResult (convertInt k z))
-  | fromInteger (fmt) {d} {a : ScalarTerm Γ (.integer d)} (h : Evaluates env a (.integerResult z)) :
-      Evaluates env (.fromInteger fmt a) (.floatResult (integerObservation fmt z))
-  | floatCast (dst) {src} {a : ScalarTerm Γ (.floating src)} (h : Evaluates env a (.floatResult v)) :
-      Evaluates env (.floatCast dst a) (.floatResult (changeFormat src dst v))
-  | fromFloat (k) {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates env a (.floatResult v))
-      (defined : floatToInt fmt k v = some z) : Evaluates env (.fromFloat k a) (.integerResult z)
+      (hl : Evaluates target env l (.floatResult x)) (hr : Evaluates target env r (.floatResult y)) :
+      Evaluates target env (.floatCompare op l r) (.integerResult (compareFloat op fmt x y))
+  | floatNeg {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates target env a (.floatResult v)) :
+      Evaluates target env (.floatNeg a) (.floatResult (negFloat fmt v))
+  | floatNot {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates target env a (.floatResult v)) :
+      Evaluates target env (.floatNot a) (.integerResult (notFloat fmt v))
+  | intCast (k) {d} {a : ScalarTerm Γ (.integer d)} (h : Evaluates target env a (.integerResult z)) :
+      Evaluates target env (.intCast k a) (.integerResult (convertInt k z))
+  | fromInteger (fmt) {d} {a : ScalarTerm Γ (.integer d)} (h : Evaluates target env a (.integerResult z)) :
+      Evaluates target env (.fromInteger fmt a) (.floatResult (integerObservation fmt z))
+  | floatCast (dst) {src} {a : ScalarTerm Γ (.floating src)} (h : Evaluates target env a (.floatResult v)) :
+      Evaluates target env (.floatCast dst a) (.floatResult (changeFormat src dst v))
+  | fromFloat (k) {fmt} {a : ScalarTerm Γ (.floating fmt)} (h : Evaluates target env a (.floatResult v))
+      (defined : floatToInt fmt k v = some z) : Evaluates target env (.fromFloat k a) (.integerResult z)
 
-theorem Evaluates.correct {a : ScalarTerm Γ d} (h : a.Evaluates env v) : scalarMeaning env a.tree = some v := by
+theorem Evaluates.correct {a : ScalarTerm Γ d} (h : a.Evaluates target env v) : scalarMeaningFor target env a.tree = some v := by
   induction h with
-  | integer h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
-  | floating h => simp only [tree, scalarMeaning, h.correct, Model.bind1]
+  | integer h => simp only [tree, scalarMeaningFor, h.correct, Model.bind1]
+  | floating h => simp only [tree, scalarMeaningFor, h.correct, Model.bind1]
   | @floatCompare x y op fmt l r _ _ il ir | @floatRing x y op fmt l r _ _ il ir
   | @floatDivide x y fmt l r _ _ il ir =>
-    cases fmt <;> simp only [tree, scalarMeaning, il, ir, bind2, tree_kind, ScalarDecl.kind, compareObservation, ringObservation, arithmeticObservation]
+    cases fmt <;> simp only [tree, scalarMeaningFor, il, ir, bind2, tree_kind, ScalarDecl.kind, compareObservation, ringObservationFor, arithmeticObservation]
     all_goals rfl
   | floatNeg _ ih | floatNot _ ih =>
-    simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, unaryObservation, evalFloatUnary]
+    simp only [tree, scalarMeaningFor, ih, Model.bind1, tree_kind, ScalarDecl.kind, unaryObservation, evalFloatUnary]
   | intCast k _ ih | fromInteger k _ ih | floatCast k _ ih =>
-    simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation]
+    simp only [tree, scalarMeaningFor, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation]
   | fromFloat k _ defn ih =>
-    simp only [tree, scalarMeaning, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation, defn]
+    simp only [tree, scalarMeaningFor, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation, defn]
 end ScalarTerm
 
 structure CheckedScalarExpr (Γ : Type u) [CContext Γ] {Input : Type v} (env : Input → IntegerBindings)
-    (d : ScalarDecl) (value : Input → d.Value) where
+    (d : ScalarDecl) (value : Input → d.Value) (target : FloatTarget := .x86_64) where
   term : ScalarTerm Γ d
-  evaluates : ∀ x, term.Evaluates (env x) (d.observe (value x))
+  evaluates : ∀ x, term.Evaluates target (env x) (d.observe (value x))
 
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {env : Input → IntegerBindings}
-def CheckedInteger.scalar (a : CheckedInteger Γ env d f) : CheckedScalarExpr Γ env (.integer d) f :=
+def CheckedInteger.scalar (a : CheckedInteger Γ env d f) (target : FloatTarget := .x86_64) :
+    CheckedScalarExpr Γ env (.integer d) f target :=
   ⟨.integer a.term, fun x => .integer (a.evaluates x)⟩
 
-def CheckedFloat.scalar (a : CheckedFloat Γ env fmt f) : CheckedScalarExpr Γ env (.floating fmt) f :=
+def CheckedFloat.scalar (a : CheckedFloat Γ env fmt f) (target : FloatTarget := .x86_64) :
+    CheckedScalarExpr Γ env (.floating fmt) f target :=
   ⟨.floating a.term, fun x => .floating (a.evaluates x)⟩
 
 namespace CheckedScalarExpr
-def floatNeg (a : CheckedScalarExpr Γ env (.floating fmt) f) :
-    CheckedScalarExpr Γ env (.floating fmt) (fun x => negFloat fmt (f x)) :=
+variable {target : FloatTarget}
+def floatNeg (a : CheckedScalarExpr Γ env (.floating fmt) f target) :
+    CheckedScalarExpr Γ env (.floating fmt) (fun x => negFloat fmt (f x)) target :=
   ⟨.floatNeg a.term, fun x => .floatNeg (a.evaluates x)⟩
 
-def floatNot (a : CheckedScalarExpr Γ env (.floating fmt) f) :
-    CheckedScalarExpr Γ env (.integer (.fixed .s32)) (fun x => notFloat fmt (f x)) :=
+def floatNot (a : CheckedScalarExpr Γ env (.floating fmt) f target) :
+    CheckedScalarExpr Γ env (.integer (.fixed .s32)) (fun x => notFloat fmt (f x)) target :=
   ⟨.floatNot a.term, fun x => .floatNot (a.evaluates x)⟩
 
-def intCast (k : IntKind) (a : CheckedScalarExpr Γ env (.integer d) f) :
-    CheckedScalarExpr Γ env (.integer (.fixed k)) (fun x => convertInt k (f x)) :=
+def intCast (k : IntKind) (a : CheckedScalarExpr Γ env (.integer d) f target) :
+    CheckedScalarExpr Γ env (.integer (.fixed k)) (fun x => convertInt k (f x)) target :=
   ⟨.intCast k a.term, fun x => .intCast k (a.evaluates x)⟩
 
-def toFloat (fmt : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.integer d) f) :
-    CheckedScalarExpr Γ env (.floating fmt) (fun x => integerObservation fmt (f x)) :=
+def toFloat (fmt : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.integer d) f target) :
+    CheckedScalarExpr Γ env (.floating fmt) (fun x => integerObservation fmt (f x)) target :=
   ⟨.fromInteger fmt a.term, fun x => .fromInteger fmt (a.evaluates x)⟩
 
-def floatCast (dst : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.floating src) f) :
-    CheckedScalarExpr Γ env (.floating dst) (fun x => changeFormat src dst (f x)) :=
+def floatCast (dst : BinaryFloatFormat) (a : CheckedScalarExpr Γ env (.floating src) f target) :
+    CheckedScalarExpr Γ env (.floating dst) (fun x => changeFormat src dst (f x)) target :=
   ⟨.floatCast dst a.term, fun x => .floatCast dst (a.evaluates x)⟩
 
 /-- Compare both operands at their common Clight floating type. -/
-def floatCompare (op : CmpOp) (a : CheckedScalarExpr Γ env (.floating src) f)
-    (b : CheckedScalarExpr Γ env (.floating dst) g) :
-    CheckedScalarExpr Γ env (.integer (.fixed .s32)) (fun x => compareFormats op src dst (f x) (g x)) :=
+def floatCompare (op : CmpOp) (a : CheckedScalarExpr Γ env (.floating src) f target)
+    (b : CheckedScalarExpr Γ env (.floating dst) g target) :
+    CheckedScalarExpr Γ env (.integer (.fixed .s32)) (fun x => compareFormats op src dst (f x) (g x)) target :=
   let fmt := commonFloatFormat src dst
   let l := a.floatCast fmt
   let r := b.floatCast fmt
   ⟨.floatCompare op l.term r.term, fun x => .floatCompare op (l.evaluates x) (r.evaluates x)⟩
 
 /-- Rounded addition, subtraction or multiplication in the common floating format. -/
-def floatArithmetic (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f)
-    (b : CheckedScalarExpr Γ env (.floating dst) g) :
-    CheckedScalarExpr Γ env (.floating (commonFloatFormat src dst)) (fun x => floatRingFormats op src dst (f x) (g x)) :=
+def floatArithmetic (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f target)
+    (b : CheckedScalarExpr Γ env (.floating dst) g target) :
+    CheckedScalarExpr Γ env (.floating (commonFloatFormat src dst)) (fun x => floatRingFormatsFor target op src dst (f x) (g x)) target :=
   let fmt := commonFloatFormat src dst
   let l := a.floatCast fmt
   let r := b.floatCast fmt
   ⟨.floatRing op l.term r.term, fun x => .floatRing op (l.evaluates x) (r.evaluates x)⟩
 
 /-- IEEE division is defined for both signed zeros, infinities and NaNs as operands. -/
-def floatDivide (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g) :
-    CheckedScalarExpr Γ env (.floating (commonFloatFormat src dst)) (fun x => floatQuotientFormats src dst (f x) (g x)) :=
+def floatDivide (a : CheckedScalarExpr Γ env (.floating src) f target) (b : CheckedScalarExpr Γ env (.floating dst) g target) :
+    CheckedScalarExpr Γ env (.floating (commonFloatFormat src dst)) (fun x => floatQuotientFormatsFor target src dst (f x) (g x)) target :=
   let fmt := commonFloatFormat src dst
   let l := a.floatCast fmt
   let r := b.floatCast fmt
   ⟨.floatDivide l.term r.term, fun x => .floatDivide (l.evaluates x) (r.evaluates x)⟩
 
 /-- For each admitted input the truncated value must fit the destination's conversion register. -/
-def toInteger (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f)
+def toInteger (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f target)
     (defined : ∀ x, (floatToInt fmt k (f x)).isSome := by intro; decide) :
-    CheckedScalarExpr Γ env (.integer (.fixed k)) (fun x => (floatToInt fmt k (f x)).get (defined x)) :=
+    CheckedScalarExpr Γ env (.integer (.fixed k)) (fun x => (floatToInt fmt k (f x)).get (defined x)) target :=
   ⟨.fromFloat k a.term, fun x => .fromFloat k (a.evaluates x) (Option.some_get (defined x)).symm⟩
 
 /-- A destination-range proof gives the truncated mathematical value directly. -/
-def toIntegerExact (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f) (value : Input → Int)
+def toIntegerExact (k : IntKind) (a : CheckedScalarExpr Γ env (.floating fmt) f target) (value : Input → Int)
     (truncated : ∀ x, truncateFloat fmt (f x) = some (value x)) (fits : ∀ x, InRange k (value x)) :
-    CheckedScalarExpr Γ env (.integer (.fixed k)) value :=
+    CheckedScalarExpr Γ env (.integer (.fixed k)) value target :=
   ⟨.fromFloat k a.term, fun x => .fromFloat k (a.evaluates x) (floatToInt_exact (truncated x) (fits x))⟩
 
-theorem word_correct (a : CheckedScalarExpr Γ env d f) :
+theorem word_correct (a : CheckedScalarExpr Γ env d f target) :
     decodeScalar a.term.word = some a.term.tree ∧ scalarKind a.term.tree = d.kind ∧
-    ∀ x, scalarWordValue (env x) a.term.word = some (d.observe (f x)) := by
+    ∀ x, scalarWordValueFor target (env x) a.term.word = some (d.observe (f x)) := by
   have decoded : decodeScalar a.term.word = some a.term.tree := by
     change decodeScalarChars (String.ofList a.term.chars).toList = _
     rw [String.toList_ofList, a.term.decode_chars]
   refine ⟨decoded, a.term.tree_kind, fun x => ?_⟩
-  rw [scalarWordValue, decoded]
+  rw [scalarWordValueFor, decoded]
   exact (a.evaluates x).correct
 end CheckedScalarExpr
 end LeanC.Clight

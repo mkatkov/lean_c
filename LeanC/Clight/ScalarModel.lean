@@ -170,13 +170,28 @@ def hasQuietBit (fmt : BinaryFloatFormat) (p : Int) : Bool :=
   payloadBit (naturalBits p) (quietBitNumber fmt)
 def quietClass (fmt : BinaryFloatFormat) (s : Bool) (p : Int) : FloatClass :=
   ieeeNaN s (quietPayload fmt p)
-def binaryNaN (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
+/-- CompCert chooses the NaN result of a binary operation per architecture.
+The two targets share the finite arithmetic and rounding rules. -/
+inductive FloatTarget where
+  | x86_64
+  | aarch64
+
+private def armNaN (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
   match x, y with
   | ieeeNaN sx px, ieeeNaN sy py =>
       if both (hasQuietBit fmt px) (boolNot (hasQuietBit fmt py))
       then quietClass fmt sy py else quietClass fmt sx px
   | ieeeNaN s p, _ | _, ieeeNaN s p => quietClass fmt s p
   | _, _ => ieeeNaN false (floorDiv (fractionSpan fmt) 2)
+def binaryNaNFor (target : FloatTarget) (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
+  match target with
+  | .aarch64 => armNaN fmt x y
+  | .x86_64 =>
+    match x, y with
+    | ieeeNaN s p, _ => quietClass fmt s p
+    | _, ieeeNaN s p => quietClass fmt s p
+    | _, _ => ieeeNaN true (floorDiv (fractionSpan fmt) 2)
+
 def alignedMantissa (s : Bool) (m e base : Int) : Int :=
   signMagnitude s (zmul m (shiftScale (zsub e base)))
 def normalizedSum (fmt : BinaryFloatFormat) (z e : Int) : FloatClass :=
@@ -200,18 +215,18 @@ def multiplyClasses (fmt : BinaryFloatFormat) (nan x y : FloatClass) : FloatClas
       ieeeZero (xorSign sx sy)
   | ieeeFinite sx m e, ieeeFinite sy n f => roundAligned fmt (xorSign sx sy) (zmul m n) (zadd e f)
 open RingOp in
-def ringClasses (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
+def ringClassesFor (target : FloatTarget) (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
   match op with
-  | sumOp => addClasses fmt (binaryNaN fmt x y) x y
-  | differenceOp => addClasses fmt (binaryNaN fmt x y) x (negClass y)
-  | productOp => multiplyClasses fmt (binaryNaN fmt x y) x y
-def floatRing (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  bitPattern (encodeClass fmt (ringClasses op fmt (observationClass fmt x) (observationClass fmt y)))
+  | sumOp => addClasses fmt (binaryNaNFor target fmt x y) x y
+  | differenceOp => addClasses fmt (binaryNaNFor target fmt x y) x (negClass y)
+  | productOp => multiplyClasses fmt (binaryNaNFor target fmt x y) x y
+def floatRingFor (target : FloatTarget) (op : RingOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  bitPattern (encodeClass fmt (ringClassesFor target op fmt (observationClass fmt x) (observationClass fmt y)))
 
-def floatRingAt (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  floatRing op dst (changeFormat a dst x) (changeFormat b dst y)
-def floatRingFormats (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  floatRingAt op a b (commonFloatFormat a b) x y
+def floatRingAtFor (target : FloatTarget) (op : RingOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  floatRingFor target op dst (changeFormat a dst x) (changeFormat b dst y)
+def floatRingFormatsFor (target : FloatTarget) (op : RingOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  floatRingAtFor target op a b (commonFloatFormat a b) x y
 def quotientExponent (fmt : BinaryFloatFormat) (m e n f : Int) : Int :=
   minZ (maxZ (zsub (zsub (zadd (digitsOf m) e) (zadd (digitsOf n) f)) (floatPrecision fmt)) (leastExponent fmt))
        (zsub e f)
@@ -228,21 +243,21 @@ def divideScaled (fmt : BinaryFloatFormat) (s : Bool) (num n base : Int) : Float
   quotientRound fmt s (floorDiv num n) (zmod num n) n base
 def divideFiniteAt (fmt : BinaryFloatFormat) (s : Bool) (m e n f base : Int) : FloatClass :=
   divideScaled fmt s (zmul m (shiftScale (zsub (zsub e f) base))) n base
-def divideClasses (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
+def divideClassesFor (target : FloatTarget) (fmt : BinaryFloatFormat) (x y : FloatClass) : FloatClass :=
   match x, y with
-  | ieeeNaN _ _, _ | _, ieeeNaN _ _ | ieeeInfinity _, ieeeInfinity _ | ieeeZero _, ieeeZero _ => binaryNaN fmt x y
+  | ieeeNaN _ _, _ | _, ieeeNaN _ _ | ieeeInfinity _, ieeeInfinity _ | ieeeZero _, ieeeZero _ => binaryNaNFor target fmt x y
   | ieeeInfinity sx, ieeeFinite sy _ _ | ieeeInfinity sx, ieeeZero sy | ieeeFinite sx _ _, ieeeZero sy =>
       ieeeInfinity (xorSign sx sy)
   | ieeeFinite sx _ _, ieeeInfinity sy | ieeeZero sx, ieeeInfinity sy | ieeeZero sx, ieeeFinite sy _ _ =>
       ieeeZero (xorSign sx sy)
   | ieeeFinite sx m e, ieeeFinite sy n f =>
       divideFiniteAt fmt (xorSign sx sy) m e n f (quotientExponent fmt m e n f)
-def floatQuotient (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  bitPattern (encodeClass fmt (divideClasses fmt (observationClass fmt x) (observationClass fmt y)))
-def floatQuotientAt (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  floatQuotient dst (changeFormat a dst x) (changeFormat b dst y)
-def floatQuotientFormats (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
-  floatQuotientAt a b (commonFloatFormat a b) x y
+def floatQuotientFor (target : FloatTarget) (fmt : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  bitPattern (encodeClass fmt (divideClassesFor target fmt (observationClass fmt x) (observationClass fmt y)))
+def floatQuotientAtFor (target : FloatTarget) (a b dst : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  floatQuotientFor target dst (changeFormat a dst x) (changeFormat b dst y)
+def floatQuotientFormatsFor (target : FloatTarget) (a b : BinaryFloatFormat) (x y : FloatObservation) : FloatObservation :=
+  floatQuotientAtFor target a b (commonFloatFormat a b) x y
 def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int :=
   match obs with
   | bitPattern bits => truncateClass (decodeBits fmt bits)
@@ -334,20 +349,20 @@ def arithmeticObservation (value : BinaryFloatFormat → BinaryFloatFormat → F
   match a, b, x, y with
   | scalarFloat f, scalarFloat g, floatResult ox, floatResult oy => Some (floatResult (value f g ox oy))
   | _, _, _, _ => None
-def ringObservation (op : RingOp) : ScalarKind → ScalarKind → ScalarObservation → ScalarObservation → Option ScalarObservation :=
-  arithmeticObservation (floatRingFormats op)
-def scalarMeaning (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation :=
+def ringObservationFor (target : FloatTarget) (op : RingOp) : ScalarKind → ScalarKind → ScalarObservation → ScalarObservation → Option ScalarObservation :=
+  arithmeticObservation (floatRingFormatsFor target op)
+def scalarMeaningFor (target : FloatTarget) (lookup : IntegerBindings) (t : ScalarTree) : Option ScalarObservation :=
   match t with
   | integerLeaf a => bind1 (fun z => Some (integerResult z)) (intMeaning lookup a)
   | floatingLeaf a => bind1 (fun v => Some (floatResult v)) (floatMeaning lookup a)
-  | scalarDivide l r => bind2 (arithmeticObservation floatQuotientFormats (scalarKind l) (scalarKind r))
-                             (scalarMeaning lookup l) (scalarMeaning lookup r)
-  | scalarRing op l r => bind2 (ringObservation op (scalarKind l) (scalarKind r))
-                               (scalarMeaning lookup l) (scalarMeaning lookup r)
+  | scalarDivide l r => bind2 (arithmeticObservation (floatQuotientFormatsFor target) (scalarKind l) (scalarKind r))
+                             (scalarMeaningFor target lookup l) (scalarMeaningFor target lookup r)
+  | scalarRing op l r => bind2 (ringObservationFor target op (scalarKind l) (scalarKind r))
+                               (scalarMeaningFor target lookup l) (scalarMeaningFor target lookup r)
   | scalarCompare op l r => bind2 (compareObservation op (scalarKind l) (scalarKind r))
-                                  (scalarMeaning lookup l) (scalarMeaning lookup r)
-  | scalarUnary op a => bind1 (unaryObservation op (scalarKind a)) (scalarMeaning lookup a)
-  | scalarCast dst a => bind1 (castObservation (scalarKind a) dst) (scalarMeaning lookup a)
+                                  (scalarMeaningFor target lookup l) (scalarMeaningFor target lookup r)
+  | scalarUnary op a => bind1 (unaryObservation op (scalarKind a)) (scalarMeaningFor target lookup a)
+  | scalarCast dst a => bind1 (castObservation (scalarKind a) dst) (scalarMeaningFor target lookup a)
 def scalarCastTag (c : Nat) : Option ScalarKind :=
   match c with
   | 48 => Some (scalarInt s8) | 49 => Some (scalarInt u8)
@@ -392,7 +407,7 @@ def decodeScalarChars (w : List Char) : Option ScalarTree :=
     bind1 (addScalarOp (byteCode c)) (decodeScalarChars rest)
 def decodeScalar (w : String) : Option ScalarTree :=
   decodeScalarChars (letters w)
-def scalarWordValue (lookup : IntegerBindings) (w : String) : Option ScalarObservation :=
-  bind1 (scalarMeaning lookup) (decodeScalar w)
+def scalarWordValueFor (target : FloatTarget) (lookup : IntegerBindings) (w : String) : Option ScalarObservation :=
+  bind1 (scalarMeaningFor target lookup) (decodeScalar w)
 end ScalarModel
 end LeanC.Clight

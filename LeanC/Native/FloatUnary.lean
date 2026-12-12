@@ -192,7 +192,7 @@ def FloatCode.neg {a : CheckedScalarExpr Γ bindings (.floating fmt) value}
 whose checked derivation supplies the value on this input. -/
 theorem FloatCode.correct {a : CheckedScalarExpr Γ bindings (.floating fmt) value}
     (compiled : FloatCode a) (i : Input) {le} (init : IntegerMatches (bindings i) le) ge e m :
-    a.term.Evaluates (bindings i) (.floatResult (value i)) ∧
+    a.term.Evaluates .x86_64 (bindings i) (.floatResult (value i)) ∧
     typeof compiled.code = floatType fmt ∧
     ∀ v, eval_expr ge e le m compiled.code v ↔
       ∃ bits, FloatRep fmt (value i) bits ∧ observeFloat fmt v = some bits := by
@@ -247,7 +247,7 @@ structure ScalarIntegerCode {d : IntegerDecl} {f : Input → Int}
 theorem ScalarIntegerCode.correct {d : IntegerDecl} {f : Input → Int}
     {a : CheckedScalarExpr Γ bindings (.integer d) f}
     (compiled : ScalarIntegerCode a) (i : Input) {le} (init : IntegerMatches (bindings i) le) ge e m :
-    a.term.Evaluates (bindings i) (.integerResult (f i)) ∧
+    a.term.Evaluates .x86_64 (bindings i) (.integerResult (f i)) ∧
     typeof compiled.code = intType d.kind ∧ InRange d.kind (f i) ∧
     observeInt d.kind (intValue d.kind (f i)) = some (f i) ∧
     ExactValue ge e le m compiled.code (intValue d.kind (f i)) :=

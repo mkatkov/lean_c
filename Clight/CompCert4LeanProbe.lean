@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeControl
+import Examples.NativeScalar
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -107,3 +107,24 @@ end LeanCPortCheck
 #print axioms LeanC.Native.float_format_cast
 #print axioms LeanC.Native.FloatCode.cast
 #print axioms LeanC.Native.FloatCode.compareMixed
+#print axioms LeanC.Native.FloatFields.binary_nan
+#print axioms LeanC.Native.FloatArithmetic.residual_round
+#print axioms LeanC.Native.FloatArithmetic.quotient
+#print axioms LeanC.Native.FloatArithmetic.normalize_sum
+#print axioms LeanC.Native.FloatArithmetic.pack_model
+#print axioms LeanC.Native.FloatArithmetic.unpack_model
+#print axioms LeanC.Native.FloatArithmetic.ring_result
+#print axioms LeanC.Native.FloatArithmetic.div_result
+#print axioms LeanC.Native.FloatRep.arithmetic
+#print axioms LeanC.Native.FloatRep.divide
+#print axioms LeanC.Native.float_arithmetic
+#print axioms LeanC.Native.float_division
+#print axioms LeanC.Native.scalar_expr_exact
+#print axioms LeanC.Native.certifyScalarExpr
+#print axioms LeanC.Native.scalar_expr_coverage
+#print axioms LeanC.Native.ScalarExprCorrect.execute
+#print axioms LeanC.Native.FloatCode.ofScalar
+#print axioms LeanC.Native.ScalarIntegerCode.ofScalar
+#print axioms Examples.NativeScalar.mixed_exact
+#print axioms LeanC.Native.scalar_inputs_ready
+#print axioms LeanC.Native.scalar_domain_exact

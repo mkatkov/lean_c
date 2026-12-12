@@ -165,6 +165,17 @@ example (fmt : BinaryFloatFormat) (p : Int) :
     hasQuietBit fmt p = (float_shared% "hasQuietBit") := rfl
 example (fmt : BinaryFloatFormat) (s : Bool) (p : Int) :
     quietClass fmt s p = (float_shared% "quietClass") := rfl
+-- Specialize the shared equations to the legacy target.
+private abbrev binaryNaN := binaryNaNFor .aarch64
+private abbrev ringClasses := ringClassesFor .aarch64
+private abbrev floatRing := floatRingFor .aarch64
+private abbrev floatRingAt := floatRingAtFor .aarch64
+private abbrev floatRingFormats := floatRingFormatsFor .aarch64
+private abbrev divideClasses := divideClassesFor .aarch64
+private abbrev floatQuotient := floatQuotientFor .aarch64
+private abbrev floatQuotientAt := floatQuotientAtFor .aarch64
+private abbrev floatQuotientFormats := floatQuotientFormatsFor .aarch64
+
 example (fmt : BinaryFloatFormat) (x y : FloatClass) :
     binaryNaN fmt x y = (float_shared% "binaryNaN") := rfl
 example (s : Bool) (m e base : Int) :
@@ -244,6 +255,10 @@ example (op : CmpOp) (a b : ScalarKind) (x y : ScalarObservation) :
 example (value : BinaryFloatFormat → BinaryFloatFormat → FloatObservation → FloatObservation → FloatObservation)
     (a b : ScalarKind) (x y : ScalarObservation) :
     arithmeticObservation value a b x y = (float_shared% "arithmeticObservation") := rfl
+private abbrev ringObservation := ringObservationFor .aarch64
+private abbrev scalarMeaning := scalarMeaningFor .aarch64
+private abbrev scalarWordValue := scalarWordValueFor .aarch64
+
 example (op : RingOp) :
     ringObservation op = (float_shared% "ringObservation") := rfl
 example (lookup : IntegerBindings) (t : ScalarTree) :

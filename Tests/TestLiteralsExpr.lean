@@ -211,7 +211,7 @@ example : floatToInt .binary32 .u32 (.bitPattern 0x4f000000) = some 2147483648 :
 private def fractional : CheckedFloat Γ env .binary32 (fun _ => .bitPattern 0x43966000) :=
   (FloatLiteral.mk (fmt := .binary32) 0x43966000).checked
 
-example (x : Input) : ScalarModel.scalarWordValue (env x)
+example (x : Input) : ScalarModel.scalarWordValueFor .x86_64 (env x)
     (((fractional (Γ := Γ) (env := env)).scalar.toInteger .u8).toFloat .binary64).term.word =
       some (.floatResult (.roundedValue 44 false)) := by
   rw [(((fractional (Γ := Γ) (env := env)).scalar.toInteger .u8).toFloat .binary64).word_correct.2.2 x]
@@ -219,12 +219,12 @@ example (x : Input) : ScalarModel.scalarWordValue (env x)
   rw [roundInteger_of_binade _ 5 (by decide) (by decide)]; rfl
 
 example (a : CheckedFloat Γ env fmt f) (proof : ∀ x, (floatToInt fmt .s64 (f x)).isSome) (x : Input) :
-    ScalarModel.scalarWordValue (env x) (a.scalar.toInteger .s64 proof).term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) (a.scalar.toInteger .s64 proof).term.word =
       some (.integerResult ((floatToInt fmt .s64 (f x)).get (proof x))) :=
   (a.scalar.toInteger .s64 proof).word_correct.2.2 x
 example (a : CheckedFloat Γ env fmt f) (g : Input → Int)
     (truncates : ∀ x, truncateFloat fmt (f x) = some (g x)) (fits : ∀ x, InRange .s8 (g x)) (x : Input) :
-    ScalarModel.scalarWordValue (env x) (a.scalar.toIntegerExact .s8 g truncates fits).term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) (a.scalar.toIntegerExact .s8 g truncates fits).term.word =
       some (.integerResult (g x)) :=
   (a.scalar.toIntegerExact .s8 g truncates fits).word_correct.2.2 x
 
@@ -233,7 +233,7 @@ example : changeFormat .binary32 .binary32 (.bitPattern 0xff800001) = .bitPatter
 example : changeFormat .binary32 .binary64 (.bitPattern 0xff800001) = .bitPattern 0xfff8000020000000 := rfl
 example : changeFormat .binary64 .binary32 (.bitPattern 0xfff0000000000001) = .bitPattern 0xffc00000 := rfl
 example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (x : Input) :
-    ScalarModel.scalarWordValue (env x) ((a.floatCast .binary64).floatCast .binary32).term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) ((a.floatCast .binary64).floatCast .binary32).term.word =
       some (.floatResult (changeFormat .binary64 .binary32 (changeFormat .binary32 .binary64 (f x)))) :=
   ((a.floatCast .binary64).floatCast .binary32).word_correct.2.2 x
 -- Negation preserves a signaling payload. Logical negation tests both signed zeros.
@@ -244,7 +244,7 @@ example : notFloat .binary64 (.bitPattern 0) = 1 := rfl
 example : notFloat .binary64 (.bitPattern 0xfff0000000000001) = 0 := rfl
 example : notFloat .binary32 (.bitPattern 0x80000001) = 0 := rfl
 example (a : CheckedScalarExpr Γ env (.floating fmt) f) (x : Input) :
-    ScalarModel.scalarWordValue (env x) a.floatNeg.floatNot.term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) a.floatNeg.floatNot.term.word =
       some (.integerResult (notFloat fmt (negFloat fmt (f x)))) :=
   a.floatNeg.floatNot.word_correct.2.2 x
 -- The greatest finite binary64 value compares below binary32 positive infinity.
@@ -257,35 +257,41 @@ example : compareFloat .greaterThan .binary32 (.bitPattern 0x80000001) (.bitPatt
 -- The public constructor works on arbitrary computed operands, and its I32 result
 -- can itself become an operand of another checked comparison.
 example (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g) (x : Input) :
-    ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatCompare .lessThan a.floatNeg b).term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) (CheckedScalarExpr.floatCompare .lessThan a.floatNeg b).term.word =
       some (.integerResult (compareFormats .lessThan src dst (negFloat src (f x)) (g x))) :=
   (CheckedScalarExpr.floatCompare .lessThan a.floatNeg b).word_correct.2.2 x
 example (a : CheckedScalarExpr Γ env (.floating .binary32) f) (b : CheckedScalarExpr Γ env (.floating .binary64) g)
     (x : Input) :
     let c := CheckedScalarExpr.floatCompare .differentFrom a b
-    ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatCompare .equalTo (c.toFloat .binary64) b).term.word =
+    ScalarModel.scalarWordValueFor .x86_64 (env x) (CheckedScalarExpr.floatCompare .equalTo (c.toFloat .binary64) b).term.word =
       some (.integerResult (compareFormats .equalTo .binary64 .binary64
         (integerObservation .binary64 (compareFormats .differentFrom .binary32 .binary64 (f x) (g x))) (g x))) := by
   exact (CheckedScalarExpr.floatCompare .equalTo ((CheckedScalarExpr.floatCompare .differentFrom a b).toFloat .binary64) b).word_correct.2.2 x
 -- Exact cancellation, signed zero, invalid products and signaling-NaN priority.
-example : floatRing .differenceOp .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x3f800000) = .bitPattern 0 := rfl
-example : floatRing .sumOp .binary64 (.bitPattern 0x8000000000000000) (.bitPattern 0x8000000000000000) =
+example : floatRingFor .x86_64 .differenceOp .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x3f800000) = .bitPattern 0 := rfl
+example : floatRingFor .x86_64 .sumOp .binary64 (.bitPattern 0x8000000000000000) (.bitPattern 0x8000000000000000) =
     .bitPattern 0x8000000000000000 := rfl
-example : floatRing .productOp .binary32 (.bitPattern 0x80000000) (.bitPattern 0x3f800000) =
+example : floatRingFor .x86_64 .productOp .binary32 (.bitPattern 0x80000000) (.bitPattern 0x3f800000) =
     .bitPattern 0x80000000 := rfl
-example : floatRing .productOp .binary32 (.bitPattern 0) (.bitPattern 0x7f800000) = .bitPattern 0x7fc00000 := rfl
-example : floatRing .differenceOp .binary32 (.bitPattern 0x7fc00001) (.bitPattern 0xff800002) =
+example : floatRingFor .aarch64 .productOp .binary32 (.bitPattern 0) (.bitPattern 0x7f800000) = .bitPattern 0x7fc00000 := rfl
+example : floatRingFor .aarch64 .differenceOp .binary32 (.bitPattern 0x7fc00001) (.bitPattern 0xff800002) =
     .bitPattern 0xffc00002 := rfl
-example (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g)
-    (x : Input) : ScalarModel.scalarWordValue (env x) (CheckedScalarExpr.floatArithmetic op a b.floatNeg).term.word =
-      some (.floatResult (floatRingFormats op src dst (f x) (negFloat dst (g x)))) :=
+example (target : FloatTarget) (op : RingOp) (a : CheckedScalarExpr Γ env (.floating src) f target) (b : CheckedScalarExpr Γ env (.floating dst) g target)
+    (x : Input) : ScalarModel.scalarWordValueFor target (env x) (CheckedScalarExpr.floatArithmetic op a b.floatNeg).term.word =
+      some (.floatResult (floatRingFormatsFor target op src dst (f x) (negFloat dst (g x)))) :=
   (CheckedScalarExpr.floatArithmetic op a b.floatNeg).word_correct.2.2 x
-example : floatQuotient .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x80000000) = .bitPattern 0xff800000 := rfl
-example : floatQuotient .binary64 (.bitPattern 0) (.bitPattern 0) = .bitPattern 0x7ff8000000000000 := rfl
-example (a : CheckedScalarExpr Γ env (.floating src) f) (b : CheckedScalarExpr Γ env (.floating dst) g) (x : Input) :
-    ScalarModel.scalarWordValue (env x) (a.floatDivide b).term.word =
-      some (.floatResult (floatQuotientFormats src dst (f x) (g x))) :=
+example : floatQuotientFor .x86_64 .binary32 (.bitPattern 0x3f800000) (.bitPattern 0x80000000) = .bitPattern 0xff800000 := rfl
+example : floatQuotientFor .aarch64 .binary64 (.bitPattern 0) (.bitPattern 0) = .bitPattern 0x7ff8000000000000 := rfl
+example (target : FloatTarget) (a : CheckedScalarExpr Γ env (.floating src) f target) (b : CheckedScalarExpr Γ env (.floating dst) g target) (x : Input) :
+    ScalarModel.scalarWordValueFor target (env x) (a.floatDivide b).term.word =
+      some (.floatResult (floatQuotientFormatsFor target src dst (f x) (g x))) :=
   (a.floatDivide b).word_correct.2.2 x
+example : floatRingFor .x86_64 .productOp .binary32 (.bitPattern 0) (.bitPattern 0x7f800000) =
+    .bitPattern 0xffc00000 := rfl
+example : floatRingFor .x86_64 .differenceOp .binary32 (.bitPattern 0x7fc00001) (.bitPattern 0xff800002) =
+    .bitPattern 0x7fc00001 := rfl
+example : floatQuotientFor .x86_64 .binary64 (.bitPattern 0) (.bitPattern 0) =
+    .bitPattern 0xfff8000000000000 := rfl
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

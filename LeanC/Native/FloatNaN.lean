@@ -13,7 +13,7 @@ def sign (fmt : BinaryFloatFormat) (n : Nat) := n / (2 ^ (fmt.width-1)) % 2 == 1
 def isNaN (fmt : BinaryFloatFormat) (n : Nat) :=
   expField fmt n == (exponentSpan fmt).toNat - 1 && frac fmt n != 0
 
-private theorem fields (fmt : BinaryFloatFormat) (bits : BitVec fmt.width) :
+theorem fields (fmt : BinaryFloatFormat) (bits : BitVec fmt.width) :
     decodeBits fmt bits.toNat =
       decodeFields fmt (sign fmt bits.toNat) (frac fmt bits.toNat) (expField fmt bits.toNat) := by
   let x := bits.toNat
