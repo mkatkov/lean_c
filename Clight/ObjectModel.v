@@ -186,3 +186,33 @@ Definition nestedFieldExample : list DeclarationWord :=
   declarationWord false "Q" (pair "F1" "" :: pair "b5" "11Q" :: nil) ::
   declarationWord true "1Q" (pair "S" "Q" :: pair "F2" "" :: nil) ::
   declarationWord false "10Q" (pair "F1" "" :: pair "U" "1Q" :: nil) :: nil.
+
+(* A read of ordinary memory observes an initialized scalar or an initialized
+   bit-field carrier. Float inputs are their IEEE encodings. The signedness
+   used to extract a slice is the declaration's, even when its result type
+   is signed because the field is narrower than its unsigned carrier. *)
+Inductive FieldRead := plainRead (k : ScalarKind) | sliceRead (k : IntKind) (w : N).
+Definition fieldReadOf (m : NativeMember) :=
+  match m with
+  | scalarField (plainMember k false) => Some (plainRead k)
+  | bitField k w false false => if bitWidthOK k w false then Some (sliceRead k w) else None
+  | _ => None end.
+Definition resultOfRead (r : FieldRead) :=
+  match r with | plainRead k => k | sliceRead k w => scalarInt (bitResultKind k w) end.
+Definition windowBase (signed : bool) (w : Z) :=
+  if signed then zneg (shiftScale (zsub w 1)) else 0.
+Definition windowValue (signed : bool) (w x : Z) :=
+  zadd (zmod (zsub x (windowBase signed w)) (shiftScale w)) (windowBase signed w).
+Definition sliceInputOK (k : IntKind) (w : N) (pos raw : Z) :=
+  both (bitWidthOK k w false) (both (leZ 0 pos) (both (leZ (zadd pos (toZ w)) (width k))
+    (both (leZ 0 raw) (lessZ raw (span k))))).
+Definition readFieldValue (r : FieldRead) (pos raw : Z) :=
+  match r with
+  | plainRead (scalarInt k) => if zeroZ pos then checkInt k raw else None
+  | plainRead (scalarFloat f) => if zeroZ pos then checkInt (floatBitsKind f) raw else None
+  | sliceRead k w => if sliceInputOK k w pos raw then
+      Some (windowValue (lessZ (lowerBound k) 0) (toZ w) (floorDiv raw (shiftScale pos))) else None end.
+
+(* Both three-bit fields share one initialized byte on the selected target. *)
+Definition fieldReadExample : list DeclarationWord :=
+  declarationWord false "Q" (pair "B1" "11Q" :: pair "B0" "11Q" :: nil) :: nil.

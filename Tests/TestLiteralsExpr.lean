@@ -1,4 +1,4 @@
-import LeanC.Clight.CompositeDeclarations
+import LeanC.Clight.FieldReads
 import LeanC.Clight.StaticLiterals
 import LeanC.Types
 import LeanC.TypeClasses
@@ -493,6 +493,45 @@ example : True := by
   fail_if_success have _ : IsCType (CBitfield CUInt8Type 0 true) := inferInstance
   trivial
 end NativeBitfield
+
+namespace InitializedFields
+open LeanC.Clight LeanC.Clight.ObjectModel
+
+private abbrev LeftBits := CBitfield CUInt8Type 3
+private abbrev RightBits := CBitfield CInt8Type 3
+private abbrev PairType := CStructType [LeftBits, RightBits] (some 0)
+private def decl : PairType := (CStructType.cons _ (.cons _ .nil)).named 0
+private def root : CVarRef (ScopedDraft [PairType]) PairType := ⟨0, rfl⟩
+private def left : CExpr (ScopedDraft [PairType]) CInt8Type :=
+  CExpr.bitfield (.var root) 0 (α := CUInt8Type) (n := 3) (valid := by decide) rfl
+private def right : CExpr (ScopedDraft [PairType]) CInt8Type :=
+  CExpr.bitfield (.var root) 1 (α := CInt8Type) (n := 3) (valid := by decide) rfl
+
+private instance : HasStructField PairType 0 LeftBits := ⟨rfl⟩
+private instance : HasStructField PairType 1 RightBits := ⟨rfl⟩
+private instance : CFieldResult LeftBits CInt8Type := .bitfield (inferInstance : CBitfieldCarrier CUInt8Type) 3 (by decide)
+private instance : CFieldResult RightBits CInt8Type := .bitfield (inferInstance : CBitfieldCarrier CInt8Type) 3 (by decide)
+private def leftRead : FieldReadOf left := .field (.var root) 0 LeftBits (.sliceRead .u8 3)
+private def rightRead : FieldReadOf right := .field (.var root) 1 RightBits (.sliceRead .s8 3)
+private theorem leftPath : LocalSelection root left [0] := .field .here 0 LeftBits
+private theorem rightPath : LocalSelection root right [1] := .field .here 1 RightBits
+
+private abbrev pair {α β : Type} := @Prod.mk α β
+private abbrev declarationWord := CompositeEncoding.mk
+open List
+private def rows : List CompositeEncoding := object_shared% "fieldReadExample"
+
+example : (leftRead.fromStruct decl false leftPath).map (fun q => (q.declarations, q.root.tag,
+    q.selection.rootSlot, q.selection.path, q.result, q.memberWord)) =
+    some (rows, "Q", "Q", ["Q"], ("F0",""), ("B1","11Q")) := rfl
+example : (rightRead.fromStruct decl false rightPath).map (fun q => (q.declarations, q.root.tag,
+    q.selection.rootSlot, q.selection.path, q.result, q.memberWord)) =
+    some (rows, "Q", "Q", ["1Q"], ("F0",""), ("B0","11Q")) := rfl
+example : leftRead.value 0 63 = some 7 ∧ rightRead.value 3 63 = some (-1) := ⟨rfl, rfl⟩
+example : rightRead.value 6 63 = none ∧ rightRead.value 3 256 = none := ⟨rfl, rfl⟩
+example : fieldReadOf (.bitField .u8 3 true false) = none ∧ fieldReadOf (.bitField .u8 3 false true) = none :=
+  ⟨rfl, rfl⟩
+end InitializedFields
 
 namespace StaticLiteralStorage
 open LeanC.Clight
