@@ -24,12 +24,14 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [Computed pointer certificates](LeanC/Native/CertifiedOffset.lean) allow nested additions with signed offsets and conditional operands. The [second heap program](Examples/NativeOffset.lean) writes by stepping back from one past the array and reads by counting forward from its base. Lean proves the addresses agree, including for a single element. The two branch decisions raise the bound to 23 transitions with the same memory and event limits.
 
+[`certifyBranchIn`](LeanC/Native/CertifiedBranch.lean) combines two certified integer results and their resource proofs. In [`flag ? *ptr : -1`](Examples/NativeBranch.lean), a zero flag requires no pointer evidence. The [allocation example](Examples/NativeAdmission.lean) uses the same branch rule for a conditional call to `malloc`. A nonpositive count skips the admission input. A refused request leaves memory and temporaries unchanged.
+
 **Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. General call construction and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeOffset
+lake build +Examples.NativeAdmission
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

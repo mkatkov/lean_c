@@ -27,6 +27,7 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 - `ExactValue.step_set` proves that consuming such a result in an assignment to a temporary takes one `Clight.step1` transition, with an empty trace and unchanged memory. Both count and converted byte in the [allocation example](../Examples/NativeAllocation.lean) now have this native expression guarantee. The heap and whole-program proof below is still in Rocq.
 - [`Control.certify`](../LeanC/Native/Control.lean) accepts structural evidence indexed by the original fixed-width integer expression. `Control.certifyFor` additionally requires definedness and a fresh result slot on the whole declared input domain. Its source judgment evaluates only the chosen paths of nested `?:`, `&&` and `||`. The lowering passes the chosen value to the enclosing code. Each test takes one transition, including normalization of a selected logical right operand, followed by one final assignment to a fresh result slot. All source bindings and memory survive. [`Silent.exact`](../LeanC/Native/Steps.lean) turns proof of a unique, enabled transition at every step into an equivalence for CompCert4Lean’s counted `starN` relation. These counts measure Clight transitions. Machine instruction counts and CPU time are separate claims.
 - `Control.select` uses the common integer type, so two byte arms yield I32 and an S64/U64 pair yields U64. Only the selected arm executes its conversion. For mixed logical operands, `logicalAnd` and `logicalOr` use explicit U64 casts to fit the homogeneous binary syntax. Lean proves these preserve the zero test for every signed and unsigned input. The result is signed I32 zero or one.
+- [`certifyBranchIn`](../LeanC/Native/CertifiedBranch.lean) lowers `CExpr.tern` with an integer guard and certified arms of the same promoted integer type. Each arm can have its own input domain, memory requirements and effects. The contract gives the result in the common destination and the selected arm's full postcondition. [`Examples.NativeBranch.skipped`](../Examples/NativeBranch.lean) proves `flag ? *ptr : -1` with a zero flag in any memory, even with the pointer slot absent. Both paths take at most two transitions and add zero live bytes.
 - The [guarded division proof](../Examples/NativeControl.lean) applies that theorem to every integer input from 0 through 2147483647. At zero, `n && (n / n)` skips the division and yields 0 in two steps. Otherwise it yields 1 in three steps. Both results hold for all matching initial states. The same file proves guarded division on the full U64 domain, signed 64-bit short-circuiting with a nonzero high word, byte promotion and exact execution of `n ? n : (int64_t)-1` for U64 input. This last expression returns the original nonzero input or the maximum U64 at zero in two steps.
 
 - [`certifyLocalAddress`](../LeanC/Native/LocalAddress.lean) uses the client's existing `LocalObjectRef` to return a Clight lvalue and address paired with a proof of scalar layout, fresh storage, unique location and permission revocation. See [addressable locals](#addressable-locals).
@@ -295,12 +296,26 @@ The [pointer read](../LeanC/Native/CertifiedPointer.lean) starts with `CExpr.der
 
 These theorems prove an empty trace, a peak of at most `2n + 8` newly accessible bytes and zero retained bytes. The example context adds a zero-event limit. These programs take the granted path. The published AArch64 example below still has separate volatile-input and refusal paths. [Resize and remaining obligations](allocation_contract.md#compcert-memory-and-execution)
 
+### Conditional allocation
+
+[`Heap.request_statement`](../LeanC/Native/AllocationBranch.lean) requires a proof that the guard is nonzero exactly when the existing `CAllocationResult` supplies a block. Only that path requires the linked allocator and a valid byte calculation. The other path reaches `Sskip` with every temporary, memory permission and source generation intact. CompCert's built-in malloc models successful allocation. The program makes the admission decision before calling it.
+
+The [U16 example](../Examples/NativeAdmission.lean) starts with a signed 64-bit count `n` and a signed 32-bit admission input. Lean proves the guard `n > 0 && reply` agrees with the result of `CHeap.allocate` for every such pair. Even the maximum positive count fits in U64 after multiplication by two. The example proves the following bounds through the end of the allocation statement. All paths have an empty trace.
+
+| Path | Clight transitions | Peak and retained new bytes |
+| --- | ---: | ---: |
+| Nonpositive count | 2 | 0 |
+| Positive count, zero reply | 3 | 0 |
+| Positive count, nonzero reply | At most 6 | At most `2n + 8` each |
+
+`nonpositive` needs only the count temporary. `rejected` needs no allocator binding. The granted path leaves the new block live for the caller. The closed examples above prove separate store, read and release sequences. Volatile inputs and a single closed program covering all outcomes remain open on the native target.
+
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeOffset
+lake build +Examples.NativeAdmission
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

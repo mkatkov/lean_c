@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeOffset
+import Examples.NativeAdmission
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -366,3 +366,19 @@ end LeanCPortCheck
 #print axioms Examples.NativeOffset.form_past
 #print axioms Examples.NativeOffset.complete
 #print axioms Examples.NativeOffset.execution
+#print axioms LeanC.Native.Resource.branch_steps
+#print axioms LeanC.Native.Resource.Executes.branch
+#print axioms LeanC.Native.Resource.Executes.skip
+#print axioms LeanC.Native.Resource.certifyBranchIn
+#print axioms LeanC.Native.Heap.request_statement
+#print axioms LeanC.Native.Heap.request_skipped
+#print axioms Examples.NativeBranch.choose
+#print axioms Examples.NativeBranch.evaluate
+#print axioms Examples.NativeBranch.skipped
+#print axioms Examples.NativeAdmission.checked
+#print axioms Examples.NativeAdmission.agrees
+#print axioms Examples.NativeAdmission.execute
+#print axioms Examples.NativeAdmission.rejected
+#print axioms Examples.NativeAdmission.nonpositive
+#print axioms Examples.NativeAdmission.inputs_match
+#print axioms Examples.NativeAdmission.run
