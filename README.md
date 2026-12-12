@@ -8,7 +8,7 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyFloatLiteral`](LeanC/Native/FloatLiteral.lean) preserves every binary32 and binary64 bit pattern, including both zeros and all NaN payloads. The proof covers direct `CExpr.lit` uses of `floatBits`.
 
-Signed-I32 conditionals, `&&` and `||` have a native statement lowering. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
+[`Control.certifyFor`](LeanC/Native/Control.lean) covers integer conditionals, `&&` and `||` for signed and unsigned 8-, 16-, 32- and 64-bit operands. It requires a proof for every declared input. The conditional applies C's usual arithmetic conversions to its arms. Logical results are signed I32. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 

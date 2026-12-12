@@ -114,8 +114,8 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
 | field {S α : Type} [IsCType S] [IsCType α] [CFieldTypes S] :
     CExpr Γ S → (idx : Nat) → (member : Type := α) → [HasStructField S idx member] →
     [CFieldResult member α] → CExpr Γ α
-| tern  {α : Type} [IsCType α] :
-    CExpr Γ (CIntType .I32 true) → CExpr Γ α → CExpr Γ α → CExpr Γ α
+| tern  {α : Type} [IsCType α] {sz : CIntSize} {signed : Bool} :
+    CExpr Γ (CIntType sz signed) → CExpr Γ α → CExpr Γ α → CExpr Γ α
 | call  {α : Type} [IsCType α] :
     (fname : String) → (argStrs : List String) →
     (argTime argMem declaredTime declaredMem : Nat → Nat) → CExpr Γ α

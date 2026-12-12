@@ -1,7 +1,9 @@
 import LeanC.Native.Certificate
+import LeanC.Native.IntegerComparison
 import CompCert4Lean.Common.Smallstep
 
 namespace LeanC.Native
+open LeanC.Clight.IntegerModel
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Cfrontend.Cop (bool_val)
 open CompCert4Lean.Common.Memory (mem)
@@ -39,21 +41,30 @@ theorem Silent.exact {n s last} (run : Silent xi ge n s last) tr t :
     · rintro ⟨rfl, rfl⟩
       exact .step _ _ _ _ _ _ _ ((step _ _).mpr ⟨rfl, rfl⟩) ((ih _ _).mpr ⟨rfl, rfl⟩) rfl
 
-theorem truth {x : Int} (fits : Fits x) (m : mem) :
-    bool_val (represent x) (scalarType .signedInt) m = some (decide (x ≠ 0)) := by
-  change some (!(Integers.Int.eq (word x) (word 0))) = _
+theorem integer_truth {kind : IntKind} {x : Int} (fits : InRange kind x) (m : mem) :
+    bool_val (intValue kind x) (intType kind) m = some (decide (x ≠ 0)) := by
+  have h : bool_val (intValue kind x) (intType kind) m = some (!(eqAt kind x 0)) := by
+    cases kind <;> rfl
+  rw [h, eq_correct fits (by cases kind <;> decide)]
   by_cases zero : x = 0
   · subst x; rfl
-  · rw [neq_word fits (by decide) zero, decide_eq_true zero]
-    rfl
+  · rw [decide_eq_false zero, decide_eq_true zero]; rfl
 
-theorem Exact.step_if {a : expr} {x : Int} (value : Exact ge e le m a x)
-    (ty : typeof a = scalarType .signedInt) (fits : Fits x)
+theorem truth {x : Int} (fits : Fits x) (m : mem) :
+    bool_val (represent x) (scalarType .signedInt) m = some (decide (x ≠ 0)) := by
+  apply integer_truth (kind := .s32)
+  change -2147483648 ≤ x ∧ x < 2147483648
+  unfold Fits at fits
+  omega
+
+theorem ExactValue.step_if {a : expr} {kind : IntKind} {x : Int}
+    (value : ExactValue ge e le m a (intValue kind x))
+    (ty : typeof a = intType kind) (fits : InRange kind x)
     (xi : ExternalCalls) f yes no k tr next :
     step1 xi ge (.State f (.Sifthenelse a yes no) k e le m) tr next ↔
       tr = E0 ∧ next = .State f (if x ≠ 0 then yes else no) k e le m := by
-  have test : bool_val (represent x) (typeof a) m = some (decide (x ≠ 0)) := by
-    rw [ty, truth fits]
+  have test : bool_val (intValue kind x) (typeof a) m = some (decide (x ≠ 0)) := by
+    rw [ty, integer_truth fits]
   have branch : (if decide (x ≠ 0) then yes else no) = (if x ≠ 0 then yes else no) := by simp
   constructor
   · intro run

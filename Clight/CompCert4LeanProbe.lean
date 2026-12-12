@@ -72,3 +72,11 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Control.certify
 #print axioms LeanC.Native.Silent.exact
 #print axioms Examples.NativeControl.guarded_exact
+#print axioms LeanC.Native.integer_truth
+#print axioms LeanC.Native.Control.certifyFor
+#print axioms LeanC.Native.Control.EvalIn.logicalAndRight
+#print axioms LeanC.Native.Control.EvalIn.logicalOrRight
+#print axioms Examples.NativeControl.Wide.selected_exact
+#print axioms Examples.NativeControl.Wide.guardedCode
+#print axioms Examples.NativeControl.Wide.skipped_source
+#print axioms Examples.NativeControl.Wide.promoted_exact
