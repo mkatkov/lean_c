@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeOffset
 import LeanC.Native.CertifiedBranch
 
@@ -32,15 +33,15 @@ def live (i : Input) (h : flag i ≠ 0) : Heap.Input element := match i with
   | none => False.elim (h rfl)
   | some a => a
 
-def load := certifyHeapReadIn (d := element) ctx rules ptr (tempId 2) (by decide)
+def load := certifyHeapReadIn (resources := sourceResources) (d := element) ctx rules ptr (tempId 2) (by decide)
 def missing : CheckedInteger (ScopedDraft slots) (fun _ : Unit => fun _ => none)
     (.fixed .s64) (fun _ => -1) := .literal .s64 (-1)
-def fallback := certifyControlIn ctx rules (fun _ : Unit => 0)
+def fallback := certifyControlIn (resources := sourceResources) ctx rules (fun _ : Unit => 0)
   (bindings := fun _ => fun _ => none) (answer := fun _ => -1) (tests := fun _ => 0)
   (.integer missing.term) (tempId 2) (.checked missing) (by intros _ i k x h; contradiction)
 
 /-- flag ? *ptr : -1. Each arm has its own input domain and certificate. -/
-def choose := certifyBranchIn ctx rules (yc := ctx.store) (nc := ctx.store) size (tempId 2)
+def choose := certifyBranchIn (resources := sourceResources) ctx rules (yc := ctx.store) (nc := ctx.store) size (tempId 2)
   (bindings := bindings) (test := flag) (tests := fun _ => 0) (value := value)
   (.integer test.term) (.checked test) rfl load fallback live (fun _ _ => ())
   (by intro i h; cases i with

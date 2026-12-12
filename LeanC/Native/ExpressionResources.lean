@@ -1,5 +1,5 @@
 import LeanC.Native.ResourceStore
-import LeanC.Native.Control
+import LeanC.Native.ControlUsage
 import LeanC.Native.ScalarExpr
 import LeanC.Native.LocalAddress
 
@@ -58,15 +58,9 @@ variable {Γ : Type u} [CContext Γ] {sz : CIntSize} {sg : Bool}
 boolean. The syntax envelope counts the operation just once. -/
 theorem tests_bound (run : Control.EvalIn b ctrl x n) (size : Nat) :
     n ≤ 2 * exprTimeFn a size := by
-  induction run with
-  | i32 | integer => exact Nat.zero_le _
-  | @yes _ _ _ _ g l r _ _ _ _ _ _ _ _ _ _ _ _ _ =>
-    have h : exprTimeFn l size ≤ Nat.max (exprTimeFn l size) (exprTimeFn r size) := Nat.le_max_left _ _
-    simp only [exprTimeFn]; omega
-  | @no _ _ _ _ g l r _ _ _ _ _ _ _ _ _ _ _ =>
-    have h : exprTimeFn r size ≤ Nat.max (exprTimeFn l size) (exprTimeFn r size) := Nat.le_max_right _ _
-    simp only [exprTimeFn]; omega
-  | _ => simp only [exprTimeFn] <;> omega
+  obtain ⟨t,m,path,bound⟩ := run.pathCost size
+  have time := ((a.usage_fits size).2 (ctrl.pathCost_subset b size path)).1
+  exact Nat.le_trans bound (Nat.mul_le_mul_left _ time)
 
 /-- A single transition with no newly live bytes. Existing bytes may change. -/
 def oneStepCosts : RStore [StepCost, Storage] :=

@@ -102,7 +102,8 @@ end Index
 /-- The index may run arbitrary certified calls. The selected member
 element must be initialized in the memory *returned* by the operand. -/
 def certifyArrayAfterIn (cert : PathCorrect base source path u tag v ds ce out)
-    (arg : BinaryInteger.Operand ctx extras size k) (dst : ident)
+    (arg : BinaryInteger.Operand ctx extras size k) (resources : CExpr.ResourceProof ctx (.indexAt source rfl arg.source : CExpr (ScopedDraft scope) d.type))
+    (dst : ident)
     (observe : Index.Observation I n)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (small : FitsPointer ce (annotation (root u tag v ds)))
@@ -116,7 +117,7 @@ def certifyArrayAfterIn (cert : PathCorrect base source path u tag v ds ce out)
           ∃ j : Fin n, x = (j.val : Int) ∧ ∃ z, observe i le m tr mid after j z ∧
             ArrayEntry base.toNat (root u tag v ds) ce out.2 d j z ge e after)
       (Index.Result arg d dst observe) := by
-  refine ⟨_,Index.bounds arg,⟨rfl,arg.original,cert,ok,small,rfl⟩,?_⟩
+  refine ⟨resources.transfer rfl, _,Index.bounds arg,⟨rfl,arg.original,cert,ok,small,rfl⟩,?_⟩
   rintro i xi g fn cont e le m ⟨pre,safe⟩
   apply Index.execute arg d dst observe _ i xi g fn cont e le m (tick i) pre
   intro tr mid after x outcome
@@ -128,7 +129,8 @@ caller proves that the literal still has its original contents on return. -/
 def certifyStaticAfterIn {γ : Type} [IsCType γ] (base : CExpr (ScopedDraft scope) γ)
     (lit : CheckedStaticLiteral) (arg : BinaryInteger.Operand ctx extras size k) (id dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
-    (same : Static.resolve base = some lit.source := by rfl) :
+    (same : Static.resolve base = some lit.source := by rfl)
+    (resources : CExpr.ResourceProof ctx (Static.computedExpr base same arg.source)) :
     let load := fun ix => Static.indexed id lit.source (.Ecast ix (intType .u64))
     Certified (Index.context arg) extras (Static.computedExpr base same arg.source)
       (fun src stmt => src = Static.computedExpr base same arg.source ∧ arg.origin arg.source arg.code ∧
@@ -141,7 +143,7 @@ def certifyStaticAfterIn {γ : Type} [IsCType γ] (base : CExpr (ScopedDraft sco
       (Index.Result arg (.integer lit.source.element) dst
         (fun _ _ _ _ _ _ j z => z = Static.element lit.source j)) := by
   intro load
-  refine ⟨_,Index.bounds arg,⟨rfl,arg.original,Static.storage_correct lit id,rfl⟩,?_⟩
+  refine ⟨resources.transfer rfl, _,Index.bounds arg,⟨rfl,arg.original,Static.storage_correct lit id,rfl⟩,?_⟩
   rintro i xi g fn cont e le m ⟨pre,safe⟩
   apply Index.execute arg _ dst _ load i xi g fn cont e le m (tick i) pre
   intro tr mid after x outcome

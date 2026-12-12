@@ -56,9 +56,22 @@ theorem covers (op : RingOp) : ∀ i xi g e le m, domain i xi g e le m →
   intro _ _ _ _ _ _ _ _ _ _
   exact ⟨_,rfl⟩
 
+/-- Three samples, a two-argument call, conversions and one arithmetic
+operation. Each sample costs eleven. Both outer operands include casts.
+These limits are independent of the Clight transition count. -/
+theorem source_iff (op : RingOp) (work cells : Nat) :
+    (calculation op).fitsSourceAt 32 ⟨fun _ => work⟩ ⟨fun _ => cells⟩ = true ↔
+      45 ≤ work ∧ 2 ≤ cells := by
+  cases op <;> change decide (45 ≤ work ∧ 2 ≤ cells) = true ↔ _ <;> simp
+
 def deliver (op : RingOp) := (calculation op).deliverWithin domain
     ⟨fun _ => 55⟩ ⟨⟨fun _ => 3⟩,⟨fun _ => 0⟩⟩ (ctx 9).store inhabited (covers op)
     (fun _ => (within_iff op 55 3 9).mpr (by decide))
+    ⟨fun _ => 45⟩ ⟨fun _ => 2⟩ (fun _ => (source_iff op 45 2).mpr (by decide))
+
+theorem delivered_usage (op : RingOp) :
+    ((calculation op).usage 32).Fits 45 2 :=
+  (deliver op).property.2.2.2.1 ()
 
 theorem exact_code (op : RingOp) : (deliver op).val = (calculation op).code :=
   (deliver op).property.1

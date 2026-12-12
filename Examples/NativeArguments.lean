@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeCall
 
 namespace Examples.NativeArguments
@@ -144,7 +145,7 @@ def combineContract :=
 
 def src := args.source (d := signed) combineContract prototype
 
-def call := certifyCallIn (d := signed) (ctx 0) rules size symbols combineContract (tempId 9) (tempId 8)
+def call := certifyCallIn (resources := sourceResources) (d := signed) (ctx 0) rules size symbols combineContract (tempId 9) (tempId 8)
   prototype args (.Internal combine) namedCombine rfl (costsFor 3) (ctx 0).store pre post
   (fun _ => tick) (fun _ xi g vs m ok => combine_returns xi g vs m ok)
   (by rintro _ _ _ _ _ _ ⟨_,_,z,range,rfl,_⟩; exact ⟨z,range,rfl⟩)

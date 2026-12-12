@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeResources
 
 namespace Examples.NativeStatic
@@ -22,7 +23,7 @@ def first : CExpr Scope CInt16Type := .index table rfl ⟨0, by decide⟩
 
 def checked := (fromExpr table).val
 
-def tableRead := certifyStaticIndexIn ctx rules first checked ⟨0, by decide⟩ (tempId 0) (tempId 1)
+def tableRead := certifyStaticIndexIn (resources := sourceResources) ctx rules first checked ⟨0, by decide⟩ (tempId 0) (tempId 1)
 
 theorem signed_read :
     let prog := Static.singleton (tempId 0) checked.source
@@ -38,7 +39,7 @@ theorem signed_read :
   intro prog ge
   obtain ⟨installed, m, _, init, _⟩ := singleton_ready (tempId 0) checked.source
   obtain ⟨e,entered,b,after,run,freed,kept,total⟩ :=
-    static_index_in_frame ctx rules first checked ⟨0, by decide⟩ (tempId 0) (tempId 1)
+    static_index_in_frame (resources := sourceResources) ctx rules first checked ⟨0, by decide⟩ (tempId 0) (tempId 1)
       ⟨rfl,rfl,rfl,rfl⟩ installed init [] .nil List.not_mem_nil
   refine ⟨m, init, e, entered, b, after, run, freed, kept, ?_⟩
   intro xi fn k le start
@@ -51,11 +52,11 @@ def text : CExpr Scope (CGlobalStaticMemoryBlock (CCharType Unit) 5) :=
 
 def utf8 := (fromExpr text).val
 
-def ptr := certifyStaticIn ctx rules text utf8 (tempId 2) (tempId 3)
+def ptr := certifyStaticIn (resources := sourceResources) ctx rules text utf8 (tempId 2) (tempId 3)
 
 def byte (i : Fin 5) : CExpr Scope (CCharType Unit) := .index text rfl i
 
-def byteRead (i : Fin 5) := certifyStaticIndexIn ctx rules (byte i) utf8 i (tempId 2) (tempId 3)
+def byteRead (i : Fin 5) := certifyStaticIndexIn (resources := sourceResources) ctx rules (byte i) utf8 i (tempId 2) (tempId 3)
 
 theorem storage :
     globalBytes checked.source = 6 ∧ globalBytes utf8.source = 5 ∧
@@ -66,7 +67,7 @@ theorem byte_bounds (i : Fin 5) (size : Nat) :
       (byteRead i).space.retained.val size = 0 := ⟨rfl,rfl,rfl⟩
 
 example : True := by
-  fail_if_success have _ := certifyStaticIndexIn ctx rules first checked ⟨1, by decide⟩ (tempId 0) (tempId 1)
+  fail_if_success have _ := certifyStaticIndexIn (resources := sourceResources) ctx rules first checked ⟨1, by decide⟩ (tempId 0) (tempId 1)
   trivial
 
 end Examples.NativeStatic

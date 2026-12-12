@@ -71,6 +71,7 @@ the parameter list and feed those exact values to the callee proof. -/
 def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (size : I → Nat) (symbols : String → Option ident) (f : CFunc) (id dst : ident)
     (decl : CFunctionType params false d.type) (as : Arguments ctx extras size params)
+    (resources : CExpr.ResourceProof ctx (as.source (d := d) f decl))
     (fd : fundef) (named : Names symbols f.fname id)
     (signature : type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
@@ -88,7 +89,7 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
         as.Ready i xi g e le m ∧
         ∀ first mid mem' vs, as.Eval i le m first mid mem' vs → pre i xi g vs mem')
       (as.Result d dst post) := by
-  refine ⟨_,as.bounds (invocationCost standard oneStepCosts base),
+  refine ⟨resources.transfer rfl, _,as.bounds (invocationCost standard oneStepCosts base),
     ⟨rfl,as.original,named,signature,rfl⟩,?_⟩
   rintro i xi g fn k e le m ⟨linked,ready,permitted⟩
   apply Arguments.execute (as := as) (i := i) (base := invocationCost standard oneStepCosts base)

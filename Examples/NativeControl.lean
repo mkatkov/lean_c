@@ -1,4 +1,5 @@
 import Examples.NativeAllocation
+import LeanC.Native.ControlUsage
 
 namespace Examples.NativeControl
 open Examples.ClightAllocation
@@ -38,6 +39,41 @@ theorem guarded_source (n : Input) :
     have div := I32EvaluatesIn.div input input ok
     rw [one] at div
     exact .andRight (.leaf input) nz (.leaf div)
+
+private theorem input_choice (n : Input) {v : Bool}
+    (h : (Control.ofI32 count.term).takes (Control.signedBindings (bindings n)) v) :
+    v = decide (n.val ≠ 0) := by
+  obtain ⟨x,tests,run,rfl⟩ := h
+  obtain ⟨src,source,included⟩ := run.leaf_input
+  cases source with
+  | var ref initialized =>
+    have hx := included _ _ initialized
+    change some (IntegerModel.IntKind.s32, (n.val : Int)) = some (_,x) at hx
+    have eq := (Prod.mk.inj (Option.some.inj hx)).2
+    simp [← eq]
+
+/-- The same input selects the value and determines the cost in LeanC. -/
+theorem guarded_work (n : Input) (size t m : Nat) :
+    guarded.pathCost (Control.signedBindings (bindings n)) size t m ↔
+      t = (if n.val = 0 then 2 else 5) ∧ m = 0 := by
+  have exactCost : ∀ t m, guarded.pathCost (Control.signedBindings (bindings n)) size t m →
+      t = (if n.val = 0 then 2 else 5) ∧ m = 0 := by
+    rintro _ _ ⟨_,_,_,_,⟨_,_,_,_,⟨rfl,rfl⟩,arm,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    rcases arm with ⟨yes,div⟩ | ⟨no,rfl,rfl⟩
+    · have nz := (decide_eq_true_iff.mp (input_choice n yes).symm)
+      obtain ⟨_,_,_,_,⟨_,_,_,_,⟨rfl,rfl⟩,right,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩ := div
+      rcases right with ⟨rfl,rfl⟩ | ⟨bad,_⟩
+      · rw [ite_eq_right nz]; exact ⟨rfl,rfl⟩
+      · cases bad
+    · have zero := (input_choice n no).symm
+      simp at zero
+      rw [ite_eq_left zero]
+      exact ⟨rfl,rfl⟩
+  refine ⟨exactCost t m, ?_⟩
+  obtain ⟨w,c,path,_⟩ := (guarded_source n).pathCost size
+  obtain ⟨rfl,rfl⟩ := exactCost w c path
+  rintro ⟨rfl,rfl⟩
+  exact path
 
 theorem fresh (n : Input) : Control.Fresh (tempId 1) (bindings n) := by
   intro i z h

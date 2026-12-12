@@ -78,7 +78,8 @@ def fieldPost (ce : composite_env) (a : expr) (r : FieldRead) (raw : Int) (dst :
 
 /-- Each supported field read is a single pure assignment on x86-64
 Clight. The frame and initialized carrier already exist at entry. -/
-def certifyFieldReadIn {Input : Type w} (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+def certifyFieldReadIn {Input : Type w} (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx source)
+    (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : Input → Nat) (raw : Input → Int)
     (cert : PathCorrect base source path u' tag v ds ce out) (dst : ident)
     (small : FitsPointer ce (annotation (root u' tag v ds)))
@@ -89,7 +90,7 @@ def certifyFieldReadIn {Input : Type w} (ctx : ScopedDraft scope) (extras : Rule
       size
       (fun i _ ge e _ m => Initialized base.toNat (root u' tag v ds) ce out.2 r (raw i) ge e m)
       (fun i le m => fieldPost ce out.2 r (raw i) dst le m) := by
-  refine ⟨.Sset dst out.2, pureCosts, ⟨cert, ok, small, rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst out.2, pureCosts, ⟨cert, ok, small, rfl⟩, ?_⟩
   intro i xi ge fn k e le m pre
   obtain ⟨b, off, bf, envEq, init, binding, coords, load⟩ := pre
   obtain ⟨x, bits, slice, fits, range, measured, loc⟩ := cert.exact ge envEq

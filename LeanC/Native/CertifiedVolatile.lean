@@ -92,12 +92,13 @@ variable {scope : List Type} {d : ScalarDecl} {I : Type u}
 /-- The environment chooses the volatile reply on each execution. No
 assumed reply is included in the size measure or entry conditions. -/
 def certifyVolatileReadIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
-    (size : I → Nat) (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile d.type)) (dst : ident)
+    (size : I → Nat) (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile d.type)) (resources : CExpr.ResourceProof ctx (Volatile.source r))
+    (dst : ident)
     [Supports (eventHistory (Volatile.inputEvent d.kind (Volatile.name r) Ptrofs.zero)) extras ctx.store] :
     Certified ctx extras (Volatile.source r) (Volatile.Correct r dst) size
       (fun _ _ ge e _ m => Volatile.Ready r ge e m ∧ Volatile.Numeric (Volatile.symbols ge) d.kind)
       (fun _ => Volatile.received d.kind (Volatile.name r) Ptrofs.zero dst) := by
-  refine ⟨Volatile.get r dst, oneStepCosts, Volatile.correct r dst, ?_⟩
+  refine ⟨resources.transfer rfl, Volatile.get r dst, oneStepCosts, Volatile.correct r dst, ?_⟩
   rintro i xi ge fn c e le m ⟨⟨visible,b,bound⟩,numeric⟩
   exact Volatile.execute_read (ctx := ctx) (extras := extras)
     (bound.ready visible le) numeric xi fn c dst (size i)
@@ -109,14 +110,15 @@ def certifyVolatileIntegerStoreIn {src dst : IntegerDecl}
     (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → Nat)
     (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile (ScalarDecl.integer dst).type))
     (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
-    [Supports (eventHistory (Volatile.outputEvent (ScalarDecl.integer dst).kind (Volatile.name r) Ptrofs.zero)) extras ctx.store] :
+    [Supports (eventHistory (Volatile.outputEvent (ScalarDecl.integer dst).kind (Volatile.name r) Ptrofs.zero)) extras ctx.store]
+    (resources : CExpr.ResourceProof ctx (.var r) (storeRhs rhs.term.expr)) :
     Certified ctx extras (.var r) (write := storeRhs rhs.term.expr)
       (fun a code => a = .var r ∧ ∃ arg, IntegerCorrect src rhs.term.expr bindings value arg ∧
         code = Volatile.put r arg)
       size (fun i _ ge e le m => Volatile.Ready r ge e m ∧ IntegerMatches (bindings i) le)
       (fun i => Volatile.sent (.scalarInt dst.kind) (Volatile.name r) Ptrofs.zero (convertInt dst.kind (value i))) := by
   let arg := certifyInteger rhs
-  refine ⟨Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨⟨visible,b,bound⟩,init⟩
   obtain ⟨range,_,ev⟩ := arg.property.evaluate i
   have cast := int_cast src.kind dst.kind range m
@@ -160,7 +162,8 @@ def certifyVolatileStoreIn {bindings : I → IntegerBindings} {value : I → d.V
     (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → Nat)
     (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile d.type))
     (rhs : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64)
-    [Supports (eventHistory (Volatile.outputEvent d.kind (Volatile.name r) Ptrofs.zero)) extras ctx.store] :
+    [Supports (eventHistory (Volatile.outputEvent d.kind (Volatile.name r) Ptrofs.zero)) extras ctx.store]
+    (resources : CExpr.ResourceProof ctx (.var r) (storeRhs rhs.term.expr)) :
     Certified ctx extras (.var r) (write := storeRhs rhs.term.expr)
       (fun a code => a = .var r ∧ ∃ arg, ScalarExprCorrect d rhs.term.expr bindings value arg ∧
         code = Volatile.put r arg)
@@ -169,7 +172,7 @@ def certifyVolatileStoreIn {bindings : I → IntegerBindings} {value : I → d.V
         ScalarResult d (d.observe (value i)) (scalarDatum d.kind x) ∧
         Volatile.sent d.kind (Volatile.name r) Ptrofs.zero x le m tr le' after) := by
   let arg := certifyScalarExpr rhs
-  refine ⟨Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, Volatile.put r arg.val, oneStepCosts, ⟨rfl,_,arg.property,rfl⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨⟨visible,b,bound⟩,init⟩
   obtain ⟨v,rep,ev⟩ := (arg.property.evaluate i).result
   obtain ⟨x,range,rfl⟩ := scalar_result rep

@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeArrayField
 
 namespace Examples.NativeArrayAfter
@@ -55,7 +56,7 @@ theorem named : Names symbols "identity" (tempId 9) := by
 
 def size (_ : Input) := 32
 
-def guard := certifyControlIn ctx rules size (bindings := bindings)
+def guard := certifyControlIn (resources := sourceResources) ctx rules size (bindings := bindings)
   (answer := fun x => (index x).val) (tests := fun _ => 1) guardIndex (tempId 2) selected fresh
 
 def actual := Argument.integer (ctx := ctx) (extra := ctx.store) (extras := rules) (size := size)
@@ -71,14 +72,14 @@ def identityContract :=
   mkFuncWithBody "identity" value (returnTime (exprTimeCost value)).val (fun _ => 1)
     ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
 
-def call := certifyCallIn (d := signed) ctx rules size symbols identityContract (tempId 9) (tempId 4)
+def call := certifyCallIn (resources := sourceResources) (d := signed) ctx rules size symbols identityContract (tempId 9) (tempId 4)
   prototype args (.Internal identityFn) named rfl (costsFor 4) ctx.store pre post
   (fun _ => tick) returns (by rintro x _ _ _ _ _ ⟨_,_,rfl⟩; exact ⟨_,(selected x).range,rfl⟩)
 
 def arg := Argument.integer (ctx := ctx) (extras := rules) (extra := (args.context ctx.store).store)
   (size := size) .s32 (tempId 4) call (args.delivers .s32 _ post)
 
-def fetch (vs : Values) := certifyArrayAfterIn path arg (tempId 5)
+def fetch (vs : Values) := certifyArrayAfterIn (resources := sourceResources) path arg (tempId 5)
   (fun x _ _ tr _ _ j z => tr = E0 ∧ j = index x ∧ z = data vs j) (fun _ => tick) small plain
 
 theorem costs (vs : Values) (n : Nat) :

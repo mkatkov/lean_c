@@ -118,7 +118,8 @@ def certifyEffectfulBranchIn {gs gb sz sg}
     {size : I → Nat} {ys : Y → Nat} {ns : N → Nat}
     {gp : Entry I} {yp : Entry Y} {np : Entry N}
     {gq : I → temp_env → mem → Post} {yq : Y → temp_env → mem → Post} {nq : N → temp_env → mem → Post}
-    (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (.tern guard yes no))
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     {gc yc nc : RStore ctx.rs} (slot dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (wide : promoteInt (.ofCType sz sg) = .ofCType sz sg)
@@ -142,7 +143,7 @@ def certifyEffectfulBranchIn {gs gb sz sg}
           tr = Eapp first rest ∧
           if x ≠ 0 then ∃ j, ys j = size i ∧ yq j mid mem' rest le' m'
           else ∃ j, ns j = size i ∧ nq j mid mem' rest le' m') := by
-  refine ⟨conditionalCode test.code left.code right.code slot (.ofCType gs gb),
+  refine ⟨resources.transfer rfl, conditionalCode test.code left.code right.code slot (.ofCType gs gb),
     conditionalBounds test.bounds left.bounds right.bounds,
     ⟨rfl,rfl,wide,test.original,left.original,right.original⟩, ?_⟩
   rintro i xi ge fn c e le m ⟨start,ready⟩

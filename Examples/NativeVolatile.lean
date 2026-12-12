@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeAdmission
 
 namespace Examples.NativeVolatile
@@ -35,7 +36,7 @@ instance (allowed : event → Prop) :
     exact Nat.le_refl _
 
 example : True := by
-  fail_if_success have _ := certifyVolatileReadIn (d := signed) (ctx 0) rules size flag (tempId 3)
+  fail_if_success have _ := certifyVolatileReadIn (resources := sourceResources) (d := signed) (ctx 0) rules size flag (tempId 3)
   trivial
 
 theorem tick : Tick (required rules) charge 32 := by
@@ -43,16 +44,16 @@ theorem tick : Tick (required rules) charge 32 := by
   have h := standard_tick 32 s t same
   exact ⟨h.1,h.2.1,Nat.zero_le _,trivial⟩
 
-def readFlag := certifyVolatileReadIn (d := signed) (ctx 1) rules size flag (tempId 3)
-def readData := certifyVolatileReadIn (d := signed) (ctx 1) rules size data (tempId 4)
+def readFlag := certifyVolatileReadIn (resources := sourceResources) (d := signed) (ctx 1) rules size flag (tempId 3)
+def readData := certifyVolatileReadIn (resources := sourceResources) (d := signed) (ctx 1) rules size data (tempId 4)
 def missing : CheckedInteger Scope (fun _ : Unit => fun _ => none) (.fixed .s32) (fun _ => -1) :=
   .literal .s32 (-1)
-def fallback := certifyControlIn (ctx 0) rules size (bindings := fun _ => fun _ => none)
+def fallback := certifyControlIn (resources := sourceResources) (ctx 0) rules size (bindings := fun _ => fun _ => none)
   (answer := fun _ => -1) (tests := fun _ => 0) (.integer missing.term) (tempId 4)
   (.checked missing) (by intros _ i k x h; contradiction)
 
 /-- flag ? data : -1. Both global accesses are volatile. -/
-def choose := certifyEffectfulBranchIn (ctx 0) rules
+def choose := certifyEffectfulBranchIn (resources := sourceResources) (ctx 0) rules
   (gc := (ctx 1).store) (yc := (ctx 1).store) (nc := (ctx 0).store)
   (tempId 3) (tempId 4) (size := size) (fun _ => tick) rfl readFlag readData fallback
   (Volatile.delivers Unit .s32 (tempId 0) (tempId 3) Ptrofs.zero)
@@ -64,7 +65,7 @@ def bindings (z : Value) : IntegerBindings := fun j => if j = 4 then some (.s32,
 def selected : CheckedInteger Scope bindings (.fixed .s32) Subtype.val :=
   .temp _ ⟨4,rfl⟩ (fun _ => rfl) (fun z => z.property)
 
-def write := certifyVolatileIntegerStoreIn (dst := .fixed .u8) (ctx 1) rules
+def write := certifyVolatileIntegerStoreIn (resources := sourceResources) (dst := .fixed .u8) (ctx 1) rules
   (fun _ : Value => 32) sink selected
 
 abbrev guardCost := conditionalContext (ctx 0) rules (ctx 1).store (ctx 1).store (ctx 0).store

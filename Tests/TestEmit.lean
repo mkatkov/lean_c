@@ -53,7 +53,9 @@ def demoFunc : CFunc :=
 
 def demoProg : CProgram :=
   { mods := [{ funcs := [demoFunc], pool := [] }],
-    main := "demo", pool := [] }
+    main := "demo", pool := [], requiresCost := fun t m =>
+      SourceRequirement.time TimeComplexity_O1 t m ∧
+      SourceRequirement.memory MemoryComplexity_O1 t m }
 
 example : programCallsComputed demoProg = [] := by
   simp [programCallsComputed, programFuncs, demoProg, demoFunc,
@@ -64,7 +66,7 @@ example : programNestedComputed demoProg = [] := by
     demoBody, mkFuncWithBody, exprNested, CFunc.nested]
 
 /-- Certified demo program (the proof the emitter trusts). -/
-def demoProof : ProgramMeetsSpec demoProg :=
+theorem demoProof : ProgramMeetsSpec demoProg :=
   mkProgramMeetsSpec demoProg
     ⟨demoFunc, by simp [programFuncs, demoProg], rfl⟩
     (by intro f hf
@@ -84,6 +86,14 @@ def demoProof : ProgramMeetsSpec demoProg :=
             demoBody, mkFuncWithBody, exprNested, CFunc.nested]
         rw [hempty] at hf
         cases hf)
+
+/-- Requiring zero work for this addition rules out the very argument
+needed to call emitProgram, even if every other check succeeds. -/
+theorem no_zero_work_output :
+    ¬ ProgramMeetsSpec { demoProg with requiresCost := fun t _ => t.val 0 = 0 } := by
+  intro h
+  have impossible : 1 = 0 := h.cost
+  contradiction
 
 /-- Emitted source (from the proof, D11). -/
 def demoC : String := emitProgram demoProg demoProof

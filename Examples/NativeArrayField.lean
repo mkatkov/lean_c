@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeLimits
 
 namespace Examples.NativeArrayField
@@ -111,11 +112,11 @@ abbrev rules : Rules ctx.rs := .cons observable .nil
 abbrev Values := Fin 3 → Fin 65536
 def data (vs : Values) (i : Fin 3) : Int := (vs i).val
 
-def read (vs : Values) := certifyArrayIndexAtIn ctx rules (fun _ => 32)
+def read (vs : Values) := certifyArrayIndexAtIn (resources := sourceResources) ctx rules (fun _ => 32)
   (fun x => data vs (index x)) path guardIndex index (tempId 2)
   (bindings := bindings) (tests := fun _ => 1) selected fresh small plain
 
-def fixed (vs : Values) (i : Fin 3) := certifyArrayIndexIn ctx rules (fun _ : Unit => 32)
+def fixed (vs : Values) (i : Fin 3) := certifyArrayIndexIn (resources := sourceResources) ctx rules (fun _ : Unit => 32)
   (fun _ => data vs i) path i (tempId 2) small plain
 
 theorem costs (vs : Values) (i : Fin 3) (n : Nat) :

@@ -39,7 +39,8 @@ private theorem testedValue [SupportsPure extras ctx.store] {n limit : Nat} {xi 
 /-- A pointer can be computed independently of any load. The input may
 select a different live generation and count on each invocation. -/
 def certifyPointerIn {heap : I → CHeap Heap.scalarTarget} {count : I → Int}
-    (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx a)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     (size : I → Nat) (path : Heap.Pointer d a) (dst : ident)
     (ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,count i⟩)
     (run : ∀ i, Heap.Pointer.EvalIn (bindings i) (count i).toNat (start i) path (pos i) (tests i))
@@ -54,7 +55,7 @@ def certifyPointerIn {heap : I → CHeap Heap.scalarTarget} {count : I → Int}
         tr = E0 ∧ after = m ∧ le' = PTree.set dst out le ∧ PTree.get dst le' = some out ∧
         path.Ready (bindings i.1) i.2 (ref i.1) (start i.1) le' after ∧
         Heap.Pointer.Address i.2 (ref i.1) (pos i.1) after) := by
-  refine ⟨path.addressCode dst, testedCosts path.testsBound, ⟨rfl,rfl,run⟩, ?_⟩
+  refine ⟨resources.transfer rfl, path.addressCode dst, testedCosts path.testsBound, ⟨rfl,rfl,run⟩, ?_⟩
   rintro ⟨i,ids⟩ xi ge fn k e le m ready
   obtain ⟨addr, steps⟩ := Heap.Pointer.form (run i) ready dst xi ge fn k e
   exact testedValue (ctx := ctx) (extras := extras) steps (run i).bounds.2.2
@@ -62,7 +63,8 @@ def certifyPointerIn {heap : I → CHeap Heap.scalarTarget} {count : I → Int}
 
 /-- The source lookup and the selected target address must use the same
 element. A missing or uninitialized value cannot supply the input. -/
-def certifyPointerReadIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+def certifyPointerReadIn (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (.deref a))
+    (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : I → Nat)
     (path : Heap.Pointer d a) (dst : ident) (input : I → Heap.Input d)
     (run : ∀ i, Heap.Pointer.EvalIn (bindings i) (input i).count.toNat (start i)
@@ -82,7 +84,7 @@ def certifyPointerReadIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         (PTree.get dst le').bind (readBack d.kind) = some x.value ∧
         path.Ready (bindings i.1) i.2 x.ref (start i.1) le' after ∧
         Heap.Pointer.Address i.2 x.ref x.index.toNat after ∧ x.index.toNat < x.count.toNat) := by
-  refine ⟨path.readCode dst, testedCosts path.testsBound,
+  refine ⟨resources.transfer rfl, path.readCode dst, testedCosts path.testsBound,
     ⟨rfl,rfl,fun i => ⟨run i, (input i).read, (input i).range⟩⟩, ?_⟩
   rintro ⟨i,ids⟩ xi ge fn k e le m ⟨ready,agree⟩
   obtain ⟨addr, inside, steps⟩ := Heap.Pointer.read (input := input i) (run i) ready agree dst xi ge fn k e
@@ -100,6 +102,7 @@ def certifyPointerStoreIn {src dst : IntegerDecl} {value : I → Int}
     (path : Heap.Pointer (.integer dst) p) [Supports (guardedStoreHistory path.testsBound) extras ctx.store]
     (size : I → Nat) (dest : I → Heap.Destination (.integer dst))
     (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
+    (resources : CExpr.ResourceProof ctx (.deref p) (storeRhs rhs.term.expr))
     (run : ∀ i, Heap.Pointer.EvalIn (bindings i) (dest i).count.toNat (start i)
       path (dest i).index.val (tests i)) :
     Certified ctx extras (.deref p) (write := storeRhs rhs.term.expr)
@@ -118,7 +121,7 @@ def certifyPointerStoreIn {src dst : IntegerDecl} {value : I → Int}
         Heap.Agrees x.heap (Heap.write x.contents x.ref x.index z) x.ids after ∧
         Heap.read? (Heap.write x.contents x.ref x.index z) x.ref x.index.val = some z) := by
   let arg := certifyInteger rhs
-  refine ⟨path.storeCode arg.val, testedCosts path.testsBound,
+  refine ⟨resources.transfer rfl, path.storeCode arg.val, testedCosts path.testsBound,
     ⟨rfl,⟨_,arg.property,rfl⟩,run⟩, ?_⟩
   rintro i xi ge fn k e le m ⟨ready,agree⟩
   obtain ⟨range, _, eval⟩ := arg.property.evaluate i

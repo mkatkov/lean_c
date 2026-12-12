@@ -39,13 +39,14 @@ def staticEntry (id : ident) (s : StaticLiteral) : Entry block :=
 `Static.global lit.source` under the supplied identifier. -/
 def certifyStaticIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (source : CExpr (ScopedDraft scope) α)
+    (resources : CExpr.ResourceProof ctx source)
     (lit : CheckedStaticLiteral) (id dst : ident) (same : resolve source = some lit.source := by rfl) :
     Certified ctx extras source
       (fun src code => ∃ a, LiteralCorrect src id lit.source (global lit.source) a ∧ code = .Sset dst a)
       (fun _ : block => globalBytes lit.source) (staticEntry id lit.source)
       (fun b le m tr le' m' => tr = E0 ∧ m' = m ∧ le' = PTree.set dst (.Vptr b Ptrofs.zero) le) := by
   have cert := literal_correct source lit id same
-  refine ⟨.Sset dst (place id lit.source), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst (place id lit.source), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
   intro b xi ge fn k e le m pre
   have ptr := (cert.exact (le := le) pre.1 pre.2).2.1
   apply Total.weaken (include_context (ctx := ctx) (extras := extras)
@@ -57,6 +58,7 @@ length and index. All execution and resource guarantees refer to the
 same Clight statement and to the same initial global. -/
 def certifyStaticIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (source : CExpr (ScopedDraft scope) α)
+    (resources : CExpr.ResourceProof ctx source)
     (lit : CheckedStaticLiteral) (i : Fin lit.source.count) (id dst : ident)
     (selected : Selects lit.source i source := by exact ⟨rfl,rfl,rfl,rfl⟩) :
     Certified ctx extras source
@@ -66,7 +68,7 @@ def certifyStaticIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         le' = PTree.set dst (intValue lit.source.element.kind (element lit.source i)) le ∧
         (PTree.get dst le').bind (observeInt lit.source.element.kind) = some (element lit.source i)) := by
   have cert := Static.index_correct source lit id i selected
-  refine ⟨.Sset dst (indexCode id lit.source i), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst (indexCode id lit.source i), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
   intro b xi ge fn k e le m pre
   have read := cert.exact (le := le) pre.1 pre.2
   apply Total.weaken (include_context (ctx := ctx) (extras := extras)
@@ -104,9 +106,9 @@ theorem static_index_in_frame (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (selected : Selects lit.source i source) {prog : Clight.program} {m : mem}
     (installed : Installed prog id lit.source) (init : Genv.init_mem (image prog) = some m)
     (vars : List (ident × Ctypes.type)) (unique : (vars.map Prod.fst).Nodup)
-    (fresh : id ∉ vars.map Prod.fst) :
+    (fresh : id ∉ vars.map Prod.fst) (resources : CExpr.ResourceProof ctx source) :
     let ge := Clight.globalenv prog
-    let c := certifyStaticIndexIn ctx extras source lit i id dst selected
+    let c := certifyStaticIndexIn ctx extras source resources lit i id dst selected
     ∃ e entered b after,
       alloc_variables ge empty_env m vars e entered ∧
       Mem.free_list entered (blocks_of_env ge e) = some after ∧

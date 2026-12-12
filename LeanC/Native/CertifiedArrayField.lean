@@ -37,7 +37,8 @@ the initialized memory contract and the Clight load. -/
 def certifyArrayIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : I → Nat) (value : I → Int)
     (cert : PathCorrect base source path u tag v ds ce out)
-    (index : Fin n) (dst : ident)
+    (index : Fin n) (resources : CExpr.ResourceProof ctx (.index source rfl index : CExpr (ScopedDraft scope) d.type))
+    (dst : ident)
     (small : FitsPointer ce (annotation (root u tag v ds)))
     (ok : PlainArray out.1 d n := by exact ⟨rfl,rfl⟩) :
     Certified ctx extras (.index source rfl index : CExpr (ScopedDraft scope) d.type)
@@ -47,7 +48,7 @@ def certifyArrayIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
       size (fun i _ ge e _ m =>
         ArrayEntry base.toNat (root u tag v ds) ce out.2 d index (value i) ge e m)
       (fun i => arrayPost d (value i) dst) := by
-  refine ⟨_,pureCosts,⟨rfl,cert,ok,small,rfl⟩,?_⟩
+  refine ⟨resources.transfer rfl, _,pureCosts,⟨rfl,cert,ok,small,rfl⟩,?_⟩
   intro i xi ge fn k e le m init
   obtain ⟨fits,read⟩ := cert.element_value small ok init
   have loaded := read (le := le) (ix := integerLiteral .u64 index.val)
@@ -77,7 +78,8 @@ theorem array_index_domain (p : Control ix) (env : IntegerBindings) (n tests : N
 
 /-- The control proof accounts for tests and the final assignment.
 It may select a different element on each input. -/
-def certifyArrayIndexAtIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+def certifyArrayIndexAtIn (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (.indexAt source rfl ix : CExpr (ScopedDraft scope) d.type))
+    (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : I → Nat) (value : I → Int)
     (cert : PathCorrect base source path u tag v ds ce out)
     (p : Control ix) (index : I → Fin n) (dst : ident)
@@ -95,7 +97,7 @@ def certifyArrayIndexAtIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         IntegerMatches (bindings i) le)
       (fun i le m tr last after => arrayPost d (value i) dst le m tr last after ∧
         IntegerMatches (bindings i) last) := by
-  refine ⟨_,controlCosts p,⟨rfl,cert,ok,small,run,rfl⟩,?_⟩
+  refine ⟨resources.transfer rfl, _,controlCosts p,⟨rfl,cert,ok,small,run,rfl⟩,?_⟩
   rintro i xi ge fn k e le m ⟨init,env⟩
   have steps : Silent xi ge (tests i + 1)
       (.State fn (p.emit (arrayRead d out.2 dst)) k e le m)

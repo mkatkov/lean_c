@@ -87,14 +87,15 @@ open BinaryInteger (Operand operands)
 saved, explicitly converted results. All resources flow through the
 same ordered evaluations as for a typed two-argument call. -/
 def certifyBinaryIn (op : BinaryInteger k j d) (a : Operand ctx extras size k)
-    (b : Operand ctx extras size j) (dst : ident)
+    (b : Operand ctx extras size j) (resources : CExpr.ResourceProof ctx (op.source a.source b.source))
+    (dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i)) :
     Certified (BinaryInteger.context a b) extras (op.source a.source b.source)
       (fun src code => src = op.source a.source b.source ∧ (operands a b).origins ∧
         code = op.code a b dst)
       size (fun i xi g e le m => (operands a b).Ready i xi g e le m ∧ op.Defined a b i le m)
       (op.Result a b dst) := by
-  refine ⟨_,BinaryInteger.bounds a b,⟨rfl,(operands a b).original,rfl⟩,?_⟩
+  refine ⟨resources.transfer rfl, _,BinaryInteger.bounds a b,⟨rfl,(operands a b).original,rfl⟩,?_⟩
   rintro i xi g f cont e le m ⟨ready,defined⟩
   apply Arguments.execute (as := operands a b) (i := i) (base := oneStepCosts)
     (more := ctx.store) (tick i) ready

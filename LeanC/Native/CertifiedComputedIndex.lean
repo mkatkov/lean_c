@@ -30,7 +30,8 @@ def certifyComputedIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (run : ∀ i, Control.EvalIn (bindings i) p (value i) (tests i))
     (inside : ∀ i, 0 ≤ value i ∧ value i < (lit.source.count : Int))
     (fresh : ∀ i, Control.FreshFor dst (bindings i))
-    (same : resolve base = some lit.source := by rfl) :
+    (same : resolve base = some lit.source := by rfl)
+    (resources : CExpr.ResourceProof ctx (computedExpr base same ix)) :
     Certified ctx extras (computedExpr base same ix)
       (fun src code => ComputedCorrect base lit.source same p src id dst (global lit.source) code ∧
         ∀ i, Reads lit.source (bindings i) p (Static.result lit.source (value i) (inside i)) (tests i))
@@ -43,7 +44,7 @@ def certifyComputedIndexIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         (PTree.get dst le').bind (observeInt lit.source.element.kind) = some z) := by
   have cert := computed_correct lit same p id dst
   have read := fun i => reads_result (run i) (s := lit.source) (inside i)
-  refine ⟨p.emit (consumeIndex id dst lit.source), controlCosts p, ⟨cert, read⟩, ?_⟩
+  refine ⟨resources.transfer rfl, p.emit (consumeIndex id dst lit.source), controlCosts p, ⟨cert, read⟩, ?_⟩
   rintro ⟨i, b⟩ xi ge fn k e le m ⟨⟨ready, visible⟩, matchEnv⟩
   obtain ⟨range, preserved, steps⟩ := cert.execute (read i) (fresh i) ready visible matchEnv
   apply Total.weaken (include_context (ctx := ctx) (extras := extras)
@@ -61,10 +62,11 @@ def certifyIntegerIndexIn {kind : IntKind} (ctx : ScopedDraft scope) (extras : R
     (index : CheckedInteger (ScopedDraft scope) bindings (.fixed kind) value) (id dst : ident)
     (inside : ∀ i, 0 ≤ value i ∧ value i < (lit.source.count : Int))
     (fresh : ∀ i, Control.FreshFor dst (bindings i))
-    (same : resolve base = some lit.source := by rfl) :=
+    (same : resolve base = some lit.source := by rfl)
+    (resources : CExpr.ResourceProof ctx (computedExpr base same index.term.expr)) :=
   certifyComputedIndexIn ctx extras size base lit (.integer index.term) id dst
     (bindings := bindings) (value := value) (tests := fun _ => 0)
-    (Control.EvalIn.checked index) inside fresh same
+    (Control.EvalIn.checked index) inside fresh same resources
 
 /-- The initialization, permissions, evaluation and release all concern
 the same global. The step bound includes every test and the final load. -/
@@ -78,9 +80,10 @@ theorem computed_index_in_frame (ctx : ScopedDraft scope) (extras : Rules ctx.rs
     {prog : Clight.program} {m : mem}
     (installed : Installed prog id lit.source) (init : Genv.init_mem (image prog) = some m)
     (vars : List (ident × Ctypes.type)) (unique : (vars.map Prod.fst).Nodup)
-    (fresh : id ∉ vars.map Prod.fst) :
+    (fresh : id ∉ vars.map Prod.fst)
+    (resources : CExpr.ResourceProof ctx (computedExpr base same ix)) :
     let ge := Clight.globalenv prog
-    let c := certifyComputedIndexIn ctx extras size base lit p id dst run inside free same
+    let c := certifyComputedIndexIn ctx extras size base lit p id dst run inside free same resources
     ∃ e entered b after,
       alloc_variables ge empty_env m vars e entered ∧
       Mem.free_list entered (blocks_of_env ge e) = some after ∧

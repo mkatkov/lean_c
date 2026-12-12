@@ -1,3 +1,4 @@
+import LeanC.ExprUsage
 import LeanC.Native.CertifiedBranch
 
 namespace LeanC.Native.Resource
@@ -63,7 +64,32 @@ variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {correct : CExpr (ScopedDraft scope) α → statement → Prop}
     {pre : Entry I} {post : I → temp_env → mem → Post}
     {write : Option (StoreRhs scope)}
-    (c : Certified ctx extras source correct size pre post write)
+
+/-- The source paths depend only on the original expression and the
+optional assignment operand. They can be checked before code generation. -/
+def usage (_cert : Certified ctx extras source correct size pre post write) (n : Nat) : CExpr.Usage :=
+  source.operationUsage write n
+
+variable (c : Certified ctx extras source correct size pre post write)
+
+theorem source_bounds (n : Nat) :
+    (c.usage n).Fits (c.time.val n) (c.cells.val n) :=
+  c.resources.bounds n
+
+theorem complexity {T M : Type} [HasQuantRep .time T] [HasQuantRep .memory M]
+    (ht : CostSpec StepCost .time T c.time) (hm : CostSpec CellCost .memory M c.cells) :
+    ∃ kt km : Nat, ∀ n, (c.usage n).Fits
+      (kt * max (HasQuantRep.rep (axis := .time) (α := T) n) 1)
+      (km * max (HasQuantRep.rep (axis := .memory) (α := M) n) 1) :=
+  CExpr.Usage.complexity c.source_bounds ht hm
+
+def fitsSourceAt (n : Nat) (work : StepCost) (cells : CellCost) : Bool :=
+  decide (c.time.val n ≤ work.val n ∧ c.cells.val n ≤ cells.val n)
+
+theorem fitsSourceAt_sound {n : Nat} {work : StepCost} {cells : CellCost}
+    (fits : c.fitsSourceAt n work cells = true) :
+    (c.usage n).Fits (work.val n) (cells.val n) :=
+  (c.source_bounds n).relax (of_decide_eq_true fits).1 (of_decide_eq_true fits).2
 
 /-- This evidence describes exactly what an existing certificate lets
 an extension use, including all previously certified resources. -/
@@ -77,7 +103,7 @@ def evidence : Evidence := fun n s xs last =>
 the input contract, source proof, code, base costs and earlier laws. -/
 def withResource (law : Law R) (value : R) [support : HistoryLaw c.evidence law value] :
     Certified (CContext.setResource ctx value) (.cons law extras) source correct size pre post write := by
-  refine ⟨c.code,c.bounds,c.original,?_⟩
+  refine ⟨c.resources.transfer rfl,c.code,c.bounds,c.original,?_⟩
   intro i xi g fn k e le m init
   apply Total.weaken (Total.record (c.execute i xi g fn k e le m init))
   rintro xs last ⟨run,out,steps,space,more⟩
@@ -124,9 +150,13 @@ def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limit
     (transfer : ∀ i s xs t,
       (required extras).Holds (withExtras c.bounds ctx.store) (size i) s xs t →
       (required extras).Holds (withExtras (costs stepLimit space.peak space.retained) limits)
-        (size i) s xs t) :
+        (size i) s xs t)
+    (work : StepCost := c.time) (cells : CellCost := c.cells)
+    (sourceFits : ∀ i, (c.usage (size i)).Fits (work.val (size i)) (cells.val (size i)) :=
+      by intro i; exact LeanC.Native.Resource.Certified.source_bounds _ _) :
     { code : statement // code = c.code ∧ correct source code ∧
       (∀ i, ∃ xi g e le m, domain i xi g e le m) ∧
+      (∀ i, (c.usage (size i)).Fits (work.val (size i)) (cells.val (size i))) ∧
       ∀ i xi g fn k e le m, domain i xi g e le m →
         let start := state.State fn code k e le m
         Total xi g start fun xs last =>
@@ -134,7 +164,7 @@ def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limit
           Budget start xs last (stepLimit.val (size i)) (space.peak.val (size i))
             (space.retained.val (size i)) ∧
           extras.Holds limits (size i) start xs last } :=
-  ⟨c.code,rfl,c.original,inhabited,by
+  ⟨c.code,rfl,c.original,inhabited,sourceFits,by
     intro i xi g fn k e le m init
     apply Total.weaken (c.execute i xi g fn k e le m (covers i xi g e le m init))
     intro xs last h
@@ -152,9 +182,13 @@ def deliverWithin [Rules.Check extras] (domain : Entry I)
     (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
-    (fits : ∀ i, c.fitsAt (size i) stepLimit space limits = true) :=
+    (fits : ∀ i, c.fitsAt (size i) stepLimit space limits = true)
+    (work : StepCost := c.time) (cells : CellCost := c.cells)
+    (fitsSource : ∀ i, c.fitsSourceAt (size i) work cells = true :=
+      by intro i; unfold LeanC.Native.Resource.Certified.fitsSourceAt; exact decide_eq_true ⟨Nat.le_refl _,Nat.le_refl _⟩) :=
   c.deliverBy domain stepLimit space limits inhabited covers
     (fun i _ _ _ h => Rules.Check.sound (rules := required extras) (fits i) h)
+    work cells (fun i => c.fitsSourceAt_sound (fitsSource i))
 
 end Certified
 end LeanC.Native.Resource

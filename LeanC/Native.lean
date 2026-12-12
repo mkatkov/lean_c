@@ -8,6 +8,7 @@ import LeanC.Native.ScalarDomain
 import LeanC.Native.LocalAddress
 import LeanC.Native.NestedFields
 import LeanC.Native.CertifiedExpression
+import LeanC.Native.Construction
 import LeanC.Native.CertifiedField
 import LeanC.Native.CertifiedArrayField
 import LeanC.Native.EffectfulIndex

@@ -2,6 +2,16 @@
 
 A LeanC construction should establish its specification as it is built. Ultimately an author should be able to publish an algorithm, its correctness and computational complexity proofs, and production code derived from that same construction. The current focus is **expressions**. These are design requirements. See the [verification inventory](expression_hardening.md) for implemented coverage.
 
+## Construction comes before code generation
+
+**Stage 1 is a LeanC construction.** The author specifies the computation, its input domain, its intended result and the resource requirements. LeanC computes the charges from the construction and proves that they satisfy the context. A resource author defines the model and composition rules once. An algorithm author should never have to recount the work of an expression or its callees. Nontrivial bounds can require mathematical lemmas. If the obligation cannot be proved, construction in that context fails and no code may be produced for it. Generating first and checking a budget later would violate this rule.
+
+**Stage 2 is a reusable correctness theorem.** For every admitted LeanC construction and every input in its domain, the fixed lowering must produce Clight code implementing the specified computation. Prove each case once in the library. Instantiating the theorem must require no new proof about generated code from a client. Extending the language requires the new case and the corresponding resource rules. A new client's algorithm should be able to use the same theorem.
+
+[Signed I32 construction](../LeanC/Construction.lean) and [its lowering theorem](../LeanC/Native/Construction.lean) illustrate the intended separation. A [source-only example](../Examples/SourceComplexity.lean) sets constant work and storage requirements, then constructs `x + 1` over exactly the signed inputs where it fits. [The target client](../Examples/NativeResources.lean) uses `increment.assign` with no new correctness proof. Extending that interface to every expression family remains a goal. Existing low-level lowering helpers and the prototype C emitter have narrower contracts.
+
+The verified artifact at this boundary is a Clight syntax tree. Assembly and portable C text are separate possible outputs. Each needs a preservation theorem from the verified tree before it can carry the same guarantee. [Output choices](clight.md#output-after-clight)
+
 ## Computational complexity belongs to LeanC
 
 **Every certified expression must derive time and memory bounds in LeanC before lowering.** Its context can require additional resources. The same rule applies to literals, variables, operators, calls, and expressions that contain calls at any depth. Statements and functions inherit the obligations of their constituents. The client should be able to prove a complexity bound without generating code, importing Clight, or running a test.
@@ -25,6 +35,10 @@ Charge any conversions too. Use the callee's proved contract at the actual argum
 
 Memory has its own composition rule. Reusable temporary storage can take a maximum. When an earlier operand keeps storage live, include that storage while evaluating the next operand. Distinguish the peak from the amount still live at exit. A fixed-size access can reach a large allocation.
 
+### What a constant-time requirement means
+
+For a fixed expression built entirely from constant-cost operations, the number of operations is bounded independently of input size. LeanC should prove this automatically. The size of the expression itself can affect the constant. A loop-free function can call a function with a linear contract or make an external call with unknown cost. Neither is sufficient evidence for an `O(1)` time requirement. A loop with a fixed bound can still be constant time. Complexity and data-independent timing for security are different properties.
+
 ### Before changing a constructor
 
 - Locate the existing declaration, expression, typeclass instances and resource rules. Reuse them and add missing evidence at the point that needs it.
@@ -42,7 +56,7 @@ Represent C concepts with Lean types. Express restrictions through typeclass ins
 
 The intent is for construction in Lean to establish the stated guarantees. Each instance used for typing must carry or derive the semantic fact its users rely on. A certified program pairs executable data with a proof about that data. The emitter lowers the data to CompCert Clight. Target theorems refer to that AST and CompCert’s evaluation and memory rules under the stated assumptions. A C printer is an optional interface.
 
-Today `ProgramMeetsSpec` proves properties of the entry name, represented calls and declared costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
+Today `ProgramMeetsSpec` checks the entry name, represented calls and the program’s source requirements on the declared function costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
 
 ## Scopes and types
 

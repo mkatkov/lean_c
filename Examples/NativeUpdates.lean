@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeStatic
 
 namespace Examples.NativeUpdates
@@ -20,12 +21,12 @@ def bindings (i : Input) : IntegerBindings := fun j =>
 def rhs : CheckedInteger (ScopedDraft slots) bindings (.fixed .u64) (fun i => i.2.val) :=
   .temp _ ⟨1, rfl⟩ (fun _ => rfl) (fun i => i.2.property)
 
-def basic := certifyBitUpdateIn (ScopedDraft.empty slots) .nil (fun _ => 80)
+def basic := certifyBitUpdateIn (resources := sourceResources) (ScopedDraft.empty slots) .nil (fun _ => 80)
   (fun i => raw i.1) nested_exact rhs fits readable_field
 
 -- The existing proof for pure reads cannot certify a memory update.
 example : True := by
-  fail_if_success have _ := certifyBitUpdateIn ctx rules (fun _ => 80) (fun i => raw i.1) nested_exact rhs fits readable_field
+  fail_if_success have _ := certifyBitUpdateIn (resources := sourceResources) ctx rules (fun _ => 80) (fun i => raw i.1) nested_exact rhs fits readable_field
   trivial
 
 instance (cap : EventLimit) : HistoryLaw storeHistory observable cap where
@@ -33,7 +34,7 @@ instance (cap : EventLimit) : HistoryLaw storeHistory observable cap where
     obtain ⟨rfl, _⟩ := h
     exact Nat.zero_le _
 
-def update := certifyBitUpdateIn ctx rules (fun _ => 80)
+def update := certifyBitUpdateIn (resources := sourceResources) ctx rules (fun _ => 80)
   (fun i => raw i.1) nested_exact rhs fits readable_field
 
 theorem costs (n : Nat) : update.steps.val n = 1 ∧ update.space.peak.val n = 0 ∧

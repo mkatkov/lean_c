@@ -62,6 +62,7 @@ actual function resolved by Clight must agree on the signature. -/
 def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → Nat)
     (symbols : String → Option ident) (f : CFunc) (id dst : ident)
     (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
+    (resources : CExpr.ResourceProof ctx (nullarySource scope f decl))
     (fd : fundef) (named : Names symbols f.fname id)
     (signature : type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
@@ -77,7 +78,7 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
         code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
       size (fun i xi ge e _ m => Resolves ge e id fd [] (intType (.ofCType sz sg)) ∧ pre i xi ge m)
       (returned (.ofCType sz sg) dst post) := by
-  refine ⟨callCode (some dst) id [] (intType (.ofCType sz sg)) [],
+  refine ⟨resources.transfer rfl, callCode (some dst) id [] (intType (.ofCType sz sg)) [],
     invocationCost standard oneStepCosts base, ⟨rfl,named,signature,rfl⟩,?_⟩
   rintro i xi ge fn k e le m ⟨linked,ready⟩
   unfold invocationContext estimates

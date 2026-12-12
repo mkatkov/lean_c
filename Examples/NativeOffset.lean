@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeHeapMain
 
 namespace Examples.NativeOffset
@@ -110,7 +111,7 @@ theorem form_past (n : Input) {h : CHeap Heap.scalarTarget} {ids : Heap.Blocks}
     split at found
     · subst i; decide
     · contradiction
-  let c := certifyPointerIn ctx rules (fun _ : Unit => size n) past (tempId 6)
+  let c := certifyPointerIn (resources := sourceResources) ctx rules (fun _ : Unit => size n) past (tempId 6)
     (heap := fun _ => h) (count := fun _ => n.val) (fun _ => ref)
     (bindings := fun _ => bindings n) (start := fun _ => 0)
     (pos := fun _ => n.val.toNat) (tests := fun _ => 0)

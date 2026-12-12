@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeShortCircuit
 
 namespace Examples.NativeVolatile
@@ -39,7 +40,7 @@ def sampleContract : CFunc.{0} :=
   mkLeafFunc "sample" work.val cells.val
 
 def sampleWith (symbols : String → Option CompCert4Lean.Common.AST.ident)
-    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (ctx 0) rules size symbols sampleContract
+    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (resources := sourceResources) (ctx 0) rules size symbols sampleContract
   (tempId 5) (tempId dst) prototype (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
@@ -74,7 +75,7 @@ theorem sample_run {m : mem} (ready : Ready ge empty_env m) (dst : Nat) (xi : Ex
 
 /-- Execute two linked calls in order. Keep the first result safe from
 the second call, even though each callee reuses its own local slots. -/
-def twice := certifyWideSumIn (ctx 0) rules (lc := callCtx.store) (rc := callCtx.store)
+def twice := certifyWideSumIn (resources := sourceResources) (ctx 0) rules (lc := callCtx.store) (rc := callCtx.store)
   (tempId 6) (tempId 7) (tempId 8) (size := size) (fun _ => tick) (sample 6) (sample 7)
   (returned.delivers .s32 _ _) (returned.delivers .s32 _ _)
   (by

@@ -104,7 +104,7 @@ theorem run (op : RingOp) {m : mem} (init : Ready linkedEnv empty_env m)
           (events xs) le' after) ∧
       Budget start xs last 55 3 0 ∧ (events xs).length ≤ 9 ∧
       ∀ ev ∈ (show List event from events xs), ports.permits ev := by
-  apply ((publish op).property.2.2.2 () xi linkedEnv caller k empty_env le m ⟨rfl,rfl,init⟩).weaken
+  apply ((publish op).property.2.2.2.2 () xi linkedEnv caller k empty_env le m ⟨rfl,rfl,init⟩).weaken
   exact fun _ _ h => ⟨h.1,h.2.1,h.2.2.2.1,h.2.2.1⟩
 
 end Examples.NativeAllowed

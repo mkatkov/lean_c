@@ -40,6 +40,7 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [Supports storeHistory extras ctx.store] (size : Input → Nat) (raw : Input → Int)
     (cert : PathCorrect base source path u' tag v ds ce out)
     (rhs : CheckedInteger (ScopedDraft scope) bindings d value)
+    (resources : CExpr.ResourceProof ctx source (storeRhs rhs.term.expr))
     (small : FitsPointer ce (annotation (root u' tag v ds)))
     (ok : readable out.1 = some (.sliceRead k w) := by rfl) :
     Certified ctx extras source (write := storeRhs rhs.term.expr)
@@ -52,7 +53,7 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         Mem.valid_access m (readChunk (.sliceRead k w)) i.2 (zOfInt off) .Writable)
       (fun i le m => updatePost base.toNat (root u' tag v ds) ce out.2 k w (value i.1) i.2 le m) := by
   let arg := certifyInteger rhs
-  refine ⟨.Sassign out.2 arg.val, oneStepCosts, ⟨cert, ok, small, _, arg.property, rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sassign out.2 arg.val, oneStepCosts, ⟨cert, ok, small, _, arg.property, rfl⟩, ?_⟩
   rintro ⟨i, b⟩ xi ge fn c e le m ⟨matchesEnv, off, bf, ⟨envEq, init, binding, coords, load⟩, writable⟩
   obtain ⟨_, _, slice, fits, range, measured, loc⟩ := cert.exact ge envEq
   rw [envEq] at measured

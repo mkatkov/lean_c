@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeUpdates
 
 namespace Examples.NativeIndex
@@ -16,7 +17,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 abbrev lit := Examples.NativeStatic.checked
 def table := lit.expr Scope
 
-def byParity := certifyIntegerIndexIn quiet extra size table lit Examples.NativeScalar.parity
+def byParity := certifyIntegerIndexIn (resources := sourceResources) quiet extra size table lit Examples.NativeScalar.parity
   (tempId 2) (tempId 1) (fun i => by change 0 ≤ i.val % 2 ∧ i.val % 2 < 3; omega) fresh
   (resolve_original lit Scope)
 
@@ -28,7 +29,7 @@ theorem inside (i : Input) : 0 ≤ index i ∧ index i < (lit.source.count : Int
   split <;> decide
 
 /-- The index n && (n / n) skips an undefined division at n = 0. -/
-def selected := certifyComputedIndexIn quiet extra size table lit guarded (tempId 2) (tempId 1)
+def selected := certifyComputedIndexIn (resources := sourceResources) quiet extra size table lit guarded (tempId 2) (tempId 1)
   (bindings := bindings) (value := index) (tests := tests)
   guarded_source inside fresh (resolve_original lit Scope)
 
@@ -88,7 +89,7 @@ theorem guarded_read :
   intro prog ge
   obtain ⟨installed, m, _, init, _⟩ := singleton_ready (tempId 2) lit.source
   obtain ⟨e, entered, b, after, alloc, released, kept, total⟩ :=
-    computed_index_in_frame quiet extra size table lit guarded (tempId 2) (tempId 1)
+    computed_index_in_frame (resources := sourceResources) quiet extra size table lit guarded (tempId 2) (tempId 1)
       (bindings := bindings) (value := index) (tests := tests)
       guarded_source inside fresh (resolve_original lit Scope) installed init [] .nil List.not_mem_nil
   refine ⟨m, init, e, entered, b, after, alloc, released, kept, ?_⟩

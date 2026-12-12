@@ -33,6 +33,41 @@ language. `HasCost` itself has no `BigO` dependency (keeps
 class HasCost (R : Type 0) where
   cost : R → (Nat → Nat)
 
+/-- A work bound as a function of input size. -/
+structure StepCost where
+  val : Nat → Nat
+
+instance : CResourceType StepCost where
+  isResourceType := True
+
+instance : CResource StepCost where
+  zero := ⟨fun _ => 0⟩
+  seqCombine a b := ⟨fun n => a.val n + b.val n⟩
+  branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
+
+instance : HasCost StepCost where
+  cost := (·.val)
+
+/-- Peak reusable cells as a function of input size.
+Both sequencing and alternatives take the maximum. -/
+structure CellCost where
+  val : Nat → Nat
+
+instance : CResourceType CellCost where
+  isResourceType := True
+
+instance : CResource CellCost where
+  zero := ⟨fun _ => 0⟩
+  seqCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
+  branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
+
+instance : HasCost CellCost where
+  cost := (·.val)
+
+/-- A requirement on the two source bounds of the same computation.
+A context can impose a growth class, a concrete limit, or both. -/
+abbrev SourceRequirement := StepCost → CellCost → Prop
+
 /-- Membership witness in `Type` (not `Prop`): `head` selects the newest
 entry (shadowing), `tail` selects an older one. Lives in `Type` (not
 `Prop` like `List.Mem`) precisely so `RStore.get` can eliminate it to
@@ -93,13 +128,19 @@ structure ScopedDraft (bindings : List Type) where
   pool : List LiteralPoolEntry
   rs : List Type
   store : RStore rs
+  requiresCost : SourceRequirement := fun _ _ => True
+
+/-- Adding an obligation preserves those already requested. -/
+@[instance_reducible] def ScopedDraft.requiring {scope} (ctx : ScopedDraft scope) (need : SourceRequirement) :
+    ScopedDraft scope :=
+  { ctx with requiresCost := fun t m => ctx.requiresCost t m ∧ need t m }
 
 abbrev DraftCtx := ScopedDraft []
 
 def ScopedDraft.scope {bindings} (_ : ScopedDraft bindings) := bindings
 
 /-- Instance search sees the empty resource list beneath subsequent updates. -/
-@[instance_reducible] def ScopedDraft.empty (bindings : List Type) : ScopedDraft bindings := ⟨[], [], .nil⟩
+@[instance_reducible] def ScopedDraft.empty (bindings : List Type) : ScopedDraft bindings := { pool := [], rs := [], store := .nil }
 
 @[instance_reducible] def emptyDraft : DraftCtx := ScopedDraft.empty []
 

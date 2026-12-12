@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeIndex
 import LeanC.Native.HeapCalls
 import LeanC.Native.CertifiedOffset
@@ -26,8 +27,8 @@ def count : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) Subtype.va
     omega)
 
 def ptr : CVarRef (ScopedDraft slots) (CPointerType element.type) := ⟨1,rfl⟩
-def store := certifyHeapStoreIn ctx rules (dst := .fixed .u16) ptr count
-def read := certifyHeapReadIn ctx rules (d := element) ptr (tempId 2) (by decide)
+def store := certifyHeapStoreIn (resources := sourceResources) ctx rules (dst := .fixed .u16) ptr count
+def read := certifyHeapReadIn (resources := sourceResources) ctx rules (d := element) ptr (tempId 2) (by decide)
 
 def allocate := Heap.mallocCode (tempId 1) (tempId 3) element (certifyInteger count).val
 def release := Heap.freeCode (tempId 4) (Heap.pointer ptr)
@@ -131,7 +132,7 @@ theorem runAt {ge : genv} {e : env}
     le = finalTemps n m.nextblock ∧ Heap.Dead after m.nextblock ∧ Extra m after 0
   let rhs : CheckedInteger (ScopedDraft slots) (fun _ : Unit => bindings n) (.fixed .s64)
       (fun _ => n.val) := ⟨count.term, fun _ => count.evaluates n⟩
-  let assign := certifyPointerStoreIn ctx rules writeAt (fun _ => size n) (fun _ => dest)
+  let assign := certifyPointerStoreIn (resources := sourceResources) ctx rules writeAt (fun _ => size n) (fun _ => dest)
     rhs (start := fun _ => 0) (tests := fun _ => w) (fun _ => writePath)
   let written := dest.written (convertInt .u16 n.val) (convert_range _ _)
   have selected : Heap.Pointer.EvalIn (bindings n) written.count.toNat 0 readAt written.index.toNat r := by
@@ -145,7 +146,7 @@ theorem runAt {ge : genv} {e : env}
     split at found
     · subst j; decide
     · contradiction
-  let reload := certifyPointerReadIn ctx rules (fun _ : Unit => size n) readAt (tempId 2) (fun _ => written)
+  let reload := certifyPointerReadIn (resources := sourceResources) ctx rules (fun _ : Unit => size n) readAt (tempId 2) (fun _ => written)
     (bindings := fun _ => bindings n) (start := fun _ => 0) (tests := fun _ => r)
     (fun _ => selected) (fun _ => fresh)
   have execution : Executes (required rules) (bodyCosts writeAt.testsBound readAt.testsBound)

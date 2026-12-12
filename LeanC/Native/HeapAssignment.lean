@@ -103,7 +103,8 @@ def certifyHeapStoreIn {scope : List Type} {src dst : IntegerDecl}
     {I : Type u} {bindings : I → IntegerBindings} {value : I → Int}
     (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (r : CVarRef (ScopedDraft scope) (CPointerType (ScalarDecl.integer dst).type))
-    (rhs : CheckedInteger (ScopedDraft scope) bindings src value) :
+    (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
+    (resources : CExpr.ResourceProof ctx (.deref (.var r)) (storeRhs rhs.term.expr)) :
     Certified ctx extras (.deref (.var r)) (write := storeRhs rhs.term.expr)
       (fun source code => ∃ place arg, Heap.Correct r source place ∧
         IntegerCorrect src rhs.term.expr bindings value arg ∧ code = .Sassign place arg)
@@ -117,7 +118,7 @@ def certifyHeapStoreIn {scope : List Type} {src dst : IntegerDecl}
         Heap.Agrees a.heap (Heap.write a.contents a.ref a.index z) a.ids after ∧
         Heap.Matches r (a.written z (convert_range _ _)) le' after) := by
   let arg := certifyInteger rhs
-  refine ⟨.Sassign (Heap.deref r) arg.val, oneStepCosts,
+  refine ⟨resources.transfer rfl, .Sassign (Heap.deref r) arg.val, oneStepCosts,
     ⟨_, _, Heap.correct r, arg.property, rfl⟩, ?_⟩
   rintro ⟨i,a⟩ xi ge fn k e le m ⟨env,ready⟩
   obtain ⟨range, _, run⟩ := arg.property.evaluate i

@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeVolatileRuns
 
 namespace Examples.NativeVolatile
@@ -12,7 +13,7 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 
 /-- Both operands are volatile. The right result can be normalized
 in place because the test reads its temporary before assigning it. -/
-def logical (isAnd : Bool) := certifyShortCircuitIn isAnd (ctx 0) rules
+def logical (isAnd : Bool) := certifyShortCircuitIn (resources := sourceResources) isAnd (ctx 0) rules
   (lc := (ctx 1).store) (rc := (ctx 1).store)
   (tempId 3) (tempId 4) (tempId 4) (size := size) (fun _ => tick) readFlag readData
   (Volatile.delivers Unit .s32 (tempId 0) (tempId 3) Ptrofs.zero)
@@ -85,7 +86,7 @@ theorem logical_run {g : genv} {e : env} {m : mem} (isAnd : Bool)
 
 /-- -1 || data never reaches the volatile variable. All three result
 slots may coincide because the left result is consumed before the write. -/
-def alwaysTrue := certifyShortCircuitIn false (ctx 0) rules
+def alwaysTrue := certifyShortCircuitIn (resources := sourceResources) false (ctx 0) rules
   (lc := (ctx 0).store) (rc := (ctx 1).store)
   (tempId 4) (tempId 4) (tempId 4) (size := size) (fun _ => tick) fallback readData
   (by rintro _ _ _ _ _ _ ⟨_,_,_,rfl⟩; exact ⟨-1,by decide,PTree.gss _ _ _⟩)

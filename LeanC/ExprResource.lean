@@ -133,4 +133,51 @@ theorem costs_get {scope : List Type} {α : Type} [IsCType α]
   ⟨(e.standard n).1,(e.standard n).2,fun _ => rfl⟩
 
 end CExpr
+
+/-- Retain the original right operand for assignment resource proofs.
+The left expression supplies the address. -/
+abbrev StoreRhs (scope : List Type) :=
+  Σ α : Type, Σ inst : IsCType α, @CExpr (ScopedDraft scope) _ α inst
+
+def storeRhs {α : Type} [inst : IsCType α] (rhs : CExpr (ScopedDraft scope) α) :
+    Option (StoreRhs scope) := some ⟨α,inst,rhs⟩
+
+/-- Include the location, right operand and store in the same requirement. -/
+def CExpr.operationCost {scope : List Type} {α : Type} [IsCType α]
+    (source : CExpr (ScopedDraft scope) α) (write : Option (StoreRhs scope))
+    {R : Type} [CResourceType R] [CResource R]
+    (charge : {β : Type} → [IsCType β] → CExpr (ScopedDraft scope) β → R) (store : R) : R :=
+  match write with
+  | none => source.resource charge
+  | some ⟨β,inst,rhs⟩ =>
+    letI : IsCType β := inst
+    CResource.seqCombine (source.resource charge) (CResource.seqCombine (rhs.resource charge) store)
+
+/-- This premise can be checked from the source before constructing any code. -/
+def ScopedDraft.admits {scope : List Type} {α : Type} [IsCType α] (ctx : ScopedDraft scope)
+    (e : CExpr (ScopedDraft scope) α) (write : Option (StoreRhs scope) := none) : Prop :=
+  ctx.requiresCost (e.operationCost write CExpr.work ⟨fun _ => 1⟩)
+    (e.operationCost write CExpr.scratch CResource.zero)
+
+theorem ScopedDraft.admits_iff {scope : List Type} {α : Type} [IsCType α]
+    (ctx : ScopedDraft scope) (e : CExpr (ScopedDraft scope) α) :
+    ctx.admits e ↔ ctx.requiresCost (exprTimeCost e) (exprMemCost e) := by
+  have ht : e.resource CExpr.work = exprTimeCost e :=
+    congrArg StepCost.mk (funext fun n => (e.standard n).1)
+  have hm : e.resource CExpr.scratch = exprMemCost e :=
+    congrArg CellCost.mk (funext fun n => (e.standard n).2)
+  simp only [admits,CExpr.operationCost,ht,hm]
+
+theorem ScopedDraft.admits_requiring {scope : List Type} {α : Type} [IsCType α]
+    {ctx : ScopedDraft scope} {e : CExpr (ScopedDraft scope) α} {req : SourceRequirement}
+    (old : ctx.admits e) (proof : req (exprTimeCost e) (exprMemCost e)) :
+    (ctx.requiring req).admits e :=
+  (admits_iff _ _).mpr ⟨(admits_iff _ _).mp old, proof⟩
+
+theorem ScopedDraft.constant_time {scope : List Type} {α : Type} [IsCType α]
+    {ctx : ScopedDraft scope} {e : CExpr (ScopedDraft scope) α}
+    (old : ctx.admits e) (calls : exprCallsO1Time e) :
+    (ctx.requiring (.time TimeComplexity_O1)).admits e :=
+  admits_requiring old (exprTimeSpec e calls).toCostInClass
+
 end LeanC

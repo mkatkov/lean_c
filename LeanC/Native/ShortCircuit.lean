@@ -142,7 +142,8 @@ def certifyShortCircuitIn {sz sg} {I : Type u} {J : Type v}
     {lProof rProof : CExpr (ScopedDraft scope) (CIntType sz sg) → statement → Prop}
     {size : I → Nat} {rs : J → Nat} {lp : Entry I} {rp : Entry J}
     {lq : I → temp_env → mem → Post} {rq : J → temp_env → mem → Post}
-    (isAnd : Bool) (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (isAnd : Bool) (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (Logic.source isAnd l r))
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     {lc rc : RStore ctx.rs} (left right dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (a : Certified (estimates ctx lc) extras l lProof size lp lq)
@@ -154,7 +155,7 @@ def certifyShortCircuitIn {sz sg} {I : Type u} {J : Type v}
         lProof l a.code ∧ rProof r b.code)
       size (Logic.EntryFor isAnd left (.ofCType sz sg) size rs lp rp lq)
       (Logic.Result isAnd left right dst (.ofCType sz sg) size rs lq rq) := by
-  refine ⟨Logic.code isAnd a.code b.code left right dst (.ofCType sz sg),
+  refine ⟨resources.transfer rfl, Logic.code isAnd a.code b.code left right dst (.ofCType sz sg),
     Logic.bounds isAnd a.bounds b.bounds, ⟨rfl,rfl,a.original,b.original⟩,?_⟩
   rintro i xi ge fn c e le m ⟨start,ready⟩
   let kind := IntKind.ofCType sz sg

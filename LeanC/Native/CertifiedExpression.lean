@@ -1,4 +1,4 @@
-import LeanC.ExprResource
+import LeanC.ExprUsage
 import LeanC.Native.OperandResources
 
 namespace LeanC.Native.Resource
@@ -28,14 +28,6 @@ def withExtras (base : RStore [StepCost, Storage]) (extra : RStore Rs) :
 and callee preconditions can constrain the full matching environment. -/
 abbrev Entry (I : Type v) := I → ExternalCalls → genv → env → temp_env → mem → Prop
 
-/-- Retain the original right operand for assignment resource proofs.
-The left expression supplies the address. -/
-abbrev StoreRhs (scope : List Type) :=
-  Σ α : Type, Σ inst : IsCType α, @CExpr (ScopedDraft scope) _ α inst
-
-def storeRhs {α : Type} [inst : IsCType α] (rhs : CExpr (ScopedDraft scope) α) :
-    Option (StoreRhs scope) := some ⟨α,inst,rhs⟩
-
 /-- A certificate is indexed by the client's expression and the precise
 source correctness theorem. Every admitted input and matching state must
 reach the continuation with the promised result and the entire budget. -/
@@ -45,6 +37,7 @@ structure Certified {α : Type} [IsCType α] (ctx : ScopedDraft scope) (extras :
     (size : Input → Nat) (pre : Entry Input)
     (post : Input → temp_env → mem → Post)
     (write : Option (StoreRhs scope) := none) where
+  resources : CExpr.ResourceProof ctx source write
   code : statement
   bounds : RStore [StepCost, Storage]
   original : correct source code
@@ -65,11 +58,7 @@ The resource supplies the charge for the assignment itself. -/
 def resource (_c : Certified ctx extras source correct size pre post write)
     {R : Type} [CResourceType R] [CResource R]
     (charge : {β : Type} → [IsCType β] → CExpr (ScopedDraft scope) β → R) (store : R) : R :=
-  match write with
-  | none => source.resource charge
-  | some ⟨β,inst,rhs⟩ =>
-    letI : IsCType β := inst
-    CResource.seqCombine (source.resource charge) (CResource.seqCombine (rhs.resource charge) store)
+  source.operationCost write charge store
 
 variable (c : Certified ctx extras source correct size pre post write)
 
@@ -194,13 +183,14 @@ def scalarPost (d : ScalarDecl) (value : Input → d.Value) (dst : ident)
 
 def certifyScalarIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : Input → Nat)
-    (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64) (dst : ident)
+    (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64) (resources : CExpr.ResourceProof ctx a.term.expr)
+    (dst : ident)
     (fresh : ∀ i, Control.FreshFor dst (bindings i)) :
     Certified ctx extras a.term.expr (scalarOrigin d bindings value dst) size
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => scalarPost d value dst i le m tr le' m' ∧ IntegerMatches (bindings i) le') := by
   let result := certifyScalarExpr a
-  refine ⟨.Sset dst result.val, pureCosts, ⟨_, rfl, result.property⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst result.val, pureCosts, ⟨_, rfl, result.property⟩, ?_⟩
   intro i xi ge fn k e le m init
   obtain ⟨v, observed, all⟩ := scalar_resources result.property i
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)
@@ -216,7 +206,8 @@ def controlOrigin (bindings : Input → IntegerBindings) (value : Input → Int)
     (dst : ident) (src : CExpr (ScopedDraft scope) (CIntType sz sg)) (code : statement) : Prop :=
   ∃ p : Control src, Control.Correct p dst code ∧ ∀ i, Control.EvalIn (bindings i) p (value i) (tests i)
 
-def certifyControlIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+def certifyControlIn (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx a)
+    (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : Input → Nat)
     {answer : Input → Int} {tests : Input → Nat} (p : Control a) (dst : ident)
     (run : ∀ i, Control.EvalIn (bindings i) p (answer i) (tests i))
@@ -225,7 +216,7 @@ def certifyControlIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i) le' ∧
         le' = PTree.set dst (intValue (.ofCType sz sg) (answer i)) le) := by
-  refine ⟨(p.certify dst).val, controlCosts p, ⟨p, (p.certify dst).property, run⟩, ?_⟩
+  refine ⟨resources.transfer rfl, (p.certify dst).val, controlCosts p, ⟨p, (p.certify dst).property, run⟩, ?_⟩
   intro i xi ge fn k e le m init
   have kept := ((p.certify dst).property.executeIn (run i) (fresh i) init).2.1
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)
@@ -237,7 +228,8 @@ one assignment and no additional bytes. The original frame theorem is
 part of the certificate, including allocation and release. -/
 def certifyLocalAddressIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] {frame : ObjectFrame (ScopedDraft scope)}
-    (r : LocalObjectRef frame d) (dst : ident) :
+    (r : LocalObjectRef frame d) (resources : CExpr.ResourceProof ctx r.address)
+    (dst : ident) :
     Certified ctx extras r.address
       (fun pointer code => ∃ place addr, code = .Sset dst addr ∧
         LocalAddressCorrect frame d r.slot r.lvalue pointer place addr)
@@ -246,7 +238,7 @@ def certifyLocalAddressIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
       (fun initial le m tr le' m' => tr = E0 ∧ m' = m ∧
         le' = PTree.set dst (.Vptr (addressBlock r initial) CompCert4Lean.Lib.Integers.Ptrofs.zero) le) := by
   let result := certifyLocalAddress r
-  refine ⟨.Sset dst result.val.2, pureCosts, ⟨_, _, rfl, result.property⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst result.val.2, pureCosts, ⟨_, _, rfl, result.property⟩, ?_⟩
   intro initial xi ge fn k e le m allocation
   have addr := ((result.property.live allocation).2.2.2.2 le).2
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)

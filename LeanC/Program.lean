@@ -1,13 +1,15 @@
 import LeanC.Context
 import LeanC.Func
 import LeanC.Modules
-import LeanC.CostSpec
+import LeanC.Construction
+import LeanC.CallUsage
 
 /-!
 # Program data and modeled obligations
 
 `ProgramMeetsSpec p` certifies the entry name, modeled body bounds, resolution
-of represented call sites by name and cost, and the declared-cost envelope.
+of represented call sites by name and cost, and the requested bounds
+on the declared costs of the registered functions.
 Traversal follows every typed argument in `CExpr.invoke`. Legacy
 `CExpr.call` nodes expose only the outer call and opaque argument strings.
 `emitProgram` requires the certificate. `programFitsDevice` separately
@@ -23,6 +25,7 @@ structure CProgram where
   (mods : List CModule.{u})
   (main : String)
   (pool : List LiteralPoolEntry)
+  (requiresCost : SourceRequirement := fun _ _ => True)
 
 /-- All funcs in all modules (flat registry for call resolution). -/
 def programFuncs (p : CProgram) : List CFunc :=
@@ -82,6 +85,7 @@ every func pointwise. Carrying `callResolves` per call site is via
 `ProgramCallsResolve` over `programCallsComputed`; this bundles the
 program-wide obligations. -/
 structure ProgramMeetsSpec (p : CProgram) : Prop where
+  cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩
   mainExists : ∃ f ∈ programFuncs p, f.fname = p.main
   allBodiesFit : ∀ f ∈ programFuncs p,
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n)
@@ -162,8 +166,8 @@ theorem programFitsDevice_true {p : CProgram} {d : DeviceSpec} {n sc : Nat}
 
 /-- Build the full certificate from its parts: worst-cover + bodies +
 calls + nested + main. The `worstCovers` field is always
-`programWorstCovers p`, so a program proof is four obligations
-(main + bodies + calls + nested), never five. Unresolved call ⇒ no
+`programWorstCovers p`, so a program proof includes its cost requirement,
+entry, bodies, call sites and nested calls. Unresolved call ⇒ no
 `callsResolve` proof ⇒ no `ProgramMeetsSpec` (see bogus-in-body
 negative test). -/
 theorem mkProgramMeetsSpec (p : CProgram)
@@ -171,9 +175,17 @@ theorem mkProgramMeetsSpec (p : CProgram)
     (hbodies : ∀ f ∈ programFuncs p,
       (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n))
     (hcalls : ProgramCallsResolve p)
-    (hnested : ProgramNestedResolve p) :
+    (hnested : ProgramNestedResolve p)
+    (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts) :
     ProgramMeetsSpec p :=
-  { mainExists := hmain, allBodiesFit := hbodies, callsResolve := hcalls,
+  { cost := cost, mainExists := hmain, allBodiesFit := hbodies, callsResolve := hcalls,
     nestedResolve := hnested, worstCovers := programWorstCovers p }
+
+/-- Both source bounds cover every modeled evaluation of each registered
+function. For external functions this is conditional on their contracts. -/
+theorem ProgramMeetsSpec.usage {p : CProgram} (h : ProgramMeetsSpec p)
+    {f : CFunc} (member : f ∈ programFuncs p) (n : Nat) :
+    (f.usage n).Fits (programWorstTime p n) (programWorstMem p n) :=
+  (f.declared_fits n).relax (h.worstCovers f member n).1 (h.worstCovers f member n).2
 
 end LeanC

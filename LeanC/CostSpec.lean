@@ -77,37 +77,12 @@ budgets (`fitsExprAt` evaluates at `n`).
 
 namespace LeanC
 
-/-- Canonical core time resource: steps as `Nat → Nat`.
-Mirrors `Examples.TimeCost` so core syntax never imports `Examples/`. -/
-structure StepCost where
-  val : Nat → Nat
+/-- Add a growth requirement to the resource bounds of a construction. -/
+def SourceRequirement.time (T : Type) [HasQuantRep .time T] : SourceRequirement :=
+  fun t _ => costInClass (axis := .time) StepCost T t
 
-instance : CResourceType StepCost where
-  isResourceType := True
-
-instance : CResource StepCost where
-  zero := ⟨fun _ => 0⟩
-  seqCombine a b := ⟨fun n => a.val n + b.val n⟩
-  branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
-
-instance : HasCost StepCost where
-  cost := (·.val)
-
-/-- Canonical core memory resource: peak live cells as `Nat → Nat`.
-Sequencing takes the high-water `max` (slots reused); branching maxes. -/
-structure CellCost where
-  val : Nat → Nat
-
-instance : CResourceType CellCost where
-  isResourceType := True
-
-instance : CResource CellCost where
-  zero := ⟨fun _ => 0⟩
-  seqCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
-  branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
-
-instance : HasCost CellCost where
-  cost := (·.val)
+def SourceRequirement.memory (M : Type) [HasQuantRep .memory M] : SourceRequirement :=
+  fun _ m => costInClass (axis := .memory) CellCost M m
 
 /-- Unified spec: the exact closed-form cost function PLUS the `BigO`
 membership for the same function. `exact_eq` ties the resource value

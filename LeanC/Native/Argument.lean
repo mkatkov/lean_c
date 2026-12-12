@@ -90,9 +90,10 @@ def scalar {a : CExpr (ScopedDraft scope) d.type}
 def checked (extra : RStore ctx.rs) [support : SupportsPure extras extra]
     {bindings : I → IntegerBindings} {value : I → d.Value}
     (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64) (slot : ident)
-    (fresh : ∀ i, Control.FreshFor slot (bindings i)) : Argument ctx extras size d :=
+    (fresh : ∀ i, Control.FreshFor slot (bindings i))
+    (resources : CExpr.ResourceProof ctx a.term.expr) : Argument ctx extras size d :=
   scalar (ctx := ctx) (extra := extra) slot
-    (@certifyScalarIn scope I bindings d value (estimates ctx extra) extras support size a slot fresh) (by
+    (@certifyScalarIn scope I bindings d value (estimates ctx extra) extras support size a (resources.transfer rfl) slot fresh) (by
       rintro i le m tr last after ⟨⟨_,_,v,rep,rfl⟩,_⟩
       obtain ⟨x,range,rfl⟩ := scalar_result rep
       exact ⟨x,range,PTree.gss _ _ _⟩)

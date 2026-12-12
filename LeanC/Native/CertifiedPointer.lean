@@ -82,7 +82,8 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 The heap exists at entry. This statement allocates no additional bytes. -/
 def certifyHeapReadIn {scope : List Type} {d : ScalarDecl}
     (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
-    (r : CVarRef (ScopedDraft scope) (CPointerType d.type)) (dst : ident)
+    (r : CVarRef (ScopedDraft scope) (CPointerType d.type)) (resources : CExpr.ResourceProof ctx (.deref (.var r)))
+    (dst : ident)
     (fresh : tempId r.toNat ≠ dst) :
     Certified ctx extras (.deref (.var r))
       (fun src code => ∃ a, Heap.Correct r src a ∧ code = .Sset dst a)
@@ -92,7 +93,7 @@ def certifyHeapReadIn {scope : List Type} {d : ScalarDecl}
         le' = PTree.set dst (scalarDatum d.kind a.value) le ∧
         (PTree.get dst le').bind (readBack d.kind) = some a.value) := by
   have cert := Heap.correct r
-  refine ⟨.Sset dst (Heap.deref r), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, .Sset dst (Heap.deref r), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
   intro a xi ge fn k e le m ready
   obtain ⟨_, _, read, observed⟩ := cert.evaluate a ready ge e
   apply Total.weaken (include_context (ctx := ctx) (extras := extras)

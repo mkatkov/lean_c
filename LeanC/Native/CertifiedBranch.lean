@@ -31,7 +31,8 @@ def certifyBranchIn {gs gb sz sg}
     {ys : Y → Nat} {ns : N → Nat} {yp : Entry Y} {np : Entry N}
     {yq : Y → temp_env → mem → Post} {nq : N → temp_env → mem → Post}
     {bindings : I → IntegerBindings} {test value : I → Int} {tests : I → Nat}
-    (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (.tern guard yes no))
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
     {yc nc : RStore ctx.rs} (size : I → Nat) (dst : ident) (p : Control guard)
     (run : ∀ i, Control.EvalIn (bindings i) p (test i) (tests i))
     (wide : promoteInt (.ofCType sz sg) = .ofCType sz sg)
@@ -59,7 +60,7 @@ def certifyBranchIn {gs gb sz sg}
         (InRange (.ofCType sz sg) (value i) ∧ PTree.get dst le' = some (intValue (.ofCType sz sg) (value i))) ∧
         if h : test i ≠ 0 then yq (whenYes i h) le m tr le' m'
         else nq (whenNo i (Decidable.of_not_not h)) le m tr le' m') := by
-  refine ⟨branchCode p left.code right.code, branchBounds p left.bounds right.bounds,
+  refine ⟨resources.transfer rfl, branchCode p left.code right.code, branchBounds p left.bounds right.bounds,
     ⟨rfl, rfl, wide, run, left.original, right.original⟩, ?_⟩
   rintro i xi ge fn k e le m ⟨matched, ready⟩
   apply Executes.branch (extras := extras) (guardCost := ctx.store) (yesCost := yc) (noCost := nc)

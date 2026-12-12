@@ -1,3 +1,4 @@
+import LeanC.Construction
 import Examples.NativeArguments
 
 namespace Examples.NativeBinary
@@ -19,7 +20,7 @@ def rhs := Argument.integer (ctx := ctx 0) (extras := rules)
   (extra := (args.context (ctx 0).store).store) (size := size) .u32 (tempId 8) call
   (args.delivers .s32 _ _)
 
-def calculation (op : RingOp) := certifyBinaryIn (.ring op rfl) lhs rhs (tempId 14) (fun _ => tick)
+def calculation (op : RingOp) := certifyBinaryIn (resources := sourceResources) (.ring op rfl) lhs rhs (tempId 14) (fun _ => tick)
 
 theorem costs (op : RingOp) :
     (calculation op).steps.val 32 = 55 ∧ (calculation op).space.peak.val 32 = 3 ∧

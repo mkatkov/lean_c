@@ -78,7 +78,8 @@ preserve the first result, and widen each operand before addition. -/
 def certifyWideSumIn {l r : CExpr (ScopedDraft scope) CInt32Type}
     {lProof rProof : CExpr (ScopedDraft scope) CInt32Type → statement → Prop}
     {size : I → Nat} {lp rp : Entry I} {lq rq : I → temp_env → mem → Post}
-    (ctx : ScopedDraft scope) (extras : Rules ctx.rs) {lc rc : RStore ctx.rs}
+    (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof ctx (WideSum.source l r))
+    (extras : Rules ctx.rs) {lc rc : RStore ctx.rs}
     (left right dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (a : Certified (estimates ctx lc) extras l lProof size lp lq)
@@ -92,7 +93,7 @@ def certifyWideSumIn {l r : CExpr (ScopedDraft scope) CInt32Type}
       size (fun i xi g e le m => lp i xi g e le m ∧
         ∀ tr mid mem', lq i le m tr mid mem' → rp i xi g e mid mem')
       (WideSum.Result left right dst lq rq) := by
-  refine ⟨WideSum.code a.code b.code left right dst, WideSum.bounds a.bounds b.bounds,
+  refine ⟨resources.transfer rfl, WideSum.code a.code b.code left right dst, WideSum.bounds a.bounds b.bounds,
     ⟨rfl,rfl,a.original,b.original⟩,?_⟩
   rintro i xi g fn k e le m ⟨start,ready⟩
   unfold WideSum.context estimates
