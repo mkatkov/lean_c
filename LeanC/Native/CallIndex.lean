@@ -1,7 +1,7 @@
 import LeanC.CallIndex
 import LeanC.Native.ArrayConstruction
 import LeanC.Native.EffectfulIndex
-import LeanC.Native.IntegerCall
+import LeanC.Native.CallFrame
 
 namespace LeanC.Native.Aggregate.ArrayAccess.PreparedCall
 open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native.IntegerCall
@@ -55,24 +55,11 @@ theorem ready (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx
 
 theorem covered (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
     by exact standard_tick) : (h.assign size extras tick).Covered := by
-  let id := tempId (scope.length+1)
-  let layouts := access.layouts
-  let g := globalenv (linked body id layouts)
-  obtain ⟨initial,_⟩ := IntegerCall.initialized body id layouts
-  obtain ⟨e,m,alloc⟩ := allocate_frame g empty_env initial
-    [(tempId base.toNat,annotation (root u' tag v ds))]
-  have visible : PTree.get id e = none := by
-    refine (frame_lookup alloc ?_).trans (PTree.gempty _ _)
-    change id ∉ [tempId base.toNat]
-    intro here
-    have eq := tempId_injective (List.mem_singleton.mp here : tempId (scope.length+1) = _)
-    obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp base.declared
-    change base.toNat < scope.length at lt
-    omega
+  obtain ⟨e,m,alloc,link⟩ := access.callFrame body
   refine ⟨h.read.domain,?_⟩
   intro i
   obtain ⟨next,_,_,_,_,cells⟩ := access.initializedIn rfl alloc _ (h.read.valid i)
-  exact ⟨Main.noProviders,g,e,_,next,h.ready size extras tick _ (resolves body layouts visible)
+  exact ⟨Main.noProviders,_,e,_,next,h.ready size extras tick _ link
     ((bindings i).initialized scope) (cells _ _ (h.read.selected i))⟩
 
 end LeanC.Native.Aggregate.ArrayAccess.PreparedCall

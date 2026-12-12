@@ -30,17 +30,39 @@ def writable {kind : ScalarModel.ScalarKind}
     ∃ off, coordinates a.lower.val.1 a.lower.val.2.2 = some (off,.Full) ∧
       Mem.valid_access m (scalarChunk kind) b (zOfInt off) .Writable
 
+theorem writable_in {kind : ScalarModel.ScalarKind}
+    (a : FieldAccess base source path u' tag v ds (.plainRead kind))
+    {ge : genv} {e : CompCert4Lean.Cfrontend.Clight.env} {initial m : mem}
+    (same : ge.genv_cenv = a.lower.val.1)
+    (alloc : alloc_variables ge empty_env initial
+      [(tempId base.toNat,annotation (root u' tag v ds))] e m) :
+    a.writable ge e m initial.nextblock := by
+  let vars := [(tempId base.toNat,annotation (root u' tag v ds))]
+  have unique : (vars.map Prod.fst).Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩
+  obtain ⟨_,_,off,bf,live⟩ := a.lower.property.live same a.small alloc unique (n := 0) rfl
+  have full : bf = .Full := (read_layout a.readable_field live.slice).2
+  subst bf
+  exact ⟨same,(allocated_local alloc unique (n := 0) rfl).1,
+    off,by rw [← same]; exact live.measured,live.access a.readable_field .Writable⟩
+
 theorem fresh_writable {kind : ScalarModel.ScalarKind}
     (a : FieldAccess base source path u' tag v ds (.plainRead kind)) (initial : mem) :
     ∃ e m, a.writable a.globals e m initial.nextblock := by
   let vars := [(tempId base.toNat,annotation (root u' tag v ds))]
   obtain ⟨e,m,alloc⟩ := allocate_frame a.globals empty_env initial vars
-  have unique : (vars.map Prod.fst).Nodup := List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩
-  obtain ⟨_,_,off,bf,live⟩ := a.lower.property.live rfl a.small alloc unique (n := 0) rfl
-  have full : bf = .Full := (read_layout a.readable_field live.slice).2
-  subst bf
-  exact ⟨e,m,rfl,(allocated_local alloc unique (n := 0) rfl).1,
-    off,live.measured,live.access a.readable_field .Writable⟩
+  exact ⟨e,m,a.writable_in rfl alloc⟩
+
+theorem writable.unchanged {kind : ScalarModel.ScalarKind}
+    {field : FieldAccess base source path u' tag v ds (.plainRead kind)}
+    {ge e m b after} (dest : field.writable ge e m b)
+    (kept : Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after) :
+    field.writable ge e after b := by
+  obtain ⟨same,bound,off,coord,access⟩ := dest
+  refine ⟨same,bound,off,coord,?_,access.2⟩
+  intro byte within
+  have perm := access.1 byte within
+  have valid := Mem.perm_valid_block _ _ _ _ _ perm
+  exact (kept.unchanged_on_perm _ _ _ _ valid valid).mp perm
 
 /-- The same source offset determines the write, the frame condition
 and the subsequent load. An overlapping union member is outside the
@@ -81,6 +103,52 @@ private theorem outside {ty : Ctypes.type} {ce : composite_env}
   rw [InField,eq,(scalar_access ce kind).2.1]
   exact ⟨lo,hi⟩
 
+/-- The assignment step only requires the actual expression, its evaluated
+value and the conversion performed by Clight. The operand may have run
+earlier code to produce that value in the current memory. -/
+theorem write_step {ge e m b le} {arg : expr} {raw : val}
+    (x : d.Value) (dest : field.writable ge e m b)
+    (rep : ScalarResult d (d.observe x) (scalarDatum d.kind (d.stored x)))
+    (eval : ExactValue ge e le m arg raw)
+    (cast : Cop.sem_cast raw (typeof arg) (qualifiedScalar d.kind false) m =
+      some (scalarDatum d.kind (d.stored x)))
+    (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
+    (n : Nat) (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls) fn k :
+    Executes (required extras) (withExtras oneStepCosts ctx.store) n xi ge fn k e le m
+      (.Sassign field.lower.val.2.2 arg) (field.storePost x b le m) := by
+  obtain ⟨envEq,bound,off,coord,access⟩ := dest
+  obtain ⟨_,_,slice,_,within,measured,loc⟩ := field.lower.property.exact ge envEq
+  rw [envEq] at measured
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coord.symm.trans measured))
+  have unsigned := within.unsigned (envEq.symm ▸ field.small)
+  have ty : typeof field.lower.val.2.2 = qualifiedScalar d.kind false :=
+    field.lower.property.targetType.trans (read_layout field.readable_field slice).1
+  have mode : access_mode (typeof field.lower.val.2.2) = .By_value (scalarChunk d.kind) := by
+    rw [ty]; exact (scalar_access ge.genv_cenv d.kind).1
+  have range := d.stored_range x
+  have readback := field.plain_observe range
+  rw [← ty] at cast
+  obtain ⟨after,stored⟩ := Mem.valid_access_store _ _ _ _ (scalarDatum d.kind (d.stored x)) access
+  have step := Heap.assign_step (loc bound le m) mode eval cast
+    (by rw [unsigned]; exact stored) xi fn k (after := after)
+  refine Executes.store (ctx := ctx) (extras := extras) stored step ?_ _
+  refine ⟨rfl,rfl,rep,readback,off,field.located coord,stored,outside ty stored,?_⟩
+  intro ge' e' same binding
+  have load : Mem.load (scalarChunk d.kind) after b (zOfInt off) =
+      some (scalarDatum d.kind (d.stored x)) := by
+    rw [Mem.load_store_same _ _ _ _ _ _ stored,scalar_roundtrip range]
+  refine ⟨⟨same,binding,off,coord,Mem.store_valid_access_1 _ _ _ _ _ _ stored _ _ _ _ access⟩,
+    ⟨same,range,binding,coord,load⟩,?_⟩
+  obtain ⟨_,_,slice',fits',_,whereAt,here⟩ := field.lower.property.exact ge' same
+  rw [same] at whereAt
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coord.symm.trans whereAt))
+  obtain ⟨_,read,_,result⟩ := read_at slice' fits' unsigned (fun t => here binding t after)
+    field.lower.property.targetType field.readable_field (raw := d.stored x) range load
+  have src := readback
+  rw [observe,field.located coord,Option.bind_some] at src
+  cases Option.some.inj (src.symm.trans read)
+  exact result
+
 /-- A fresh or previously written member. The supplied operand already
 contains any destination conversion, verified in the source domain. -/
 def PreparedStore.assign (h : field.PreparedStore ctx rhs)
@@ -97,40 +165,12 @@ def PreparedStore.assign (h : field.PreparedStore ctx rhs)
   let arg := certifyScalarExpr rhs.inScope
   refine ⟨h.resources.transfer rfl,.Sassign field.lower.val.2.2 arg.val,oneStepCosts,
     ⟨field.lower.property,field.readable_field,field.small,_,arg.property,rfl⟩,?_⟩
-  rintro i xi ge fn k e le m ⟨ints,envEq,bound,off,coord,access⟩
-  obtain ⟨_,_,slice,_,within,measured,loc⟩ := field.lower.property.exact ge envEq
-  rw [envEq] at measured
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coord.symm.trans measured))
-  have unsigned := within.unsigned (envEq.symm ▸ field.small)
-  have ty : typeof field.lower.val.2.2 = qualifiedScalar d.kind false :=
-    field.lower.property.targetType.trans (read_layout field.readable_field slice).1
-  have mode : access_mode (typeof field.lower.val.2.2) = .By_value (scalarChunk d.kind) := by
-    rw [ty]; exact (scalar_access ge.genv_cenv d.kind).1
+  rintro i xi ge fn k e le m ⟨ints,dest⟩
   obtain ⟨v',rep,eval⟩ := (arg.property.evaluate i).result
   cases scalar_stored rep
-  have range := d.stored_range (value i)
-  have cast := scalar_cast d range m
-  rw [← arg.property.type_correct,← ty] at cast
-  obtain ⟨after,stored⟩ := Mem.valid_access_store _ _ _ _ (scalarDatum d.kind (d.stored (value i))) access
-  have step := Heap.assign_step (loc bound le m) mode (eval ints ge e m) cast
-    (by rw [unsigned]; exact stored) xi fn k (after := after)
-  refine Executes.store (ctx := ctx) (extras := extras) stored step ?_ _
-  refine ⟨rfl,rfl,rep,h.readback i,off,field.located coord,stored,outside ty stored,?_⟩
-  intro ge' e' same binding
-  have load : Mem.load (scalarChunk d.kind) after (blocks i) (zOfInt off) =
-      some (scalarDatum d.kind (d.stored (value i))) := by
-    rw [Mem.load_store_same _ _ _ _ _ _ stored,scalar_roundtrip range]
-  refine ⟨⟨same,binding,off,coord,Mem.store_valid_access_1 _ _ _ _ _ _ stored _ _ _ _ access⟩,
-    ⟨same,range,binding,coord,load⟩,?_⟩
-  obtain ⟨_,_,slice',fits',_,whereAt,here⟩ := field.lower.property.exact ge' same
-  rw [same] at whereAt
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coord.symm.trans whereAt))
-  obtain ⟨_,read,_,result⟩ := read_at slice' fits' unsigned (fun t => here binding t after)
-    field.lower.property.targetType field.readable_field (raw := d.stored (value i)) range load
-  have src := h.readback i
-  rw [observe,field.located coord,Option.bind_some] at src
-  cases Option.some.inj (src.symm.trans read)
-  exact result
+  have cast := scalar_cast d (d.stored_range (value i)) m
+  rw [← arg.property.type_correct] at cast
+  exact write_step (value i) dest rep (eval ints ge e m) cast ctx extras _ xi fn k
 
 theorem PreparedStore.covered (h : field.PreparedStore ctx rhs)
     (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]

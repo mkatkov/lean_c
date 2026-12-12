@@ -82,10 +82,10 @@ end ScalarCost
 
 /-- Charge both expressions and the store, using the same rule for
 an indirect destination and a member selected from a local. -/
-theorem constantAssignment {scope : List Type} {α β : Type} [IsCType α] [IsCType β]
+theorem fixedAssignment {scope : List Type} {α β : Type} [IsCType α] [IsCType β]
     {dst : CExpr (ScopedDraft scope) α} {arg : CExpr (ScopedDraft scope) β}
-    (left : ∀ n, exprTimeFn dst n = exprTimeFn dst 0 ∧ exprMemFn dst n = 0)
-    (right : arg.scalarCost) :
+    (left : ∀ n, exprTimeFn dst n = exprTimeFn dst 0 ∧ exprMemFn dst n = exprMemFn dst 0)
+    (right : ∀ n, exprTimeFn arg n = exprTimeFn arg 0 ∧ exprMemFn arg n = exprMemFn arg 0) :
     ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) dst (storeRhs arg) := by
   refine .derive ⟨⟨True.intro,?_⟩,?_⟩
@@ -98,9 +98,20 @@ theorem constantAssignment {scope : List Type} {α β : Type} [IsCType α] [IsCT
     exact Nat.le_refl _
   · apply constant_cells
     intro n
-    change max ((dst.resource scratch).val n) (max ((arg.resource scratch).val n) 0) ≤ _
-    rw [(dst.standard n).2,(arg.standard n).2,(right n).2.1,(left n).2]
-    simp only [Nat.max_self,Nat.zero_le]
+    change max ((dst.resource scratch).val n) (max ((arg.resource scratch).val n) 0) ≤
+      max ((dst.resource scratch).val 0) (max ((arg.resource scratch).val 0) 0)
+    rw [(dst.standard n).2,(dst.standard 0).2,(arg.standard n).2,(arg.standard 0).2,
+      (right n).2,(left n).2]
+    exact Nat.le_refl _
+
+theorem constantAssignment {scope : List Type} {α β : Type} [IsCType α] [IsCType β]
+    {dst : CExpr (ScopedDraft scope) α} {arg : CExpr (ScopedDraft scope) β}
+    (left : ∀ n, exprTimeFn dst n = exprTimeFn dst 0 ∧ exprMemFn dst n = 0)
+    (right : arg.scalarCost) :
+    ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) dst (storeRhs arg) := by
+  exact fixedAssignment (fun n => ⟨(left n).1,(left n).2.trans (left 0).2.symm⟩)
+    fun n => ⟨(right n).1,(right n).2.1.trans (right 0).2.1.symm⟩
 
 end CExpr
 

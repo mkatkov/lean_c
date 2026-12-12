@@ -1,0 +1,94 @@
+import Examples.SourceCallStore
+import Examples.NativeStore
+import Examples.NativeArguments
+import LeanC.Native.CallOffset
+
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource LeanC.Native.Aggregate
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+namespace Examples.MemberCall
+open Examples.NativeComposite Examples.NativeUpdates Examples.MemberStore
+
+def delivered := store.storeReload (fun _ => 64) .nil both
+
+theorem monitored : selected.PreparedCallStore quiet (.integer rhs.term) bindings
+    (fun i => i.2.val) "negate" negate :=
+  ⟨⟨⟨call.arg.resources.transfer rfl,call.arg.domain,call.arg.defined⟩,
+    call.resources.transfer rfl⟩,store.resources.transfer rfl⟩
+
+private theorem silent (n : Nat) : Tick (required rules) (withExtras oneStepCosts quiet.store) n := by
+  intro s t same
+  have h := standard_tick n s t same
+  exact ⟨h.1,h.2.1,Nat.zero_le _,trivial⟩
+
+local instance (b : Nat) : Supports (Parameters.frameHistory b) rules quiet.store :=
+  inferInstanceAs (Supports (Parameters.frameHistory b) Examples.NativeVolatile.rules
+    (Examples.NativeVolatile.ctx 0).store)
+
+def limited := monitored.storeReload (fun _ => 64) rules (both.transfer rfl) silent
+
+theorem same_code : limited.val = delivered.val := rfl
+
+end Examples.MemberCall
+
+namespace Examples.HeapCall
+open Examples.NativeHeap Examples.NativeOffset
+
+def rightSide := store.storeReload size .nil both
+def pastEnd := (endAddress.covered size .nil).deliver
+def start := (backToStart.covered size .nil).deliver
+def read := (readFirst.covered size .nil).deliver
+def shiftedPair := writeFirst.storeReload size .nil again
+
+theorem target_costs (n : Nat) :
+    let ids := fun _ => Heap.Pointer.callBlocks slots negate
+    let a := store.assign size .nil ids
+    let b := writeFirst.assign size .nil ids
+    let c := readFirst.assign size .nil ids
+    a.steps.val n = 11 ∧ b.steps.val n = 10 ∧ c.steps.val n = 10 ∧
+      b.space.peak.val n = 8 ∧ b.space.retained.val n = 0 :=
+  ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+
+/-- Specialize the delivered theorem to the promised source value. The
+two frames are transient. The heap element survives the second call. -/
+theorem run (i : Input) :
+    let ids := Heap.Pointer.callBlocks slots negate
+    let result := convertInt .u16 i.val
+    ∃ ge e le m,
+      past.Ready ((bindings i).inScope slots) ids (handle i) 0 le m ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let beginAt := state.State fn shiftedPair.val k e le m
+        Total xi ge beginAt fun xs last =>
+          (∃ prepared written after output,
+            Mem.unchanged_on (fun b _ => Mem.valid_block m b) m prepared ∧
+            Heap.Store ids prepared (handle i) (first i) result written ∧
+            Mem.unchanged_on (fun b _ => Mem.valid_block written b) written after ∧
+            Heap.Initialized ids after (handle i) (first i) result ∧
+            last = .State fn .Sskip k e output after ∧
+            (PTree.get (tempId slots.length) output).bind (readBack element.kind) = some result) ∧
+          Budget beginAt xs last 22 8 0 ∧ events xs = E0 := by
+  intro ids result
+  obtain ⟨_,ge,e,le,m,pre⟩ := shiftedPair.property.2.1.initialized i
+  refine ⟨ge,e,le,m,pre.2.1,?_⟩
+  intro xi fn k beginAt
+  apply Total.weaken (shiftedPair.property.2.2.2.2.2 i xi ge fn k e le m pre)
+  rintro xs last ⟨⟨out,after,eq,t,u,mid,written,tr,store,read⟩,time,space,_⟩
+  obtain ⟨_,_,_,prepared,rfl,⟨⟨rfl,same,_⟩,_⟩,rfl,_,_,put,_,agree,_⟩ := store
+  obtain ⟨_,_,_,_,rfl,⟨⟨rfl,preserved,_⟩,_⟩,rfl,rfl,_,got,_⟩ := read
+  have initialized := (agree.unchanged preserved) (handle i) (first i) (readFirst.known i)
+  refine ⟨⟨prepared,written,_,out,same,?_,preserved,?_,eq,?_⟩,⟨time,space.space,space.exit⟩,tr⟩
+  · rw [show result = element.stored (convertInt .u16 i.val) from (observed i).symm]
+    exact put
+  · rw [observed] at initialized
+    exact initialized
+  · rw [show result = element.stored (convertInt .u16 i.val) from (observed i).symm]
+    exact got
+
+end Examples.HeapCall

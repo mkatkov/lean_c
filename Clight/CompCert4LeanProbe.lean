@@ -4,6 +4,7 @@ import Examples.SourceComplexity
 import Examples.NativeResize
 import Examples.NativeStore
 import Examples.NativeCallIndex
+import Examples.NativeCallStore
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1097,3 +1098,69 @@ end LeanCPortCheck
 #print axioms Examples.SourceCall.target_costs
 #print axioms Examples.SourceCall.checkedRead
 #print axioms Examples.SourceCall.same_code
+#print axioms LeanC.CExpr.fixedAssignment
+#print axioms LeanC.Native.Resource.Argument.thenUse
+#print axioms LeanC.Native.Resource.testedValue
+#print axioms LeanC.Native.IntegerCall.convertedFixed
+#print axioms LeanC.Native.IntegerCall.initial
+#print axioms LeanC.Native.IntegerCall.Prepared.asRhs
+#print axioms LeanC.Native.IntegerCall.Prepared.assigned
+#print axioms LeanC.Native.Aggregate.DeclaredPath.callFrame
+#print axioms LeanC.Native.Aggregate.FieldAccess.writable_in
+#print axioms LeanC.Native.Aggregate.FieldAccess.writable.unchanged
+#print axioms LeanC.Native.Aggregate.FieldAccess.write_step
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareCallStore
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareCallStoreConstant
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallStore.reload
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallStore.assign
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallStore.covered
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallStore.storeReload
+#print axioms LeanC.Native.Heap.Realizes.unchanged
+#print axioms LeanC.Native.Heap.Agrees.unchanged
+#print axioms LeanC.Native.Heap.Pointer.Ready.unchanged
+#print axioms LeanC.Native.Heap.Pointer.Address.ofBound
+#print axioms LeanC.Native.Heap.Pointer.prepareCallStore
+#print axioms LeanC.Native.Heap.Pointer.prepareCallStoreConstant
+#print axioms LeanC.Native.Heap.Pointer.PreparedCallStore.updated
+#print axioms LeanC.Native.Heap.Pointer.PreparedCallStore.reload
+#print axioms LeanC.Native.Heap.Pointer.PreparedCallStore.assign
+#print axioms LeanC.Native.Heap.Pointer.PreparedCallStore.covered
+#print axioms LeanC.Native.Heap.Pointer.PreparedCallStore.storeReload
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepare
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.fixed
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareConstant
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.memberFixed
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareRead
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareStore
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareReadConstant
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.prepareStoreConstant
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreAt.reload
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.assign
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.covered
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.Read.assign
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.Read.covered
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreAt.assign
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreAt.covered
+#print axioms LeanC.Native.Heap.Pointer.CallOffset.StoreAt.storeReload
+#print axioms Examples.MemberCall.store
+#print axioms Examples.MemberCall.both
+#print axioms Examples.MemberCall.result
+#print axioms Examples.MemberCall.delivered
+#print axioms Examples.MemberCall.limited
+#print axioms Examples.MemberCall.same_code
+#print axioms Examples.HeapCall.store
+#print axioms Examples.HeapCall.both
+#print axioms Examples.HeapCall.backToStart
+#print axioms Examples.HeapCall.writeFirst
+#print axioms Examples.HeapCall.again
+#print axioms Examples.HeapCall.observed
+#print axioms Examples.HeapCall.endAddress
+#print axioms Examples.HeapCall.noCellAtEnd
+#print axioms Examples.HeapCall.pair_fits_iff
+#print axioms Examples.HeapCall.rightSide
+#print axioms Examples.HeapCall.pastEnd
+#print axioms Examples.HeapCall.start
+#print axioms Examples.HeapCall.read
+#print axioms Examples.HeapCall.shiftedPair
+#print axioms Examples.HeapCall.target_costs
+#print axioms Examples.HeapCall.run

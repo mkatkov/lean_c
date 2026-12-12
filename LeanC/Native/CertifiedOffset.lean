@@ -23,7 +23,7 @@ variable {scope : List Type} {d : ScalarDecl} {a : CExpr (ScopedDraft scope) (CP
     {I : Type u} {bindings : I → IntegerBindings} {start pos tests : I → Nat}
     {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
 
-private theorem testedValue [SupportsPure extras ctx.store] {n limit : Nat} {xi : ExternalCalls}
+theorem testedValue [SupportsPure extras ctx.store] {n limit : Nat} {xi : ExternalCalls}
     {ge : genv} {fn : function} {k : cont} {e : env} {le le' : temp_env} {m : mem}
     {code : statement} {post : Post}
     (steps : Silent xi ge (n+1) (.State fn code k e le m) (.State fn .Sskip k e le' m))

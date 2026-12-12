@@ -59,19 +59,21 @@ structure Address (ids : Blocks) (ref : CDynamicMemoryBlock h ⟨d,count⟩)
   endStore : pos = count.toNat → ∀ chunk v after,
     Mem.storev chunk m (ptrValue d (ids ref.id) pos) v ≠ some after
 
-theorem address (ev : EvalIn bindings count.toNat start path pos tests)
-    (ready : Ready path bindings ids ref start le m) : Address ids ref pos m := by
-  have bound := ev.bounds.2.1
-  have unsigned := ready.world.unsigned ref bound
+theorem Address.ofBound (world : Realizes h ids m) (bound : pos ≤ count.toNat) : Address ids ref pos m := by
+  have unsigned := world.unsigned ref bound
   refine ⟨bound, unsigned, ?_, ?_, ?_, ?_⟩
   · rw [← unsigned]
-    exact ready.world.weak_valid ref bound
+    exact world.weak_valid ref bound
   · rw [← unsigned]
-    exact ready.world.valid_address ref bound
+    exact world.valid_address ref bound
   · rintro rfl _ _ _ _ ptr
-    exact ready.world.one_past_unreadable ref ptr
+    exact world.one_past_unreadable ref ptr
   · rintro rfl
-    exact ready.world.one_past_unwritable ref
+    exact world.one_past_unwritable ref
+
+theorem address (ev : EvalIn bindings count.toNat start path pos tests)
+    (ready : Ready path bindings ids ref start le m) : Address ids ref pos m :=
+  .ofBound ready.world ev.bounds.2.1
 
 def loadCode (d : ScalarDecl) (p : expr) := expr.Ederef p (scalarExprType d)
 

@@ -47,12 +47,12 @@ theorem SequenceProof.transfer {next : ScopedDraft scope}
   rw [same]
   exact h.accepted
 
-private abbrev limits (scope : List Type) :=
+abbrev constantLimits (scope : List Type) :=
   ((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring (.memory MemoryComplexity_O1)
 
-theorem ResourceProof.seqConstant (p : ResourceProof (limits scope) a left)
-    (q : ResourceProof (limits scope) b right) :
-    SequenceProof (limits scope) a left b right := by
+theorem ResourceProof.seqConstant (p : ResourceProof (constantLimits scope) a left)
+    (q : ResourceProof (constantLimits scope) b right) :
+    SequenceProof (constantLimits scope) a left b right := by
   refine ⟨p,q,⟨⟨True.intro,?_⟩,?_⟩⟩
   · obtain ⟨c,n,h⟩ := p.accepted.1.2
     obtain ⟨d,m,k⟩ := q.accepted.1.2

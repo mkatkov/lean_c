@@ -67,7 +67,6 @@ theorem returns [Supports (frameHistory (bytes k)) extras ctx.store]
     (out := intValue r (y i)) (post := post r y i _ m) amount read cast
     ⟨rfl,frame.preserves,rfl⟩ (size i) xi
 
-
 def symbols (key : String) (id : ident) (other : String) :=
   if other = key then some id else none
 
@@ -96,12 +95,13 @@ theorem original :
 theorem eval {i le m tr last after vs}
     (run : (h.args size extras).Eval i le m tr last after vs) :
     tr = E0 ∧ after = m ∧ vs = [intValue k (convertInt k (x i))] ∧
-    IntegerMatches ((bindings i).inScope scope) last := by
+    IntegerMatches ((bindings i).inScope scope) last ∧
+    ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le := by
   obtain ⟨_,_,_,_,_,_,⟨⟨rfl,rfl,kept,rfl⟩,z,held,rfl⟩,⟨rfl,rfl,rfl,rfl⟩,_,rfl,rfl⟩ := run
   obtain ⟨_,evidence⟩ := h.arg.defined i
   have eq := held.unique (y := x i) ⟨evidence.range,PTree.gss _ _ _⟩
   subst z
-  exact ⟨rfl,rfl,rfl,kept⟩
+  exact ⟨rfl,rfl,rfl,kept,fun _ ne => PTree.gso _ _ ne⟩
 
 variable [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
@@ -115,16 +115,16 @@ def call (h : Prepared ctx tree bindings x name body) (id dst : ident)
     (fun _ => tick _) (returns size extras body)
     (by rintro i _ _ _ _ _ ⟨_,_,rfl⟩; exact ⟨_,(body.evaluates i).range,rfl⟩)
 
-
 def entry (body : Body k r x y) (scope : List Type) (bindings : I → IntegerBindings)
     (id : ident) : Entry I := fun i _ g e le _ =>
   Resolves g e id (.Internal (fn body)) [intType k] (intType r) ∧
     IntegerMatches ((bindings i).inScope scope) le
 
 def result (r : IntKind) (scope : List Type) (bindings : I → IntegerBindings)
-    (y : I → Int) (i : I) (_ : temp_env) (m : mem) : Post := fun tr last after =>
+    (y : I → Int) (i : I) (le : temp_env) (m : mem) : Post := fun tr last after =>
   tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
     IntegerMatches ((bindings i).inScope scope) last ∧
+    (∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le) ∧
     HoldsInt last (tempId scope.length) r (y i)
 
 /-- The code uses the first fresh slot for the argument and overwrites it
@@ -144,11 +144,12 @@ def assign (h : Prepared ctx tree bindings x name body) (id : ident)
   rintro i xi g f cont e le m ⟨link,matched⟩
   apply Total.weaken (c.execute i xi g f cont e le m ⟨link,⟨matched,?_⟩,?_⟩)
   · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,returned⟩,tr,rfl⟩,cost⟩
-    obtain ⟨first,rfl,_,kept⟩ := h.eval size extras ev
+    obtain ⟨first,rfl,_,kept,unchanged⟩ := h.eval size extras ev
     rw [first] at tr
-    refine ⟨⟨_,_,eq,tr,same,?_,(body.evaluates i).range,?_⟩,cost⟩
+    refine ⟨⟨_,_,eq,tr,same,?_,?_,(body.evaluates i).range,?_⟩,cost⟩
     · intro j t z found
       exact (PTree.gso _ _ ((bindings i).fresh scope j t z found)).trans (kept j t z found)
+    · exact fun other ne => (PTree.gso _ _ ne).trans (unchanged other ne)
     · exact (PTree.gss _ _ _).trans (congrArg some returned)
   · intro _ _ _ _ _
     refine ⟨trivial,?_⟩
@@ -156,19 +157,18 @@ def assign (h : Prepared ctx tree bindings x name body) (id : ident)
     rfl
   · exact fun _ _ _ _ ev => (h.eval size extras ev).2.2.1
 
-
 def operand (h : Prepared ctx tree bindings x name body) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
   Argument.scalar (d := .integer (.fixed r)) (ctx := ctx) (extras := extras) (size := size)
     (extra := ((h.args size extras).context ctx.store).store)
     (tempId scope.length) (h.assign size extras id tick)
-    (by rintro i _ _ _ _ _ ⟨_,_,_,held⟩; exact ⟨_,held⟩)
+    (by rintro i _ _ _ _ _ ⟨_,_,_,_,held⟩; exact ⟨_,held⟩)
 
 theorem observed (id : ident) {i le m tr last after z}
     (run : (h.operand size extras id tick).post i le m tr last after z) :
     tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
     IntegerMatches ((bindings i).inScope scope) last ∧ z = y i := by
-  obtain ⟨⟨silent,same,kept,held⟩,range,read⟩ := run
+  obtain ⟨⟨silent,same,kept,_,held⟩,range,read⟩ := run
   exact ⟨silent,same,kept,(held.unique (y := z) ⟨range,read⟩).symm⟩
 
 end Prepared
@@ -189,6 +189,12 @@ theorem initialized (body : Body k r x y) (id : ident) (layouts : program) :
   intro key v here
   cases here with
   | tail _ later => cases later
+
+/-- Use the actual initial image when constructing caller storage.
+All later allocations are distinct from the function block. -/
+def initial (body : Body k r x y) (id : ident) (layouts : program) :=
+  (Genv.init_mem (Static.image (linked body id layouts))).get
+    (Option.isSome_iff_exists.mpr (initialized body id layouts))
 
 theorem Prepared.covered (h : Prepared ctx tree bindings x name body) (id : ident)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
