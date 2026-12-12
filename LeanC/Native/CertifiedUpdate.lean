@@ -33,6 +33,39 @@ def updatePost (slot : Nat) (first : Selection) (ce : composite_env) (a : expr) 
       PTree.get (tempId slot) e = some (b, annotation first) →
       ExactValue ge e temps after a (intValue (bitResultKind k w) (windowValue k.signed w x))
 
+/-- The final assignment accepts any operand proved to deliver this
+integer in the current state. A call may have changed the memory and
+temporary environment before this step. -/
+theorem bitUpdateStep (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    [Supports storeHistory extras ctx.store] (size : Nat)
+    (cert : PathCorrect base source path u' tag v ds ce out)
+    (small : FitsPointer ce (annotation (root u' tag v ds)))
+    (ok : readable out.1 = some (.sliceRead k w))
+    {raw x : Int} {src : IntKind} {arg : expr} {ge e le m b off bf}
+    (ready : InitializedAt base.toNat (root u' tag v ds) ce out.2 (.sliceRead k w) raw ge e m b off bf)
+    (writable : Mem.valid_access m (readChunk (.sliceRead k w)) b (zOfInt off) .Writable)
+    (ty : typeof arg = intType src) (inRange : InRange src x)
+    (eval : ExactValue ge e le m arg (intValue src x))
+    (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls) (fn : function) (c : cont) :
+    Executes (required extras) (withExtras oneStepCosts ctx.store) size xi ge fn c e le m
+      (.Sassign out.2 arg) (updatePost base.toNat (root u' tag v ds) ce out.2 k w x b le m) := by
+  obtain ⟨envEq,init,binding,coords,load⟩ := ready
+  obtain ⟨_, _, slice, fits, range, measured, loc⟩ := cert.exact ge envEq
+  rw [envEq] at measured
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coords.symm.trans measured))
+  have unsigned := range.unsigned (envEq.symm ▸ small)
+  obtain ⟨after, written, step⟩ := Packed.update_at slice fits (loc binding le m) cert.targetType ok init
+    (by rw [Mem.loadv, unsigned]; exact load) (by rw [unsigned]; exact writable)
+    ty inRange eval
+  obtain ⟨_, stored⟩ := written.store
+  refine Executes.store (ctx := ctx) (extras := extras) stored (step xi fn c) ?_ _
+  refine ⟨rfl, rfl, off, bf, coords, written, ?_⟩
+  intro ge' e' temps envEq' binding'
+  obtain ⟨_, _, _, _, _, measured', loc'⟩ := cert.exact ge' envEq'
+  rw [envEq'] at measured'
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coords.symm.trans measured'))
+  exact written.read (loc' binding' temps after)
+
 /-- Clight assignment is a statement over two existing source expressions.
 The left operand supplies the registered path. The right operand supplies
 a checked integer expression that may depend on the input. -/
@@ -54,22 +87,9 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
       (fun i le m => updatePost base.toNat (root u' tag v ds) ce out.2 k w (value i.1) i.2 le m) := by
   let arg := certifyInteger rhs
   refine ⟨resources.transfer rfl, .Sassign out.2 arg.val, oneStepCosts, ⟨cert, ok, small, _, arg.property, rfl⟩, ?_⟩
-  rintro ⟨i, b⟩ xi ge fn c e le m ⟨matchesEnv, off, bf, ⟨envEq, init, binding, coords, load⟩, writable⟩
-  obtain ⟨_, _, slice, fits, range, measured, loc⟩ := cert.exact ge envEq
-  rw [envEq] at measured
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coords.symm.trans measured))
-  have unsigned := range.unsigned (envEq.symm ▸ small)
-  obtain ⟨inRange, _, eval⟩ := arg.property.evaluate i
-  obtain ⟨after, written, step⟩ := Packed.update_at slice fits (loc binding le m) cert.targetType ok init
-    (by rw [Mem.loadv, unsigned]; exact load) (by rw [unsigned]; exact writable)
-    arg.property.type_correct inRange (eval matchesEnv ge e m)
-  obtain ⟨_, stored⟩ := written.store
-  refine Executes.store (ctx := ctx) (extras := extras) stored (step xi fn c) ?_ _
-  refine ⟨rfl, rfl, off, bf, coords, written, ?_⟩
-  intro ge' e' temps envEq' binding'
-  obtain ⟨_, _, _, _, _, measured', loc'⟩ := cert.exact ge' envEq'
-  rw [envEq'] at measured'
-  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coords.symm.trans measured'))
-  exact written.read (loc' binding' temps after)
+  rintro ⟨i,b⟩ xi ge fn c e le m ⟨matchesEnv,_,_,ready,writable⟩
+  obtain ⟨inRange,_,eval⟩ := arg.property.evaluate i
+  exact bitUpdateStep ctx extras (size i) cert small ok ready writable
+    arg.property.type_correct inRange (eval matchesEnv ge e m) xi fn c
 
 end LeanC.Native.Resource

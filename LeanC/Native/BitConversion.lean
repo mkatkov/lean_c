@@ -1,3 +1,4 @@
+import LeanC.PackedStore
 import LeanC.Native.BitAssign
 
 namespace LeanC.Native.Aggregate
@@ -17,20 +18,10 @@ namespace Packed
 private theorem smaller (x y : Int) (lo : 0 ≤ x) (le : x ≤ y) : shiftScale x ∣ shiftScale y :=
   ⟨shiftScale (y-x), by rw [scale_mul lo (by omega), show x + (y-x) = y by omega]⟩
 
-private theorem window_congr {x y w : Int} (s : Bool) (eq : x % shiftScale w = y % shiftScale w) :
-    windowValue s w x = windowValue s w y := by
-  let b := windowBase s w
-  change (x-b).fmod (shiftScale w) + b = (y-b).fmod (shiftScale w) + b
-  have pos := Int.le_of_lt (scale_pos w)
-  rw [Int.fmod_eq_emod_of_nonneg _ pos, Int.fmod_eq_emod_of_nonneg _ pos, Int.sub_emod, eq,
-    ← Int.sub_emod]
-
 variable {k : IntKind} {w : Nat} {sz : intsize} {sg : signedness}
 
-private theorem cast_window (n : 0 < w ∧ (w : Int) ≤ width k) (limit : width k ≤ 32) (x : Int) :
-    windowValue k.signed w (intOfZ (Int.unsigned (word (convertInt (bitResultKind k w) x)))) =
-      windowValue k.signed w x := by
-  apply window_congr
+theorem convert_low (n : 0 < w ∧ (w : Int) ≤ width k) (limit : width k ≤ 32) (x : Int) :
+    (convertInt (bitResultKind k w) x % 4294967296) % shiftScale w = x % shiftScale w := by
   have d : shiftScale w ∣ span (bitResultKind k w) := by
     have eq : span (bitResultKind k w) = shiftScale (width k) := by
       rw [bitResultKind]
@@ -38,11 +29,17 @@ private theorem cast_window (n : 0 < w ∧ (w : Int) ≤ width k) (limit : width
     rw [eq]
     exact smaller _ _ (by omega) n.2
   have full : shiftScale w ∣ 4294967296 := smaller _ 32 (by omega) (by omega)
+  rw [Int.emod_emod_of_dvd _ full,← Int.emod_emod_of_dvd _ d,convert_mod,
+    Int.emod_emod_of_dvd _ d]
+
+private theorem cast_window (n : 0 < w ∧ (w : Int) ≤ width k) (limit : width k ≤ 32) (x : Int) :
+    windowValue k.signed w (intOfZ (Int.unsigned (word (convertInt (bitResultKind k w) x)))) =
+      windowValue k.signed w x := by
+  apply window_eq
   rw [word, Int.unsigned_repr_eq_proof]
   change intOfZ (zOfInt (intOfZ (zOfInt (convertInt (bitResultKind k w) x)) % 4294967296)) %
     shiftScale w = _
-  rw [intOfZ_zOfInt, intOfZ_zOfInt, Int.emod_emod_of_dvd _ full, ← Int.emod_emod_of_dvd _ d,
-    convert_mod, Int.emod_emod_of_dvd _ d]
+  rw [intOfZ_zOfInt,intOfZ_zOfInt,convert_low n limit]
 
 /-- An integer expression of any supported width is cast to the actual
 lvalue type before assignment. The low bits, interpreted with the declared

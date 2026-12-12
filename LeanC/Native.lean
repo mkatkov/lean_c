@@ -22,6 +22,7 @@ import LeanC.Native.IntegerPair
 import LeanC.Native.DoubleCallStore
 import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldConstruction
+import LeanC.Native.PackedCall
 import LeanC.Native.StoreReload
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic

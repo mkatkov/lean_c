@@ -158,7 +158,7 @@ theorem resolved : Resolves envBoth empty_env (tempId 5) (.Internal fn) [] (intT
   ⟨rfl,rfl,tempId 3,rfl,rfl⟩
 
 /-- Wrong parameter lists, return types and definitions are ruled out
-by the linked program, including for a caller with the same name map. -/
+by the linked program, including for a caller with the same slot mapping. -/
 theorem signature_iff (fd : fundef) (args : List CompCert4Lean.Cfrontend.Ctypes.type)
     (ret : CompCert4Lean.Cfrontend.Ctypes.type) :
     Resolves envBoth empty_env (tempId 5) fd args ret ↔

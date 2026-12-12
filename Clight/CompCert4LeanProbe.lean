@@ -7,6 +7,7 @@ import Examples.NativeCallIndex
 import Examples.NativeCallStore
 import Examples.NativeDoubleCall
 import LeanC.Program
+import Examples.NativePackedCall
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -1208,3 +1209,36 @@ end LeanCPortCheck
 #print axioms LeanC.ProgramMeetsSpec.same_slot
 #print axioms LeanC.callResolves.ref
 #print axioms LeanC.callResolves.signature_eq
+#print axioms LeanC.Native.Aggregate.Packed.bit
+#print axioms LeanC.Native.Aggregate.Packed.range
+#print axioms LeanC.Native.Aggregate.Packed.window_eq
+#print axioms LeanC.Native.Aggregate.Packed.read
+#print axioms LeanC.Native.Aggregate.Packed.neighbor
+#print axioms LeanC.Native.Aggregate.Packed.inserted
+#print axioms LeanC.Native.Aggregate.Packed.Written.exactStore
+#print axioms LeanC.Native.Aggregate.Packed.convert_low
+#print axioms LeanC.Native.Aggregate.FieldAccess.point_eq
+#print axioms LeanC.Native.Aggregate.FieldAccess.admits
+#print axioms LeanC.Native.Aggregate.FieldAccess.afterUpdate
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedUpdate.reload
+#print axioms LeanC.Native.Aggregate.FieldAccess.Neighbor.read
+#print axioms LeanC.Native.Resource.bitUpdateStep
+#print axioms LeanC.Native.Aggregate.FieldAccess.initialized_after
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedUpdate.storeReload
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareCallUpdate
+#print axioms LeanC.Native.Aggregate.FieldAccess.prepareCallUpdateConstant
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallUpdate.reload
+#print axioms LeanC.Native.Aggregate.FieldAccess.preserveCarrier
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallUpdate.assign
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallUpdate.covered
+#print axioms LeanC.Native.Aggregate.FieldAccess.PreparedCallUpdate.storeReload
+#print axioms Examples.PackedCall.update
+#print axioms Examples.PackedCall.checked
+#print axioms Examples.PackedCall.plain
+#print axioms Examples.PackedCall.answer_eq
+#print axioms Examples.PackedCall.result
+#print axioms Examples.PackedCall.fits_iff
+#print axioms Examples.PackedCall.direct
+#print axioms Examples.PackedCall.delivered
+#print axioms Examples.PackedCall.costs
+#print axioms Examples.PackedCall.run
