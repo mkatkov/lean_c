@@ -10,6 +10,10 @@ Currently, the idea is to have all C language concepts as Lean types, and restri
 
 The intent is for construction in Lean to establish the stated guarantees. Each instance used for typing must carry or derive the semantic fact its users rely on. A certified program pairs executable data with a proof about that data. The emitter lowers the data to CompCert Clight. Target theorems refer to that AST and CompCert’s evaluation and memory rules under the stated assumptions. A C printer is an optional interface.
 
+Every certified expression must carry time and memory bounds. Its context can require additional resources. A constructor combines the guarantees of its operands and accounts for its own work. In `a + f(x)` this includes evaluating `a`, evaluating the arguments, executing the callee and adding the results. The cost of a call can depend on the actual input. The function contract must justify that dependence. The same reasoning applies when a call occurs deeper in an operand or only on a selected branch.
+
+The result and all resource claims must hold together on the same executions. A resource extension supplies its interpretation and proofs of the composition rules. The implementation must show how the selected target realizes any lower-level guarantee. A missing proof prevents certification under that contract. [Expression resource proofs](complexity_extensibility.md#resources-at-expression-construction)
+
 Today `ProgramMeetsSpec` proves properties of the entry name, represented calls and declared costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
 
 ## Scopes and types

@@ -14,11 +14,16 @@ open CompCert4Lean.Lib
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-/-- Each intermediate state has exactly one transition, with empty trace.
+def memoryOf : state → mem
+  | .State _ _ _ _ _ m | .Callstate _ _ _ m | .Returnstate _ _ m => m
+
+/-- Each intermediate state has exactly one transition, with empty trace
+and unchanged CompCert memory, including all permissions.
 The final state may continue to execute the enclosing program. -/
 inductive Silent (xi : ExternalCalls) (ge : genv) : Nat → state → state → Prop where
   | done (s) : Silent xi ge 0 s s
   | next {s s' last n} (step : ∀ tr t, step1 xi ge s tr t ↔ tr = E0 ∧ t = s')
+      (preserves : memoryOf s' = memoryOf s)
       (rest : Silent xi ge n s' last) : Silent xi ge (n+1) s last
 
 variable {xi : ExternalCalls} {ge : genv} {e : env} {le : temp_env} {m : mem}
@@ -30,7 +35,7 @@ theorem Silent.exact {n s last} (run : Silent xi ge n s last) tr t :
     constructor
     · intro h; cases h; exact ⟨rfl, rfl⟩
     · rintro ⟨rfl, rfl⟩; exact .refl _
-  | next step _ ih =>
+  | next step _ _ ih =>
     constructor
     · intro h
       cases h with

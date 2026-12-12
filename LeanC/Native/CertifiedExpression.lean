@@ -1,0 +1,184 @@
+import LeanC.Native.OperandResources
+
+namespace LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Common.Events (trace E0 Eapp)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Smallstep (starN)
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq (Z)
+open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+open LeanC.Clight LeanC.Clight.IntegerModel
+open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Lib.Maps
+
+variable {Rs : List Type} {scope : List Type} {Input : Type v}
+
+/-- The first two slots are fixed. The context can only add obligations. -/
+def required (extras : Rules Rs) : Rules (StepCost :: Storage :: Rs) :=
+  .cons transitions (.cons storage extras)
+
+def withExtras (base : RStore [StepCost, Storage]) (extra : RStore Rs) :
+    RStore (StepCost :: Storage :: Rs) :=
+  .cons (base.get .head) (.cons (base.get (.tail .head)) extra)
+
+/-- Keep the continuation free so that operand proofs compose. Storage
+and callee preconditions can constrain the full matching environment. -/
+abbrev Entry (I : Type v) := I → ExternalCalls → genv → env → temp_env → mem → Prop
+
+/-- A certificate is indexed by the client's expression and the precise
+source correctness theorem. Every admitted input and matching state must
+reach the continuation with the promised result and the entire budget. -/
+structure Certified {α : Type} [IsCType α] (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    (source : CExpr (ScopedDraft scope) α)
+    (correct : CExpr (ScopedDraft scope) α → statement → Prop)
+    (size : Input → Nat) (pre : Entry Input)
+    (post : Input → temp_env → mem → Post) where
+  code : statement
+  bounds : RStore [StepCost, Storage]
+  original : correct source code
+  execute : ∀ i xi ge fn k e le m, pre i xi ge e le m →
+    Executes (required extras) (withExtras bounds ctx.store) (size i) xi ge fn k e le m code (post i le m)
+
+variable {ctx : ScopedDraft scope} {extras : Rules ctx.rs} {size : Input → Nat}
+    {α : Type} [IsCType α] {source : CExpr (ScopedDraft scope) α}
+    {correct : CExpr (ScopedDraft scope) α → statement → Prop}
+    {pre : Entry Input} {post : Input → temp_env → mem → Post}
+
+namespace Certified
+
+variable (c : Certified ctx extras source correct size pre post)
+
+def time := c.bounds.get .head
+def space := c.bounds.get (.tail .head)
+
+/-- Even with no extra resources every execution has both bounds, and
+all extra obligations hold on that very same history. -/
+theorem guarantees (i : Input) (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont)
+    (e : env) (le : temp_env) (m : mem) (init : pre i xi ge e le m) :
+    let start := state.State fn c.code k e le m
+    Total xi ge start fun xs last =>
+      (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
+      Budget start xs last (c.time.val (size i)) (c.space.peak.val (size i)) (c.space.retained.val (size i)) ∧
+      extras.Holds ctx.store (size i) start xs last := by
+  apply Total.weaken (c.execute i xi ge fn k e le m init)
+  intro xs last h
+  obtain ⟨answer, time, memBound, extensions⟩ := h
+  exact ⟨answer, ⟨time, memBound.space, memBound.exit⟩, extensions⟩
+
+end Certified
+
+/-- An extension supplies a rule for pure expressions once. Type class
+search composes this evidence across the context. The rule may inspect
+the emitted code, actual steps and all intermediate states. -/
+class SupportsPure (extras : Rules Rs) (extra : RStore Rs) : Prop where
+  sound : ∀ {xi ge s xs last n finish} (size : Nat),
+    Actual xi ge s xs last → Pure s n finish xs last → extras.Holds extra size s xs last
+
+instance (values : RStore []) : SupportsPure .nil values where
+  sound _ _ _ := by cases values; trivial
+
+class PureLaw {R : Type} [CResourceType R] [CResource R] (law : Law R) (v : R) : Prop where
+  sound : ∀ {xi ge s xs last n finish} (size : Nat),
+    Actual xi ge s xs last → Pure s n finish xs last → law.holds v size s xs last
+
+def tail : RStore (R :: Rs) → RStore Rs
+  | .cons _ vs => vs
+
+instance {R : Type} [CResourceType R] [CResource R] {law : Law R}
+    {rules : Rules Rs} {values : RStore (R :: Rs)}
+    [one : PureLaw law (values.get .head)] [more : SupportsPure rules (tail values)] :
+    SupportsPure (.cons law rules) values where
+  sound size run pure := by
+    cases values
+    exact ⟨one.sound size run pure, more.sound size run pure⟩
+
+private theorem include_context [support : SupportsPure extras ctx.store]
+    {base : RStore [StepCost, Storage]} {n size : Nat} {xi ge s t}
+    (run : standard.Guarantees base size xi ge s (Pure s n t)) :
+    (required extras).Guarantees (withExtras base ctx.store) size xi ge s (Pure s n t) := by
+  apply Total.weaken (Total.record run)
+  intro xs last h
+  cases base with | cons time rest =>
+  cases rest with | cons space tail =>
+  cases tail
+  exact ⟨h.2.1, h.2.2.1, h.2.2.2.1, support.sound size h.1 h.2.1⟩
+
+instance (v : CellCost) : PureLaw temporaryBytes v where
+  sound _ _ pure := pure.budget.relax (Nat.le_of_eq pure.length.symm) (Nat.zero_le _) (Nat.le_refl _)
+
+variable {bindings : Input → IntegerBindings} {d : ScalarDecl} {value : Input → d.Value}
+
+/-- Use the existing scalar certificate as the source and type evidence. -/
+def scalarOrigin (d : ScalarDecl) (bindings : Input → IntegerBindings) (value : Input → d.Value)
+    (dst : ident) (src : CExpr (ScopedDraft scope) d.type) (code : statement) : Prop :=
+  ∃ body, code = .Sset dst body ∧ ScalarExprCorrect d src bindings value body
+
+def scalarPost (d : ScalarDecl) (value : Input → d.Value) (dst : ident)
+    (i : Input) (le : temp_env) (m : mem) : Post :=
+  fun tr le' m' => tr = E0 ∧ m' = m ∧
+    ∃ v, ScalarResult d (d.observe (value i)) v ∧ le' = PTree.set dst v le
+
+def certifyScalarIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    [SupportsPure extras ctx.store] (size : Input → Nat)
+    (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64) (dst : ident)
+    (fresh : ∀ i, Control.FreshFor dst (bindings i)) :
+    Certified ctx extras a.term.expr (scalarOrigin d bindings value dst) size
+      (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
+      (fun i le m tr le' m' => scalarPost d value dst i le m tr le' m' ∧ IntegerMatches (bindings i) le') := by
+  let result := certifyScalarExpr a
+  refine ⟨.Sset dst result.val, pureCosts, ⟨_, rfl, result.property⟩, ?_⟩
+  intro i xi ge fn k e le m init
+  obtain ⟨v, observed, all⟩ := scalar_resources result.property i
+  apply Total.weaken (include_context (extras := extras) (ctx := ctx)
+    (all init ge e m (size i) xi fn dst k))
+  intro xs last h
+  refine ⟨⟨_, m, h.1.result, ⟨h.1.silent, rfl, v, observed, rfl⟩, ?_⟩, h.2⟩
+  intro j kind y found
+  exact (PTree.gso v le (fresh i j kind y found)).trans (init j kind y found)
+
+variable {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
+
+def controlOrigin (bindings : Input → IntegerBindings) (value : Input → Int) (tests : Input → Nat)
+    (dst : ident) (src : CExpr (ScopedDraft scope) (CIntType sz sg)) (code : statement) : Prop :=
+  ∃ p : Control src, Control.Correct p dst code ∧ ∀ i, Control.EvalIn (bindings i) p (value i) (tests i)
+
+def certifyControlIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    [SupportsPure extras ctx.store] (size : Input → Nat)
+    {answer : Input → Int} {tests : Input → Nat} (p : Control a) (dst : ident)
+    (run : ∀ i, Control.EvalIn (bindings i) p (answer i) (tests i))
+    (fresh : ∀ i, Control.FreshFor dst (bindings i)) :
+    Certified ctx extras a (controlOrigin bindings answer tests dst) size
+      (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
+      (fun i le m tr le' m' => tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i) le' ∧
+        le' = PTree.set dst (intValue (.ofCType sz sg) (answer i)) le) := by
+  refine ⟨(p.certify dst).val, controlCosts a, ⟨p, (p.certify dst).property, run⟩, ?_⟩
+  intro i xi ge fn k e le m init
+  have kept := ((p.certify dst).property.executeIn (run i) (fresh i) init).2.1
+  apply Total.weaken (include_context (extras := extras) (ctx := ctx)
+    (control_resources (run i) (fresh i) init (size i) xi ge fn k e m))
+  exact fun _ _ h => ⟨⟨_, m, h.1.result, h.1.silent, rfl, kept, rfl⟩, h.2⟩
+
+/-- The frame already exists at entry. Taking the local's address costs
+one assignment and no additional bytes. The original frame theorem is
+part of the certificate, including allocation and release. -/
+def certifyLocalAddressIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    [SupportsPure extras ctx.store] {frame : ObjectFrame (ScopedDraft scope)}
+    (r : LocalObjectRef frame d) (dst : ident) :
+    Certified ctx extras r.address
+      (fun pointer code => ∃ place addr, code = .Sset dst addr ∧
+        LocalAddressCorrect frame d r.slot r.lvalue pointer place addr)
+      (fun _ : mem => 0)
+      (fun initial _ ge e _ m => alloc_variables ge empty_env initial (Frame.locals frame.slots) e m)
+      (fun initial le m tr le' m' => tr = E0 ∧ m' = m ∧
+        le' = PTree.set dst (.Vptr (addressBlock r initial) CompCert4Lean.Lib.Integers.Ptrofs.zero) le) := by
+  let result := certifyLocalAddress r
+  refine ⟨.Sset dst result.val.2, pureCosts, ⟨_, _, rfl, result.property⟩, ?_⟩
+  intro initial xi ge fn k e le m allocation
+  have addr := ((result.property.live allocation).2.2.2.2 le).2
+  apply Total.weaken (include_context (extras := extras) (ctx := ctx)
+    (value_resources addr 0 xi fn dst k))
+  exact fun _ _ h => ⟨⟨_, _, h.1.result, h.1.silent, rfl, rfl⟩, h.2⟩
+
+end LeanC.Native.Resource

@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeScalar
+import Examples.NativeResources
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -141,3 +141,52 @@ end LeanCPortCheck
 #print axioms LeanC.Native.distinct_locals
 #print axioms LeanC.Native.exact_local
 #print axioms LeanC.Native.certifyLocalAddress
+#print axioms LeanC.Native.Aggregate.declarations_ordered
+#print axioms LeanC.Native.Aggregate.member_result
+#print axioms LeanC.Native.Aggregate.member_at
+#print axioms LeanC.Native.Aggregate.names_unique
+#print axioms LeanC.Native.Aggregate.Built.registered
+#print axioms LeanC.Native.Aggregate.declarations_iff
+#print axioms LeanC.Native.Aggregate.register
+#print axioms LeanC.Native.Aggregate.layout_exists
+#print axioms LeanC.Native.Aggregate.offset_at
+#print axioms LeanC.Native.Aggregate.Built.offset
+#print axioms LeanC.Native.Aggregate.Built.field
+#print axioms LeanC.Native.Aggregate.path_location
+#print axioms LeanC.Native.Aggregate.certifyPath
+#print axioms Examples.NativeComposite.nested_exact
+#print axioms LeanC.Native.Resource.Total.execution
+#print axioms LeanC.Native.Resource.Total.thenDo
+#print axioms LeanC.Native.Resource.Total.record
+#print axioms LeanC.Native.Resource.Extra.trans
+#print axioms LeanC.Native.Resource.Budget.seq
+#print axioms LeanC.Native.Resource.sequence
+#print axioms LeanC.Native.Resource.envelope
+#print axioms LeanC.Native.Resource.transitions
+#print axioms LeanC.Native.Resource.temporaryBytes
+#print axioms LeanC.Native.Resource.storage
+#print axioms LeanC.Native.Resource.Rules.seq_sound
+#print axioms LeanC.Native.Resource.Rules.join_sound
+#print axioms LeanC.Native.Resource.Rules.get
+#print axioms LeanC.Native.Resource.Rules.compose
+#print axioms LeanC.Native.Resource.Rules.choice
+#print axioms LeanC.Native.Resource.Rules.extend
+#print axioms LeanC.Native.Resource.standard_iff
+#print axioms LeanC.Native.Resource.pure_steps
+#print axioms LeanC.Native.Resource.tests_bound
+#print axioms LeanC.Native.Resource.control_resources
+#print axioms LeanC.Native.Resource.value_resources
+#print axioms LeanC.Native.Resource.scalar_resources
+#print axioms LeanC.Native.Resource.Executes.seq
+#print axioms LeanC.Native.Resource.Executes.binary
+#print axioms LeanC.Native.Resource.binary_steps
+#print axioms LeanC.Native.Resource.binary_storage
+#print axioms LeanC.Native.Resource.Certified.guarantees
+#print axioms LeanC.Native.Resource.certifyScalarIn
+#print axioms LeanC.Native.Resource.certifyControlIn
+#print axioms LeanC.Native.Resource.certifyLocalAddressIn
+#print axioms Examples.NativeResources.mandatory
+#print axioms Examples.NativeResources.monitored
+#print axioms Examples.NativeResources.conditional
+#print axioms Examples.NativeResources.same_code
+#print axioms Examples.NativeResources.conditional_bounds

@@ -106,7 +106,7 @@ private theorem normalized {kind : IntKind} {use : expr → statement} {x : Int}
     (post : Accept xi ge fn k e le mem₀ last use .s32 (if x ≠ 0 then 1 else 0) q) :
     Accept xi ge fn k e le mem₀ last (normalize use) kind x (q+1) := by
   intro v ty fit res
-  refine .next (res.step_if ty fit xi fn _ _ k) ?_
+  refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
   by_cases nz : x ≠ 0
   · rw [ite_eq_left nz] at post ⊢
     exact post _ rfl (by decide) (literal_exact _ _)
@@ -143,7 +143,7 @@ private theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b 
     apply ig
     intro v ty fit res
     rw [Nat.add_right_comm]
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact it post
   | no _ _ ig iff =>
@@ -151,21 +151,21 @@ private theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b 
     apply ig
     intro v ty fit res
     rw [Nat.add_right_comm]
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact iff post
   | andSkip _ il =>
     rw [emit, Nat.add_right_comm, Nat.add_assoc]
     apply il
     intro v ty fit res
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact post _ rfl (by decide) (literal_exact _ _)
   | orSkip _ nz il =>
     rw [emit, Nat.add_right_comm, Nat.add_assoc]
     apply il
     intro v ty fit res
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact post _ rfl (by decide) (literal_exact _ _)
   | andRight _ nz _ il ir =>
@@ -173,7 +173,7 @@ private theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b 
     apply il
     intro v ty fit res
     rw [Nat.add_right_comm, Nat.add_assoc]
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_left nz]
     exact ir (normalized post)
   | orRight _ _ il ir =>
@@ -181,7 +181,7 @@ private theorem emitted {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches b 
     apply il
     intro v ty fit res
     rw [Nat.add_right_comm, Nat.add_assoc]
-    refine .next (res.step_if ty fit xi fn _ _ k) ?_
+    refine .next (res.step_if ty fit xi fn _ _ k) rfl ?_
     rw [ite_eq_right (by simp)]
     exact ir (normalized post)
 
@@ -224,7 +224,7 @@ def certify (p : Control a) (dst : ident) : { code : statement // Correct p dst 
   · intro xi ge fn k e m
     apply emitted run matching
     intro v _ _ value
-    exact .next (value.step_set xi fn dst k) (.done _)
+    exact .next (value.step_set xi fn dst k) rfl (.done _)
 
 variable {Input : Type v} {bindings : Input → IntegerBindings}
   {value : Input → Int} {tests : Input → Nat}

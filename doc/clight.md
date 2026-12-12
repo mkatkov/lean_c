@@ -31,6 +31,9 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 
 - [`certifyLocalAddress`](../LeanC/Native/LocalAddress.lean) uses the client's existing `LocalObjectRef` to return a Clight lvalue and address paired with a proof of scalar layout, fresh storage, unique location and permission revocation. See [addressable locals](#addressable-locals).
 
+- [`certifyPath`](../LeanC/Native/NestedFields.lean) lowers an existing `LocalSelection` using its original `MemberEncodings`. [`declarations_ordered`](../LeanC/Native/CompositeOrder.lean) derives dependency order even with shared nested types. [`declarations_iff`](../LeanC/Native/CompositeRegistration.lean) proves that CompCert registration succeeds exactly when distinct collected definitions have unique tags. The certificate contains the computed environment and exact local field code. [Nested example](../Examples/NativeComposite.lean)
+- [Certified expression resources](../LeanC/Native/CertifiedExpression.lean) include transition count, peak and retained bytes, and every additional resource selected by the context. [Scope and extension requirements](complexity_extensibility.md#resources-at-expression-construction)
+
 The [assumption check](../Clight/CompCert4LeanProbe.lean) reports only `propext`, `Classical.choice` and `Quot.sound` for the native certificates, their coverage and execution theorems and their example clients. The normalization certificates used by the port’s Clight relation are supplied by proved instances. All the native proofs above build without the Rocq sources. No proof in this chain assumes that an external evaluator interprets a serialized word correctly.
 
 ### Floating arithmetic on the selected architecture
@@ -190,7 +193,7 @@ For finite nonzero operands, the evaluator divides the scaled integer significan
 
 The allocation proof works for any list of Clight local types with distinct names. It derives freshness and the exact byte extent from `alloc_variables`. Initially each byte in the extent has freeable permission. A freshly allocated frame can be released by Clight’s `free_list`, and any successful release of that frame removes every permission within each local’s extent. Taking an address requires no initial value in the object. The lifetime proof concerns permissions. An old pointer value can still exist after release. A load or store needs a proof of current permission and a read also needs initialization. [Native allocation](../LeanC/Native/FrameAllocation.lean) · [Native release](../LeanC/Native/FrameRelease.lean) · [Legacy proofs](../Clight/LocalObjects.v)
 
-The native frame evaluator has independent Lean definitions. [Legacy checks](../LeanC/Clight/SharedObjects.lean) recheck each defining equation against the frame portion of the Gallina object model. The composite and static storage proofs below still use the legacy build.
+The native frame evaluator has independent Lean definitions. [Legacy checks](../LeanC/Clight/SharedObjects.lean) recheck each defining equation against the frame portion of the Gallina object model. [Aggregate checks](../LeanC/Clight/SharedAggregates.lean) cover the corresponding member, read and static-literal equations. The target proofs for static storage, field reads and updates still use the legacy build.
 
 ## Struct and union member locations
 
@@ -206,7 +209,7 @@ For nested members, `LocalSelection.fromStruct` and `.fromUnion` take the origin
 
 Rocq’s `ordered_rows_certified` proves registration succeeds for every decoded table with fresh tags, earlier dependencies of the required aggregate form and legal bit-field widths. `registered_member` identifies each decoded ordinal with its actual CompCert member. `certifySelection` checks the program’s exact declaration table, resolves the encoded path and checks the expected result type against the returned Clight code. For a live base pointer whose extent fits the address space, `selection_live` proves the unique lvalue, offset, bit slice and permissions over its storage. For a matching Clight frame allocation, `path_allocated_local` derives the exact block and freeable range from the allocation itself. `selectionCode_exact` proves the checker returns every path satisfying the target declaration, bounds and result-type judgments. The shared example selects a volatile three-bit unsigned field through a struct, union and struct. Its result is signed I32, with a four-byte storage unit starting at byte four and slice `Bits I32 Unsigned 8 3`. [CompCert registration and selection](../Clight/CompositeDeclarations.v) · [Native example](../Tests/TestLiteralsExpr.lean) · [Lvalue semantics](../Clight/NestedFields.v)
 
-The native entry points accept qualified and unqualified local structs and unions. What remains is to derive the target registration and path premises from source-only assumptions on the original program, including compatible nominal tags and representable object sizes. Reusing a tag for conflicting definitions makes CompCert reject registration. The separate Lean and Rocq theorems have the [kernel correspondence obligation](#how-the-two-kernels-interact).
+On x86-64, [`Agrees`](../LeanC/Native/FieldPath.lean) checks the source member and result type at every ordinal. It rejects padding and guards against incompatible custom field tables. [Member lowering](../LeanC/Native/CompositeMembers.lean) proves the type from CompCert’s `type_member` and LeanC's propagation of enclosing volatility through `change_attributes`. [Offset resolution](../LeanC/Native/CompositeOffset.lean) proves that every selectable ordinal has a CompCert layout, including the carrier and width of a bit-field. [Field location](../LeanC/Native/FieldLocation.lean) and [nested paths](../LeanC/Native/NestedFields.lean) then prove unique Clight lvalue evaluation in every environment with that composite table and root binding. These are pointer offsets under Clight arithmetic. A storage theorem still needs to establish representability, alignment, containment of the entire carrier and live permissions. The separate AArch64 proofs retain the [kernel correspondence obligation](#how-the-two-kernels-interact).
 
 Lean reports `propext` for `bitfield_result_type` and also `Classical.choice` and `Quot.sound` for the two source request exactness theorems. In Rocq, `native_bit_result`, `ordered_rows_certified` and `certifySelection_exact` are closed under the global context. The Clight location theorems inherit dependent functional extensionality, classical excluded middle and the standard library’s two classical Dedekind-real assumptions. [Member interpretation and selection](../Clight/CompositeDeclarations.v) · [Allocated local proof](../Clight/NestedFields.v)
 
@@ -233,7 +236,7 @@ A string occupies its UTF-8 byte length plus one. The initializer preserves ever
 For the native target, the first command checks the library and both examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeScalar
+lake build +Examples.NativeResources
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

@@ -98,9 +98,10 @@ abbrev DraftCtx := ScopedDraft []
 
 def ScopedDraft.scope {bindings} (_ : ScopedDraft bindings) := bindings
 
-def ScopedDraft.empty (bindings : List Type) : ScopedDraft bindings := ⟨[], [], .nil⟩
+/-- Instance search sees the empty resource list beneath subsequent updates. -/
+@[instance_reducible] def ScopedDraft.empty (bindings : List Type) : ScopedDraft bindings := ⟨[], [], .nil⟩
 
-def emptyDraft : DraftCtx := ScopedDraft.empty []
+@[instance_reducible] def emptyDraft : DraftCtx := ScopedDraft.empty []
 
 instance {bindings : List Type} : CContext (ScopedDraft bindings) where
   bindings := bindings

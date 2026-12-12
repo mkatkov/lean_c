@@ -6,3 +6,5 @@ import LeanC.Native.FloatFromInteger
 import LeanC.Native.FloatFormat
 import LeanC.Native.ScalarDomain
 import LeanC.Native.LocalAddress
+import LeanC.Native.NestedFields
+import LeanC.Native.CertifiedExpression
