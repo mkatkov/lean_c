@@ -732,6 +732,7 @@ end LeanCPortCheck
 #print axioms Examples.SourceComplexity.linear_accepted
 #print axioms Examples.SourceComplexity.increment
 #print axioms Examples.SourceComplexity.increment_bounds
+#print axioms Examples.SourceComplexity.increment_rejected
 #print axioms Examples.NativeResources.fast_conditional
 #print axioms Examples.NativeResources.Staged.no_nested_code
 #print axioms Examples.NativeResources.Staged.generated_exact
@@ -1331,17 +1332,8 @@ private theorem asInteger_eval (t : I32 Γ) (env : I32Bindings Γ) {z : Int}
         obtain ⟨rfl,_⟩ := check_s32 hm
         exact .division .remainder rfl a b (safe_s32 nz hq)
 
-private theorem asInteger_code (t : I32 Γ) :
-    lowerInteger (asInteger t).tree = lower t.tree := by
-  unfold lowerInteger
-  induction t with
-  | temp | literal => rfl
-  | neg a ih =>
-    simp only [asInteger,IntegerTerm.tree,lowerIntegerWith,IntegerTerm.tree_kind,ih]
-    rfl
-  | add l r il ir | sub l r il ir | mul l r il ir | div l r il ir | rem l r il ir =>
-    simp only [asInteger,IntegerTerm.tree,lowerIntegerWith,IntegerTerm.tree_kind,il,ir]
-    rfl
+private theorem asInteger_tree (t : I32 Γ) : (asInteger t).tree = t.tree.toInteger := by
+  induction t <;> simp_all only [asInteger, IntegerTerm.tree, IntegerDecl.kind, I32.tree, Tree.toInteger]
 
 /-- Every admitted signed-I32 construction has a checked integer witness
 for the same input family, CExpr, resource requirement and Clight AST. -/
@@ -1357,65 +1349,69 @@ theorem signed_construction_in_integer {scope : List Type} {ctx : ScopedDraft sc
     asInteger_expr t,?_,?_⟩
   · rw [asInteger_expr t]; exact h.resources
   · change lowerInteger (asInteger t).tree = Native.lower (I32.reify t.toExpr h.admitted)
-    rw [I32.reify_exact,asInteger_code t]
+    rw [I32.reify_exact, asInteger_tree]
+    rfl
 
 #print axioms signed_construction_in_integer
 
-/-- Every expression built by the I32/U8 lowering has a representation
-in the general integer lowering with exactly the same Clight syntax.
-This compares the images of the two lowerings, including implicit byte
-promotions, without assuming that a raw tree is defined. -/
+/-- The general compiler now receives this precise tree, including the
+implicit byte promotion in the small arithmetic language. -/
 theorem scalar_lowering_in_integer (t : Tree) :
-    ∃ u : IntTree,
-      integerKind u = (match resultKind t with | .signedInt => IntKind.s32 | .unsignedByte => .u8) ∧
-      lowerInteger u = lower t := by
-  induction t with
-  | slot i => exact ⟨.intSlot .s32 i,rfl,rfl⟩
-  | literal x => exact ⟨.intLit .s32 x,rfl,rfl⟩
-  | byteSlot i => exact ⟨.intSlot .u8 i,rfl,rfl⟩
-  | byteLiteral n => exact ⟨.intLit .u8 n,rfl,rfl⟩
-  | narrow a ih =>
-    obtain ⟨u,_,eq⟩ := ih
-    exact ⟨.intCast .u8 u,rfl,congrArg (fun e => expr.Ecast e (intType .u8)) eq⟩
-  | promote a ih =>
-    obtain ⟨u,_,eq⟩ := ih
-    exact ⟨.intCast .s32 u,rfl,congrArg (fun e => expr.Ecast e (intType .s32)) eq⟩
-  | neg a ih =>
-    obtain ⟨u,kind,eq⟩ := ih
-    have promote : promoteInt (integerKind u) = .s32 := by
-      rw [kind]
-      cases resultKind a <;> rfl
-    refine ⟨.intUnary .opposite u,?_,?_⟩
-    · rw [integerKind,promote]; rfl
-    · unfold lowerInteger at *
-      rw [lowerIntegerWith,promote,eq]; rfl
-  | binary op a b ia ib =>
-    obtain ⟨l,kl,el⟩ := ia
-    obtain ⟨r,kr,er⟩ := ib
-    have common : commonInt (integerKind l) (integerKind r) = .s32 := by
-      rw [kl,kr]
-      cases resultKind a <;> cases resultKind b <;> rfl
-    cases op
-    case' plusOp => refine ⟨.intRing .sumOp l r,?_,?_⟩
-    case' minusOp => refine ⟨.intRing .differenceOp l r,?_,?_⟩
-    case' timesOp => refine ⟨.intRing .productOp l r,?_,?_⟩
-    case' quotOp => refine ⟨.intDiv .quotient l r,?_,?_⟩
-    case' remOp => refine ⟨.intDiv .remainder l r,?_,?_⟩
-    all_goals first | exact common | (unfold lowerInteger at *; rw [lowerIntegerWith,common,el,er]; rfl)
+    integerKind t.toInteger =
+        (match resultKind t with | .signedInt => IntKind.s32 | .unsignedByte => .u8) ∧
+    lowerInteger t.toInteger = lower t :=
+  ⟨t.toInteger_kind,rfl⟩
 
+#print axioms LeanC.Native.lower_correct
 #print axioms scalar_lowering_in_integer
 
 open LeanC.Native.Resource
 open CompCert4Lean.Common.AST (ident)
 
-/-- This compares the call statements in certifyCallIn and certifyNullaryIn.
-It makes no claim about equivalence of their preconditions. -/
-theorem empty_call_code {scope : List Type} {I : Type u}
+/-- Specialize the caller side of certifyCallIn to an empty argument list.
+Compare the exact source term, budgets, statement, entry and result of
+certifyNullaryIn. Each route still requires a linked callee with a return proof. -/
+theorem empty_call_contract {scope : List Type} {I : Type u}
     (ctx : ScopedDraft scope) (rules : Rules ctx.rs) (size : I → Nat)
-    (id dst : ident) (k : IntKind) :
+    (id dst : ident) (k : IntKind) (f : CFunc)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType .nil false (CIntType k.size k.signed)))
+    (agrees : f.signature = CFunctionType .nil false (CIntType k.size k.signed))
+    (fd : fundef) (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
+    (pre : Arguments.Requires I) (post : Arguments.Ensures I) :
     let args : Arguments ctx rules size .nil := .nil
-    args.wrap (callCode (some dst) id args.types (scalarExprType (.integer (.fixed k))) args.registers) =
-      callCode (some dst) id [] (intType k) [] := rfl
+    let d := ScalarDecl.integer (.fixed k)
+    let ret := IntKind.ofCType k.size k.signed
+    args.source (d := d) f callee agrees = nullarySource scope f callee agrees ∧
+    args.origins ∧ args.context extra = invocationContext ctx rules extra ∧
+    args.bounds (invocationCost standard oneStepCosts base) = invocationCost standard oneStepCosts base ∧
+    args.wrap (callCode (some dst) id args.types (scalarExprType d) args.registers) =
+      callCode (some dst) id [] (intType ret) [] ∧
+    (∀ i xi g e le m, (Resolves g e id fd args.types (scalarExprType d) ∧
+        args.Ready i xi g e le m ∧
+        ∀ tr mid after vs, args.Eval i le m tr mid after vs → pre i xi g vs after) ↔
+        Resolves g e id fd [] (intType ret) ∧ pre i xi g [] m) ∧
+    args.Result d dst post = returned ret dst (fun i => post i []) := by
+  dsimp only
+  rw [Control.ofCType_size]
+  refine ⟨?_,True.intro,rfl,rfl,rfl,?_,?_⟩
+  · unfold Arguments.source nullarySource
+    congr 1
+    funext i
+    exact Fin.elim0 i
+  · intro i xi g e le m
+    constructor
+    · exact fun ⟨linked,_,h⟩ => ⟨linked,h _ _ _ _ ⟨rfl,rfl,rfl,rfl⟩⟩
+    · rintro ⟨linked,h⟩
+      refine ⟨linked,True.intro,?_⟩
+      rintro _ _ _ _ ⟨rfl,rfl,rfl,rfl⟩
+      exact h
+  · funext i le m tr last after
+    apply propext
+    constructor
+    · rintro ⟨first,mid,m',vs,rest,x,⟨rfl,rfl,rfl,rfl⟩,range,out,rfl,rfl⟩
+      exact ⟨x,range,out,rfl⟩
+    · rintro ⟨x,range,out,rfl⟩
+      exact ⟨_,_,_,_,tr,x,⟨rfl,rfl,rfl,rfl⟩,range,out,rfl,rfl⟩
 
 /-- The high-level addition constructors need not give the same expression.
 The general constructor inserts conversions before emitting Clight. -/
@@ -1435,7 +1431,7 @@ theorem byte_add_routes :
   intro same
   cases same
 
-#print axioms empty_call_code
+#print axioms empty_call_contract
 #print axioms byte_add_routes
 
 open LeanC.Clight.FloatModel LeanC.Clight.ScalarModel

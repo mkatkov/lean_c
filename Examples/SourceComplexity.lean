@@ -15,7 +15,8 @@ abbrev Signature := CFunctionType params false CInt32Type
 abbrev slots := [CInt32Type, CInt32Type, Signature, Signature]
 abbrev Scope := ScopedDraft slots
 def a : CExpr Scope CInt32Type := .var ⟨0,rfl⟩
-def x : CExpr Scope CInt32Type := .var ⟨1,rfl⟩
+def inputRef : CVarRef Scope CInt32Type := ⟨1,rfl⟩
+def x : CExpr Scope CInt32Type := .var inputRef
 def prototype : Signature := .mk
 def linearRef : CVarRef Scope Signature := ⟨2,rfl⟩
 def wrapperRef : CVarRef Scope Signature := ⟨3,rfl⟩
@@ -151,21 +152,28 @@ theorem linear_accepted :
     ((ScopedDraft.empty slots).requiring (.time TimeComplexity_linear)).admits (sum linear rfl) :=
   ScopedDraft.admits_requiring True.intro timeSpec.toCostInClass
 
-/-- Source construction for every signed input on which x + 1 fits.
-The only user proof here concerns the value and definedness. -/
+/-- All signed inputs for which the increment fits. -/
 abbrev Input := {z : Int // intFits .I32 true z = true ∧ intFits .I32 true (z + 1) = true}
 instance : Nonempty Input := ⟨⟨0,rfl,rfl⟩⟩
 def bindings (z : Input) : I32Bindings Scope :=
-  I32Bindings.empty.set ⟨1,rfl⟩ z.val z.property.1
-def inc : CExpr Scope CInt32Type := .binop CAddOp.add x (.lit (.intLit .I32 true 1 rfl) rfl)
+  I32Bindings.empty.set inputRef z.val z.property.1
 def output (z : Input) := z.val + 1
 abbrev context := fast.requiring (.memory MemoryComplexity_O1)
 
-theorem increment : inc.DefinedI32 context bindings output :=
-  inc.constructI32 context (bindings := bindings) (result := output) fun z =>
-    .add (.var ⟨1,rfl⟩ rfl) (.literal rfl) z.property.2
+/-- The evaluation constructors determine the expression. Lean infers the
+same tree for every input and discharges the context's resource bounds. -/
+def increment : {e : CExpr Scope CInt32Type // e.DefinedI32 context bindings output} :=
+  ⟨_, CExpr.constructI32 context _ fun z =>
+    .add (.var inputRef rfl) (.literal (v := 1) rfl) z.property.2⟩
 
-theorem increment_bounds (n : Nat) : (inc.usage n).Fits 2 0 :=
-  increment.resources.bounds n
+theorem increment_bounds (n : Nat) : (increment.val.usage n).Fits 2 0 :=
+  increment.property.resources.bounds n
+
+/-- One unit of work is insufficient, even though the growth is constant. -/
+theorem increment_rejected :
+    ¬ increment.val.DefinedI32 (context.requiring (fun work _ => ∀ n, work.val n ≤ 1))
+      bindings output := by
+  intro h
+  exact (by decide : ¬ 2 ≤ 1) (h.resources.accepted.2 0)
 
 end Examples.SourceComplexity

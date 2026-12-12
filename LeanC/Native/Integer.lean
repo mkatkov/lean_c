@@ -1,7 +1,4 @@
 import LeanC.Native.Certificate
-import LeanC.Native.IntegerBits
-import LeanC.Native.IntegerDivision
-import LeanC.Native.IntegerShift
 
 namespace LeanC.Native
 open LeanC.Clight LeanC.Clight.IntegerModel
@@ -10,42 +7,6 @@ open CompCert4Lean.Common.Memory (mem)
 open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
-
-/-- As in the source declaration, a character byte is represented by U8. -/
-def integerLiteral (k : IntKind) (x : Int) : expr :=
-  match k with
-  | .s64 | .u64 => .Econst_long (longWord x) (intType k)
-  | _ => .Econst_int (word x) (intType k)
-
-/-- A slot can be a temporary in the caller or a parameter stored in a
-Clight frame. All operators use the same lowering in both environments. -/
-def lowerIntegerWith (slot : Nat → IntKind → expr) : IntTree → expr
-  | .intLit k x => integerLiteral k x
-  | .intSlot k i => slot i k
-  | .intCast k a => .Ecast (lowerIntegerWith slot a) (intType k)
-  | .intRing op l r => .Ebinop (ringOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
-      (intType (commonInt (integerKind l) (integerKind r)))
-  | .intDiv op l r => .Ebinop (divOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
-      (intType (commonInt (integerKind l) (integerKind r)))
-  | .intUnary op a => .Eunop (unaryOperator op) (lowerIntegerWith slot a)
-      (intType (unaryResultKind op (promoteInt (integerKind a))))
-  | .intBit op l r => .Ebinop (bitOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
-      (intType (commonInt (integerKind l) (integerKind r)))
-  | .intCompare op l r => .Ebinop (compareOp op) (lowerIntegerWith slot l) (lowerIntegerWith slot r) (intType .s32)
-  | .intShift op l r => .Ebinop (shiftOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
-      (intType (promoteInt (integerKind l)))
-
-theorem lowerIntegerWith_type {slot : Nat → IntKind → expr}
-    (typed : ∀ i k, typeof (slot i k) = intType k) (t : IntTree) : typeof (lowerIntegerWith slot t) = intType (integerKind t) := by
-  cases t with
-  | intLit k => cases k <;> rfl
-  | intSlot k i => exact typed i k
-  | _ => rfl
-
-def lowerInteger := lowerIntegerWith (fun i k => .Etempvar (tempId i) (intType k))
-
-theorem lowerInteger_type (t : IntTree) : typeof (lowerInteger t) = intType (integerKind t) :=
-  lowerIntegerWith_type (fun _ _ => rfl) t
 
 def IntegerMatches (lookup : IntegerBindings) (le : temp_env) : Prop :=
   ∀ i k x, lookup i = some (k, x) → PTree.get (tempId i) le = some (intValue k x)

@@ -360,3 +360,42 @@ theorem word_injective {a b : IntTree} (h : a.word = b.word) : a = b := by
   simpa [decode_word] using congrArg decodeInt h
 
 end LeanC.Clight.IntegerModel
+
+namespace LeanC.Clight.Model.Tree
+open LeanC.Clight.IntegerModel
+
+/-- Embed the small arithmetic syntax in the fixed-width integer syntax.
+Preserve the original casts, including implicit promotion in byte addition.
+Only explicit source casts become intCast nodes. -/
+def toInteger : Tree → IntTree
+  | .slot i => .intSlot .s32 i
+  | .literal x => .intLit .s32 x
+  | .byteSlot i => .intSlot .u8 i
+  | .byteLiteral n => .intLit .u8 n
+  | .promote a => .intCast .s32 a.toInteger
+  | .narrow a => .intCast .u8 a.toInteger
+  | .neg a => .intUnary .opposite a.toInteger
+  | .binary op a b =>
+    let l := a.toInteger
+    let r := b.toInteger
+    match op with
+    | .plusOp => .intRing .sumOp l r
+    | .minusOp => .intRing .differenceOp l r
+    | .timesOp => .intRing .productOp l r
+    | .quotOp => .intDiv .quotient l r
+    | .remOp => .intDiv .remainder l r
+
+theorem toInteger_kind (t : Tree) :
+    integerKind t.toInteger = (match resultKind t with
+      | .signedInt => IntKind.s32
+      | .unsignedByte => .u8) := by
+  induction t with
+  | neg a ih =>
+    rw [toInteger, integerKind, ih]
+    cases resultKind a <;> rfl
+  | binary op a b ia ib =>
+    cases op <;> simp only [toInteger, integerKind, ia, ib] <;>
+      cases resultKind a <;> cases resultKind b <;> rfl
+  | _ => rfl
+
+end LeanC.Clight.Model.Tree
