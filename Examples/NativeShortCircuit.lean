@@ -19,7 +19,7 @@ def logical (isAnd : Bool) := certifyShortCircuitIn isAnd (ctx 0) rules
   (Volatile.delivers Unit .s32 (tempId 1) (tempId 4) Ptrofs.zero)
 
 theorem logical_cost (isAnd : Bool) :
-    (logical isAnd).time.val 32 = 9 ∧ (logical isAnd).space.peak.val 32 = 0 ∧
+    (logical isAnd).steps.val 32 = 9 ∧ (logical isAnd).space.peak.val 32 = 0 ∧
     (logical isAnd).space.retained.val 32 = 0 ∧
     ((Logic.context isAnd (ctx 0) rules (ctx 1).store (ctx 1).store).store.get .head).count = 2 := by
   cases isAnd <;> exact ⟨rfl,rfl,rfl,rfl⟩
@@ -54,7 +54,7 @@ theorem logical_run {g : genv} {e : env} {m : mem} (isAnd : Bool)
   apply Total.weaken ((logical isAnd).guarantees () xi g f c e le m ⟨⟨first,num⟩,?_⟩)
   · rintro xs last ⟨⟨le',m',eq,firstTr,mid,mem',x,reply,held,remaining⟩,budget,extra⟩
     have more := count_events extra
-    change Budget _ _ _ ((logical isAnd).time.val 32) ((logical isAnd).space.peak.val 32)
+    change Budget _ _ _ ((logical isAnd).steps.val 32) ((logical isAnd).space.peak.val 32)
       ((logical isAnd).space.retained.val 32) at budget
     rw [time,peak,kept] at budget
     refine ⟨?_,budget, Nat.le_trans more (Nat.le_of_eq cap)⟩

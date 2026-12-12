@@ -27,8 +27,19 @@ theorem Observation.range {tr : trace} {z : Int} (obs : Observation tr z) : InRa
   | off => decide
   | on => exact convert_range _ _
 
+/-- The source contract charges the conditional, the assignment and
+the returned temporary. The statement sequence uses a leaf contract
+because CFunc.withBody currently models a single expression. -/
+def sampleContract : CFunc.{0} :=
+  let result := selected.term.expr
+  let work := CResource.seqCombine choose.time
+    (CResource.seqCombine write.time (returnTime (exprTimeCost result)))
+  let cells := CResource.seqCombine choose.cells
+    (CResource.seqCombine write.cells (returnMem (exprMemCost result)))
+  mkLeafFunc "sample" work.val cells.val
+
 def sampleWith (symbols : String → Option CompCert4Lean.Common.AST.ident)
-    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (ctx 0) rules size symbols "sample"
+    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (ctx 0) rules size symbols sampleContract
   (tempId 5) (tempId dst) prototype (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
@@ -42,7 +53,11 @@ abbrev expense := withExtras (sample 6).bounds callCtx.store
 theorem linked : Resolves ge empty_env (tempId 5) (.Internal fn) [] (intType .s32) :=
   ⟨rfl,rfl,tempId 3,rfl,rfl⟩
 
-theorem sample_cost (dst : Nat) : (sample dst).time.val 32 = 14 ∧
+theorem source_cost (dst n : Nat) :
+    choose.time.val n = 5 ∧ write.time.val n = 3 ∧
+    (sample dst).time.val n = 11 ∧ (sample dst).cells.val n = 0 := ⟨rfl,rfl,rfl,rfl⟩
+
+theorem sample_cost (dst : Nat) : (sample dst).steps.val 32 = 14 ∧
     (sample dst).space.peak.val 32 = 0 ∧ (sample dst).space.retained.val 32 = 0 ∧
     (callCtx.store.get .head).count = 3 := ⟨rfl,rfl,rfl,rfl⟩
 
@@ -66,7 +81,9 @@ def twice := certifyWideSumIn (ctx 0) rules (lc := callCtx.store) (rc := callCtx
     rintro i le m tr last after x ⟨_,_,_,rfl⟩ held
     exact ⟨held.1,(PTree.gso _ _ (show tempId 6 ≠ tempId 7 by decide)).trans held.2⟩)
 
-theorem twice_cost : twice.time.val 32 = 33 ∧ twice.space.peak.val 32 = 0 ∧
+theorem twice_work (n : Nat) : twice.time.val n = 25 ∧ twice.cells.val n = 0 := ⟨rfl,rfl⟩
+
+theorem twice_cost : twice.steps.val 32 = 33 ∧ twice.space.peak.val 32 = 0 ∧
     twice.space.retained.val 32 = 0 ∧
     ((WideSum.context (ctx 0) rules callCtx.store callCtx.store).store.get .head).count = 6 :=
   ⟨rfl,rfl,rfl,rfl⟩

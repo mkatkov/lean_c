@@ -104,7 +104,7 @@ def certifyHeapStoreIn {scope : List Type} {src dst : IntegerDecl}
     (ctx : ScopedDraft scope) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (r : CVarRef (ScopedDraft scope) (CPointerType (ScalarDecl.integer dst).type))
     (rhs : CheckedInteger (ScopedDraft scope) bindings src value) :
-    Certified ctx extras (.deref (.var r))
+    Certified ctx extras (.deref (.var r)) (write := storeRhs rhs.term.expr)
       (fun source code => ∃ place arg, Heap.Correct r source place ∧
         IntegerCorrect src rhs.term.expr bindings value arg ∧ code = .Sassign place arg)
       (fun i : I × Heap.Destination (.integer dst) => Heap.offset (.integer dst) i.2.count.toNat)

@@ -19,37 +19,30 @@ namespace Arguments
 
 variable {d : ScalarDecl}
 
-def source (as : Arguments ctx extras size params) (name : String)
-    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage]) :
-    CExpr (ScopedDraft scope) d.type :=
-  let usage := as.bounds (invocationCost standard oneStepCosts base)
-  let storage := base.get (.tail .head)
-  .invoke name decl as.terms (usage.get .head).val (usage.get (.tail .head)).peak.val
-    (fun n => (base.get .head).val n + 1) (fun n => max (storage.peak.val n) (storage.retained.val n))
+def source (as : Arguments ctx extras size params) (f : CFunc)
+    (decl : CFunctionType params false d.type) : CExpr (ScopedDraft scope) d.type :=
+  f.invoke decl as.terms
 
 @[instance_reducible] def context (as : Arguments ctx extras size params) (body : RStore ctx.rs) :=
   estimates ctx (as.extra (invocationContext ctx extras body).store)
 
-theorem projections (as : Arguments ctx extras size params) (name : String)
-    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage]) (n : Nat) :
-    let src := as.source (d := d) name decl base
-    let usage := as.bounds (invocationCost standard oneStepCosts base)
-    exprTimeFn src n = as.time n + ((base.get .head).val n + 2) ∧
-    exprTimeBound src n = (usage.get .head).val n ∧
-    exprMemFn src n = (usage.get (.tail .head)).peak.val n ∧
-    exprMemBound src n = (usage.get (.tail .head)).peak.val n := by
-  refine ⟨?_,rfl,rfl,rfl⟩
-  change ((as.bounds _).get .head).val n = _
-  rw [time_exact,invocation_time]
+/-- These projections only inspect the LeanC argument terms and contract. -/
+theorem projections (as : Arguments ctx extras size params) (f : CFunc)
+    (decl : CFunctionType params false d.type) (n : Nat) :
+    let src := as.source (d := d) f decl
+    let times := List.ofFn fun i => @exprTimeFn _ _ (ts.get i) (params.witnessAt i) (as.terms i) n
+    let cells := List.ofFn fun i => @exprMemFn _ _ (ts.get i) (params.witnessAt i) (as.terms i) n
+    exprTimeFn src n = times.sum + f.declaredTime n + 1 ∧
+    exprMemFn src n = cells.foldr Nat.max (f.declaredMem n) := ⟨rfl,rfl⟩
 
 /-- The older program traversal can now inspect every nested call,
 including calls hidden inside converted arguments. -/
-theorem nested (as : Arguments ctx extras size params) (name : String)
-    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage])
+theorem nested (as : Arguments ctx extras size params) (f : CFunc)
+    (decl : CFunctionType params false d.type)
     (i : Fin ts.length) (site : CallSite)
     (found : site ∈ @exprCalls _ _ (ts.get i) (params.witnessAt i) (as.terms i)) :
-    site ∈ exprCalls (as.source (d := d) name decl base) ∧
-    site.fname ∈ exprNested (as.source (d := d) name decl base) := by
+    site ∈ exprCalls (as.source (d := d) f decl) ∧
+    site.fname ∈ exprNested (as.source (d := d) f decl) := by
   let calls := List.ofFn fun j => @exprCalls _ _ (ts.get j) (params.witnessAt j) (as.terms j)
   have mem : site ∈ calls.flatten :=
     List.mem_flatten.mpr ⟨_,List.mem_ofFn.mpr ⟨i,rfl⟩,found⟩
@@ -76,9 +69,9 @@ end Arguments
 run the operands left to right, convert the saved results according to
 the parameter list and feed those exact values to the callee proof. -/
 def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
-    (size : I → Nat) (symbols : String → Option ident) (name : String) (id dst : ident)
+    (size : I → Nat) (symbols : String → Option ident) (f : CFunc) (id dst : ident)
     (decl : CFunctionType params false d.type) (as : Arguments ctx extras size params)
-    (fd : fundef) (named : Names symbols name id)
+    (fd : fundef) (named : Names symbols f.fname id)
     (signature : type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
     (pre : Arguments.Requires I) (post : Arguments.Ensures I)
@@ -87,8 +80,8 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
       Returns (required extras) (withExtras base extra) (size i) xi g fd vs m (post i vs m))
     (result : ∀ i vs m tr v after, post i vs m tr v after →
       ∃ z, scalarRange d.kind z ∧ v = scalarDatum d.kind z) :
-    Certified (as.context extra) extras (as.source (d := d) name decl base)
-      (fun src code => src = as.source (d := d) name decl base ∧ as.origins ∧ Names symbols name id ∧
+    Certified (as.context extra) extras (as.source (d := d) f decl)
+      (fun src code => src = as.source (d := d) f decl ∧ as.origins ∧ Names symbols f.fname id ∧
         type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default ∧
         code = as.wrap (callCode (some dst) id as.types (scalarExprType d) as.registers))
       size (fun i xi g e le m => Resolves g e id fd as.types (scalarExprType d) ∧

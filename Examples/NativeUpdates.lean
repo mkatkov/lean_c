@@ -36,7 +36,7 @@ instance (cap : EventLimit) : HistoryLaw storeHistory observable cap where
 def update := certifyBitUpdateIn ctx rules (fun _ => 80)
   (fun i => raw i.1) nested_exact rhs fits readable_field
 
-theorem costs (n : Nat) : update.time.val n = 1 ∧ update.space.peak.val n = 0 ∧
+theorem costs (n : Nat) : update.steps.val n = 1 ∧ update.space.peak.val n = 0 ∧
     update.space.retained.val n = 0 ∧ update.code = basic.code := ⟨rfl, rfl, rfl, rfl⟩
 
 def temps (i : Input) : temp_env :=

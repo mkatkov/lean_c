@@ -1,3 +1,4 @@
+import LeanC.Func
 import LeanC.Native.CallResources
 import LeanC.Native.EffectfulBranch
 
@@ -18,24 +19,18 @@ use the original argument scope, return type and variadic flag. -/
 def Names (symbols : String → Option ident) (name : String) (id : ident) :=
   symbols name = some id ∧ ∀ other, symbols other = some id → other = name
 
-def nullarySource (scope : List Type) (name : String)
-    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
-    (body : RStore [StepCost, Storage]) : CExpr (ScopedDraft scope) (CIntType sz sg) :=
-  let storage := body.get (.tail .head)
-  let usage := invocationCost standard oneStepCosts body
-  .invoke name decl (fun i => Fin.elim0 i) (usage.get .head).val
-    (usage.get (.tail .head)).peak.val (fun n => (body.get .head).val n + 1)
-    (fun n => max (storage.peak.val n) (storage.retained.val n))
+def nullarySource (scope : List Type) (f : CFunc)
+    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) :
+    CExpr (ScopedDraft scope) (CIntType sz sg) :=
+  f.invoke decl (fun i => Fin.elim0 i)
 
-/-- The typed call exposes the exact projections computed for dispatch,
-the body and resumption. -/
-theorem nullary_costs (scope : List Type) (name : String)
-    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
-    (body : RStore [StepCost, Storage]) (n : Nat) :
-    let usage := invocationCost standard oneStepCosts body
-    let src := nullarySource scope name decl body
-    exprTimeFn src n = (usage.get .head).val n ∧
-    exprMemFn src n = (usage.get (.tail .head)).peak.val n := by
+/-- Source work includes the callee contract and one dispatch. -/
+theorem nullary_costs (scope : List Type) (f : CFunc)
+    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)) (n : Nat) :
+    let src := nullarySource scope f decl
+    exprTimeFn src n = f.declaredTime n + 1 ∧ exprMemFn src n = f.declaredMem n := by
+  change 0 + f.declaredTime n + 1 = _ ∧ f.declaredMem n = _
+  rw [Nat.zero_add]
   exact ⟨rfl,rfl⟩
 
 @[instance_reducible] def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
@@ -65,9 +60,9 @@ theorem returned.delivers (kind : IntKind) (dst : ident) (post : I → mem → R
 /-- A nonvariadic call with no arguments. Both the declaration and the
 actual function resolved by Clight must agree on the signature. -/
 def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → Nat)
-    (symbols : String → Option ident) (name : String) (id dst : ident)
+    (symbols : String → Option ident) (f : CFunc) (id dst : ident)
     (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
-    (fd : fundef) (named : Names symbols name id)
+    (fd : fundef) (named : Names symbols f.fname id)
     (signature : type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
     (pre : I → ExternalCalls → genv → mem → Prop) (post : I → mem → ReturnPost)
@@ -76,8 +71,8 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
       Returns (required extras) (withExtras base extra) (size i) xi ge fd [] m (post i m))
     (result : ∀ i m tr v after, post i m tr v after →
       ∃ z, InRange (.ofCType sz sg) z ∧ v = intValue (.ofCType sz sg) z) :
-    Certified (invocationContext ctx extras extra) extras (nullarySource scope name decl base)
-      (fun src code => src = nullarySource scope name decl base ∧ Names symbols name id ∧
+    Certified (invocationContext ctx extras extra) extras (nullarySource scope f decl)
+      (fun src code => src = nullarySource scope f decl ∧ Names symbols f.fname id ∧
         type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default ∧
         code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
       size (fun i xi ge e _ m => Resolves ge e id fd [] (intType (.ofCType sz sg)) ∧ pre i xi ge m)

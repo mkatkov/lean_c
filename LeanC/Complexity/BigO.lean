@@ -25,6 +25,32 @@ ordering proofs use only that. -/
 def BigO (f g : Nat → Nat) : Prop :=
   ∃ c N₀, ∀ n ≥ N₀, f n ≤ c * Nat.max (g n) 1
 
+/-- In the repository's natural-valued BigO, the comparison is at
+least one. A finite prefix can therefore be included in the multiplier.
+This keeps a complexity theorem useful even for bounded input sizes. -/
+theorem BigO.uniform {f g : Nat → Nat} (growth : BigO f g) :
+    ∃ c, ∀ n, f n ≤ c * max (g n) 1 := by
+  obtain ⟨k,N,large⟩ := growth
+  have initial : ∀ m : Nat, ∃ bound, ∀ n < m, f n ≤ bound := by
+    intro m
+    induction m with
+    | zero => exact ⟨0, by intros; omega⟩
+    | succ m ih =>
+      obtain ⟨b,below⟩ := ih
+      refine ⟨max b (f m),fun n hn => ?_⟩
+      rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hn) with h | rfl
+      · exact Nat.le_trans (below n h) (Nat.le_max_left _ _)
+      · exact Nat.le_max_right _ _
+  obtain ⟨b,small⟩ := initial N
+  refine ⟨max k b,fun n => ?_⟩
+  by_cases hn : N ≤ n
+  · exact Nat.le_trans (large n hn) (Nat.mul_le_mul_right _ (Nat.le_max_left _ _))
+  calc
+    f n ≤ b := small n (by omega)
+    _ ≤ max k b := Nat.le_max_right _ _
+    _ = max k b * 1 := (Nat.mul_one _).symm
+    _ ≤ _ := Nat.mul_le_mul_left _ (Nat.le_max_right _ _)
+
 /-- WHY `refl`: every cost function is inside its own envelope.
 Used for `X ≤ X` edges and the `O1`-guard (`1 =O 1`). -/
 theorem BigO.refl (f : Nat → Nat) : BigO f f := by

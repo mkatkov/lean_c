@@ -128,15 +128,15 @@ theorem execute {as : Arguments ctx extras size params} {i xi g f k e le m}
     exact call
 
 /-- Sequence costs include both transitions for every Ssequence. -/
-def time {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras size params) (n : Nat) : Nat :=
+def steps {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras size params) (n : Nat) : Nat :=
   match as with
   | .nil => 0
-  | .cons a tail => (a.base.get .head).val n + 2 + tail.time n
+  | .cons a tail => (a.base.get .head).val n + 2 + tail.steps n
 
-theorem time_exact (as : Arguments ctx extras size params) (body : RStore [StepCost, Storage]) (n : Nat) :
-    ((as.bounds body).get .head).val n = as.time n + (body.get .head).val n := by
+theorem steps_exact (as : Arguments ctx extras size params) (body : RStore [StepCost, Storage]) (n : Nat) :
+    ((as.bounds body).get .head).val n = as.steps n + (body.get .head).val n := by
   induction as with
-  | nil => simp [bounds,time]
+  | nil => simp [bounds,steps]
   | cons a tail ih =>
     have step (x y : RStore [StepCost,Storage]) :
         ((sequenceCost standard oneStepCosts x y).get .head).val n =
@@ -145,7 +145,7 @@ theorem time_exact (as : Arguments ctx extras size params) (body : RStore [StepC
       cases y with | cons yt ys =>
       change 1 + (xt.val n + (1 + yt.val n)) = xt.val n + 2 + yt.val n
       omega
-    rw [bounds,time,step,ih]
+    rw [bounds,steps,step,ih]
     omega
 
 theorem storage_cons {d} (a : Argument ctx extras size d) (tail : Arguments ctx extras size params)

@@ -1,5 +1,7 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
 import Examples.NativeAllowed
+import Examples.SourceComplexity
+import Examples.NativeResize
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -496,7 +498,7 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Resource.Arguments.arity
 #print axioms LeanC.Native.Resource.Arguments.Eval.exact
 #print axioms LeanC.Native.Resource.Arguments.execute
-#print axioms LeanC.Native.Resource.Arguments.time_exact
+#print axioms LeanC.Native.Resource.Arguments.steps_exact
 #print axioms LeanC.Native.Resource.Arguments.storage_cons
 #print axioms LeanC.Native.Resource.Arguments.projections
 #print axioms LeanC.Native.Resource.Arguments.nested
@@ -618,8 +620,8 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Resource.Budget.exit_le_peak
 #print axioms LeanC.Native.Resource.Budget.complexity
 #print axioms LeanC.Native.Resource.Rules.measure_bound
-#print axioms LeanC.Native.Resource.Certified.complexity
-#print axioms Examples.NativeGrowth.callTime
+#print axioms LeanC.Native.Resource.Certified.lowering_complexity
+#print axioms Examples.NativeGrowth.callSteps
 #print axioms Examples.NativeGrowth.callSpace
 #print axioms Examples.NativeGrowth.event_bound
 #print axioms Examples.NativeGrowth.nested
@@ -637,3 +639,43 @@ end LeanCPortCheck
 #print axioms Examples.NativeAllowed.flag_required
 #print axioms Examples.NativeAllowed.exact_code
 #print axioms Examples.NativeAllowed.run
+#print axioms LeanC.CFunc.invoke_bounds
+#print axioms LeanC.exprTime_in_o1
+#print axioms LeanC.exprMem_in_o1
+#print axioms Examples.NativeVolatile.source_cost
+#print axioms Examples.NativeVolatile.twice_work
+#print axioms LeanC.CExpr.standard
+#print axioms LeanC.CExpr.costs_get
+#print axioms LeanC.Native.Resource.Certified.source_costs
+#print axioms Examples.SourceComplexity.exact_costs
+#print axioms Examples.SourceComplexity.growth
+#print axioms Examples.SourceComplexity.timeSpec
+#print axioms Examples.SourceComplexity.memorySpec
+#print axioms Examples.SourceComplexity.nested
+#print axioms LeanC.Native.Heap.Copied.range
+#print axioms LeanC.Native.Heap.Copied.chunk
+#print axioms LeanC.Native.Heap.outside_other
+#print axioms LeanC.Native.Heap.copy_one
+#print axioms LeanC.Native.Heap.outside_step
+#print axioms LeanC.Native.Heap.Copied.step
+#print axioms LeanC.Native.Heap.allocation_value
+#print axioms LeanC.Native.Heap.Copy.counter_value
+#print axioms LeanC.Native.Heap.Copy.previous_value
+#print axioms LeanC.Native.Heap.Copy.address
+#print axioms LeanC.Native.Heap.Copy.move_step
+#print axioms LeanC.Native.Heap.Copy.Runs.done
+#print axioms LeanC.Native.Heap.Copy.Runs.next
+#print axioms LeanC.Native.Heap.Copy.run
+#print axioms LeanC.Native.Heap.Copy.minimum
+#print axioms LeanC.Native.Heap.Copy.full
+#print axioms LeanC.Native.Heap.Copy.execute
+#print axioms LeanC.Native.Heap.read_resized
+#print axioms LeanC.Native.Heap.Agrees.resize
+#print axioms LeanC.Native.Heap.Resize.finish
+#print axioms LeanC.Native.Heap.Resize.Result.read
+#print axioms LeanC.Native.Heap.Resize.Result.uninitialized
+#print axioms LeanC.Native.Heap.Resize.Result.stale
+#print axioms LeanC.Native.Heap.Resize.costs
+#print axioms LeanC.Native.Heap.Resize.execute
+#print axioms LeanC.Native.Heap.Resize.request
+#print axioms Examples.NativeResize.execute

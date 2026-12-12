@@ -46,6 +46,9 @@ time, `BigO.max_bound` for memory) is reused here, not moved.
 * `tern g t e`: time `g + max t e + 1` (guard sequenced before the
   branch join, matching `TimeCost.branchCombine = max + 1`);
   memory `max g t e`.
+* `invoke` visits each converted argument and reads the callee's LeanC
+  contract at the same size. Work sums the arguments and adds the body
+  and one call. Reusable scratch cells take the largest requirement.
 * `call fname argStrs argTime argMem declaredTime declaredMem`:
   time `argTime n + declaredTime n + 1` (summed arg costs + callee spec +
   dispatch, threaded through `n`), memory
@@ -370,9 +373,8 @@ def litMemSpec {α : Type} [IsCType α] (l : CLiteral α) :
 
 /-! ## Expression measurement (stages A–C) -/
 
-/-- Exact time shape, by recursion: sums `+1` per node, `tern` threads
-the guard through the branch join (`g + max t e + 1`), `call` threads
-`n` (`argTime n + declaredTime n + 1`, N1 parametric). -/
+/-- Unit-cost source work. A conditional charges the guard and larger
+arm. A typed call charges every argument, the callee and one dispatch. -/
 def exprTimeFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → Nat → Nat
   | .lit l _ => litTimeFn l
@@ -387,7 +389,8 @@ def exprTimeFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => fun n => exprTimeFn base n + 1
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => fun n => exprTimeFn base n + 1
   | .tern g t e => fun n => exprTimeFn g n + Nat.max (exprTimeFn t n) (exprTimeFn e n) + 1
-  | .invoke _ _ _ time _ _ _ => time
+  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ => fun n =>
+    (List.ofFn fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i) n).sum + dt n + 1
   | .call _ _ argTime _ declaredTime _ => fun n => argTime n + declaredTime n + 1
 
 /-- Exact memory shape: `max` everywhere (high-water mark); leaves `0`
@@ -407,49 +410,17 @@ def exprMemFn {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMemFn base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprMemFn base
   | .tern g t e => fun n => Nat.max (exprMemFn g n) (Nat.max (exprMemFn t n) (exprMemFn e n))
-  | .invoke _ _ _ _ peak _ _ => peak
+  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm => fun n =>
+    (List.ofFn fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i) n).foldr Nat.max (dm n)
   | .call _ _ _ argMem _ declaredMem => fun n => Nat.max (argMem n) (declaredMem n)
 
-/-- Parametric upper bounds (the numbers budgets check at input size
-`n`). Every `exprTimeFn e n ≤ exprTimeBound e n` for all `n`; same for
-memory. Currently exact (same recursion as `exprTimeFn`/`exprMemFn` —
-N1 threads `n` through `call`); looseness enters via `declaredTime/Mem`
-upper-bounding callee bodies (discharged at `Program`). The `.lit` case
-forwards to `litTimeFn`/`litMemFn` (no nested GADT match in an
-expression motive). -/
-def exprTimeBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
-    CExpr Γ α → Nat → Nat
-  | .lit l _ => litTimeFn l
-  | .var _ => fun _ => 1
-  | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => fun n => exprTimeBound e n + 1
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
-  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
-  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => exprTimeBound l n + exprTimeBound r n + 1
-  | @CExpr.cast _ _ _ _ _ _ e _ => fun n => exprTimeBound e n + 1
-  | @CExpr.deref _ _ _ _ _ e => fun n => exprTimeBound e n + 1
-  | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 1
-  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => fun n => exprTimeBound base n + 1
-  | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => fun n => exprTimeBound base n + 1
-  | .tern g t e => fun n => exprTimeBound g n + Nat.max (exprTimeBound t n) (exprTimeBound e n) + 1
-  | .invoke _ _ _ time _ _ _ => time
-  | .call _ _ argTime _ declaredTime _ => fun n => argTime n + declaredTime n + 1
+/-- The structural costs already use worst-case joins and declared
+callee bounds. Keep a single recursion for measurement and budgets. -/
+def exprTimeBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] (e : CExpr Γ α) :=
+  exprTimeFn e
 
-def exprMemBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
-    CExpr Γ α → Nat → Nat
-  | .lit l _ => litMemFn l
-  | .var _ => fun _ => 0
-  | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprMemBound e
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
-  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
-  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => fun n => Nat.max (exprMemBound l n) (exprMemBound r n)
-  | @CExpr.cast _ _ _ _ _ _ e _ => exprMemBound e
-  | @CExpr.deref _ _ _ _ _ e => exprMemBound e
-  | @CExpr.addr _ _ _ _ _ _ _ _ => fun _ => 0
-  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMemBound base
-  | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprMemBound base
-  | .tern g t e => fun n => Nat.max (exprMemBound g n) (Nat.max (exprMemBound t n) (exprMemBound e n))
-  | .invoke _ _ _ _ peak _ _ => peak
-  | .call _ _ _ argMem _ declaredMem => fun n => Nat.max (argMem n) (declaredMem n)
+def exprMemBound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] (e : CExpr Γ α) :=
+  exprMemFn e
 
 def exprTimeCost {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) : StepCost :=
@@ -459,77 +430,11 @@ def exprMemCost {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) : CellCost :=
   ⟨exprMemFn e⟩
 
-/-- Time bound is sound: the exact function never exceeds the
-parametric bound, at any input size. Proved by structural recursion
-(`match`, not `induction ... with` — the GADT motives for
-`deref`/`index` defeat the `induction` tactic; the equation compiler
-handles the same split that `emitExpr` uses). Currently exact, so each
-case is `≤` via IH + `omega`/`max_mono`. -/
 theorem exprTime_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (e : CExpr Γ α) (n : Nat) : exprTimeFn e n ≤ exprTimeBound e n :=
-  match e with
-  | .lit _ _ => Nat.le_refl _
-  | .var _ => Nat.le_refl _
-  | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => by
-    have ih := exprTime_le_bound e n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
-  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
-  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => by
-    have ihl := exprTime_le_bound l n
-    have ihr := exprTime_le_bound r n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | @CExpr.cast _ _ _ _ _ _ e _ => by
-    have ih := exprTime_le_bound e n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | @CExpr.deref _ _ _ _ _ e => by
-    have ih := exprTime_le_bound e n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | @CExpr.addr _ _ _ _ _ _ _ _ => Nat.le_refl _
-  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => by
-    have ih := exprTime_le_bound base n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => by
-    have ih := exprTime_le_bound base n
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | .tern g t e => by
-    have ihg := exprTime_le_bound g n
-    have iht := exprTime_le_bound t n
-    have ihe := exprTime_le_bound e n
-    have hmax : Nat.max (exprTimeFn t n) (exprTimeFn e n) ≤
-        Nat.max (exprTimeBound t n) (exprTimeBound e n) :=
-      max_mono iht ihe
-    simp only [exprTimeFn, exprTimeBound]
-    omega
-  | .invoke _ _ _ _ _ _ _ => Nat.le_refl _
-  | .call _ _ _ _ _ _ => Nat.le_refl _
+    (e : CExpr Γ α) (n : Nat) : exprTimeFn e n ≤ exprTimeBound e n := Nat.le_refl _
 
-/-- Memory bound is sound (same `match`-recursion pattern). -/
 theorem exprMem_le_bound {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
-    (e : CExpr Γ α) (n : Nat) : exprMemFn e n ≤ exprMemBound e n :=
-  match e with
-  | .lit _ _ => Nat.le_refl _
-  | .var _ => Nat.le_refl _
-  | @CExpr.unop _ _ _ _ _ _ _ _ _ _ e => exprMem_le_bound e n
-  | @CExpr.binop _ _ _ _ _ _ _ _ _ _ l r | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ l r
-  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ l r _
-  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ l _ r => max_mono (exprMem_le_bound l n) (exprMem_le_bound r n)
-  | @CExpr.cast _ _ _ _ _ _ e _ => exprMem_le_bound e n
-  | @CExpr.deref _ _ _ _ _ e => exprMem_le_bound e n
-  | @CExpr.addr _ _ _ _ _ _ _ _ => Nat.le_refl _
-  | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprMem_le_bound base n
-  | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprMem_le_bound base n
-  | .tern g t e =>
-    max_mono (exprMem_le_bound g n)
-      (max_mono (exprMem_le_bound t n) (exprMem_le_bound e n))
-  | .invoke _ _ _ _ _ _ _ => Nat.le_refl _
-  | .call _ _ _ _ _ _ => Nat.le_refl _
+    (e : CExpr Γ α) (n : Nat) : exprMemFn e n ≤ exprMemBound e n := Nat.le_refl _
 
 /-- N1 gating predicate (time): all `call` arg/callee specs in `e` are
 `O1`. Leaves are `True`; composites conjoin; `call` demands
@@ -550,7 +455,8 @@ def exprCallsO1Time {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Time base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Time base
   | .tern g t e => exprCallsO1Time g ∧ exprCallsO1Time t ∧ exprCallsO1Time e
-  | .invoke _ _ _ time _ dt _ => BigO time g1 ∧ BigO dt g1
+  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ =>
+    (∀ i, @exprCallsO1Time Γ _ (ts.get i) (params.witnessAt i) (args i)) ∧ BigO dt g1
   | .call _ _ argTime _ declaredTime _ => BigO argTime g1 ∧ BigO declaredTime g1
 
 /-- N1 gating predicate (memory): same shape with `argMem/declaredMem`. -/
@@ -568,7 +474,8 @@ def exprCallsO1Mem {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCallsO1Mem base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCallsO1Mem base
   | .tern g t e => exprCallsO1Mem g ∧ exprCallsO1Mem t ∧ exprCallsO1Mem e
-  | .invoke _ _ _ _ peak _ dm => BigO peak g1 ∧ BigO dm g1
+  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm =>
+    (∀ i, @exprCallsO1Mem Γ _ (ts.get i) (params.witnessAt i) (args i)) ∧ BigO dm g1
   | .call _ _ _ argMem _ declaredMem => BigO argMem g1 ∧ BigO declaredMem g1
 
 /-- `call` time `O1` from `O1` components (`BigO.add` + const folding).
@@ -594,6 +501,26 @@ theorem callMem_in_o1 {am dm : Nat → Nat}
   have hfold : BigO (fun n => Nat.max (g1 n) (g1 n)) g1 := by
     exact BigO.refl g1
   exact BigO.trans hmax hfold
+
+private theorem sum_args_o1 {k : Nat} (a : Fin k → Nat → Nat)
+    (ha : ∀ i, BigO (a i) g1) {dt : Nat → Nat} (hd : BigO dt g1) :
+    BigO (fun n => (List.ofFn fun i => a i n).sum + dt n + 1) g1 := by
+  apply callTime_in_o1 _ hd
+  induction k with
+  | zero => exact BigO.const_le_one _ (K := 0) (fun _ => Nat.le_refl _)
+  | succ k ih =>
+    simp only [List.ofFn_succ, List.sum_cons]
+    exact (BigO.add (ha 0) (ih (fun i => a i.succ) (fun i => ha i.succ))).trans
+      (BigO.const_le_one _ (K := 2) (fun _ => Nat.le_refl _))
+
+private theorem peak_args_o1 {k : Nat} (a : Fin k → Nat → Nat)
+    (ha : ∀ i, BigO (a i) g1) {dm : Nat → Nat} (hd : BigO dm g1) :
+    BigO (fun n => (List.ofFn fun i => a i n).foldr Nat.max (dm n)) g1 := by
+  induction k with
+  | zero => simpa using hd
+  | succ k ih =>
+    simp only [List.ofFn_succ, List.foldr_cons]
+    exact callMem_in_o1 (ha 0) (ih (fun i => a i.succ) (fun i => ha i.succ))
 
 /-- Unop `+1` preserves `O1` (shared by unop/cast/deref/index/field). -/
 theorem o1_add_one {f : Nat → Nat} (h : BigO f g1) :
@@ -683,7 +610,11 @@ theorem exprTime_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn] at *
     exact o1_tern_add (exprTime_in_o1 g h.1) (exprTime_in_o1 t h.2.1) (exprTime_in_o1 e h.2.2)
-  | .invoke _ _ _ _ _ _ _ => exact h.1
+  | @CExpr.invoke _ _ _ _ ts params _ _ args dt _ =>
+    simp only [exprCallsO1Time] at h
+    simp only [exprTimeFn]
+    exact sum_args_o1 (fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i))
+      (fun i => @exprTime_in_o1 Γ _ (ts.get i) (params.witnessAt i) (args i) (h.1 i)) h.2
   | .call _ _ argT _ decT _ =>
     simp only [exprCallsO1Time] at h
     simp only [exprTimeFn] at *
@@ -733,7 +664,11 @@ theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     simp only [exprMemFn] at *
     exact BigO.max_bound (exprMem_in_o1 g h.1)
       (BigO.max_bound (exprMem_in_o1 t h.2.1) (exprMem_in_o1 e h.2.2))
-  | .invoke _ _ _ _ _ _ _ => exact h.1
+  | @CExpr.invoke _ _ _ _ ts params _ _ args _ dm =>
+    simp only [exprCallsO1Mem] at h
+    simp only [exprMemFn]
+    exact peak_args_o1 (fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i))
+      (fun i => @exprMem_in_o1 Γ _ (ts.get i) (params.witnessAt i) (args i) (h.1 i)) h.2
   | .call _ _ _ am _ dm =>
     simp only [exprCallsO1Mem] at h
     simp only [exprMemFn] at *

@@ -22,7 +22,7 @@ def rhs := Argument.integer (ctx := ctx 0) (extras := rules)
 def calculation (op : RingOp) := certifyBinaryIn (.ring op rfl) lhs rhs (tempId 14) (fun _ => tick)
 
 theorem costs (op : RingOp) :
-    (calculation op).time.val 32 = 55 ∧ (calculation op).space.peak.val 32 = 3 ∧
+    (calculation op).steps.val 32 = 55 ∧ (calculation op).space.peak.val 32 = 3 ∧
     (calculation op).space.retained.val 32 = 0 ∧
     ((BinaryInteger.context lhs rhs).store.get .head).count = 9 := ⟨rfl,rfl,rfl,rfl⟩
 

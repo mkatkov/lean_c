@@ -15,7 +15,7 @@ open Examples.NativeBinary (calculation lhs rhs ready)
 open Examples.NativeArguments (linkedEnv)
 open Examples.NativeResources (EventLimit)
 
-def callTime (op : RingOp) : CostSpec StepCost .time TimeComplexity_O1 (calculation op).time :=
+def callSteps (op : RingOp) : CostSpec StepCost .time TimeComplexity_O1 (calculation op).steps :=
   ⟨fun _ => 55,rfl,BigO.const_le_one _ (K := 55) (fun _ => Nat.le_refl _)⟩
 
 def callSpace (op : RingOp) : CostSpec Storage .memory MemoryComplexity_O1 (calculation op).space :=
@@ -41,7 +41,7 @@ theorem nested (op : RingOp) :
               (events xs) le' after) ∧
           Budget start xs last 55 3 0 ∧ (events xs).length ≤ 9 ∧
           Budget start xs last steps peak 0 ∧ (events xs).length ≤ cap := by
-  obtain ⟨steps,peak,cost⟩ := (calculation op).complexity (callTime op) (callSpace op)
+  obtain ⟨steps,peak,cost⟩ := (calculation op).lowering_complexity (callSteps op) (callSpace op)
   obtain ⟨cap,limit⟩ := event_bound
   refine ⟨steps,peak,cap,?_⟩
   intro m input xi caller k le start

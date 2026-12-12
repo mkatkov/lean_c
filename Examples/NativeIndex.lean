@@ -33,7 +33,7 @@ def selected := certifyComputedIndexIn quiet extra size table lit guarded (tempI
   guarded_source inside fresh (resolve_original lit Scope)
 
 theorem limits (n : Nat) :
-    byParity.time.val n = 1 ∧ selected.time.val n = 3 ∧
+    byParity.steps.val n = 1 ∧ selected.steps.val n = 3 ∧
     selected.space.peak.val n = 0 ∧ selected.space.retained.val n = 0 ∧ globalBytes lit.source = 6 :=
   ⟨rfl,rfl,rfl,rfl,rfl⟩
 

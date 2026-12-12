@@ -110,7 +110,7 @@ def certifyVolatileIntegerStoreIn {src dst : IntegerDecl}
     (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile (ScalarDecl.integer dst).type))
     (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
     [Supports (eventHistory (Volatile.outputEvent (ScalarDecl.integer dst).kind (Volatile.name r) Ptrofs.zero)) extras ctx.store] :
-    Certified ctx extras (.var r)
+    Certified ctx extras (.var r) (write := storeRhs rhs.term.expr)
       (fun a code => a = .var r ∧ ∃ arg, IntegerCorrect src rhs.term.expr bindings value arg ∧
         code = Volatile.put r arg)
       size (fun i _ ge e le m => Volatile.Ready r ge e m ∧ IntegerMatches (bindings i) le)
@@ -161,7 +161,7 @@ def certifyVolatileStoreIn {bindings : I → IntegerBindings} {value : I → d.V
     (r : CVarRef (ScopedDraft scope) (CTypeQualificationVolatile d.type))
     (rhs : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64)
     [Supports (eventHistory (Volatile.outputEvent d.kind (Volatile.name r) Ptrofs.zero)) extras ctx.store] :
-    Certified ctx extras (.var r)
+    Certified ctx extras (.var r) (write := storeRhs rhs.term.expr)
       (fun a code => a = .var r ∧ ∃ arg, ScalarExprCorrect d rhs.term.expr bindings value arg ∧
         code = Volatile.put r arg)
       size (fun i _ ge e le m => Volatile.Ready r ge e m ∧ IntegerMatches (bindings i) le)

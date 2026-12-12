@@ -62,7 +62,7 @@ theorem storage :
     utf8.source.values = [195, 169, 0, 88, 0] := by decide +kernel
 
 theorem byte_bounds (i : Fin 5) (size : Nat) :
-    (byteRead i).time.val size = 1 ∧ (byteRead i).space.peak.val size = 0 ∧
+    (byteRead i).steps.val size = 1 ∧ (byteRead i).space.peak.val size = 0 ∧
       (byteRead i).space.retained.val size = 0 := ⟨rfl,rfl,rfl⟩
 
 example : True := by

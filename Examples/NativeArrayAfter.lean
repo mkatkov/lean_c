@@ -66,7 +66,12 @@ def actual := Argument.integer (ctx := ctx) (extra := ctx.store) (extras := rule
 abbrev params := CVarScope.cons CInt32Type .nil
 def args : Arguments ctx rules size params := .cons actual .nil
 def prototype : CFunctionType params false CInt32Type := .mk
-def call := certifyCallIn (d := signed) ctx rules size symbols "identity" (tempId 9) (tempId 4)
+def identityContract :=
+  let value : CExpr (ScopedDraft [CInt32Type]) CInt32Type := .var ⟨0,rfl⟩
+  mkFuncWithBody "identity" value (returnTime (exprTimeCost value)).val (fun _ => 1)
+    ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
+
+def call := certifyCallIn (d := signed) ctx rules size symbols identityContract (tempId 9) (tempId 4)
   prototype args (.Internal identityFn) named rfl (costsFor 4) ctx.store pre post
   (fun _ => tick) returns (by rintro x _ _ _ _ _ ⟨_,_,rfl⟩; exact ⟨_,(selected x).range,rfl⟩)
 
@@ -77,7 +82,7 @@ def fetch (vs : Values) := certifyArrayAfterIn path arg (tempId 5)
   (fun x _ _ tr _ _ j z => tr = E0 ∧ j = index x ∧ z = data vs j) (fun _ => tick) small plain
 
 theorem costs (vs : Values) (n : Nat) :
-    call.time.val n = 8 ∧ (fetch vs).time.val n = 11 ∧
+    call.steps.val n = 8 ∧ (fetch vs).steps.val n = 11 ∧
     (fetch vs).space.peak.val n = 4 ∧ (fetch vs).space.retained.val n = 0 ∧
     ((Index.context arg).store.get .head).count = 0 := ⟨rfl,rfl,rfl,rfl,rfl⟩
 

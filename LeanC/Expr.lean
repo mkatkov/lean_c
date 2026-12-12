@@ -25,7 +25,7 @@ Expression result types live in `Type 0`.
 `mkCallWithRaw` checks first-order raw syntax and computes its argument
 costs before rendering it. Program traversal sees the outer call node.
 `CExpr.invoke` retains the nonvariadic prototype and every converted
-argument tree. Native certification derives its bounds from executions.
+argument tree. Source costs follow these trees and the callee contract.
 -/
 
 namespace LeanC
@@ -141,12 +141,12 @@ on the individual pointer and the current memory at evaluation. -/
 | tern  {α : Type} [IsCType α] {sz : CIntSize} {signed : Bool} :
     CExpr Γ (CIntType sz signed) → CExpr Γ α → CExpr Γ α → CExpr Γ α
 /-- A nonvariadic prototype fixes the number and types of arguments.
-Keep the embedded trees, including calls inside other calls. The native
-constructor computes both the complete cost and the callee envelope. -/
+Keep the embedded trees, including calls inside other calls. Only the
+callee contract is stored. LeanC computes argument costs recursively. -/
 | invoke {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts} :
     (fname : String) → CFunctionType params false α →
     ((i : Fin ts.length) → @CExpr Γ _ (ts.get i) (params.witnessAt i)) →
-    (totalTime totalPeak declaredTime declaredMem : Nat → Nat) → CExpr Γ α
+    (declaredTime declaredMem : Nat → Nat) → CExpr Γ α
 | call  {α : Type} [IsCType α] :
     (fname : String) → (argStrs : List String) →
     (argTime argMem declaredTime declaredMem : Nat → Nat) → CExpr Γ α
@@ -278,7 +278,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{emitExpr i}]"
 | @CExpr.field _ _ _ _ _ _ _ base idx _ _ _ => s!"{emitExpr base}.f{idx}"
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
-| @CExpr.invoke _ _ _ _ ts params fname _ args _ _ _ _ =>
+| @CExpr.invoke _ _ _ _ ts params fname _ args _ _ =>
     let actuals := List.ofFn fun i => @emitExpr Γ _ (ts.get i) (params.witnessAt i) (args i)
     s!"{fname}({String.intercalate ", " actuals})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"

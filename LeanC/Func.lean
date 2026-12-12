@@ -44,7 +44,7 @@ def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCalls base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCalls base
   | .tern g t e => exprCalls g ++ exprCalls t ++ exprCalls e
-  | @CExpr.invoke _ _ _ _ ts params fname _ args _ _ dt dm =>
+  | @CExpr.invoke _ _ _ _ ts params fname _ args dt dm =>
     { fname := fname, declaredTime := dt, declaredMem := dm } ::
       (List.ofFn fun i => @exprCalls Γ _ (ts.get i) (params.witnessAt i) (args i)).flatten
   | .call fname _ _ _ dt dm => [{ fname := fname, declaredTime := dt, declaredMem := dm }]
@@ -65,7 +65,7 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprNested base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprNested base
   | .tern g t e => exprNested g ++ exprNested t ++ exprNested e
-  | @CExpr.invoke _ _ _ _ ts params _ _ args _ _ _ _ =>
+  | @CExpr.invoke _ _ _ _ ts params _ _ args _ _ =>
     (List.ofFn fun i => @exprCalls Γ _ (ts.get i) (params.witnessAt i) (args i)).flatten.map CallSite.fname
   | .call _ _ _ _ _ _ => []
 
@@ -161,5 +161,38 @@ def funcMatchesCall (f : CFunc) (fname : String)
 theorem funcMatchesCall_refl (f : CFunc) :
     funcMatchesCall f f.fname f.declaredTime f.declaredMem :=
   ⟨rfl, rfl, rfl⟩
+
+/-- A typed source call reuses the registered function's name and contract.
+All arguments remain available to traversal and resource analysis. -/
+def CFunc.invoke {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
+    {ts : List Type} {params : CVarScope ts} (f : CFunc)
+    (decl : CFunctionType params false α)
+    (args : (i : Fin ts.length) → @CExpr Γ _ (ts.get i) (params.witnessAt i)) : CExpr Γ α :=
+  .invoke f.fname decl args f.declaredTime f.declaredMem
+
+/-- The body and each converted argument are charged even when a
+callee is nested in an ordinary operand. Leaf costs are assumptions. -/
+theorem CFunc.invoke_bounds {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
+    {ts : List Type} {params : CVarScope ts} (f : CFunc)
+    (decl : CFunctionType params false α)
+    (args : (i : Fin ts.length) → @CExpr Γ _ (ts.get i) (params.witnessAt i)) (n : Nat) :
+    let times := List.ofFn fun i => @exprTimeFn Γ _ (ts.get i) (params.witnessAt i) (args i) n
+    let cells := List.ofFn fun i => @exprMemFn Γ _ (ts.get i) (params.witnessAt i) (args i) n
+    times.sum + f.bodyTime n + 1 ≤ exprTimeBound (f.invoke decl args) n ∧
+    f.bodyMem n ≤ exprMemBound (f.invoke decl args) n ∧
+    ∀ x ∈ cells, x ≤ exprMemBound (f.invoke decl args) n := by
+  intro times cells
+  change _ ≤ times.sum + f.declaredTime n + 1 ∧
+    f.bodyMem n ≤ cells.foldr Nat.max (f.declaredMem n) ∧
+    ∀ x ∈ cells, x ≤ cells.foldr Nat.max (f.declaredMem n)
+  refine ⟨Nat.succ_le_succ (Nat.add_le_add_left (f.bodyLeDeclared.1 n) _),?_⟩
+  clear_value cells
+  induction cells with
+  | nil => exact ⟨f.bodyLeDeclared.2 n,by simp⟩
+  | cons x xs ih =>
+    refine ⟨Nat.le_trans ih.1 (Nat.le_max_right _ _),fun y hy => ?_⟩
+    rcases List.mem_cons.mp hy with rfl | h
+    · exact Nat.le_max_left _ _
+    · exact Nat.le_trans (ih.2 _ h) (Nat.le_max_right _ _)
 
 end LeanC

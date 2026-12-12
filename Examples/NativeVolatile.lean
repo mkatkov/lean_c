@@ -72,7 +72,7 @@ abbrev wholeCost := sequenceCost (required rules) charge
   (withExtras choose.bounds guardCost.store) (withExtras write.bounds (ctx 1).store)
 
 theorem estimates_exact :
-    choose.time.val 32 = 5 ∧ choose.space.peak.val 32 = 0 ∧
+    choose.steps.val 32 = 5 ∧ choose.space.peak.val 32 = 0 ∧
     choose.space.retained.val 32 = 0 ∧ (guardCost.store.get .head).count = 2 ∧
     (wholeCost.get .head).val 32 = 8 ∧ (wholeCost.get (.tail (.tail .head))).count = 3 :=
   ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩

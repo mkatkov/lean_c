@@ -13,7 +13,7 @@ def basic := certifyScalarIn (ScopedDraft.empty [CUInt64Type]) .nil size
   Examples.NativeScalar.checked (tempId 1) fresh
 
 theorem mandatory (n : Nat) :
-    basic.time.val n = 1 ∧ basic.space.peak.val n = 0 ∧ basic.space.retained.val n = 0 :=
+    basic.steps.val n = 1 ∧ basic.space.peak.val n = 0 ∧ basic.space.retained.val n = 0 :=
   ⟨rfl, rfl, rfl⟩
 
 /-- An extension lives entirely in this client. -/
@@ -64,7 +64,7 @@ theorem same_code : monitored.code = basic.code := rfl
 theorem conditional_bounds (i : Input) le (init : IntegerMatches (bindings i) le) xi ge fn k e m :
     let start := state.State fn conditional.code k e le m
     Total xi ge start fun xs last =>
-      Budget start xs last (conditional.time.val (size i)) 0 0 ∧ (events xs).length = 0 := by
+      Budget start xs last (conditional.steps.val (size i)) 0 0 ∧ (events xs).length = 0 := by
   apply (conditional.guarantees i xi ge fn k e le m init).weaken
   intro xs last h
   exact ⟨h.2.1, Nat.eq_zero_of_le_zero h.2.2.1⟩

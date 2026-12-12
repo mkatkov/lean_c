@@ -2,32 +2,6 @@ import LeanC.Native.CertifiedExpression
 
 namespace LeanC
 
-/-- In the repository's natural-valued BigO, the comparison is at
-least one. A finite prefix can therefore be included in the multiplier.
-This keeps a complexity theorem useful even for bounded input sizes. -/
-theorem BigO.uniform {f g : Nat → Nat} (growth : BigO f g) :
-    ∃ c, ∀ n, f n ≤ c * max (g n) 1 := by
-  obtain ⟨k,N,large⟩ := growth
-  have initial : ∀ m : Nat, ∃ bound, ∀ n < m, f n ≤ bound := by
-    intro m
-    induction m with
-    | zero => exact ⟨0, by intros; omega⟩
-    | succ m ih =>
-      obtain ⟨b,below⟩ := ih
-      refine ⟨max b (f m),fun n hn => ?_⟩
-      rcases Nat.lt_or_eq_of_le (Nat.le_of_lt_succ hn) with h | rfl
-      · exact Nat.le_trans (below n h) (Nat.le_max_left _ _)
-      · exact Nat.le_max_right _ _
-  obtain ⟨b,small⟩ := initial N
-  refine ⟨max k b,fun n => ?_⟩
-  by_cases hn : N ≤ n
-  · exact Nat.le_trans (large n hn) (Nat.mul_le_mul_right _ (Nat.le_max_left _ _))
-  calc
-    f n ≤ b := small n (by omega)
-    _ ≤ max k b := Nat.le_max_right _ _
-    _ = max k b * 1 := (Nat.mul_one _).symm
-    _ ≤ _ := Nat.mul_le_mul_left _ (Nat.le_max_right _ _)
-
 namespace Native.Resource
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Memory
@@ -93,11 +67,12 @@ variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {α : Type} [IsCType α] {source : CExpr (ScopedDraft scope) α}
     {correct : CExpr (ScopedDraft scope) α → statement → Prop}
     {pre : Entry I} {post : I → temp_env → mem → Post}
-    (c : Certified ctx extras source correct size pre post)
+    {write : Option (StoreRhs scope)}
+    (c : Certified ctx extras source correct size pre post write)
 
 /-- Transfer classes on the derived expression bounds to all admitted
 Clight executions. Keep the precise bounds and context guarantees too. -/
-theorem complexity (steps : CostSpec StepCost .time T c.time)
+theorem lowering_complexity (steps : CostSpec StepCost .time T c.steps)
     (bytes : CostSpec Storage .memory M c.space) :
     ∃ kt km : Nat, ∀ i xi g fn k e le m, pre i xi g e le m →
       let start := state.State fn c.code k e le m
@@ -105,7 +80,7 @@ theorem complexity (steps : CostSpec StepCost .time T c.time)
       let peak := km * max (HasQuantRep.rep (axis := .memory) (α := M) n) 1
       Total xi g start fun xs last =>
         (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-        Budget start xs last (c.time.val n) (c.space.peak.val n) (c.space.retained.val n) ∧
+        Budget start xs last (c.steps.val n) (c.space.peak.val n) (c.space.retained.val n) ∧
         extras.Holds ctx.store n start xs last ∧ Actual xi g start xs last ∧
         Budget start xs last (kt * max (HasQuantRep.rep (axis := .time) (α := T) n) 1) peak peak := by
   obtain ⟨kt,km,raise⟩ := Budget.complexity steps bytes

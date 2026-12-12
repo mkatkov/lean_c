@@ -1,3 +1,4 @@
+import LeanC.ExprResource
 import LeanC.Native.OperandResources
 
 namespace LeanC.Native.Resource
@@ -27,6 +28,14 @@ def withExtras (base : RStore [StepCost, Storage]) (extra : RStore Rs) :
 and callee preconditions can constrain the full matching environment. -/
 abbrev Entry (I : Type v) := I → ExternalCalls → genv → env → temp_env → mem → Prop
 
+/-- Retain the original right operand for assignment resource proofs.
+The left expression supplies the address. -/
+abbrev StoreRhs (scope : List Type) :=
+  Σ α : Type, Σ inst : IsCType α, @CExpr (ScopedDraft scope) _ α inst
+
+def storeRhs {α : Type} [inst : IsCType α] (rhs : CExpr (ScopedDraft scope) α) :
+    Option (StoreRhs scope) := some ⟨α,inst,rhs⟩
+
 /-- A certificate is indexed by the client's expression and the precise
 source correctness theorem. Every admitted input and matching state must
 reach the continuation with the promised result and the entire budget. -/
@@ -34,7 +43,8 @@ structure Certified {α : Type} [IsCType α] (ctx : ScopedDraft scope) (extras :
     (source : CExpr (ScopedDraft scope) α)
     (correct : CExpr (ScopedDraft scope) α → statement → Prop)
     (size : Input → Nat) (pre : Entry Input)
-    (post : Input → temp_env → mem → Post) where
+    (post : Input → temp_env → mem → Post)
+    (write : Option (StoreRhs scope) := none) where
   code : statement
   bounds : RStore [StepCost, Storage]
   original : correct source code
@@ -48,9 +58,47 @@ variable {ctx : ScopedDraft scope} {extras : Rules ctx.rs} {size : Input → Nat
 
 namespace Certified
 
-variable (c : Certified ctx extras source correct size pre post)
+variable {write : Option (StoreRhs scope)}
 
-def time := c.bounds.get .head
+/-- Apply a LeanC resource to the source and both sides of a store.
+The resource supplies the charge for the assignment itself. -/
+def resource (_c : Certified ctx extras source correct size pre post write)
+    {R : Type} [CResourceType R] [CResource R]
+    (charge : {β : Type} → [IsCType β] → CExpr (ScopedDraft scope) β → R) (store : R) : R :=
+  match write with
+  | none => source.resource charge
+  | some ⟨β,inst,rhs⟩ =>
+    letI : IsCType β := inst
+    CResource.seqCombine (source.resource charge) (CResource.seqCombine (rhs.resource charge) store)
+
+variable (c : Certified ctx extras source correct size pre post write)
+
+def time : StepCost := c.resource CExpr.work ⟨fun _ => 1⟩
+def cells : CellCost := c.resource CExpr.scratch CResource.zero
+
+/-- The source costs agree with the existing expression and assignment
+rules for every input size, independently of target steps. -/
+theorem source_costs (n : Nat) :
+    match write with
+    | none => c.time.val n = exprTimeFn source n ∧ c.cells.val n = exprMemFn source n
+    | some ⟨β,inst,rhs⟩ =>
+      letI : IsCType β := inst
+      c.time.val n = exprTimeFn source n + (assignTime (exprTimeCost rhs)).val n ∧
+      c.cells.val n = max (exprMemFn source n) ((assignMem (exprMemCost rhs)).val n) := by
+  cases write with
+  | none => exact source.standard n
+  | some w =>
+    rcases w with ⟨β,inst,rhs⟩
+    letI : IsCType β := inst
+    change (source.resource CExpr.work).val n + ((rhs.resource CExpr.work).val n + 1) =
+        exprTimeFn source n + (exprTimeFn rhs n + 1) ∧
+      max ((source.resource CExpr.scratch).val n) (max ((rhs.resource CExpr.scratch).val n) 0) =
+        max (exprMemFn source n) (max (exprMemFn rhs n) 0)
+    rw [(source.standard n).1,(source.standard n).2,(rhs.standard n).1,(rhs.standard n).2]
+    exact ⟨rfl,rfl⟩
+
+/-- Separate target guarantees count transitions and newly accessible bytes. -/
+def steps := c.bounds.get .head
 def space := c.bounds.get (.tail .head)
 
 /-- Even with no extra resources every execution has both bounds, and
@@ -60,7 +108,7 @@ theorem guarantees (i : Input) (xi : ExternalCalls) (ge : genv) (fn : function) 
     let start := state.State fn c.code k e le m
     Total xi ge start fun xs last =>
       (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-      Budget start xs last (c.time.val (size i)) (c.space.peak.val (size i)) (c.space.retained.val (size i)) ∧
+      Budget start xs last (c.steps.val (size i)) (c.space.peak.val (size i)) (c.space.retained.val (size i)) ∧
       extras.Holds ctx.store (size i) start xs last := by
   apply Total.weaken (c.execute i xi ge fn k e le m init)
   intro xs last h

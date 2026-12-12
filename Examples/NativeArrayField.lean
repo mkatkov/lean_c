@@ -119,7 +119,7 @@ def fixed (vs : Values) (i : Fin 3) := certifyArrayIndexIn ctx rules (fun _ : Un
   (fun _ => data vs i) path i (tempId 2) small plain
 
 theorem costs (vs : Values) (i : Fin 3) (n : Nat) :
-    (read vs).time.val n = 2 ∧ (fixed vs i).time.val n = 1 ∧
+    (read vs).steps.val n = 2 ∧ (fixed vs i).steps.val n = 1 ∧
     (read vs).space.peak.val n = 0 ∧ (read vs).space.retained.val n = 0 :=
   ⟨rfl,rfl,rfl,rfl⟩
 

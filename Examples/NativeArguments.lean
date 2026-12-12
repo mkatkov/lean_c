@@ -131,9 +131,20 @@ def actual (k : IntKind) (n : Nat) :=
 abbrev params := CVarScope.cons CUInt8Type (.cons CUInt16Type .nil)
 def args : Arguments (ctx 0) rules size params := .cons (actual .u8 6) (.cons (actual .u16 7) .nil)
 def prototype : CFunctionType params false CInt32Type := .mk
-def src := args.source (d := signed) "combine" prototype (costsFor 3)
+def combineExpression : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CInt32Type :=
+  let x : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CUInt8Type := .var ⟨0,rfl⟩
+  let y : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CUInt16Type := .var ⟨1,rfl⟩
+  .binop CAddOp.add (.cast x (.integer .I32 true)) (.cast y (.integer .I32 true))
 
-def call := certifyCallIn (d := signed) (ctx 0) rules size symbols "combine" (tempId 9) (tempId 8)
+/-- Two parameter cells. The expression reads and promotes both inputs,
+adds them and returns the result. -/
+def combineContract :=
+  mkFuncWithBody "combine" combineExpression (returnTime (exprTimeCost combineExpression)).val
+    (fun _ => 2) ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
+
+def src := args.source (d := signed) combineContract prototype
+
+def call := certifyCallIn (d := signed) (ctx 0) rules size symbols combineContract (tempId 9) (tempId 8)
   prototype args (.Internal combine) namedCombine rfl (costsFor 3) (ctx 0).store pre post
   (fun _ => tick) (fun _ xi g vs m ok => combine_returns xi g vs m ok)
   (by rintro _ _ _ _ _ _ ⟨_,_,z,range,rfl,_⟩; exact ⟨z,range,rfl⟩)
@@ -141,9 +152,9 @@ def call := certifyCallIn (d := signed) (ctx 0) rules size symbols "combine" (te
 theorem traversal : (exprCalls src).map CallSite.fname = ["combine","sample","sample"] ∧
     exprNested src = ["sample","sample"] := ⟨rfl,rfl⟩
 
-theorem costs : call.time.val 32 = 36 ∧ call.space.peak.val 32 = 3 ∧
+theorem costs : call.steps.val 32 = 36 ∧ call.space.peak.val 32 = 3 ∧
     call.space.retained.val 32 = 0 ∧ ((args.context (ctx 0).store).store.get .head).count = 6 ∧
-    exprTimeFn src 32 = 36 ∧ exprMemFn src 32 = 3 := ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+    exprTimeFn src 32 = 31 ∧ exprMemFn src 32 = 2 := ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 
 theorem args_ready {g m} (ready : Ready g empty_env m)

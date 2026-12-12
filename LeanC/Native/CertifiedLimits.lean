@@ -62,20 +62,21 @@ variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {α : Type} [IsCType α] {source : CExpr (ScopedDraft scope) α}
     {correct : CExpr (ScopedDraft scope) α → statement → Prop}
     {pre : Entry I} {post : I → temp_env → mem → Post}
-    (c : Certified ctx extras source correct size pre post)
+    {write : Option (StoreRhs scope)}
+    (c : Certified ctx extras source correct size pre post write)
 
 /-- This evidence describes exactly what an existing certificate lets
 an extension use, including all previously certified resources. -/
 def evidence : Evidence := fun n s xs last =>
   ∃ i fn k e le m le' m', n = size i ∧ s = .State fn c.code k e le m ∧
     last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m' ∧
-    Budget s xs last (c.time.val n) (c.space.peak.val n) (c.space.retained.val n) ∧
+    Budget s xs last (c.steps.val n) (c.space.peak.val n) (c.space.retained.val n) ∧
     extras.Holds ctx.store n s xs last
 
 /-- Register another resource on a completed certificate. Preserve
 the input contract, source proof, code, base costs and earlier laws. -/
 def withResource (law : Law R) (value : R) [support : HistoryLaw c.evidence law value] :
-    Certified (CContext.setResource ctx value) (.cons law extras) source correct size pre post := by
+    Certified (CContext.setResource ctx value) (.cons law extras) source correct size pre post write := by
   refine ⟨c.code,c.bounds,c.original,?_⟩
   intro i xi g fn k e le m init
   apply Total.weaken (Total.record (c.execute i xi g fn k e le m init))
@@ -91,23 +92,23 @@ theorem withResource_preserves (law : Law R) (value : R) [HistoryLaw c.evidence 
       let start := state.State fn c.code k e le m
       Total xi g start fun xs last =>
         (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-        Budget start xs last (c.time.val (size i)) (c.space.peak.val (size i))
+        Budget start xs last (c.steps.val (size i)) (c.space.peak.val (size i))
           (c.space.retained.val (size i)) ∧
         law.holds value (size i) start xs last ∧ extras.Holds ctx.store (size i) start xs last :=
   ⟨rfl,rfl,(c.withResource law value).guarantees⟩
 
-def fitsAt [Rules.Check extras] (n : Nat) (time : StepCost) (space : Storage) (limits : RStore ctx.rs) : Bool :=
+def fitsAt [Rules.Check extras] (n : Nat) (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs) : Bool :=
   Rules.Check.fits (rules := required extras) (withExtras c.bounds ctx.store)
-    (withExtras (costs time space.peak space.retained) limits) n
+    (withExtras (costs stepLimit space.peak space.retained) limits) n
 
-theorem fitsAt_sound [Rules.Check extras] {time : StepCost} {space : Storage} {limits : RStore ctx.rs}
-    (i : I) (ok : c.fitsAt (size i) time space limits = true)
+theorem fitsAt_sound [Rules.Check extras] {stepLimit : StepCost} {space : Storage} {limits : RStore ctx.rs}
+    (i : I) (ok : c.fitsAt (size i) stepLimit space limits = true)
     (xi : ExternalCalls) (g : genv) (fn : function) (k : cont) (e : env) (le : temp_env) (m : mem)
     (init : pre i xi g e le m) :
     let start := state.State fn c.code k e le m
     Total xi g start fun xs last =>
       (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-      Budget start xs last (time.val (size i)) (space.peak.val (size i)) (space.retained.val (size i)) ∧
+      Budget start xs last (stepLimit.val (size i)) (space.peak.val (size i)) (space.retained.val (size i)) ∧
       extras.Holds limits (size i) start xs last := by
   apply Total.weaken (c.execute i xi g fn k e le m init)
   intro xs last h
@@ -117,12 +118,12 @@ theorem fitsAt_sound [Rules.Check extras] {time : StepCost} {space : Storage} {l
 /-- Delivery with a proof of the caller's limits. The implication
 covers every slot for the same execution, even for resource laws
 with no decidable comparison. -/
-def deliverBy (domain : Entry I) (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
+def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
     (transfer : ∀ i s xs t,
       (required extras).Holds (withExtras c.bounds ctx.store) (size i) s xs t →
-      (required extras).Holds (withExtras (costs time space.peak space.retained) limits)
+      (required extras).Holds (withExtras (costs stepLimit space.peak space.retained) limits)
         (size i) s xs t) :
     { code : statement // code = c.code ∧ correct source code ∧
       (∀ i, ∃ xi g e le m, domain i xi g e le m) ∧
@@ -130,7 +131,7 @@ def deliverBy (domain : Entry I) (time : StepCost) (space : Storage) (limits : R
         let start := state.State fn code k e le m
         Total xi g start fun xs last =>
           (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-          Budget start xs last (time.val (size i)) (space.peak.val (size i))
+          Budget start xs last (stepLimit.val (size i)) (space.peak.val (size i))
             (space.retained.val (size i)) ∧
           extras.Holds limits (size i) start xs last } :=
   ⟨c.code,rfl,c.original,inhabited,by
@@ -144,15 +145,15 @@ def deliverBy (domain : Entry I) (time : StepCost) (space : Storage) (limits : R
 def deliver (domain : Entry I)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m) :=
-  c.deliverBy domain c.time c.space ctx.store inhabited covers (fun _ _ _ _ h => h)
+  c.deliverBy domain c.steps c.space ctx.store inhabited covers (fun _ _ _ _ h => h)
 
 /-- Check all limits for every input size and apply the same proof rule. -/
 def deliverWithin [Rules.Check extras] (domain : Entry I)
-    (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
+    (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
-    (fits : ∀ i, c.fitsAt (size i) time space limits = true) :=
-  c.deliverBy domain time space limits inhabited covers
+    (fits : ∀ i, c.fitsAt (size i) stepLimit space limits = true) :=
+  c.deliverBy domain stepLimit space limits inhabited covers
     (fun i _ _ _ h => Rules.Check.sound (rules := required extras) (fits i) h)
 
 end Certified

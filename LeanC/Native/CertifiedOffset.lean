@@ -102,7 +102,7 @@ def certifyPointerStoreIn {src dst : IntegerDecl} {value : I → Int}
     (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
     (run : ∀ i, Heap.Pointer.EvalIn (bindings i) (dest i).count.toNat (start i)
       path (dest i).index.val (tests i)) :
-    Certified ctx extras (.deref p)
+    Certified ctx extras (.deref p) (write := storeRhs rhs.term.expr)
       (fun source code => source = .deref p ∧
         (∃ arg, IntegerCorrect src rhs.term.expr bindings value arg ∧ code = path.storeCode arg) ∧
         ∀ i, Heap.Pointer.EvalIn (bindings i) (dest i).count.toNat (start i) path

@@ -42,7 +42,7 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (rhs : CheckedInteger (ScopedDraft scope) bindings d value)
     (small : FitsPointer ce (annotation (root u' tag v ds)))
     (ok : readable out.1 = some (.sliceRead k w) := by rfl) :
-    Certified ctx extras source
+    Certified ctx extras source (write := storeRhs rhs.term.expr)
       (fun src code => PathCorrect base src path u' tag v ds ce out ∧
         readable out.1 = some (.sliceRead k w) ∧ FitsPointer ce (annotation (root u' tag v ds)) ∧
         ∃ arg, IntegerCorrect d rhs.term.expr bindings value arg ∧ code = .Sassign out.2 arg)
