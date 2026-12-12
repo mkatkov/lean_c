@@ -8,6 +8,8 @@ def modelSource := include_str "../../Clight/I32Model.v"
 
 def integerModelSource := include_str "../../Clight/IntegerModel.v"
 
+def floatModelSource := include_str "../../Clight/FloatModel.v"
+
 /-- Read the complete body of a named Gallina definition in the model's common
 functional syntax. Rocq and Lean elaborate the body against their native
 integer, syntax-tree and option types. -/
@@ -26,5 +28,7 @@ private def sharedBody (model : String) (name : StrLit) (expected : Expr) : Term
 
 elab "i32_shared% " name:str : term <= expected => sharedBody modelSource name expected
 elab "integer_shared% " name:str : term <= expected => sharedBody integerModelSource name expected
+
+elab "float_shared% " name:str : term <= expected => sharedBody floatModelSource name expected
 
 end LeanC.Clight

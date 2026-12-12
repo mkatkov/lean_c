@@ -73,12 +73,18 @@ All six comparisons compute an I32 zero or one after the usual conversions. Thus
 
 Both shifts require a nonnegative count below the promoted left width. Unsigned left shift wraps. The checked signed left shift requires a nonnegative input and a representable product. Right shift divides by the power of two and rounds down, so signed I64 −3 shifted right by one gives −2. Rocq proves these results for the target’s actual signed and unsigned shifts, including mixed 32- and 64-bit register widths. The word certificate gives unique Clight evaluation on the admitted domain. [Clight shift proof](../Clight/IntegerShift.v) · [Expression certificate](../Clight/IntegerConversions.v)
 
+## Floating-point literals
+
+`FloatLiteral` takes a 32- or 64-bit vector. Lean proves that its typed `CExpr` and its encoded word carry the same format and payload. Rocq’s `certifyFloatLiteral` decodes the word and returns a Clight constant together with its type and evaluation proof. For every environment and memory, the constant evaluates and its unique result has exactly the input bits. This observation distinguishes signed zeros and retains every NaN sign and payload, including signaling NaNs. The certificate also covers subnormals, finite extrema and infinities. F16 has no literal in this certified interface. [Lean constructor](../LeanC/Clight/Float.lean) · [Shared decoder](../Clight/FloatModel.v) · [Clight literal theorem](../Clight/FloatLiteral.v)
+
+The earlier `CLiteral.floatLit` accepts a host `Float` at any declared width. The exact-bit certificate applies to `CLiteral.floatBits`. Floating casts, arithmetic and comparisons need their own proofs for rounding, NaN results and partial conversions. [Expression roadmap](expression_hardening.md#implementation-order-and-completion-criteria)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)
 
 ```bash
-lake build LeanC.Clight.Integer Examples.ClightAllocation
+lake build LeanC.Clight.Integer LeanC.Clight.Float Examples.ClightAllocation
 sh Clight/check.sh
 ```
 
@@ -96,7 +102,7 @@ Definition guarantee : AllocationCorrect byte_value program := proj2_sig certifi
 lake -q exe emitClightAllocation
 ```
 
-Export copies the certified standalone module to `.lake/build/AllocationArtifact.v`. It reuses the library for the same proof sources and builds the static library on a cache miss. The executable checks both the embedded program and the shared arithmetic model against the proof snapshot. The published file still defines `prog` and imports only upstream libraries. [Build and export driver](../Clight/check.sh)
+Export copies the certified standalone module to `.lake/build/AllocationArtifact.v`. It reuses the library for the same proof sources and builds the static library on a cache miss. The executable checks the embedded program and the shared arithmetic and floating model definitions against the proof snapshot. The published file still defines `prog` and imports only upstream libraries. [Build and export driver](../Clight/check.sh)
 
 ## Input and results
 

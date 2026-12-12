@@ -8,6 +8,7 @@ import LeanC.Ops
 import LeanC.Expr
 import LeanC.Clight.Scalar
 import LeanC.Clight.Integer
+import LeanC.Clight.Float
 import LeanC.Stmt
 import LeanC.Func
 
@@ -127,6 +128,21 @@ example : shiftAt .shiftLeft s64 (-1) 0 = none := rfl
 example (a : CExpr Γ (CIntType .I8 false)) (b : CExpr Γ (CIntType .I64 true)) :
     CExpr Γ (CIntType .I32 true) := CExpr.shift CShlOp.shl a b
 end
+
+section FloatBits
+open Clight Clight.FloatModel Clight.IntegerModel
+
+-- Negative zero and a signaling NaN survive the shared literal encoding exactly.
+example : floatLiteralBits .binary32 (FloatLiteral.mk (fmt := .binary32) 0x80000000).word =
+    some 0x80000000 := (FloatLiteral.mk (fmt := .binary32) 0x80000000).word_correct.2
+example : floatLiteralBits .binary64 (FloatLiteral.mk (fmt := .binary64) 0x7ff0000000000001).word =
+    some 0x7ff0000000000001 := (FloatLiteral.mk (fmt := .binary64) 0x7ff0000000000001).word_correct.2
+
+example : floatLiteralBits .binary32 (IntTree.intLit .u64 0).word = none := by
+  rw [floatLiteralBits, decode_word]; rfl
+example : floatLiteralBits .binary32 (IntTree.intLit .u32 4294967296).word = none := by
+  rw [floatLiteralBits, decode_word]; rfl
+end FloatBits
 
 /-! ## Pilot: add2 (binop) -/
 

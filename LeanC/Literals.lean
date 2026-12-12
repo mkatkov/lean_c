@@ -29,6 +29,7 @@ inductive CLiteral (α : Type) [IsCType α] where
 | intLit   : (sz : CIntSize) → (sgn : Bool) → (v : Int) → α = CIntType sz sgn → CLiteral α
 | charLit  : (v : UInt8) → α = CCharType Unit → CLiteral α
 | floatLit : (sz : CFloatSize) → (v : Float) → α = CFloatType sz → CLiteral α
+| floatBits : (fmt : BinaryFloatFormat) → BitVec fmt.width → α = CFloatType fmt.size → CLiteral α
 | strLit   : (s : String) → α = CGlobalStaticMemoryBlock (CCharType Unit) s.length → CLiteral α
 | tableLit : (sz : CIntSize) → (signed : Bool) → (n : Nat) → (elems : Vector Int n)
     → α = CGlobalStaticMemoryBlock (CIntType sz signed) n → CLiteral α
@@ -51,7 +52,7 @@ def intFits (sz : CIntSize) (signed : Bool) (v : Int) : Bool :=
 /-- Integer literals and nonempty integer tables are checked at their declared width. -/
 def litFitsType {α} [IsCType α] : CLiteral α → Bool
 | .intLit sz signed v _ => intFits sz signed v
-| .charLit _ _ | .floatLit _ _ _ | .strLit _ _ => true
+| .charLit _ _ | .floatLit _ _ _ | .floatBits _ _ _ | .strLit _ _ => true
 | .tableLit sz signed n elems _ => n != 0 && elems.toList.all (intFits sz signed)
 
 def CIntSize.cName (sz : CIntSize) (signed : Bool) : String :=
@@ -75,6 +76,11 @@ def emitLit {α} [IsCType α] : CLiteral α → String
 | .intLit sz signed v _ => emitInt sz signed v
 | .charLit v _ => "'" ++ toString (Char.ofNat v.toNat) ++ "'"
 | .floatLit _ v _ => toString v
+| .floatBits fmt bits _ =>
+    let (size, ty) := match fmt with
+      | .binary32 => (CIntSize.I32, "float") | .binary64 => (.I64, "double")
+    let payload := emitInt size false bits.toNat
+    "((union { " ++ size.cName false ++ " bits; " ++ ty ++ " value; }){ .bits = " ++ payload ++ " }).value"
 | .strLit s _ => "\"" ++ s ++ "\""
 | .tableLit sz signed _ elems _ =>
     "((" ++ sz.cName signed ++ "[]){" ++

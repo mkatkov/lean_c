@@ -242,7 +242,7 @@ theorem fitsProgramAt_true {d : DeviceSpec} {wt wm : Nat}
 def litTimeFn {α : Type} [IsCType α] : CLiteral α → Nat → Nat
   | .intLit _ _ _ _ => fun _ => 0
   | .charLit _ _ => fun _ => 0
-  | .floatLit _ _ _ => fun _ => 0
+  | .floatLit _ _ _ | .floatBits _ _ _ => fun _ => 0
   | .strLit _ _ => fun _ => 1
   | @CLiteral.tableLit _ _ _ _ _ _ _ => fun _ => 1
 
@@ -253,7 +253,7 @@ explicit `cellSize` when the element type is wider — see
 def litMemFn {α : Type} [IsCType α] : CLiteral α → Nat → Nat
   | .intLit _ _ _ _ => fun _ => 0
   | .charLit _ _ => fun _ => 0
-  | .floatLit _ _ _ => fun _ => 0
+  | .floatLit _ _ _ | .floatBits _ _ _ => fun _ => 0
   | .strLit s _ => fun _ => s.length
   | @CLiteral.tableLit _ _ _ _ n _ _ => fun _ => n
 
@@ -262,7 +262,7 @@ def litMemFn {α : Type} [IsCType α] : CLiteral α → Nat → Nat
 def litMemFnWithWidth {α : Type} [IsCType α] (cellSize : Nat) : CLiteral α → Nat → Nat
   | .intLit _ _ _ _, _ => 0
   | .charLit _ _, _ => 0
-  | .floatLit _ _ _, _ => 0
+  | .floatLit _ _ _, _ | .floatBits _ _ _, _ => 0
   | .strLit s _, _ => s.length
   | @CLiteral.tableLit _ _ _ _ n _ _, _ => tableMemCells cellSize n
 
@@ -271,7 +271,7 @@ theorem litMemFn_width1 {α : Type} [IsCType α] (l : CLiteral α) (n : Nat) :
   match l with
   | .intLit _ _ _ _ => rfl
   | .charLit _ _ => rfl
-  | .floatLit _ _ _ => rfl
+  | .floatLit _ _ _ | .floatBits _ _ _ => rfl
   | .strLit _ _ => rfl
   | @CLiteral.tableLit _ _ _ _ _ _ _ => simp [litMemFnWithWidth, litMemFn, tableMemCells]
 
@@ -287,14 +287,14 @@ expression measurement never nested-matches a `CLiteral` GADT inside a
 def litTimeBound {α : Type} [IsCType α] : CLiteral α → Nat
   | .intLit _ _ _ _ => 0
   | .charLit _ _ => 0
-  | .floatLit _ _ _ => 0
+  | .floatLit _ _ _ | .floatBits _ _ _ => 0
   | .strLit _ _ => 1
   | @CLiteral.tableLit _ _ _ _ _ _ _ => 1
 
 def litMemBound {α : Type} [IsCType α] : CLiteral α → Nat
   | .intLit _ _ _ _ => 0
   | .charLit _ _ => 0
-  | .floatLit _ _ _ => 0
+  | .floatLit _ _ _ | .floatBits _ _ _ => 0
   | .strLit s _ => s.length
   | @CLiteral.tableLit _ _ _ _ n _ _ => n
 
@@ -303,7 +303,7 @@ theorem litTime_le_bound {α : Type} [IsCType α] (l : CLiteral α) (n : Nat) :
   match l with
   | .intLit _ _ _ _ => simp [litTimeFn, litTimeBound]
   | .charLit _ _ => simp [litTimeFn, litTimeBound]
-  | .floatLit _ _ _ => simp [litTimeFn, litTimeBound]
+  | .floatLit _ _ _ | .floatBits _ _ _ => simp [litTimeFn, litTimeBound]
   | .strLit _ _ => simp [litTimeFn, litTimeBound]
   | @CLiteral.tableLit _ _ _ _ _ _ _ => simp [litTimeFn, litTimeBound]
 
@@ -312,7 +312,7 @@ theorem litMem_le_bound {α : Type} [IsCType α] (l : CLiteral α) (n : Nat) :
   match l with
   | .intLit _ _ _ _ => simp [litMemFn, litMemBound]
   | .charLit _ _ => simp [litMemFn, litMemBound]
-  | .floatLit _ _ _ => simp [litMemFn, litMemBound]
+  | .floatLit _ _ _ | .floatBits _ _ _ => simp [litMemFn, litMemBound]
   | .strLit _ _ => simp [litMemFn, litMemBound]
   | @CLiteral.tableLit _ _ _ _ _ _ _ => simp [litMemFn, litMemBound]
 
@@ -342,7 +342,7 @@ theorem litTime_in_o1 {α : Type} [IsCType α] (l : CLiteral α) :
   match l with
   | .intLit _ _ _ _ => exact bigO_zero_le_one
   | .charLit _ _ => exact bigO_zero_le_one
-  | .floatLit _ _ _ => exact bigO_zero_le_one
+  | .floatLit _ _ _ | .floatBits _ _ _ => exact bigO_zero_le_one
   | .strLit _ _ => exact BigO.refl _
   | @CLiteral.tableLit _ _ _ _ _ _ _ => exact BigO.refl _
 
@@ -353,7 +353,7 @@ theorem litMem_in_o1 {α : Type} [IsCType α] (l : CLiteral α) :
   match l with
   | .intLit _ _ _ _ => exact bigO_zero_le_one
   | .charLit _ _ => exact bigO_zero_le_one
-  | .floatLit _ _ _ => exact bigO_zero_le_one
+  | .floatLit _ _ _ | .floatBits _ _ _ => exact bigO_zero_le_one
   | .strLit s h =>
     exact BigO.const_le_one _ (fun _ => Nat.le_refl _)
   | @CLiteral.tableLit _ _ _ _ _ _ _ =>

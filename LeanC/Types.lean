@@ -64,6 +64,17 @@ inductive CFloatSize where
   | F32
   | F64
 
+/-- Floating formats represented directly by CompCert Clight. -/
+inductive BinaryFloatFormat where
+  | binary32 | binary64
+  deriving DecidableEq
+
+def BinaryFloatFormat.size : BinaryFloatFormat → CFloatSize
+  | .binary32 => .F32 | .binary64 => .F64
+
+def BinaryFloatFormat.width : BinaryFloatFormat → Nat
+  | .binary32 => 32 | .binary64 => 64
+
 instance : CTypeSize CFloatSize where
   size_of
     | CFloatSize.F16 => 2

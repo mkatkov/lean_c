@@ -5,7 +5,7 @@ defaultTargets = ["test", "emitClightAllocation"]
 [[lean_lib]]
 name = "LeanC"
 globs = ["LeanC.*"]
-needs = ["@/i32ModelSource", "@/integerModelSource"]
+needs = ["@/i32ModelSource", "@/integerModelSource", "@/floatModelSource"]
 
 [[input_file]]
 name = "i32ModelSource"
@@ -14,6 +14,10 @@ path = "Clight/I32Model.v"
 [[input_file]]
 name = "integerModelSource"
 path = "Clight/IntegerModel.v"
+
+[[input_file]]
+name = "floatModelSource"
+path = "Clight/FloatModel.v"
 
 [[lean_lib]]
 name = "Tests"
