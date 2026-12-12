@@ -1,4 +1,4 @@
-import LeanC.Clight.IntegerModel
+import LeanC.Clight.IntegerDivision
 
 namespace LeanC.Clight
 open IntegerModel IntegerModel.IntKind
@@ -54,6 +54,8 @@ inductive IntegerTerm (Γ : Type u) [CContext Γ] : IntegerDecl → Type (u+1) w
   | cast (dst : IntKind) {src} (a : IntegerTerm Γ src) : IntegerTerm Γ (.fixed dst)
   | ring (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
       (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
+  | division (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
+      (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
 
 namespace IntegerTerm
 variable {Γ : Type u} [CContext Γ]
@@ -67,11 +69,19 @@ private def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
     | differenceOp => exact .binop CSubOp.sub l r
     | productOp => exact .binop CMulOp.mul l r
 
+private def divisionExpr (op : DivOp) (k : IntKind)
+    (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
+  simp only [IntegerDecl.type] at l r ⊢
+  cases op with
+  | quotient => exact .binop CDivOp.div l r
+  | remainder => exact .binop CModOp.mod l r
+
 def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .literal k z fits => .lit (.intLit k.size k.signed z rfl) ((integer_literal_range k z).mpr fits)
   | _, .character c => .lit (.charLit c rfl) rfl
   | _, .temp ref => .var ref
   | _, .ring op k h l r => ringExpr op k h l.expr r.expr
+  | _, .division op k _ l r => divisionExpr op k l.expr r.expr
   | _, @IntegerTerm.cast _ _ dst (.fixed _) a => .cast a.expr (.integer dst.size dst.signed)
   | _, @IntegerTerm.cast _ _ dst .character a => .cast a.expr (.charToInt dst.size dst.signed)
 
@@ -81,11 +91,12 @@ def tree : {d : IntegerDecl} → IntegerTerm Γ d → IntTree
   | d, .temp ref => .intSlot d.kind ref.toNat
   | _, .cast dst a => .intCast dst a.tree
   | _, .ring op _ _ l r => .intRing op l.tree r.tree
+  | _, .division op _ _ l r => .intDiv op l.tree r.tree
 
 theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by
   induction a with
   | literal | character | temp | cast => rfl
-  | ring op k h l r hl hr =>
+  | ring op k h l r hl hr | division op k h l r hl hr =>
     simp only [tree, integerKind, hl, hr, IntegerDecl.kind, common_self h]
 
 /-- Source judgments are indexed by the scoped term and mathematical value.
@@ -99,6 +110,17 @@ inductive Evaluates (env : IntegerBindings) : {d : IntegerDecl} → IntegerTerm 
   | ring (op : RingOp) {k : IntKind} (wide : promoteInt k = k)
       {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y)
       (defined : ringAt op k x y = some z) : Evaluates env (.ring op k wide l r) z
+  | division (op : DivOp) {k : IntKind} (wide : promoteInt k = k)
+      {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y)
+      (safe : DivisionSafe k x y) : Evaluates env (.division op k wide l r) (divValue op x y)
+
+theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange d.kind z := by
+  induction h with
+  | literal _ _ fits | temp _ _ fits => exact fits
+  | character c => exact character_range c
+  | cast => apply convert_range
+  | ring _ _ _ _ defined => exact finish_range defined
+  | division op _ _ _ safe hx hy => exact division_range op hx hy safe
 
 theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     intMeaning env a.tree = some z := by
@@ -112,13 +134,13 @@ theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
   | ring op wide left right defined hl hr =>
     simpa only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr, Model.bind2]
       using defined
-
-theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange d.kind z := by
-  cases h with
-  | literal _ _ fits | temp _ _ fits => exact fits
-  | character c => exact character_range c
-  | cast => apply convert_range
-  | ring _ _ _ _ defined => exact finish_range defined
+  | division op wide left right safe hl hr =>
+    have hx := left.range
+    have hy := right.range
+    simp only [IntegerDecl.kind] at hx hy
+    simp only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr, Model.bind2,
+      divisionAt, convert_preserves hx, convert_preserves hy]
+    exact divideValues_safe op safe
 
 end IntegerTerm
 
@@ -194,6 +216,19 @@ def ring (op : RingOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ en
   change ringAt op k (convertInt k (f x)) (convertInt k (g x)) = _
   simp only [ringAt, convert_idem]
   exact finish_result k _ (safe x)
+
+/-- Division and remainder truncate toward zero. Clients discharge the domain
+condition on the converted operands for every input. -/
+def division (op : DivOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g)
+    (safe : ∀ x, let k := commonInt l.kind r.kind
+      DivisionSafe k (convertInt k (f x)) (convertInt k (g x)) := by intro; decide) :
+    CheckedInteger Γ env (.fixed (commonInt l.kind r.kind)) (fun x =>
+      let k := commonInt l.kind r.kind
+      divValue op (convertInt k (f x)) (convertInt k (g x))) := by
+  let k := commonInt l.kind r.kind
+  let wide := common_promoted l.kind r.kind
+  exact ⟨.division op k wide (a.cast k).term (b.cast k).term,
+    fun x => .division op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x) (safe x)⟩
 
 end CheckedInteger
 end LeanC.Clight

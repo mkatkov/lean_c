@@ -46,16 +46,28 @@ Definition finishInt (k : IntKind) (z : Z) :=
 Definition ringAt (op : RingOp) (k : IntKind) (x y : Z) :=
   finishInt k (ringValue op (convertInt k x) (convertInt k y)).
 
+Inductive DivOp := quotient | remainder.
+Definition divValue (op : DivOp) (x y : Z) :=
+  match op with | quotient => zquot x y | remainder => zrem x y end.
+Definition sameZ := Z.eqb. Definition either := orb.
+Definition invalidDiv (k : IntKind) (x y : Z) :=
+  either (zeroZ y) (both (sameZ x (lowerBound k)) (sameZ y (zneg 1))).
+Definition divideValues (op : DivOp) (k : IntKind) (x y : Z) :=
+  if invalidDiv k x y then None else Some (divValue op x y).
+Definition divisionAt (op : DivOp) (k : IntKind) (x y : Z) :=
+  divideValues op k (convertInt k x) (convertInt k y).
+
 Inductive IntTree :=
   | intLit (k : IntKind) (z : Z)
   | intSlot (k : IntKind) (i : N)
   | intCast (k : IntKind) (a : IntTree)
-  | intRing (op : RingOp) (l r : IntTree).
+  | intRing (op : RingOp) (l r : IntTree)
+  | intDiv (op : DivOp) (l r : IntTree).
 
 Fixpoint integerKind (t : IntTree) : IntKind :=
   match t with
   | intLit k _ | intSlot k _ | intCast k _ => k
-  | intRing _ l r => commonInt (integerKind l) (integerKind r) end.
+  | intRing _ l r | intDiv _ l r => commonInt (integerKind l) (integerKind r) end.
 Definition kindNumber (k : IntKind) : N :=
   match k with | s8 => 0 | u8 => 1 | s16 => 2 | u16 => 3
                | s32 => 4 | u32 => 5 | s64 => 6 | u64 => 7 end.
@@ -69,6 +81,8 @@ Fixpoint intMeaning (lookup : N -> option (IntKind * Z)) (t : IntTree) : option 
   | intSlot k i => bind1 (readDeclared k) (lookup i)
   | intRing op l r => bind2 (ringAt op (commonInt (integerKind l) (integerKind r)))
                             (intMeaning lookup l) (intMeaning lookup r)
+  | intDiv op l r => bind2 (divisionAt op (commonInt (integerKind l) (integerKind r)))
+                           (intMeaning lookup l) (intMeaning lookup r)
   | intCast k a => bind1 (fun z => Some (convertInt k z)) (intMeaning lookup a)
   end.
 
@@ -98,12 +112,15 @@ Definition readIntOp (s : IntState) (g : N) (k : IntKind) : option IntState :=
   | 11 => castTop s k
   | _ => None
   end.
-Definition ringTop (s : IntState) (op : RingOp) :=
+Definition binaryTop (s : IntState) (make : IntTree -> IntTree -> IntTree) :=
   match numeral s, operands s with
-  | None, r :: l :: rest => Some (intState None (intRing op l r :: rest)) | _, _ => None end.
+  | None, r :: l :: rest => Some (intState None (make l r :: rest)) | _, _ => None end.
+Definition ringTop (s : IntState) (op : RingOp) :=
+  binaryTop s (intRing op).
 Definition intStep (c : N) (s : IntState) :=
   match c with
   | 43 => ringTop s sumOp | 45 => ringTop s differenceOp | 42 => ringTop s productOp
+  | 47 => binaryTop s (intDiv quotient) | 37 => binaryTop s (intDiv remainder)
   | 48 => Some (addDigit s 0) | 49 => Some (addDigit s 1)
   | _ => readIntOp s (group c) (kindOfNumber (member c))
   end.

@@ -74,6 +74,20 @@ example (x : Input) : intWordValue (env x)
   ((CheckedInteger.literal s64 7).ring .productOp (CheckedInteger.literal u32 9)).word_correct.2.2 x
 
 example : ringAt .sumOp s64 9223372036854775807 1 = none := by decide
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) s64 (-7)).division .remainder
+      (CheckedInteger.literal u32 3)).term.tree.word = some (-1) :=
+  ((CheckedInteger.literal s64 (-7)).division .remainder (CheckedInteger.literal u32 3)).word_correct.2.2 x
+
+example (a : CheckedInteger Γ env (.fixed u64) f) (b : CheckedInteger Γ env (.fixed s32) g)
+    (safe : ∀ x, DivisionSafe u64 (convertInt u64 (f x)) (convertInt u64 (g x))) (x : Input) :
+    intWordValue (env x) (a.division .quotient b safe).term.tree.word =
+      some ((convertInt u64 (f x)).tdiv (convertInt u64 (g x))) :=
+  (a.division .quotient b safe).word_correct.2.2 x
+
+example (op : DivOp) : divisionAt op s64 (-9223372036854775808) (-1) = none := by cases op <;> rfl
+example (op : DivOp) : divisionAt op u64 1 0 = none := by cases op <;> rfl
 end
 
 /-! ## Pilot: add2 (binop) -/

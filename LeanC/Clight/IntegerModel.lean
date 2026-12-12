@@ -31,11 +31,25 @@ open RingOp
 private abbrev zmul (x y : Int) := x * y
 def ringValue (op : RingOp) (x y : Int) : Int := integer_shared% "ringValue"
 
+inductive DivOp where | quotient | remainder
+open DivOp
+private abbrev zquot := Int.tdiv
+private abbrev zrem := Int.tmod
+private abbrev zeroZ (z : Int) := decide (z = 0)
+private abbrev sameZ (x y : Int) := decide (x = y)
+private abbrev either := Bool.or
+private abbrev both := Bool.and
+def divValue (op : DivOp) (x y : Int) : Int := integer_shared% "divValue"
+def invalidDiv (k : IntKind) (x y : Int) : Bool := integer_shared% "invalidDiv"
+def divideValues (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divideValues"
+def divisionAt (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divisionAt"
+
 inductive IntTree where
   | intLit (k : IntKind) (z : Int)
   | intSlot (k : IntKind) (i : Nat)
   | intCast (k : IntKind) (a : IntTree)
   | intRing (op : RingOp) (l r : IntTree)
+  | intDiv (op : DivOp) (l r : IntTree)
 open IntTree
 
 def integerKind (t : IntTree) : IntKind := integer_shared% "integerKind"
@@ -43,6 +57,10 @@ def checkInt (k : IntKind) (z : Int) : Option Int := integer_shared% "checkInt"
 def finishInt (k : IntKind) (z : Int) : Option Int := integer_shared% "finishInt"
 def ringAt (op : RingOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "ringAt"
 def kindNumber (k : IntKind) : Nat := integer_shared% "kindNumber"
+theorem invalidDiv_false {k x y} : invalidDiv k x y = false ↔
+    y ≠ 0 ∧ (x = lowerBound k → y ≠ -1) := by
+  simp [invalidDiv, either, both, zeroZ, sameZ, zneg]
+
 def readDeclared (k : IntKind) (entry : IntKind × Int) : Option Int := integer_shared% "readDeclared"
 def intMeaning (lookup : Nat → Option (IntKind × Int)) (t : IntTree) : Option Int :=
   integer_shared% "intMeaning"
@@ -91,6 +109,7 @@ private abbrev group (n : Nat) := n / 8
 private abbrev member (n : Nat) := n % 8
 def castTop (s : IntState) (k : IntKind) : Option IntState := integer_shared% "castTop"
 def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState := integer_shared% "readIntOp"
+def binaryTop (s : IntState) (make : IntTree → IntTree → IntTree) : Option IntState := integer_shared% "binaryTop"
 def ringTop (s : IntState) (op : RingOp) : Option IntState := integer_shared% "ringTop"
 def intStep (c : Nat) (s : IntState) : Option IntState := integer_shared% "intStep"
 private abbrev byteCode := Char.toNat
@@ -105,12 +124,16 @@ private def tag (g : Nat) (k : IntKind) := Char.ofNat (8 * g + kindNumber k)
 private def RingOp.symbol : RingOp → Char
   | sumOp => '+' | differenceOp => '-' | productOp => '*'
 
+private def DivOp.symbol : DivOp → Char
+  | quotient => '/' | remainder => '%'
+
 def IntTree.chars : IntTree → List Char
   | .intLit k (.ofNat n) => Model.bits n ++ [tag 8 k]
   | .intLit k (.negSucc n) => Model.bits n ++ [tag 9 k]
   | .intSlot k i => Model.bits i ++ [tag 10 k]
   | .intCast k t => t.chars ++ [tag 11 k]
   | .intRing op l r => l.chars ++ r.chars ++ [op.symbol]
+  | .intDiv op l r => l.chars ++ r.chars ++ [op.symbol]
 
 def IntTree.word (t : IntTree) := String.mk t.chars
 
@@ -120,7 +143,7 @@ theorem IntTree.word_ascii (t : IntTree) : t.word.toList.all (fun c => decide (c
   | intLit k z => cases z <;> rw [IntTree.chars, List.all_append, Model.bits_ascii] <;> cases k <;> rfl
   | intSlot k i => rw [IntTree.chars, List.all_append, Model.bits_ascii]; cases k <;> rfl
   | intCast k t ih => rw [IntTree.chars, List.all_append, ih]; cases k <;> rfl
-  | intRing op l r hl hr =>
+  | intRing op l r hl hr | intDiv op l r hl hr =>
     rw [IntTree.chars, List.all_append, List.all_append, hl, hr]; cases op <;> rfl
 
 private theorem scan_append (a b : List Char) (s : IntState) :
@@ -151,7 +174,7 @@ private theorem scan_chars (t : IntTree) (stack : List IntTree) :
       | change some (IntState.mk none (intLit _ ((-1 : Int) - n) :: stack)) = _
         rw [show (-1 : Int) - n = Int.negSucc n by omega] <;> rfl
   | intCast k t ih => rw [IntTree.chars, scan_append, ih]; cases k <;> rfl
-  | intRing op l r hl hr =>
+  | intRing op l r hl hr | intDiv op l r hl hr =>
     rw [IntTree.chars, scan_append, scan_append, hl]
     simp only [Option.bind_some, hr]
     cases op <;> rfl

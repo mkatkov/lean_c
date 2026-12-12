@@ -11,13 +11,13 @@ Proof. destruct a,b; reflexivity. Qed.
 Local Lemma sub_class a b : classify_sub (intType a) (intType b) = sub_default.
 Proof. destruct a,b; reflexivity. Qed.
 
-Local Definition intClass k := match k with
+Definition intClass k := match k with
   | s64 => bin_case_l Signed | u64 => bin_case_l Unsigned
   | u32 => bin_case_i Unsigned | _ => bin_case_i Signed end.
-Local Lemma common_class a b :
+Lemma common_class a b :
   classify_binarith (intType a) (intType b) = intClass (commonInt a b).
 Proof. destruct a,b; reflexivity. Qed.
-Local Lemma common_promoted a b : promoteInt (commonInt a b) = commonInt a b.
+Lemma common_promoted a b : promoteInt (commonInt a b) = commonInt a b.
 Proof. destruct a,b; reflexivity. Qed.
 
 Local Lemma finish_promoted k v z (P : promoteInt k = k) (D : finishInt k v = Some z) :

@@ -53,7 +53,13 @@ Lean’s `CheckedInteger.word_correct` proves the exact ASCII encoding, root typ
 
 `CheckedInteger.ring` accepts two checked integer operands. It inserts their usual arithmetic conversions and requires each signed result to fit on the admitted inputs. Unsigned results reduce modulo the common type’s span. For example, U32 zero minus signed I8 one produces U32 4,294,967,295. Subtracting the same two values as U8 operands produces signed I32 −1. Both results follow from one theorem over arbitrary operands, all type pairs and all matching environments. [Source constructor](../LeanC/Clight/Integer.lean) · [Clight operator theorem](../Clight/IntegerArithmetic.v)
 
-The proof of `ring_expression_correct` uses the actual Clight binary operation. It composes with casts, temporaries and nested arithmetic through `lowerInteger_correct` and the same word certificate. Lean reports `propext` and `Quot.sound` for `CheckedInteger.word_correct`. Rocq reports the same upstream assumptions listed above for `intWord_correct`. Division and remainder are presently verified for the earlier signed-I32 fragment. [Lowering and word certificate](../Clight/IntegerConversions.v)
+The proof of `ring_expression_correct` uses the actual Clight binary operation. It composes with casts, temporaries and nested arithmetic through `lowerInteger_correct` and the same word certificate. Lean reports `propext` and `Quot.sound` for `CheckedInteger.word_correct`. Rocq reports the same upstream assumptions listed above for `intWord_correct`. [Lowering and word certificate](../Clight/IntegerConversions.v)
+
+## Integer division and remainder
+
+`CheckedInteger.division` covers every pair of source integer types. The input contract requires a nonzero converted divisor and excludes the signed minimum divided by −1. The same exception applies to remainder. Lean proves that every other quotient and remainder fits the common type. Division truncates toward zero. For signed I64 −7 and U32 3 the quotient is −2 and the remainder is −1. A U32 operand paired with signed I32 instead uses unsigned arithmetic. [Lean constructor](../LeanC/Clight/Integer.lean) · [Source bounds](../LeanC/Clight/IntegerDivision.lean)
+
+Rocq’s `division_expression_exact` covers every Clight result once both operands evaluate. A defined input has the unique represented answer, and an exceptional input has no evaluation of the binary expression. This theorem uses CompCert’s own `sem_div`, `sem_mod` and expression rules. The word certificate composes division and remainder with scoped inputs, casts and nested arithmetic. [Clight theorem](../Clight/IntegerDivision.v) · [Word certificate](../Clight/IntegerConversions.v)
 
 ## Build the proofs
 
