@@ -61,7 +61,7 @@ theorem conditional_space (g y n : RStore [StepCost, Storage]) (s : Nat) :
     0 + (space.retained.val s + (0 + max _ _)) = _
   simp [RStore.get]
 
-private theorem lift_seq {Rs : List Type} (rules : Rules Rs)
+theorem sequence_split {Rs : List Type} (rules : Rules Rs)
     (tc gc bc : RStore Rs) (g b : RStore [StepCost, Storage]) :
     withExtras (sequenceCost standard oneStepCosts g b) (sequenceCost rules tc gc bc) =
       sequenceCost (required rules) (withExtras oneStepCosts tc) (withExtras g gc) (withExtras b bc) := by
@@ -98,7 +98,7 @@ theorem Executes.conditional {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
       size xi ge fn c e le m (conditionalCode guard yes no slot kind) Q := by
   unfold conditionalContext estimates conditionalBounds
   dsimp only
-  rw [lift_seq]
+  rw [sequence_split]
   apply Executes.seq tick test
   intro first mid mem' guardPost
   obtain ⟨x,held⟩ := tested _ _ _ guardPost

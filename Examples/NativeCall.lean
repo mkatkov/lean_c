@@ -27,11 +27,14 @@ theorem Observation.range {tr : trace} {z : Int} (obs : Observation tr z) : InRa
   | off => decide
   | on => exact convert_range _ _
 
-def sample (dst : Nat) := certifyNullaryIn (ctx 0) rules size symbols "sample"
+def sampleWith (symbols : String → Option CompCert4Lean.Common.AST.ident)
+    (named : Names symbols "sample" (tempId 5)) (dst : Nat) := certifyNullaryIn (ctx 0) rules size symbols "sample"
   (tempId 5) (tempId dst) prototype (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
   (by rintro _ _ _ _ _ ⟨_,z,obs,rfl⟩; exact ⟨z,obs.range,rfl⟩)
+
+def sample := sampleWith symbols named
 
 abbrev callCtx := invocationContext (ctx 0) rules (ctx 3).store
 abbrev expense := withExtras (sample 6).bounds callCtx.store
@@ -68,7 +71,7 @@ theorem twice_cost : twice.time.val 32 = 33 ∧ twice.space.peak.val 32 = 0 ∧
     ((WideSum.context (ctx 0) rules callCtx.store callCtx.store).store.get .head).count = 6 :=
   ⟨rfl,rfl,rfl,rfl⟩
 
-private theorem result_observed {m after : mem} {tr : trace} {z : Int}
+theorem result_observed {m after : mem} {tr : trace} {z : Int}
     (range : InRange .s32 z) (h : fnPost m tr (intValue .s32 z) after) :
     after = m ∧ Observation tr z := by
   obtain ⟨same,w,obs,eq⟩ := h

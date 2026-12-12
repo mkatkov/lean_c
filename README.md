@@ -30,12 +30,14 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [A sum of two calls](Examples/NativeCall.lean) uses that input-dependent function as both operands. Lean verifies each linked call, both signed 64-bit conversions, the addition and the ordering of observable events. The expression takes at most 33 Clight transitions. Including entry and return, `main` takes at most 37. Both have zero additional live bytes and at most six events. [Call signatures and proof scope](doc/clight.md#calls-inside-expressions)
 
-**Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. General call construction and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
+[A call with two computed arguments](Examples/NativeArguments.lean) passes those observations to `combine` as an unsigned byte and an unsigned 16-bit integer. Lean verifies the argument order, both conversions, the two parameter loads, the promoted sum and release of the parameter blocks. The call takes at most 36 Clight steps and the whole program at most 40. Both have a peak of three additional live bytes, zero retained bytes and at most six events.
+
+**Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. Calls with nonscalar arguments and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeCall
+lake build +Examples.NativeArguments
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

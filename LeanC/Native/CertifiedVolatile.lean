@@ -125,7 +125,7 @@ def certifyVolatileIntegerStoreIn {src dst : IntegerDecl}
   exact Volatile.execute_write (ctx := ctx) (extras := extras) (x := convertInt dst.kind (value i))
     (bound.ready visible le) (convert_range _ _) (ev init ge e m) cast xi fn c (size i)
 
-private theorem scalar_result {v} {obs}
+theorem scalar_result {v} {obs}
     (h : ScalarResult d obs v) :
     ∃ x, scalarRange d.kind x ∧ v = scalarDatum d.kind x := by
   cases d with
@@ -143,7 +143,7 @@ private theorem scalar_result {v} {obs}
       · rw [ScalarDecl.kind, scalarDatum, BitVec.ofInt_natCast, BitVec.ofNat_toNat, BitVec.setWidth_eq]
         exact observe_float.mp eq
 
-private theorem scalar_cast (d : ScalarDecl) {x : Int} (h : scalarRange d.kind x) (m) :
+theorem scalar_cast (d : ScalarDecl) {x : Int} (h : scalarRange d.kind x) (m) :
     CompCert4Lean.Cfrontend.Cop.sem_cast (scalarDatum d.kind x) (scalarExprType d)
       (qualifiedScalar d.kind false) m = some (scalarDatum d.kind x) := by
   rw [scalar_unqualified]

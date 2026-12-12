@@ -28,7 +28,8 @@ structure CallSite where
   (declaredMem : Nat → Nat)
 
 /-- Collect explicit call nodes and their declared cost functions from a
-stored body. Arguments of a call are already strings at this point. -/
+stored body. Typed invocations retain every argument. Raw calls only
+expose the outer symbol. -/
 def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → List CallSite
   | .lit _ _ => []
@@ -43,10 +44,13 @@ def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprCalls base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprCalls base
   | .tern g t e => exprCalls g ++ exprCalls t ++ exprCalls e
+  | @CExpr.invoke _ _ _ _ ts params fname _ args _ _ dt dm =>
+    { fname := fname, declaredTime := dt, declaredMem := dm } ::
+      (List.ofFn fun i => @exprCalls Γ _ (ts.get i) (params.witnessAt i) (args i)).flatten
   | .call fname _ _ _ dt dm => [{ fname := fname, declaredTime := dt, declaredMem := dm }]
 
-/-- Recurse through the expression tree. Calls store argument strings, so
-every call contributes an empty nested-name list. -/
+/-- Collect names of calls occurring inside typed arguments. The raw
+spelling has no argument trees available for inspection. -/
 def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → List String
   | .lit _ _ => []
@@ -61,6 +65,8 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.index _ _ _ _ _ _ _ _ base _ _ => exprNested base
   | @CExpr.field _ _ _ _ _ _ _ base _ _ _ _ => exprNested base
   | .tern g t e => exprNested g ++ exprNested t ++ exprNested e
+  | @CExpr.invoke _ _ _ _ ts params _ _ args _ _ _ _ =>
+    (List.ofFn fun i => @exprCalls Γ _ (ts.get i) (params.witnessAt i) (args i)).flatten.map CallSite.fname
   | .call _ _ _ _ _ _ => []
 
 /-- WHAT a function is: a proof of its spec (Fix 1 + program-as-proof,

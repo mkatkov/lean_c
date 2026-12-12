@@ -49,6 +49,13 @@ def CVarScope.inductionOnMembers {motive : {ts : List (Type u)} → CVarScope ts
   | [], ⟨.unit⟩ => nil
   | t :: ts, ⟨⟨w, tail⟩⟩ => @cons ts t w ⟨tail⟩ (CVarScope.inductionOnMembers nil cons ⟨tail⟩)
 
+/-- Access the actual type-class witness for a parameter by position. -/
+@[instance_reducible] def CVarScope.witnessAt {ts : List (Type u)} (params : CVarScope ts) (i : Fin ts.length) :
+    IsCType (ts.get i) :=
+  match ts, params, i with
+  | _ :: _, ⟨⟨w,_⟩⟩, ⟨0,_⟩ => w
+  | _ :: _, ⟨⟨_,tail⟩⟩, ⟨j+1,h⟩ => CVarScope.witnessAt ⟨tail⟩ ⟨j,Nat.lt_of_succ_lt_succ h⟩
+
 /-- see more examples in `Types.lean` -/
 example := CVarScope.nil
 

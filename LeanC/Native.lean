@@ -23,4 +23,7 @@ import LeanC.Native.ShortCircuit
 import LeanC.Native.Main
 import LeanC.Native.CallResources
 import LeanC.Native.CertifiedCall
+import LeanC.Native.TypedCall
+import LeanC.Native.FrameBudget
+import LeanC.Native.ParameterReturn
 import LeanC.Native.WideSum

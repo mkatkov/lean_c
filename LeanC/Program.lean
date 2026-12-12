@@ -8,8 +8,8 @@ import LeanC.CostSpec
 
 `ProgramMeetsSpec p` certifies the entry name, modeled body bounds, resolution
 of represented call sites by name and cost, and the declared-cost envelope.
-Traversal sees each explicit `CExpr.call` in a stored body. Its argument
-strings are opaque and the nested-name list is currently empty.
+Traversal follows every typed argument in `CExpr.invoke`. Legacy
+`CExpr.call` nodes expose only the outer call and opaque argument strings.
 `emitProgram` requires the certificate. `programFitsDevice` separately
 compares numeric budgets using the program and a supplied stack size.
 -/
@@ -71,8 +71,7 @@ fails for bogus `fname` or mismatched spec fns). A body containing
 def ProgramCallsResolve (p : CProgram) : Prop :=
   ∀ s ∈ programCallsComputed p, callResolves p s.fname s.declaredTime s.declaredMem
 
-/-- Require each collected nested name to exist in the registry. With
-the current string arguments `exprNested` returns an empty list. -/
+/-- Require each name inside a typed argument to exist in the registry. -/
 def ProgramNestedResolve (p : CProgram) : Prop :=
   ∀ fname ∈ programNestedComputed p, ∃ f ∈ programFuncs p, (f.fname == fname) = true
 

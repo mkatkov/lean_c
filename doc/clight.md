@@ -327,7 +327,7 @@ Volatile aggregate fields, bit-field access strategies and general source calls 
 
 ### Calls inside expressions
 
-[`certifyNullaryIn`](../LeanC/Native/CertifiedCall.lean) takes an existing `CFunctionType` with an empty parameter scope, no variadic arguments and a fixed-width integer result. It constructs the corresponding `CExpr.call` with no argument text and derives the stored costs from the callee proof. `nullary_costs` relates the older time and memory projections to the native bounds. The caller supplies a name map with a unique name at this identifier. [Resolution](../LeanC/Native/ExternalCall.lean) checks the actual Clight symbol, absence of shadowing, definition, parameter types, return type and calling convention.
+[`certifyNullaryIn`](../LeanC/Native/CertifiedCall.lean) takes an existing `CFunctionType` with an empty parameter scope, no variadic arguments and a fixed-width integer result. It constructs the corresponding `CExpr.invoke` with an empty argument list and derives the stored costs from the callee proof. `nullary_costs` relates the older time and memory projections to the native bounds. The caller supplies a name map with a unique name at this identifier. [Resolution](../LeanC/Native/ExternalCall.lean) checks the actual Clight symbol, absence of shadowing, definition, parameter types, return type and calling convention.
 
 [The general call rule](../LeanC/Native/CallResources.lean) requires exact argument evaluation and a total execution proof from the callee's `Callstate` to the corresponding `Returnstate`. It allows arbitrary intermediate effects. Every possible result must satisfy the callee's postcondition. Dispatch and resumption add two transitions. [The sum constructor](../LeanC/Native/WideSum.lean) sequences the operands left to right and requires the second to preserve the first result. Its two signed I32 results convert to signed I64 before addition. All input pairs fit.
 
@@ -340,14 +340,24 @@ In [the linked example](../Examples/NativeCall.lean), the volatile program body 
 | Sum including both calls and sequencing | 33 | 6 | 0 |
 | Complete caller including its own entry and return | 37 | 6 | 0 |
 
-This proof fixes the order in the returned Clight code. The constructor does not certify arbitrary raw call text, functions taking source arguments or a C compiler's choice of operand order. General function identifiers, argument trees and program export still need a checked interface.
+#### Typed arguments and parameter storage
+
+[`certifyCallIn`](../LeanC/Native/TypedCall.lean) accepts a nonvariadic `CFunctionType`, a list of certified scalar operands indexed by its `CVarScope`, a scalar result declaration and a proof of the callee contract. The function must resolve in the actual caller environment with the exact Clight prototype. [Arguments](../LeanC/Native/Argument.lean) support all fixed-width integer conversions and operands already at the parameter type, including both floating formats. Other checked scalar conversions can be performed in the operand itself.
+
+[The execution proof](../LeanC/Native/Arguments.lean) sequences the operand statements from left to right. Each operand receives the preceding memory and temporaries. Its entry conditions must hold and later statements must preserve the saved result until dispatch. `Arguments.Eval.exact` proves the Clight argument list has precisely the converted values in that order. The callee proof applies to those values and that memory. `Arguments.nested` proves that the existing call traversal sees every call in every argument, including under conversions.
+
+[Parameter binding](../LeanC/Native/Parameters.lean) allocates distinct blocks for distinct parameter identifiers, initializes each block and proves the values can be read back. [Frame accounting](../LeanC/Native/FrameBudget.lean) uses the sum of Clight object sizes. [`Frame.returns`](../LeanC/Native/ParameterReturn.lean) handles a body consisting of a single expression return. It proves release, preservation of the caller’s existing memory and zero additional live bytes on exit. Clight can advance its next block identifier even after release.
+
+[The second linked program](../Examples/NativeArguments.lean) evaluates `combine(sample(), sample())`. For ordered observations `x` and `y`, the result is the sum of the low 8 bits of `x` and low 16 bits of `y`, promoted to signed I32. `initialized` constructs a valid start and `all_starts` covers every initial state. The two samples cost at most 28 steps, the two operand sequences add four, and dispatch, binding, return and resumption add four. With the outer entry and return sequence the bound is 40. The two parameters raise peak additional live storage to three bytes. Both the expression and program retain zero bytes and produce at most six events.
+
+These proofs fix evaluation order in the returned Clight statements. The C text printer provides no such proof for effectful arguments. Raw argument strings, variadic calls, nonscalar parameters and general program export remain outside this interface.
 
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeCall
+lake build +Examples.NativeArguments
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

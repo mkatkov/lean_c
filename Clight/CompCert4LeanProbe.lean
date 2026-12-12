@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeCall
+import Examples.NativeArguments
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -485,3 +485,52 @@ end LeanCPortCheck
 #print axioms Examples.NativeVolatile.Caller.all_starts
 #print axioms LeanC.Native.Resource.Resolves.unique
 #print axioms Examples.NativeVolatile.Caller.signature_iff
+#print axioms LeanC.CVarScope.witnessAt
+#print axioms LeanC.Native.Resource.sequence_split
+#print axioms LeanC.Native.Resource.scalar_result
+#print axioms LeanC.Native.Resource.scalar_cast
+#print axioms LeanC.Native.Resource.Argument.integer
+#print axioms LeanC.Native.Resource.Argument.scalar
+#print axioms LeanC.Native.Resource.Argument.checked
+#print axioms LeanC.Native.Resource.Arguments.original
+#print axioms LeanC.Native.Resource.Arguments.arity
+#print axioms LeanC.Native.Resource.Arguments.Eval.exact
+#print axioms LeanC.Native.Resource.Arguments.execute
+#print axioms LeanC.Native.Resource.Arguments.time_exact
+#print axioms LeanC.Native.Resource.Arguments.storage_cons
+#print axioms LeanC.Native.Resource.Arguments.projections
+#print axioms LeanC.Native.Resource.Arguments.nested
+#print axioms LeanC.Native.Resource.Arguments.delivers
+#print axioms LeanC.Native.Resource.certifyCallIn
+#print axioms LeanC.Native.Resource.Extra.allocation
+#print axioms LeanC.Native.Resource.Extra.frame
+#print axioms LeanC.Native.Resource.Extra.released
+#print axioms LeanC.Native.Resource.frame_release_unchanged
+#print axioms LeanC.Native.initialized_frame_releases
+#print axioms LeanC.Native.Aggregate.scalar_roundtrip
+#print axioms LeanC.Native.Parameters.bind
+#print axioms LeanC.Native.Parameters.Bound.read
+#print axioms LeanC.Native.Parameters.Bound.no_growth
+#print axioms LeanC.Native.Parameters.names
+#print axioms LeanC.Native.Parameters.writable
+#print axioms LeanC.Native.Parameters.frame_exists
+#print axioms LeanC.Native.Parameters.Frame.space
+#print axioms LeanC.Native.Parameters.Frame.preserves
+#print axioms LeanC.Native.Parameters.Frame.enter
+#print axioms LeanC.Native.Parameters.Frame.exit
+#print axioms LeanC.Native.Parameters.Frame.returns
+#print axioms Examples.NativeArguments.inputs_unique
+#print axioms Examples.NativeArguments.combine_returns
+#print axioms Examples.NativeArguments.namedSample
+#print axioms Examples.NativeArguments.namedCombine
+#print axioms Examples.NativeArguments.traversal
+#print axioms Examples.NativeArguments.costs
+#print axioms Examples.NativeArguments.args_ready
+#print axioms Examples.NativeArguments.eval
+#print axioms Examples.NativeArguments.run
+#print axioms Examples.NativeArguments.initialized
+#print axioms Examples.NativeArguments.resolved
+#print axioms Examples.NativeArguments.linked_combine
+#print axioms Examples.NativeArguments.setup
+#print axioms Examples.NativeArguments.exit
+#print axioms Examples.NativeArguments.all_starts

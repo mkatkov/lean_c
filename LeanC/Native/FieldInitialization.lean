@@ -18,7 +18,7 @@ open CompCert4Lean.Common.Memtype (permission)
 
 variable {r : FieldRead} {raw : Int}
 
-private theorem scalar_roundtrip {k : ScalarKind} (h : scalarRange k raw) :
+theorem scalar_roundtrip {k : ScalarKind} (h : scalarRange k raw) :
     Val.load_result (scalarChunk k) (scalarDatum k raw) = scalarDatum k raw := by
   cases k with
   | scalarFloat f => cases f <;> rfl

@@ -1,0 +1,113 @@
+import LeanC.Native.Arguments
+import LeanC.Func
+
+namespace LeanC.Native.Resource
+open LeanC.Native.Aggregate LeanC.Clight LeanC.Clight.IntegerModel
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Common.AST (ident cc_default)
+open CompCert4Lean.Common.Events (trace E0 Eapp)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {scope ts : List Type} {params : CVarScope ts} {I : Type u}
+    {ctx : ScopedDraft scope} {extras : Rules ctx.rs} {size : I → Nat}
+
+namespace Arguments
+
+variable {d : ScalarDecl}
+
+def source (as : Arguments ctx extras size params) (name : String)
+    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage]) :
+    CExpr (ScopedDraft scope) d.type :=
+  let usage := as.bounds (invocationCost standard oneStepCosts base)
+  let storage := base.get (.tail .head)
+  .invoke name decl as.terms (usage.get .head).val (usage.get (.tail .head)).peak.val
+    (fun n => (base.get .head).val n + 1) (fun n => max (storage.peak.val n) (storage.retained.val n))
+
+def context (as : Arguments ctx extras size params) (body : RStore ctx.rs) :=
+  estimates ctx (as.extra (invocationContext ctx extras body).store)
+
+theorem projections (as : Arguments ctx extras size params) (name : String)
+    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage]) (n : Nat) :
+    let src := as.source (d := d) name decl base
+    let usage := as.bounds (invocationCost standard oneStepCosts base)
+    exprTimeFn src n = as.time n + ((base.get .head).val n + 2) ∧
+    exprTimeBound src n = (usage.get .head).val n ∧
+    exprMemFn src n = (usage.get (.tail .head)).peak.val n ∧
+    exprMemBound src n = (usage.get (.tail .head)).peak.val n := by
+  refine ⟨?_,rfl,rfl,rfl⟩
+  change ((as.bounds _).get .head).val n = _
+  rw [time_exact,invocation_time]
+
+/-- The older program traversal can now inspect every nested call,
+including calls hidden inside converted arguments. -/
+theorem nested (as : Arguments ctx extras size params) (name : String)
+    (decl : CFunctionType params false d.type) (base : RStore [StepCost, Storage])
+    (i : Fin ts.length) (site : CallSite)
+    (found : site ∈ @exprCalls _ _ (ts.get i) (params.witnessAt i) (as.terms i)) :
+    site ∈ exprCalls (as.source (d := d) name decl base) ∧
+    site.fname ∈ exprNested (as.source (d := d) name decl base) := by
+  let calls := List.ofFn fun j => @exprCalls _ _ (ts.get j) (params.witnessAt j) (as.terms j)
+  have mem : site ∈ calls.flatten :=
+    List.mem_flatten.mpr ⟨_,List.mem_ofFn.mpr ⟨i,rfl⟩,found⟩
+  exact ⟨.tail _ mem,List.mem_map.mpr ⟨site,mem,rfl⟩⟩
+
+abbrev Requires (I : Type u) := I → ExternalCalls → genv → List val → mem → Prop
+abbrev Ensures (I : Type u) := I → List val → mem → ReturnPost
+
+def Result (as : Arguments ctx extras size params) (d : ScalarDecl) (dst : ident)
+    (post : Ensures I) (i : I) (le : temp_env) (m : mem) : Post :=
+  fun tr last after => ∃ first mid mem' vs rest x,
+    as.Eval i le m first mid mem' vs ∧ scalarRange d.kind x ∧
+    post i vs mem' rest (scalarDatum d.kind x) after ∧
+    tr = Eapp first rest ∧ last = PTree.set dst (scalarDatum d.kind x) mid
+
+theorem delivers (as : Arguments ctx extras size params) (k : IntKind) (dst : ident) (post : Ensures I) :
+    Delivers (as.Result (.integer (.fixed k)) dst post) dst k := by
+  rintro _ _ _ _ _ _ ⟨_,_,_,_,_,x,_,range,_,_,rfl⟩
+  exact ⟨x,range,PTree.gss _ _ _⟩
+
+end Arguments
+
+/-- Any finite list of certified scalar operands. Link the function,
+run the operands left to right, convert the saved results according to
+the parameter list and feed those exact values to the callee proof. -/
+def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+    (size : I → Nat) (symbols : String → Option ident) (name : String) (id dst : ident)
+    (decl : CFunctionType params false d.type) (as : Arguments ctx extras size params)
+    (fd : fundef) (named : Names symbols name id)
+    (signature : type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default)
+    (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
+    (pre : Arguments.Requires I) (post : Arguments.Ensures I)
+    (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (body : ∀ i xi g vs m, pre i xi g vs m →
+      Returns (required extras) (withExtras base extra) (size i) xi g fd vs m (post i vs m))
+    (result : ∀ i vs m tr v after, post i vs m tr v after →
+      ∃ z, scalarRange d.kind z ∧ v = scalarDatum d.kind z) :
+    Certified (as.context extra) extras (as.source (d := d) name decl base)
+      (fun src code => src = as.source (d := d) name decl base ∧ as.origins ∧ Names symbols name id ∧
+        type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default ∧
+        code = as.wrap (callCode (some dst) id as.types (scalarExprType d) as.registers))
+      size (fun i xi g e le m => Resolves g e id fd as.types (scalarExprType d) ∧
+        as.Ready i xi g e le m ∧
+        ∀ first mid mem' vs, as.Eval i le m first mid mem' vs → pre i xi g vs mem')
+      (as.Result d dst post) := by
+  refine ⟨_,as.bounds (invocationCost standard oneStepCosts base),
+    ⟨rfl,as.original,named,signature,rfl⟩,?_⟩
+  rintro i xi g fn k e le m ⟨linked,ready,permitted⟩
+  apply Arguments.execute (as := as) (i := i) (base := invocationCost standard oneStepCosts base)
+    (more := (invocationContext ctx extras extra).store) (tick i) ready
+  intro first mid mem' vs ev
+  have run := body i xi g vs mem' (permitted _ _ _ _ ev)
+  unfold invocationContext estimates
+  dsimp only
+  rw [invocation_split]
+  apply Executes.call (tick i) linked (ev.exact g e) run
+  intro rest v after out
+  obtain ⟨x,range,rfl⟩ := result _ _ _ _ _ _ out
+  exact ⟨first,mid,mem',vs,rest,x,ev,range,out,rfl,rfl⟩
+
+end LeanC.Native.Resource

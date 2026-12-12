@@ -19,14 +19,16 @@ def Names (symbols : String → Option ident) (name : String) (id : ident) :=
   symbols name = some id ∧ ∀ other, symbols other = some id → other = name
 
 def nullarySource (scope : List Type) (name : String)
-    (_ : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
+    (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
     (body : RStore [StepCost, Storage]) : CExpr (ScopedDraft scope) (CIntType sz sg) :=
   let storage := body.get (.tail .head)
-  .call name [] (fun _ => 0) (fun _ => 0) (fun n => (body.get .head).val n + 1)
+  let usage := invocationCost standard oneStepCosts body
+  .invoke name decl (fun i => Fin.elim0 i) (usage.get .head).val
+    (usage.get (.tail .head)).peak.val (fun n => (body.get .head).val n + 1)
     (fun n => max (storage.peak.val n) (storage.retained.val n))
 
-/-- The older cost projection already adds a dispatch step. The
-declared envelope includes resumption as well as the body. -/
+/-- The typed call exposes the exact projections computed for dispatch,
+the body and resumption. -/
 theorem nullary_costs (scope : List Type) (name : String)
     (decl : CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
     (body : RStore [StepCost, Storage]) (n : Nat) :
@@ -34,9 +36,7 @@ theorem nullary_costs (scope : List Type) (name : String)
     let src := nullarySource scope name decl body
     exprTimeFn src n = (usage.get .head).val n ∧
     exprMemFn src n = (usage.get (.tail .head)).peak.val n := by
-  dsimp only
-  rw [invocation_time, (invocation_space body n).1]
-  simp [nullarySource, exprTimeFn, exprMemFn]
+  exact ⟨rfl,rfl⟩
 
 def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
   estimates ctx (invocationCost extras ctx.store body)
