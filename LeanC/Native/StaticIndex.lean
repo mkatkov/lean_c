@@ -21,15 +21,8 @@ variable {ge : genv} {e : env} {le : temp_env} {m : mem} {b : block} {ofs : ptro
     {id : ident} {s : StaticLiteral} {ix : expr} {n : Nat}
 
 theorem global_location (s : StaticLiteral) (sym : Genv.find_symbol ge.genv_genv id = some b)
-    (fresh : PTree.get id e = none) : ExactLocation ge e le m (place id s) b Ptrofs.zero .Full := by
-  intro loc off bf
-  constructor
-  · intro ev
-    cases ev with
-    | eval_Evar_local _ _ _ binding => cases fresh.symm.trans binding
-    | eval_Evar_global _ _ _ _ found => exact ⟨Option.some.inj (found.symm.trans sym), rfl, rfl⟩
-  · rintro ⟨rfl,rfl,rfl⟩
-    exact .eval_Evar_global _ _ _ fresh sym
+    (fresh : PTree.get id e = none) : ExactLocation ge e le m (place id s) b Ptrofs.zero .Full :=
+  exact_global _ sym fresh
 
 theorem decay (s : StaticLiteral) (sym : Genv.find_symbol ge.genv_genv id = some b)
     (fresh : PTree.get id e = none) : ExactValue ge e le m (place id s) (.Vptr b Ptrofs.zero) :=

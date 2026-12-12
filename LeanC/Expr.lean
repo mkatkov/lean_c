@@ -107,8 +107,10 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
     Op → CExpr Γ In → CExpr Γ Count → CExpr Γ Out
 | cast  {α β : Type} [IsCType α] [IsCType β] :
     CExpr Γ α → ValidCast α β → CExpr Γ β
-| deref {γ β : Type} [IsCType γ] [IsCType β] [IsPointedCType β] [CArray γ] :
-    CExpr Γ γ → γ = CPointerType β → CArray.isAllocated γ → CExpr Γ β
+/-- A dereference is typed by its pointer operand. Its safety depends
+on the individual pointer and the current memory at evaluation. -/
+| deref {β : Type} [IsCType β] [IsPointedCType β] :
+    CExpr Γ (CPointerType β) → CExpr Γ β
 | addr  {α β : Type} [IsCType α] [IsCType β] :
     CVarRef Γ α → β = CPointerType α → CExpr Γ β
 | index {γ β : Type} {n : Nat} [IsCType γ] [IsCType β] [IsPointedCType β] :
@@ -245,7 +247,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | @CExpr.shift _ _ Op In Count _ _ _ _ _ _ _ _ op l r =>
     s!"({emitExpr (α := In) l} {emitBinOp (Op := Op) op} {emitExpr (α := Count) r})"
 | @CExpr.cast _ _ _ _ _ _ e cast => s!"(({cast.targetName})({emitExpr e}))"
-| @CExpr.deref _ _ _ _ _ _ _ _ e _ _ => s!"(*{emitExpr e})"
+| @CExpr.deref _ _ _ _ _ e => s!"(*{emitExpr e})"
 | @CExpr.addr _ _ _ _ _ _ v _ => s!"&x{v.toNat}"
 | @CExpr.index _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{i.val}]"
 | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ base _ i => s!"({emitExpr base})[{emitExpr i}]"

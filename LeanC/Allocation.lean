@@ -175,6 +175,47 @@ theorem CAllocationResult.preserves_other {heap after : CHeap target}
   cases result <;> try exact block.live
   cases action <;> simp_all [CAllocationAction.base, CHeap.reserve, CHeap.free, block.live]
 
+/-- An accepted request has the exact checked size supplied to the allocator. -/
+theorem CAllocationResult.granted {heap after : CHeap target} {action : CAllocationAction heap}
+    {r reply} (result : CAllocationResult action r reply after)
+    {block : CDynamicMemoryBlock after r} (h : result.block? = some block) :
+    ∃ p : CPreparedAllocation target r, reply p.bytes p.layout.alignment = true := by
+  cases result with
+  | allocated p ok => exact ⟨p, ok⟩
+  | _ => contradiction
+
+theorem CAllocationResult.exists_of_grant {heap after : CHeap target} {action : CAllocationAction heap}
+    {r reply} (result : CAllocationResult action r reply after)
+    (p : CPreparedAllocation target r) (grant : reply p.bytes p.layout.alignment = true) :
+    ∃ block, result.block? = some block := by
+  cases result with
+  | allocated _ _ => exact ⟨_, rfl⟩
+  | negative h => exact False.elim (Int.lt_asymm p.positive h)
+  | empty h => exact False.elim (Int.ne_of_gt p.positive h)
+  | unsupported _ missing => rw [p.layoutOf] at missing; contradiction
+  | oversized _ layout known tooBig =>
+    cases Option.some.inj (known.symm.trans p.layoutOf)
+    exact False.elim (Nat.not_lt_of_ge p.fits tooBig)
+  | failed q declined =>
+    have eq : q = p := by
+      have same := Option.some.inj (q.layoutOf.symm.trans p.layoutOf)
+      cases q; cases p; cases same; rfl
+    rw [eq, grant] at declined
+    contradiction
+
+/-- The metadata after success is precisely one fresh entry above the
+original heap, or above the heap with the replaced generation retired. -/
+theorem CAllocationResult.lookup_after {heap after : CHeap target} {action : CAllocationAction heap}
+    {r reply} (result : CAllocationResult action r reply after)
+    {block : CDynamicMemoryBlock after r} (h : result.block? = some block) :
+    ∀ id, after.lookup id = if id = heap.nextId then some r else
+      match action with
+      | .fresh => heap.lookup id
+      | .resize old => (heap.free old).lookup id := by
+  cases result with
+  | allocated p ok => cases action <;> intro id <;> rfl
+  | _ => contradiction
+
 /-- Static and dynamic objects use the same signed index check. A
 negative value must be rejected before converting it to a natural. -/
 def boundedIndex? (count : Nat) (i : Int) : Option (Fin count) :=

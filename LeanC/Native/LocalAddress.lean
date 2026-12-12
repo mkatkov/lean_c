@@ -4,6 +4,7 @@ namespace LeanC.Native
 open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
 open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Common.Globalenvs
 open CompCert4Lean.Common.Memtype
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
@@ -31,6 +32,19 @@ theorem exact_local (ge : genv) (e : env) (le : temp_env) (m : mem)
     | eval_Evar_global _ _ _ none _ => cases (none.symm.trans found)
   · rintro ⟨rfl, rfl, rfl⟩
     exact .eval_Evar_local _ _ _ found
+
+theorem exact_global {ge : genv} {e : env} {le : temp_env} {m : mem}
+    {id : ident} {b : block} (ty : Ctypes.type)
+    (sym : Genv.find_symbol ge.genv_genv id = some b) (fresh : PTree.get id e = none) :
+    ExactLocation ge e le m (.Evar id ty) b Ptrofs.zero .Full := by
+  intro loc off bf
+  constructor
+  · intro ev
+    cases ev with
+    | eval_Evar_local _ _ _ binding => cases fresh.symm.trans binding
+    | eval_Evar_global _ _ _ _ found => exact ⟨Option.some.inj (found.symm.trans sym), rfl, rfl⟩
+  · rintro ⟨rfl,rfl,rfl⟩
+    exact .eval_Evar_global _ _ _ fresh sym
 
 theorem ExactLocation.address {ge : genv} {e : env} {le : temp_env} {m : mem}
     {place : expr} {b : block} {ofs : ptrofs} (h : ExactLocation ge e le m place b ofs .Full) :

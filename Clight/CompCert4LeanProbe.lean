@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeIndex
+import Examples.NativeHeapMain
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -281,3 +281,56 @@ end LeanCPortCheck
 #print axioms Examples.NativeIndex.read_value
 #print axioms Examples.NativeIndex.guarded_exact
 #print axioms Examples.NativeIndex.guarded_read
+#print axioms LeanC.CAllocationResult.granted
+#print axioms LeanC.CAllocationResult.exists_of_grant
+#print axioms LeanC.CAllocationResult.lookup_after
+#print axioms LeanC.Native.exact_global
+#print axioms LeanC.Native.Heap.malloc
+#print axioms LeanC.Native.Heap.Region.release
+#print axioms LeanC.Native.Heap.copy_prefix
+#print axioms LeanC.Native.Heap.Realizes.allocate
+#print axioms LeanC.Native.Heap.Realizes.release
+#print axioms LeanC.Native.Heap.Realizes.resize
+#print axioms LeanC.Native.Heap.Realizes.no_block
+#print axioms LeanC.Native.Heap.Realizes.initialize
+#print axioms LeanC.Native.Heap.Realizes.access
+#print axioms LeanC.Native.Heap.Realizes.unsigned
+#print axioms LeanC.Native.Heap.Initialized.unique
+#print axioms LeanC.Native.Heap.Initialized.other_index
+#print axioms LeanC.Native.Heap.Initialized.other_block
+#print axioms LeanC.Native.Heap.fresh_uninitialized
+#print axioms LeanC.Native.Heap.read_iff
+#print axioms LeanC.Native.Heap.null_unreadable
+#print axioms LeanC.Native.Heap.dead_unreadable
+#print axioms LeanC.Native.Heap.misaligned_unreadable
+#print axioms LeanC.Native.Heap.Realizes.one_past_unreadable
+#print axioms LeanC.Native.Heap.Realizes.stale
+#print axioms LeanC.Native.Heap.read_some
+#print axioms LeanC.Native.Heap.read_write
+#print axioms LeanC.Native.Heap.Agrees.initialize
+#print axioms LeanC.Native.Heap.Agrees.release
+#print axioms LeanC.Native.Heap.Agrees.allocate
+#print axioms LeanC.Native.Heap.correct
+#print axioms LeanC.Native.Heap.Destination.assign
+#print axioms LeanC.Native.Heap.malloc_space
+#print axioms LeanC.Native.Heap.free_space
+#print axioms LeanC.Native.Heap.copy_space
+#print axioms LeanC.Native.Heap.allocation_args
+#print axioms LeanC.Native.Heap.allocate_statement
+#print axioms LeanC.Native.Heap.free_statement
+#print axioms LeanC.Native.Heap.no_retained
+#print axioms LeanC.Native.Resource.certifyHeapReadIn
+#print axioms LeanC.Native.Resource.certifyHeapStoreIn
+#print axioms LeanC.Native.Resource.ExactArgs.cons
+#print axioms LeanC.Native.Resource.call_entry
+#print axioms LeanC.Native.Resource.call_external
+#print axioms LeanC.Native.Resource.Executes.externalCall
+#print axioms Examples.NativeHeap.run
+#print axioms Examples.NativeHeap.linked
+#print axioms Examples.NativeHeap.initialized
+#print axioms Examples.NativeHeap.noProviders
+#print axioms Examples.NativeHeap.before_body
+#print axioms Examples.NativeHeap.after_body
+#print axioms Examples.NativeHeap.complete
+#print axioms Examples.NativeHeap.all_starts
+#print axioms Examples.NativeHeap.execution

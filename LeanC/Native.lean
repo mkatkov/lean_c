@@ -13,3 +13,4 @@ import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic
 import LeanC.Native.CertifiedComputedIndex
+import LeanC.Native.HeapCalls
