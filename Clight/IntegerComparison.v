@@ -6,13 +6,13 @@ Local Open Scope Z_scope.
 Definition comparisonOperator op := match op with
   | equalTo => Oeq | differentFrom => One | lessThan => Olt | atMost => Ole
   | greaterThan => Ogt | atLeast => Oge end.
-Local Definition condition op := match op with
+Definition comparisonCondition op := match op with
   | equalTo => Ceq | differentFrom => Cne | lessThan => Clt | atMost => Cle
   | greaterThan => Cgt | atLeast => Cge end.
 
 Local Lemma comparison_sem ce m op a b x y :
   sem_binary_operation ce (comparisonOperator op) x (intType a) y (intType b) m =
-  sem_cmp (condition op) x (intType a) y (intType b) m.
+  sem_cmp (comparisonCondition op) x (intType a) y (intType b) m.
 Proof. destruct op; reflexivity. Qed.
 
 Local Lemma cmp_class a b : classify_cmp (intType a) (intType b) = cmp_default.
@@ -44,7 +44,7 @@ Proof.
     | ?read (Int.repr _) = _ => pose proof (repr_eqb Int.repr read Int.eq Int.eq_spec u v RX RY) as E
     | ?read (Int64.repr _) = _ => pose proof (repr_eqb Int64.repr read Int64.eq Int64.eq_spec u v RX RY) as E
     end;
-    destruct op; cbn [condition compareValues Int.cmp Int.cmpu Int64.cmp Int64.cmpu sameZ lessZ leZ boolNot];
+    destruct op; cbn [comparisonCondition compareValues Int.cmp Int.cmpu Int64.cmp Int64.cmpu sameZ lessZ leZ boolNot];
     first [rewrite E; reflexivity |
       unfold Int.lt, Int.ltu, Int64.lt, Int64.ltu; rewrite RX, RY, less_bool;
       first [reflexivity | apply Bool.eq_true_iff_eq; rewrite Bool.negb_true_iff, Z.ltb_ge, Z.leb_le; lia]].

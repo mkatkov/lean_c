@@ -220,6 +220,13 @@ example (a : CheckedScalarExpr Γ env (.floating fmt) f) (x : Input) :
     ScalarModel.scalarWordValue (env x) a.floatNeg.floatNot.term.word =
       some (.integerResult (notFloat fmt (negFloat fmt (f x)))) :=
   a.floatNeg.floatNot.word_correct.2.2 x
+-- The greatest finite binary64 value compares below binary32 positive infinity.
+example : compareFormats .greaterThan .binary32 .binary64 (.bitPattern 0x7f800000)
+    (.bitPattern 0x7fefffffffffffff) = 1 := rfl
+example : compareFormats .equalTo .binary32 .binary64 (.bitPattern 0x80000000) (.bitPattern 0) = 1 := rfl
+example : compareFloat .differentFrom .binary32 (.bitPattern 0x7f800001) (.bitPattern 0x7f800001) = 1 := rfl
+example : compareFloat .atMost .binary64 (.bitPattern 0xfff8000000000001) (.bitPattern 0) = 0 := rfl
+example : compareFloat .greaterThan .binary32 (.bitPattern 0x80000001) (.bitPattern 0xbf800000) = 1 := rfl
 end FloatBits
 
 /-! ## Pilot: add2 (binop) -/

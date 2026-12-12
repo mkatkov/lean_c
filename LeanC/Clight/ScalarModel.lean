@@ -71,6 +71,20 @@ def negFloat (fmt : BinaryFloatFormat) (v : FloatObservation) : FloatObservation
 def classIsZero (c : FloatClass) : Bool := float_shared% "classIsZero"
 def notFloat (fmt : BinaryFloatFormat) (v : FloatObservation) : Int := float_shared% "notFloat"
 
+open CmpOp in
+def unorderedTest (op : CmpOp) : Bool := float_shared% "unorderedTest"
+def classRank (c : FloatClass) : Int := float_shared% "classRank"
+def orderInt (x y : Int) : Int := float_shared% "orderInt"
+def orderMagnitude (m e n f : Int) : Int := float_shared% "orderMagnitude"
+def floatOrder (x y : FloatClass) : Option Int := float_shared% "floatOrder"
+def floatTest (op : CmpOp) (ord : Option Int) : Bool := float_shared% "floatTest"
+def compareFloat (op : CmpOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) : Int := float_shared% "compareFloat"
+
+def commonFloatFormat (a b : BinaryFloatFormat) : BinaryFloatFormat := float_shared% "commonFloatFormat"
+def compareFormatsAt (op : CmpOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) : Int :=
+  float_shared% "compareFormatsAt"
+def compareFormats (op : CmpOp) (a b : BinaryFloatFormat) (x y : FloatObservation) : Int :=
+  float_shared% "compareFormats"
 def truncateFloat (fmt : BinaryFloatFormat) (obs : FloatObservation) : Option Int := float_shared% "truncateFloat"
 def castRegister (k : IntKind) : IntKind := float_shared% "castRegister"
 def narrowTruncated (k : IntKind) (z : Int) : Option Int := float_shared% "narrowTruncated"

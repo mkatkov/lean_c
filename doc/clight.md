@@ -105,6 +105,10 @@ The shared evaluator computes the destination bits using integer arithmetic. Roc
 
 The decoder checks that each floating unary operator has a floating operand. Once the leaves evaluate, the shared evaluator and Clight agree on whether the entire decoded expression evaluates and on its unique result. This includes an undefined cast inside either unary operator. [Clight expression theorem](../Clight/ScalarExpr.v)
 
+## Floating comparisons
+
+`float_comparison_formats` proves all six CompCert comparisons on two observed operands, for all four pairs of binary32 and binary64 formats. Either signed zero compares equal to the other. If either operand is a NaN, only inequality returns one. Mixed formats compare in binary64 after widening the binary32 operand. Finite values compare by sign and magnitude, including adjacent subnormals. The signed I32 result is always zero or one. This operation theorem is available for composing a checked two-operand expression constructor. [Shared comparison model](../Clight/FloatModel.v) · [Clight comparison theorem](../Clight/FloatComparison.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)

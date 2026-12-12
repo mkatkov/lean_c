@@ -186,6 +186,37 @@ Definition classIsZero (c : FloatClass) := match c with | ieeeZero _ => true | _
 Definition notFloat (fmt : BinaryFloatFormat) (v : FloatObservation) :=
   truthInt (classIsZero (observationClass fmt v)).
 
+(* Canonical finite values of one format are ordered first by exponent,
+   then by significand. Both encodings of zero occupy the same rank. *)
+Definition classRank (c : FloatClass) : Z :=
+  match c with
+  | ieeeInfinity s => if s then 0 else 4
+  | ieeeFinite s _ _ => if s then 1 else 3
+  | _ => 2 end.
+Definition orderInt (x y : Z) := if sameZ x y then 0 else if lessZ x y then zneg 1 else 1.
+Definition orderMagnitude (m e n f : Z) := if sameZ e f then orderInt m n else orderInt e f.
+Definition floatOrder (x y : FloatClass) : option Z :=
+  match x, y with
+  | ieeeNaN _ _, _ | _, ieeeNaN _ _ => None
+  | ieeeFinite sx m e, ieeeFinite sy n f =>
+      if sameZ (classRank x) (classRank y) then Some (signMagnitude sx (orderMagnitude m e n f))
+      else Some (orderInt (classRank x) (classRank y))
+  | _, _ => Some (orderInt (classRank x) (classRank y)) end.
+Definition unorderedTest (op : CmpOp) := match op with | differentFrom => true | _ => false end.
+Definition floatTest (op : CmpOp) (ord : option Z) :=
+  match ord with
+  | Some z => compareValues op z 0
+  | None => unorderedTest op end.
+Definition compareFloat (op : CmpOp) (fmt : BinaryFloatFormat) (x y : FloatObservation) :=
+  truthInt (floatTest op (floatOrder (observationClass fmt x) (observationClass fmt y))).
+
+Definition commonFloatFormat (a b : BinaryFloatFormat) :=
+  match a, b with | binary32, binary32 => binary32 | _, _ => binary64 end.
+Definition compareFormatsAt (op : CmpOp) (a b dst : BinaryFloatFormat) (x y : FloatObservation) :=
+  compareFloat op dst (changeFormat a dst x) (changeFormat b dst y).
+Definition compareFormats (op : CmpOp) (a b : BinaryFloatFormat) (x y : FloatObservation) :=
+  compareFormatsAt op a b (commonFloatFormat a b) x y.
+
 Inductive ScalarKind := scalarInt (k : IntKind) | scalarFloat (fmt : BinaryFloatFormat).
 Inductive ScalarTree :=
   | integerLeaf (a : IntTree) | floatingLeaf (a : FloatTree)
