@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeAdmission
+import Examples.NativeVolatileRuns
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -382,3 +382,61 @@ end LeanCPortCheck
 #print axioms Examples.NativeAdmission.nonpositive
 #print axioms Examples.NativeAdmission.inputs_match
 #print axioms Examples.NativeAdmission.run
+#print axioms LeanC.Native.Volatile.in_range
+#print axioms LeanC.Native.Volatile.normalized
+#print axioms LeanC.Native.Volatile.signal
+#print axioms LeanC.Native.Volatile.signal_iff
+#print axioms LeanC.Native.Volatile.numeric_iff
+#print axioms LeanC.Native.Volatile.Read.observe
+#print axioms LeanC.Native.Volatile.load_iff
+#print axioms LeanC.Native.Volatile.load_numeric
+#print axioms LeanC.Native.Volatile.numeric_required
+#print axioms LeanC.Native.Volatile.store_iff
+#print axioms LeanC.Native.Volatile.Place.pointer
+#print axioms LeanC.Native.Volatile.builtin_step
+#print axioms LeanC.Native.Volatile.read_step
+#print axioms LeanC.Native.Volatile.write_step
+#print axioms LeanC.Native.Volatile.layout
+#print axioms LeanC.Native.Volatile.initialized
+#print axioms LeanC.Native.Volatile.Bound.ready
+#print axioms LeanC.Native.Volatile.Bound.no_plain_access
+#print axioms LeanC.Native.Volatile.init_exists
+#print axioms LeanC.Native.Volatile.no_public
+#print axioms LeanC.Native.Volatile.execute_read
+#print axioms LeanC.Native.Volatile.execute_write
+#print axioms LeanC.Native.Volatile.unqualify_value
+#print axioms LeanC.Native.Volatile.correct
+#print axioms LeanC.Native.Volatile.delivers
+#print axioms LeanC.Native.Resource.eventHistory.single
+#print axioms LeanC.Native.Resource.eventHistory.budget
+#print axioms LeanC.Native.Resource.Executes.event
+#print axioms LeanC.Native.Resource.Executes.selected
+#print axioms LeanC.Native.Resource.HoldsInt.unique
+#print axioms LeanC.Native.Resource.conditional_time
+#print axioms LeanC.Native.Resource.conditional_space
+#print axioms LeanC.Native.Resource.certifyEffectfulBranchIn
+#print axioms LeanC.Native.Resource.certifyVolatileReadIn
+#print axioms LeanC.Native.Resource.certifyVolatileIntegerStoreIn
+#print axioms LeanC.Native.Resource.certifyVolatileStoreIn
+#print axioms LeanC.Native.Resource.stopped
+#print axioms LeanC.Native.Resource.Total.after_prefix
+#print axioms LeanC.Native.Resource.Total.all_returns
+#print axioms LeanC.Native.Main.initial_unique
+#print axioms LeanC.Native.Main.enter
+#print axioms LeanC.Native.Main.begin_sequence
+#print axioms LeanC.Native.Main.resume_sequence
+#print axioms LeanC.Native.Main.return_value
+#print axioms Examples.NativeVolatile.choose
+#print axioms Examples.NativeVolatile.write
+#print axioms Examples.NativeVolatile.estimates_exact
+#print axioms Examples.NativeVolatile.choose_run
+#print axioms Examples.NativeVolatile.run
+#print axioms Examples.NativeVolatile.initialized
+#print axioms Examples.NativeVolatile.before_body
+#print axioms Examples.NativeVolatile.after_body
+#print axioms Examples.NativeVolatile.complete
+#print axioms Examples.NativeVolatile.all_starts
+#print axioms Examples.NativeVolatile.all_prefixes
+#print axioms Examples.NativeVolatile.all_returns
+#print axioms Examples.NativeVolatile.every_input
+#print axioms Examples.NativeVolatile.observations_iff

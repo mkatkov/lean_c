@@ -50,6 +50,13 @@ inductive ValidCast : (α β : Type) → Type where
 | integerToFloat {sz : CIntSize} {signed : Bool} (fmt : BinaryFloatFormat) :
     ValidCast (CIntType sz signed) (CFloatType fmt.size)
 | charToFloat (fmt : BinaryFloatFormat) : ValidCast (CCharType Unit) (CFloatType fmt.size)
+/-- Explicit scalar lvalue conversions let a volatile access supply the
+unqualified value to its consumer. -/
+| readInteger (sz : CIntSize) (signed : Bool) :
+    ValidCast (CTypeQualificationVolatile (CIntType sz signed)) (CIntType sz signed)
+| readChar : ValidCast (CTypeQualificationVolatile (CCharType Unit)) (CCharType Unit)
+| readFloat (fmt : BinaryFloatFormat) :
+    ValidCast (CTypeQualificationVolatile (CFloatType fmt.size)) (CFloatType fmt.size)
 | promoteU8 : ValidCast CUInt8Type CInt32Type
 | narrowU8 : ValidCast CInt32Type CUInt8Type
 | widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)
@@ -61,6 +68,10 @@ inductive ValidCast : (α β : Type) → Type where
 /-- The target type is determined by the cast witness. -/
 def ValidCast.targetName {α β} : ValidCast α β → String
   | .integer sz s | .charToInt sz s | .floatToInteger _ sz s => sz.cName s
+  | .readInteger sz s => sz.cName s
+  | .readChar => "unsigned char"
+  | .readFloat .binary32 => "float"
+  | .readFloat .binary64 => "double"
   | .promoteU8 => "int32_t"
   | .narrowU8 => "uint8_t"
   | .widen8_16 => "int16_t"

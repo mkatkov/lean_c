@@ -32,10 +32,12 @@ theorem branch_steps (run : Control.EvalIn b p x tests) (init : IntegerMatches b
 
 /-- The last guard transition is the decision. The chosen arm may have
 arbitrary effects, including allocations that survive the expression. -/
-def branchBounds (p : Control g) (y n : RStore [StepCost, Storage]) :=
-  costs ⟨fun i => maxTests p + 1 + max ((y.get .head).val i) ((n.get .head).val i)⟩
+def selectedBounds (limit : Nat) (y n : RStore [StepCost, Storage]) :=
+  costs ⟨fun i => limit + max ((y.get .head).val i) ((n.get .head).val i)⟩
     ⟨fun i => max ((y.get (.tail .head)).peak.val i) ((n.get (.tail .head)).peak.val i)⟩
     ⟨fun i => max ((y.get (.tail .head)).retained.val i) ((n.get (.tail .head)).retained.val i)⟩
+
+def branchBounds (p : Control g) := selectedBounds (maxTests p + 1)
 
 def branchExtras (rules : Rules Rs) (guardCost yesCost noCost : RStore Rs) :=
   rules.seq guardCost (rules.join yesCost noCost)
@@ -66,14 +68,14 @@ private theorem arm {s : state} {P : History → state → Prop}
 
 /-- No precondition on the skipped arm. The executed arm starts in the
 original memory and receives the original continuation. -/
-theorem Executes.branch [support : SupportsPure extras guardCost]
-    (run : Control.EvalIn b p x tests) (init : IntegerMatches b le)
+theorem Executes.selected {code : statement} {limit : Nat} [support : SupportsPure extras guardCost]
+    (steps : Silent xi ge tests (.State fn code k e le m)
+      (.State fn (if x ≠ 0 then yes else no) k e le m)) (within : tests ≤ limit)
     (left : x ≠ 0 → Executes (required extras) (withExtras y yesCost) size xi ge fn k e le m yes post)
     (right : x = 0 → Executes (required extras) (withExtras n noCost) size xi ge fn k e le m no post) :
     Executes (required extras)
-      (withExtras (branchBounds p y n) (branchExtras extras guardCost yesCost noCost))
-      size xi ge fn k e le m (branchCode p yes no) post := by
-  have steps := branch_steps run init yes no xi ge fn k e m
+      (withExtras (selectedBounds limit y n) (branchExtras extras guardCost yesCost noCost))
+      size xi ge fn k e le m code post := by
   apply (pure_steps steps).record.thenDo
   rintro xs mid ⟨actual, first⟩
   have ext := support.sound size actual ⟨_,_,first⟩
@@ -89,11 +91,21 @@ theorem Executes.branch [support : SupportsPure extras guardCost]
   rintro ys last ⟨out, bound, more⟩
   have budget := first.budget.seq bound
   rw [Nat.zero_add, Nat.zero_max, Nat.zero_add] at budget
-  refine ⟨?_, Nat.le_trans budget.time (Nat.add_le_add (Nat.succ_le_succ (maxTests_sound run)) (Nat.le_refl _)),
+  refine ⟨?_, Nat.le_trans budget.time (Nat.add_le_add within (Nat.le_refl _)),
     ⟨Nat.le_refl _, budget.space, budget.exit⟩, Rules.seq_sound ext more⟩
   dsimp only
   rw [events_append, first.silent]
   exact out
+
+theorem Executes.branch [SupportsPure extras guardCost]
+    (run : Control.EvalIn b p x tests) (init : IntegerMatches b le)
+    (left : x ≠ 0 → Executes (required extras) (withExtras y yesCost) size xi ge fn k e le m yes post)
+    (right : x = 0 → Executes (required extras) (withExtras n noCost) size xi ge fn k e le m no post) :
+    Executes (required extras)
+      (withExtras (branchBounds p y n) (branchExtras extras guardCost yesCost noCost))
+      size xi ge fn k e le m (branchCode p yes no) post := by
+  exact Executes.selected (branch_steps run init yes no xi ge fn k e m)
+    (Nat.succ_le_succ (maxTests_sound run)) left right
 
 def skipBounds := costs CResource.zero CResource.zero CResource.zero
 

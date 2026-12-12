@@ -38,6 +38,7 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 - [`certifyStaticIn` and `certifyStaticIndexIn`](../LeanC/Native/CertifiedStatic.lean) use the original static literal and index. Lean proves global memory contents, exact reads, the initializer size and the additional cost of evaluation. [Static strings and integer tables](#static-strings-and-integer-tables)
 - [`certifyComputedIndexIn`](../LeanC/Native/CertifiedComputedIndex.lean) consumes an input-dependent integer expression in the array load. [Computed indexing](#computed-indexing)
 - [Heap certificates](#dynamic-storage-and-pointer-access) connect live allocation generations to initialized scalar pointer reads and integer stores. The proof includes actual allocator calls and their resource bounds.
+- [Volatile scalar globals](#volatile-scalar-globals) use CompCert's event semantics. A fixed program includes initialization, a conditional input, a narrowing output and return.
 - [Certified expression resources](../LeanC/Native/CertifiedExpression.lean) include transition count, peak and retained bytes, and every additional resource selected by the context. [Scope and extension requirements](complexity_extensibility.md#resources-at-expression-construction)
 
 The [assumption check](../Clight/CompCert4LeanProbe.lean) reports only `propext`, `Classical.choice` and `Quot.sound` for the native certificates, their coverage and execution theorems and their example clients. The normalization certificates used by the port’s Clight relation are supplied by proved instances. All the native proofs above build without the Rocq sources. No proof in this chain assumes that an external evaluator interprets a serialized word correctly.
@@ -308,14 +309,26 @@ The [U16 example](../Examples/NativeAdmission.lean) starts with a signed 64-bit 
 | Positive count, zero reply | 3 | 0 |
 | Positive count, nonzero reply | At most 6 | At most `2n + 8` each |
 
-`nonpositive` needs only the count temporary. `rejected` needs no allocator binding. The granted path leaves the new block live for the caller. The closed examples above prove separate store, read and release sequences. Volatile inputs and a single closed program covering all outcomes remain open on the native target.
+`nonpositive` needs only the count temporary. `rejected` needs no allocator binding. The granted path leaves the new block live for the caller. The closed examples above prove separate store, read and release sequences. The next step for this example is to combine input events, admission and the complete allocation lifecycle in one program.
+
+### Volatile scalar globals
+
+[The source interface](../LeanC/Native/CertifiedVolatile.lean) uses a scoped `CVarRef` with the existing volatile qualification. A read converts the variable to its unqualified scalar type in `CExpr`. A store supplies the destination reference and a checked right operand. The integer store includes conversion to the destination width. The general scalar store takes an operand already converted to that declaration. The certificates contain the actual `Sbuiltin` statements for `EF_vload` and `EF_vstore`.
+
+[Initialization](../LeanC/Native/VolatileGlobal.lean) establishes the symbol, extent and `Nonempty` permissions of the global. Ordinary memory loads and stores cannot access that block. [The transition proofs](../LeanC/Native/VolatileStep.lean) require an unshadowed symbol for the global constructor. They also apply to a proved aligned, addressable volatile place at an offset. Each operation takes one step, preserves CompCert memory and produces one event. The store event contains the converted value. A read records the entire reply, including bits discarded by narrowing. Binary32 and binary64 preserve the incoming payload.
+
+**64-bit integer input condition.** On this target, CompCert's `Mint64` volatile load accepts a pointer to a public symbol as well as a numeric reply. [`load_iff`](../LeanC/Native/VolatileEvent.lean) covers both. `numeric_required` proves the exact condition under which all replies have the promised numeric form. For signed or unsigned 64-bit loads this requires no public symbols. An empty public list suffices. Other integer widths, floating reads and numeric stores need no such restriction.
+
+[The conditional example](../Examples/NativeVolatile.lean) reads `flag ? data : -1` using signed 32-bit inputs and writes the result converted to U8. With a zero flag it emits just the flag input and the output byte 255. Otherwise it emits the flag, the data input and the low byte of the data. The [fixed program](../Examples/NativeVolatileMain.lean) returns the signed result. Its three globals already exist at entry. Every initial state has total correctness, every prefix can finish, every final path has the specified trace and value, and the run takes at most 12 Clight transitions with unchanged memory and at most three events. [`every_input` and `observations_iff`](../Examples/NativeVolatileRuns.lean) construct a 12-step run for every allowed input sequence and establish equality of the two sets of observable outcomes. The theorems are parametric in CompCert's external provider. These builtins need no user-supplied replies from a provider.
+
+Volatile aggregate fields, bit-field access strategies and general source calls still require proofs.
 
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeAdmission
+lake build +Examples.NativeVolatileRuns
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
