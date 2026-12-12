@@ -39,6 +39,9 @@ instance {v : Nat} : CIndex (CNatIndex v) where
 /-- Each constructor determines both the source and destination of a permitted cast.
 The U8/I32 promotion and narrowing witnesses have Clight semantics in the checked scalar API. -/
 inductive ValidCast : (α β : Type) → Type where
+| integer {src : CIntSize} {signed : Bool} (dst : CIntSize) (dstSigned : Bool) :
+    ValidCast (CIntType src signed) (CIntType dst dstSigned)
+| charToInt (dst : CIntSize) (signed : Bool) : ValidCast (CCharType Unit) (CIntType dst signed)
 | promoteU8 : ValidCast CUInt8Type CInt32Type
 | narrowU8 : ValidCast CInt32Type CUInt8Type
 | widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)
@@ -49,6 +52,7 @@ inductive ValidCast : (α β : Type) → Type where
 
 /-- The target type is determined by the cast witness. -/
 def ValidCast.targetName {α β} : ValidCast α β → String
+  | .integer sz s | .charToInt sz s => sz.cName s
   | .promoteU8 => "int32_t"
   | .narrowU8 => "uint8_t"
   | .widen8_16 => "int16_t"

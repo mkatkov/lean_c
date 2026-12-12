@@ -1,0 +1,142 @@
+import LeanC.Clight.Model
+
+namespace LeanC.Clight.IntegerModel
+
+inductive IntKind where | s8 | u8 | s16 | u16 | s32 | u32 | s64 | u64
+  deriving DecidableEq
+open IntKind
+
+private abbrev zadd (x y : Int) := x + y
+private abbrev zsub (x y : Int) := x - y
+private abbrev zneg (x : Int) := -x
+private abbrev zmod (x y : Int) := x % y
+private abbrev leZ (a b : Int) := decide (a ≤ b)
+private abbrev toZ := Int.ofNat
+private abbrev sameN (a b : Nat) := decide (a = b)
+private abbrev declKind := @Prod.fst IntKind Int
+private abbrev declValue := @Prod.snd IntKind Int
+@[match_pattern] private abbrev Some {α} := @Option.some α
+@[match_pattern] private abbrev None {α} := @Option.none α
+open Model (bind1)
+open List
+
+def span (k : IntKind) : Int := integer_shared% "span"
+def lowerBound (k : IntKind) : Int := integer_shared% "lowerBound"
+def convertInt (k : IntKind) (z : Int) : Int := integer_shared% "convertInt"
+def promoteInt (k : IntKind) : IntKind := integer_shared% "promoteInt"
+def commonInt (a b : IntKind) : IntKind := integer_shared% "commonInt"
+
+inductive IntTree where
+  | intLit (k : IntKind) (z : Int)
+  | intSlot (k : IntKind) (i : Nat)
+  | intCast (k : IntKind) (a : IntTree)
+open IntTree
+
+def integerKind (t : IntTree) : IntKind := integer_shared% "integerKind"
+def checkInt (k : IntKind) (z : Int) : Option Int := integer_shared% "checkInt"
+def kindNumber (k : IntKind) : Nat := integer_shared% "kindNumber"
+def readDeclared (k : IntKind) (entry : IntKind × Int) : Option Int := integer_shared% "readDeclared"
+def intMeaning (lookup : Nat → Option (IntKind × Int)) (t : IntTree) : Option Int :=
+  integer_shared% "intMeaning"
+
+def InRange (k : IntKind) (z : Int) : Prop := lowerBound k ≤ z ∧ z < lowerBound k + span k
+instance (k : IntKind) (z : Int) : Decidable (InRange k z) :=
+  inferInstanceAs (Decidable (_ ∧ _))
+
+theorem checkInt_some {k z v} : checkInt k z = some v ↔ z = v ∧ InRange k z := by
+  simp [checkInt, InRange, leZ, zadd]
+  exact ⟨fun ⟨l, h, e⟩ => ⟨e, l, h⟩, fun ⟨e, l, h⟩ => ⟨l, h, e⟩⟩
+
+theorem readDeclared_self k z : readDeclared k (k, z) = checkInt k z := by
+  simp [readDeclared, sameN, declKind, declValue]
+
+theorem convert_range k z : InRange k (convertInt k z) := by
+  have h : 0 < span k := by cases k <;> decide
+  have lo := Int.emod_nonneg (z - lowerBound k) (Int.ne_of_gt h)
+  have hi := Int.emod_lt_of_pos (z - lowerBound k) h
+  unfold InRange convertInt zsub zadd zmod
+  omega
+
+theorem convert_preserves {k z} (h : InRange k z) : convertInt k z = z := by
+  obtain ⟨lo, hi⟩ := h
+  unfold convertInt zsub zadd zmod
+  rw [Int.emod_eq_of_lt (by omega) (by omega)]
+  omega
+
+theorem promotion_value {k z} (h : InRange k z) : convertInt (promoteInt k) z = z := by
+  apply convert_preserves
+  cases k <;> simp_all [InRange, promoteInt, lowerBound, span, zneg] <;> omega
+
+def kindOfNumber (n : Nat) : IntKind := integer_shared% "kindOfNumber"
+structure IntState where
+  numeral : Option Nat
+  operands : List IntTree
+open IntState
+@[match_pattern] private abbrev intState := IntState.mk
+def currentNumber (s : IntState) : Nat := integer_shared% "currentNumber"
+def addDigit (s : IntState) (bit : Nat) : IntState := integer_shared% "addDigit"
+private abbrev group (n : Nat) := n / 8
+private abbrev member (n : Nat) := n % 8
+def castTop (s : IntState) (k : IntKind) : Option IntState := integer_shared% "castTop"
+def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState := integer_shared% "readIntOp"
+def intStep (c : Nat) (s : IntState) : Option IntState := integer_shared% "intStep"
+private abbrev byteCode := Char.toNat
+private abbrev letters := String.toList
+def intScan (w : List Char) (s : IntState) : Option IntState := integer_shared% "intScan"
+def decodeInt (w : String) : Option IntTree := integer_shared% "decodeInt"
+def intWordValue (lookup : Nat → Option (IntKind × Int)) (w : String) : Option Int :=
+  integer_shared% "intWordValue"
+
+private def tag (g : Nat) (k : IntKind) := Char.ofNat (8 * g + kindNumber k)
+
+def IntTree.chars : IntTree → List Char
+  | .intLit k (.ofNat n) => Model.bits n ++ [tag 8 k]
+  | .intLit k (.negSucc n) => Model.bits n ++ [tag 9 k]
+  | .intSlot k i => Model.bits i ++ [tag 10 k]
+  | .intCast k t => t.chars ++ [tag 11 k]
+
+def IntTree.word (t : IntTree) := String.mk t.chars
+
+theorem IntTree.word_ascii (t : IntTree) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
+  change t.chars.all _ = true
+  induction t with
+  | intLit k z => cases z <;> rw [IntTree.chars, List.all_append, Model.bits_ascii] <;> cases k <;> rfl
+  | intSlot k i => rw [IntTree.chars, List.all_append, Model.bits_ascii]; cases k <;> rfl
+  | intCast k t ih => rw [IntTree.chars, List.all_append, ih]; cases k <;> rfl
+
+private theorem scan_append (a b : List Char) (s : IntState) :
+    intScan (a ++ b) s = (intScan a s).bind (intScan b) := by
+  induction a generalizing s with
+  | nil => rfl
+  | cons c cs ih =>
+    simp only [List.cons_append, intScan, bind1]
+    cases intStep c.toNat s <;> simp [ih]
+
+private theorem scan_bits (n : Nat) (stack : List IntTree) :
+    intScan (Model.bits n) ⟨none, stack⟩ = some ⟨if n = 0 then none else some n, stack⟩ :=
+  Model.scanBits intScan (fun p => ⟨p, stack⟩) (fun _ => rfl) scan_append
+    (fun prev bit => by cases bit <;> cases prev <;> rfl) n
+
+private theorem scan_chars (t : IntTree) (stack : List IntTree) :
+    intScan t.chars ⟨none, stack⟩ = some ⟨none, t :: stack⟩ := by
+  induction t generalizing stack with
+  | intSlot k i =>
+    rw [IntTree.chars, scan_append, scan_bits]
+    by_cases h : i = 0 <;> simp only [h, if_pos, if_false] <;> cases k <;> rfl
+  | intLit k z =>
+    cases z with
+    | ofNat n | negSucc n =>
+      rw [IntTree.chars, scan_append, scan_bits]
+      by_cases h : n = 0 <;> simp only [h, if_pos, if_false] <;> cases k <;> first
+      | rfl
+      | change some (IntState.mk none (intLit _ ((-1 : Int) - n) :: stack)) = _
+        rw [show (-1 : Int) - n = Int.negSucc n by omega] <;> rfl
+  | intCast k t ih => rw [IntTree.chars, scan_append, ih]; cases k <;> rfl
+
+theorem decode_word (t : IntTree) : decodeInt t.word = some t := by
+  simp [decodeInt, IntTree.word, scan_chars, letters]
+
+theorem word_injective {a b : IntTree} (h : a.word = b.word) : a = b := by
+  simpa [decode_word] using congrArg decodeInt h
+
+end LeanC.Clight.IntegerModel

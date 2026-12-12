@@ -6,12 +6,14 @@ open Lean Elab Term
 /-- Exact model source compiled into this Lean library. -/
 def modelSource := include_str "../../Clight/I32Model.v"
 
+def integerModelSource := include_str "../../Clight/IntegerModel.v"
+
 /-- Read the complete body of a named Gallina definition in the model's common
 functional syntax. Rocq and Lean elaborate the body against their native
 integer, syntax-tree and option types. -/
-elab "i32_shared% " name:str : term <= expected => do
+private def sharedBody (model : String) (name : StrLit) (expected : Expr) : TermElabM Expr := do
   let candidates := ["Definition", "Fixpoint"].flatMap fun keyword =>
-    (modelSource.splitOn ("\n" ++ keyword ++ " " ++ name.getString ++ " ")).drop 1
+    (model.splitOn ("\n" ++ keyword ++ " " ++ name.getString ++ " ")).drop 1
   let [tail] := candidates | throwError "expected one model declaration named {name}"
   let decl :: _ :: _ := tail.splitOn ".\n" | throwError "unterminated declaration {name}"
   let [_, body] := decl.splitOn ":=" | throwError "expected one definition body for {name}"
@@ -21,5 +23,8 @@ elab "i32_shared% " name:str : term <= expected => do
   match Parser.runParserCategory (← getEnv) `term source with
   | .ok stx => elabTerm stx expected
   | .error message => throwError "could not parse shared definition {name}: {message}"
+
+elab "i32_shared% " name:str : term <= expected => sharedBody modelSource name expected
+elab "integer_shared% " name:str : term <= expected => sharedBody integerModelSource name expected
 
 end LeanC.Clight

@@ -41,12 +41,20 @@ An application claiming a result for *every* input in its own domain must also e
 
 For 250 and 10 the promoted sum is 260 and the narrowed value is 4. Rocq’s `byte_add_and_narrow` covers arbitrary computed operands. Its corollary `all_byte_sums` quantifies directly over all pairs of byte values. The allocation’s assignment conversion and store/load proof use the same byte law. The source and target byte theorems have the same respective kernel assumptions listed for signed I32 above. [Arithmetic proof](../Clight/I32Lowering.v) · [Allocation proof](../Clight/AllocationProof.v) · [Remaining proof order](expression_hardening.md#implementation-order-and-completion-criteria)
 
+## Integer conversions at all four widths
+
+`CheckedInteger` admits signed and unsigned 8-, 16-, 32- and 64-bit literals and initialized temporaries, the DSL’s unsigned character byte, and arbitrary nesting of integer casts. A typed temporary requires evidence for its slot, declaration, initialization and range on each input. `promote` preserves its mathematical value. `common` converts a pair to the type Clight uses for arithmetic. For example, signed I64 with U32 selects signed I64. Signed I32 with U32 selects U32. [Lean constructors](../LeanC/Clight/Integer.lean)
+
+For destination lower bound `lo` and width `w`, the selected CompCert target gives `lo + ((z − lo) mod 2ʷ)`. This specifies signed out-of-range conversions too. Converting 255 to signed I8 gives −1, while widening the resulting signed I8 to signed I64 preserves −1. Character literals denote their stored byte on this Clight path. [Shared mathematical model](../Clight/IntegerModel.v)
+
+Lean’s `CheckedInteger.word_correct` proves the exact ASCII encoding, root type and domain-wide value. Rocq’s `certifyIntegerWord_exact` identifies the type and AST carried by the certificate. `intWord_correct` proves existence and uniqueness of its Clight evaluation, and `observe_repr` recovers the source integer from the target value at its declared signedness. `usual_conversion_values` proves both casts using CompCert’s own arithmetic classifier. A Rocq client can use `checkedInteger` to package the AST with its guarantee on every input satisfying its own binding contract. The integer encoding checks each temporary’s declared kind. [Lean encoding proof](../LeanC/Clight/IntegerModel.lean) · [Rocq proofs](../Clight/IntegerConversions.v)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)
 
 ```bash
-lake build Examples.ClightAllocation
+lake build LeanC.Clight.Integer Examples.ClightAllocation
 sh Clight/check.sh
 ```
 

@@ -7,6 +7,7 @@ import LeanC.Variables
 import LeanC.Ops
 import LeanC.Expr
 import LeanC.Clight.Scalar
+import LeanC.Clight.Integer
 import LeanC.Stmt
 import LeanC.Func
 
@@ -43,6 +44,25 @@ def ctx0 : DraftCtx := emptyDraft
 /-- `intLit` fits check still holds. -/
 example : litFitsType (α := CIntType .I32 true) (.intLit .I32 true 42 rfl) = true := by
   decide
+
+section
+open Clight Clight.IntegerModel Clight.IntegerModel.IntKind
+variable {Γ : Type} [CContext Γ] {Input : Type} {env : Input → IntegerBindings}
+
+/-- This narrowing crosses the signed boundary. Widening must retain the sign. -/
+example (x : Input) :
+    let a := (CheckedInteger.literal (Γ := Γ) (env := env) u64 255).cast s8
+    intWordValue (env x) (a.cast s64).term.tree.word = some (-1) :=
+  ((CheckedInteger.literal u64 255).cast s8 |>.cast s64).word_correct.2.2 x
+
+example (a : CheckedInteger Γ env (.fixed s64) f) (b : CheckedInteger Γ env (.fixed u32) g) :
+    ((a.common b).2.term.expr : CExpr Γ (CIntType .I64 true)) =
+      (b.cast s64).term.expr := rfl
+
+example (x : Input) : intWordValue (env x)
+    (CheckedInteger.character (Γ := Γ) (env := env) 255 |>.promote).term.tree.word = some 255 :=
+  (CheckedInteger.character 255 |>.promote).word_correct.2.2 x
+end
 
 /-! ## Pilot: add2 (binop) -/
 

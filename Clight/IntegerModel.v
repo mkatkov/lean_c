@@ -1,0 +1,96 @@
+From LeanCProof Require Import I32Model.
+From Stdlib Require Import ZArith.
+Local Open Scope Z_scope.
+
+(* These definitions are also elaborated by Lean. The signed representative
+   is the unique two's-complement value in the destination's interval. *)
+Inductive IntKind := s8 | u8 | s16 | u16 | s32 | u32 | s64 | u64.
+
+Definition span (k : IntKind) : Z :=
+  match k with
+  | s8 | u8 => 256 | s16 | u16 => 65536
+  | s32 | u32 => 4294967296 | s64 | u64 => 18446744073709551616
+  end.
+Definition lowerBound (k : IntKind) : Z :=
+  match k with
+  | s8 => zneg 128 | s16 => zneg 32768
+  | s32 => zneg 2147483648 | s64 => zneg 9223372036854775808 | _ => 0
+  end.
+Definition convertInt (k : IntKind) (z : Z) : Z :=
+  zadd (zmod (zsub z (lowerBound k)) (span k)) (lowerBound k).
+
+Definition promoteInt (k : IntKind) :=
+  match k with | s8 | u8 | s16 | u16 => s32 | _ => k end.
+
+Definition commonInt (a b : IntKind) :=
+  match a, b with
+  | u64, _ | _, u64 => u64 | s64, _ | _, s64 => s64
+  | u32, _ | _, u32 => u32 | _, _ => s32
+  end.
+
+Inductive IntTree :=
+  | intLit (k : IntKind) (z : Z)
+  | intSlot (k : IntKind) (i : N)
+  | intCast (k : IntKind) (a : IntTree).
+
+Definition integerKind (t : IntTree) :=
+  match t with | intLit k _ | intSlot k _ | intCast k _ => k end.
+Definition checkInt (k : IntKind) (z : Z) : option Z :=
+  if leZ (lowerBound k) z then
+    if leZ (zadd (lowerBound k) (span k)) z then None else Some z
+  else None.
+Definition kindNumber (k : IntKind) : N :=
+  match k with | s8 => 0 | u8 => 1 | s16 => 2 | u16 => 3
+               | s32 => 4 | u32 => 5 | s64 => 6 | u64 => 7 end.
+Definition sameN := N.eqb.
+Definition declKind := @fst IntKind Z. Definition declValue := @snd IntKind Z.
+Definition readDeclared (k : IntKind) (entry : IntKind * Z) :=
+  if sameN (kindNumber k) (kindNumber (declKind entry)) then checkInt k (declValue entry) else None.
+Fixpoint intMeaning (lookup : N -> option (IntKind * Z)) (t : IntTree) : option Z :=
+  match t with
+  | intLit k z => checkInt k z
+  | intSlot k i => bind1 (readDeclared k) (lookup i)
+  | intCast k a => bind1 (fun z => Some (convertInt k z)) (intMeaning lookup a)
+  end.
+
+(* Each instruction has a three-bit integer kind in its low bits. The four
+   eight-byte ASCII groups start at 64 (positive literal), 72 (negative
+   literal), 80 (slot) and 88 (cast). Binary digits precede leaf instructions. *)
+From Stdlib Require Import Ascii List String.
+Import ListNotations.
+Local Open Scope N_scope.
+Definition kindOfNumber (n : N) :=
+  match n with | 0 => s8 | 1 => u8 | 2 => s16 | 3 => u16
+               | 4 => s32 | 5 => u32 | 6 => s64 | _ => u64 end.
+Record IntState := intState { numeral : option N; operands : list IntTree }.
+Definition currentNumber (s : IntState) : N :=
+  match numeral s with | Some n => n | None => 0 end.
+Definition addDigit (s : IntState) (bit : N) :=
+  intState (Some (2 * currentNumber s + bit)) (operands s).
+Definition group := fun n : N => n / 8. Definition member := fun n : N => n mod 8.
+Definition castTop (s : IntState) (k : IntKind) :=
+  match numeral s, operands s with
+  | None, a :: rest => Some (intState None (intCast k a :: rest)) | _, _ => None end.
+Definition readIntOp (s : IntState) (g : N) (k : IntKind) : option IntState :=
+  match g with
+  | 8 => Some (intState None (intLit k (toZ (currentNumber s)) :: operands s))
+  | 9 => Some (intState None (intLit k (zsub (zneg 1) (toZ (currentNumber s))) :: operands s))
+  | 10 => Some (intState None (intSlot k (currentNumber s) :: operands s))
+  | 11 => castTop s k
+  | _ => None
+  end.
+Definition intStep (c : N) (s : IntState) :=
+  match c with
+  | 48 => Some (addDigit s 0) | 49 => Some (addDigit s 1)
+  | _ => readIntOp s (group c) (kindOfNumber (member c))
+  end.
+Fixpoint intScan (w : list ascii) (s : IntState) : option IntState :=
+  match w with
+  | nil => Some s
+  | c :: rest => bind1 (intScan rest) (intStep (byteCode c) s)
+  end.
+Definition decodeInt (w : string) :=
+  match intScan (letters w) (intState None nil) with
+  | Some (intState None (t :: nil)) => Some t | _ => None end.
+Definition intWordValue (lookup : N -> option (IntKind * Z)) (w : string) :=
+  bind1 (intMeaning lookup) (decodeInt w).

@@ -83,7 +83,7 @@ private def bitDigits : Nat → Nat → List Char
   | fuel + 1, n =>
     if n = 0 then [] else bitDigits fuel (n / 2) ++ [if n % 2 = 0 then '0' else '1']
 
-private def bits (n : Nat) := bitDigits n n
+def bits (n : Nat) := bitDigits n n
 
 def Op.symbol : Op → Char
   | .plusOp => '+' | .minusOp => '-' | .timesOp => '*' | .quotOp => '/' | .remOp => '%'
@@ -101,7 +101,7 @@ def Tree.chars : Tree → List Char
 
 def Tree.word (t : Tree) := String.mk t.chars
 
-private theorem bits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c => decide (c.toNat < 128)) = true := by
+private theorem bitDigits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c => decide (c.toNat < 128)) = true := by
   induction fuel generalizing n with
   | zero => rfl
   | succ k ih =>
@@ -115,13 +115,16 @@ private theorem bits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c => dec
 theorem Tree.word_ascii (t : Tree) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
   change t.chars.all _ = true
   induction t with
-  | slot i | byteSlot i | byteLiteral i => rw [Tree.chars, List.all_append, bits, bits_ascii]; rfl
+  | slot i | byteSlot i | byteLiteral i => rw [Tree.chars, List.all_append, bits, bitDigits_ascii]; rfl
   | literal z =>
-    cases z <;> rw [Tree.chars, List.all_append, bits, bits_ascii] <;> rfl
+    cases z <;> rw [Tree.chars, List.all_append, bits, bitDigits_ascii] <;> rfl
   | neg a ih | narrow a ih | promote a ih => rw [Tree.chars, List.all_append, ih]; rfl
   | binary op l r hl hr =>
     rw [Tree.chars, List.all_append, List.all_append, hl, hr]
     cases op <;> rfl
+
+theorem bits_ascii (n : Nat) : (bits n).all (fun c => decide (c.toNat < 128)) = true :=
+  bitDigits_ascii n n
 
 private theorem scan_append (a b : List Char) (s : State) :
     scan (a ++ b) s = (scan a s).bind (scan b) := by
@@ -131,29 +134,44 @@ private theorem scan_append (a b : List Char) (s : State) :
     simp only [List.cons_append, scan, bind1]
     cases wireStep c.toNat s <;> simp [ih]
 
-private theorem scan_bitDigits (fuel n : Nat) (enough : n ≤ fuel) (stack : List Tree) :
-    scan (bitDigits fuel n) ⟨none, stack⟩ = some ⟨if n = 0 then none else some n, stack⟩ := by
-  induction fuel generalizing n with
+/-- The two Clight interchange languages share the binary numeral encoder.
+A scanner supplies its empty-run, concatenation and digit equations. -/
+theorem scanBits {σ : Type} (run : List Char → σ → Option σ) (start : Option Nat → σ)
+    (empty : ∀ s, run [] s = some s)
+    (append : ∀ a b s, run (a ++ b) s = (run a s).bind (run b))
+    (digit : ∀ prev (bit : Bool),
+      run [if bit then '1' else '0'] (start prev) =
+        some (start (some (2 * prev.getD 0 + bit.toNat)))) (n : Nat) :
+    run (bits n) (start none) = some (start (if n = 0 then none else some n)) := by
+  suffices enough : ∀ fuel n, n ≤ fuel →
+      run (bitDigits fuel n) (start none) = some (start (if n = 0 then none else some n)) from
+    enough n n (Nat.le_refl _)
+  intro fuel
+  induction fuel with
   | zero =>
+    intro n h
     have : n = 0 := by omega
-    subst n; rfl
+    subst n; exact empty _
   | succ k ih =>
+    intro n h
     rw [bitDigits]
     by_cases nz : n = 0
-    · subst n; rfl
-    rw [if_neg nz, if_neg nz, scan_append, ih (n / 2) (by omega)]
-    have prev : magnitude ⟨if n / 2 = 0 then none else some (n / 2), stack⟩ = n / 2 := by
-      split <;> simp_all [magnitude] <;> omega
+    · subst n; exact empty _
+    rw [if_neg nz, if_neg nz, append, ih (n / 2) (by omega)]
+    have prev : (if n / 2 = 0 then none else some (n / 2)).getD 0 = n / 2 := by
+      split <;> simp_all <;> omega
     by_cases even : n % 2 = 0
-    · rw [if_pos even]
-      change some (State.mk (some (2 * _ + 0)) stack) = _
-      rw [prev, show 2 * (n / 2) + 0 = n by omega]
-    · rw [if_neg even]
-      change some (State.mk (some (2 * _ + 1)) stack) = _
-      rw [prev, show 2 * (n / 2) + 1 = n by omega]
+    · have d := digit (if n / 2 = 0 then none else some (n / 2)) false
+      simp only [Bool.false_eq_true, if_false, Bool.toNat_false, Nat.add_zero, prev] at d
+      rw [if_pos even, Option.bind_some, d, show 2 * (n / 2) = n by omega]
+    · have d := digit (if n / 2 = 0 then none else some (n / 2)) true
+      simp only [if_true, Bool.toNat_true, prev] at d
+      rw [if_neg even, Option.bind_some, d, show 2 * (n / 2) + 1 = n by omega]
+
 private theorem scan_bits (n : Nat) (stack : List Tree) :
     scan (bits n) ⟨none, stack⟩ = some ⟨if n = 0 then none else some n, stack⟩ :=
-  scan_bitDigits n n (Nat.le_refl _) stack
+  scanBits scan (fun p => ⟨p, stack⟩) (fun _ => rfl) scan_append
+    (fun prev bit => by cases bit <;> cases prev <;> rfl) n
 
 private theorem scan_chars (t : Tree) (stack : List Tree) :
     scan t.chars ⟨none, stack⟩ = some ⟨none, t :: stack⟩ := by
