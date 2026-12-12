@@ -1,21 +1,51 @@
+# LeanC project intent
 
+A LeanC construction should establish its specification as it is built. Ultimately an author should be able to publish an algorithm, its correctness and computational complexity proofs, and production code derived from that same construction. The current focus is **expressions**. These are design requirements. See the [verification inventory](expression_hardening.md) for implemented coverage.
+
+## Computational complexity belongs to LeanC
+
+**Every certified expression must derive time and memory bounds in LeanC before lowering.** Its context can require additional resources. The same rule applies to literals, variables, operators, calls, and expressions that contain calls at any depth. Statements and functions inherit the obligations of their constituents. The client should be able to prove a complexity bound without generating code, importing Clight, or running a test.
+
+1. Specify the input domain, the size measure `n`, and the units. The standard model charges constant work for a fixed-width arithmetic operation, conversion, index operation or memory access. Evaluating the operands is additional work. A size-dependent operation needs a bound as a function of its input.
+2. Use [`CResource`](../LeanC/Context.lean) to define how each resource starts and combines through sequencing and alternative paths. Use `CContext` and `RStore` for the resources selected by the context. Time and memory remain mandatory even in an otherwise empty context. A new resource supplies the meaning of its costs, the charges for relevant operations and proofs that its composition rules are sound.
+3. For numeric bounds, [`HasCost`](../LeanC/Context.lean) projects a resource to a function of size. [`CostSpec`](../LeanC/CostSpec.lean) connects the concrete bound to its [growth class](../LeanC/Complexity/Bridge.lean). Both must refer to the same computation and input domain. A proof of an upper bound does not imply a tight bound.
+4. Prove that the actual CompCert Clight lowering implements that computation, including definedness, types, values, locations, memory effects and observable traces as applicable. A Clight transition can evaluate a whole arithmetic tree. Its count describes the lowering and cannot define LeanC work. A claim about a target-specific quantity needs a proof in the corresponding model. Precise hardware timing belongs in an additional `CResource` with a hardware model.
+
+### Example with a nested call
+
+For `a + f(x)`, a source time bound under unit-cost dispatch and addition is
+
+```text
+T(a, n) + T(x, n) + T_f(size of x) + 1 + 1
+```
+
+Charge any conversions too. Use the callee's proved contract at the actual argument size, or prove that a bound in the caller's size covers it. If the operands and conversions take constant work and the callee takes linear work in `n`, the sum is in `O(n)`. Replacing the addition with an array subscript leaves the work of the call in the bound. A conditional charges its guard and the chosen arm. A uniform upper bound can use the more expensive arm.
+
+[A machine-checked example](../Examples/SourceComplexity.lean) derives the bound for variable operands and a callee contract in the caller's size. [The generic resource theorem](../LeanC/ExprResource.lean) covers every expression tree. The example uses only LeanC imports and can be built with `lake build +Examples.SourceComplexity`.
+
+Memory has its own composition rule. Reusable temporary storage can take a maximum. When an earlier operand keeps storage live, include that storage while evaluating the next operand. Distinguish the peak from the amount still live at exit. A fixed-size access can reach a large allocation.
+
+### Before changing a constructor
+
+- Locate the existing declaration, expression, typeclass instances and resource rules. Reuse them and add missing evidence at the point that needs it.
+- Check that the same LeanC expression has the same standard cost if its Clight lowering changes. Check nested calls, argument conversions, conditional paths and live storage. A missing callee contract must remain an explicit assumption or prevent a closed guarantee.
+- Separate the LeanC complexity theorem from the proof about the delivered Clight code. Both must cover the same admitted inputs. State which quantities any additional target proof measures.
+- If a change would alter these guarantees or the intent is ambiguous, explain the choice and ask the project owner before changing the design.
+
+[Resource implementation and gaps](complexity_extensibility.md#resources-at-expression-construction) · [Wider computational complexity goals](complexity_extensibility.md#what-the-discipline-requires) · [Publication criteria](complexity_extensibility.md#a-paper-that-ships-code)
 
 ## Proofs
 
-In the spirit of Lean it is reasonable to have the compiled program to produce correct C program. It is easy to require that Abstract Syntax Tree (AST) is correct by imposing correct types. However, there are some subtleties that does not have to be encoded purely in types. For example, the identifier within the scope, say, the name of the field in the structure. Such name can potentially be arbitrary encoded (say, meaningfull name), and we need to ensure that the names within structure is unique. Conceptually we need a proof that the name is unique. Additionally, when referring to the identifier within the structure we also have to be sure it exists withihn structure scope.
-
-Currently, the idea is to have all C language concepts as Lean types, and restrictions applied by the classes. In this way the Lean compiler complains that the type cannot be synthesized. We need to check whether this can be implemented cleaner.
+Represent C concepts with Lean types. Express restrictions through typeclass instances and proofs that refer to the actual operands and declarations. For example, selecting a field must establish that its declaration exists in the chosen aggregate and that its type matches the selection. A named interface also needs a uniqueness proof for names within the scope. A typeclass instance should carry enough evidence to justify the operation it enables.
 
 ## Program is a proof of specs
 
 The intent is for construction in Lean to establish the stated guarantees. Each instance used for typing must carry or derive the semantic fact its users rely on. A certified program pairs executable data with a proof about that data. The emitter lowers the data to CompCert Clight. Target theorems refer to that AST and CompCert’s evaluation and memory rules under the stated assumptions. A C printer is an optional interface.
 
-Every certified expression must carry time and memory bounds. Its context can require additional resources. A constructor combines the guarantees of its operands and accounts for its own work. In `a + f(x)` this includes evaluating `a`, evaluating the arguments, executing the callee and adding the results. The cost of a call can depend on the actual input. The function contract must justify that dependence. The same reasoning applies when a call occurs deeper in an operand or only on a selected branch.
-
-The result and all resource claims must hold together on the same executions. A resource extension supplies its interpretation and proofs of the composition rules. The implementation must show how the selected target realizes any lower-level guarantee. A missing proof prevents certification under that contract. [Expression resource proofs](complexity_extensibility.md#resources-at-expression-construction)
-
 Today `ProgramMeetsSpec` proves properties of the entry name, represented calls and declared costs. A fully verified program also needs scope, layout, memory safety, functional correctness and emission theorems. The current milestone establishes these obligations first for expressions. The publication goal is to release an algorithm's checked mathematical construction and production implementation together. [Roadmap](roadmap.md) · [Publication plan](complexity_extensibility.md)
 
 ## Scopes and types
 
-we have a block of file scope similar to C structure or union, where we can have ordered list of types. The order of appearance is the identity of identifier. In terms of production one may have a simple rule like "id_#" or formally just a list of identifier strings. The two approaches require a specific types that can potentially store different information. So we should have a (CScope Flavor) as a class with Flavor type being responsible for actual production and storage of additinal information.
+A scope contains an ordered list of declarations. A reference identifies a position and proves that the declared type at that position matches its expected type. Preserve that identity when a context gains resources or an expression is lowered. A printer may assign names such as `id_3` or use meaningful names with evidence that they resolve unambiguously.
+
+The original proposal uses a `CScope Flavor` class so that each flavor can choose how to store auxiliary information and produce names.

@@ -2,6 +2,8 @@
 
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
+**[Project intent and constructor checklist](doc/ideas.md)** · Prove computational complexity in LeanC before lowering. Every certified expression must derive time and memory bounds through `CResource`, including the cost of calls nested inside operands. The context can require additional resources. Clight proofs establish what the generated code does. Precise timing requires a separate hardware model.
+
 **The primary target is x86-64 Linux Clight in CompCert4Lean.** Lean checks the original signed-I32 arithmetic expressions and the checked U8/I32 constructors against the exact Clight expressions returned by the compiler interface. For each defined input the target has the declared type and a unique value. This includes truncating division and remainder, byte promotion and narrowing modulo 256. The theorem applies to the AST under the pinned semantics. Compiling printed C or running a binary involves additional steps. [Native proofs](doc/clight.md#clight-in-the-lean-kernel)
 
 [`certifyInteger`](LeanC/Native/Integer.lean) covers every `CheckedInteger` tree, including all 64 pairs of signed and unsigned 8-, 16-, 32- and 64-bit conversions. Lean proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the unique value for every admitted input. Character bytes use U8 in this interface.
@@ -40,12 +42,12 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [A context can also restrict which events may occur](Examples/NativeAllowed.lean). The same Clight expression retains its time, storage and event-count proofs. The additional predicate needs no numerical cost or Boolean comparison.
 
-[Growth guarantees](Examples/NativeGrowth.lean) use the existing complexity classes on actual Clight executions. The nested calculation has constant bounds on steps, additional live storage and events. For the allocation example, Lean proves a linear space upper bound in the element count and a constant Clight step bound. Both proofs retain the concrete limits for small inputs.
+[Additional target bounds](Examples/NativeGrowth.lean) use the existing growth classes to describe Clight executions. The nested calculation has constant bounds on steps, additional live storage and events. For the allocation example, Lean proves a linear space upper bound in the element count and a constant Clight step bound. Both proofs retain the concrete limits for small inputs.
 
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
