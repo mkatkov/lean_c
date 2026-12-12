@@ -68,9 +68,11 @@ theorem tests_bound (run : Control.EvalIn b ctrl x n) (size : Nat) :
     simp only [exprTimeFn]; omega
   | _ => simp only [exprTimeFn] <;> omega
 
-/-- Bounds are available before the caller chooses a runtime input. -/
-def pureCosts : RStore [StepCost, Storage] :=
+/-- A single transition with no newly live bytes. Existing bytes may change. -/
+def oneStepCosts : RStore [StepCost, Storage] :=
   costs ⟨fun _ => 1⟩ CResource.zero CResource.zero
+
+abbrev pureCosts := oneStepCosts
 
 def controlCosts (a : CExpr Γ (CIntType sz sg)) : RStore [StepCost, Storage] :=
   costs ⟨fun size => 2 * exprTimeFn a size + 1⟩ CResource.zero CResource.zero

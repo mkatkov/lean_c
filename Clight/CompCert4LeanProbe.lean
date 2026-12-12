@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeStatic
+import Examples.NativeUpdates
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -238,3 +238,24 @@ end LeanCPortCheck
 #print axioms Examples.NativeStatic.ptr
 #print axioms Examples.NativeStatic.storage
 #print axioms Examples.NativeStatic.byte_bounds
+#print axioms LeanC.Native.Aggregate.Packed.inserted_bit
+#print axioms LeanC.Native.Aggregate.Packed.extract_local
+#print axioms LeanC.Native.Aggregate.Packed.extract_insert
+#print axioms LeanC.Native.Aggregate.Packed.extract_other
+#print axioms LeanC.Native.Aggregate.Packed.read_back
+#print axioms LeanC.Native.Aggregate.Packed.adjacent
+#print axioms LeanC.Native.Aggregate.Packed.store_exists
+#print axioms LeanC.Native.Aggregate.Packed.unique
+#print axioms LeanC.Native.Aggregate.Packed.exact_step
+#print axioms LeanC.Native.Aggregate.Packed.normalized
+#print axioms LeanC.Native.Aggregate.Packed.Written.read
+#print axioms LeanC.Native.Aggregate.Packed.Written.neighbor
+#print axioms LeanC.Native.Aggregate.Packed.Written.store
+#print axioms LeanC.Native.Aggregate.Packed.update_at
+#print axioms LeanC.Native.Resource.initialize_writable_field
+#print axioms LeanC.Native.Resource.include_history
+#print axioms LeanC.Native.Resource.Extra.store
+#print axioms LeanC.Native.Resource.Executes.store
+#print axioms LeanC.Native.Resource.certifyBitUpdateIn
+#print axioms Examples.NativeUpdates.costs
+#print axioms Examples.NativeUpdates.write_read

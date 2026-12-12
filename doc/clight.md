@@ -33,6 +33,7 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 
 - [`certifyPath`](../LeanC/Native/NestedFields.lean) lowers an existing `LocalSelection` using its original `MemberEncodings`. [`declarations_ordered`](../LeanC/Native/CompositeOrder.lean) derives dependency order even with shared nested types. [`declarations_iff`](../LeanC/Native/CompositeRegistration.lean) proves that CompCert registration succeeds exactly when distinct collected definitions have unique tags. The certificate contains the computed environment, exact local field code and computed byte and bit coordinates. [`PathCorrect.live`](../LeanC/Native/FieldStorage.lean) proves the live byte range and its revocation under frame allocation. [Nested example](../Examples/NativeComposite.lean)
 - [`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean) returns the actual `Sset` statement and proves the value of every admitted nonvolatile nested scalar or bit-field read, including read-back from the temporary. [Initialization and execution](#reading-initialized-fields)
+- [`certifyBitUpdateIn`](../LeanC/Native/CertifiedUpdate.lean) proves the actual `Sassign` statement for a checked integer and a writable nonvolatile packed field. [Assignment and readback](#writing-a-packed-field)
 - [`certifyStaticIn` and `certifyStaticIndexIn`](../LeanC/Native/CertifiedStatic.lean) use the original static literal and index. Lean proves global memory contents, exact reads, the initializer size and the additional cost of evaluation. [Static strings and integer tables](#static-strings-and-integer-tables)
 - [Certified expression resources](../LeanC/Native/CertifiedExpression.lean) include transition count, peak and retained bytes, and every additional resource selected by the context. [Scope and extension requirements](complexity_extensibility.md#resources-at-expression-construction)
 
@@ -219,11 +220,19 @@ Lean reports `propext` for `bitfield_result_type` and also `Classical.choice` an
 
 ### Direct Lean proof on x86-64
 
-[`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean) starts from the existing `PathCorrect` proof. It checks the parent's inherited qualification as well as the member's own declaration. The entry condition requires the computed composite environment, the expected root binding and a load of the in-range initial carrier at the computed offset. [Initialization](../LeanC/Native/FieldInitialization.lean) derives that condition from frame allocation and an actual store. The store writes the entire carrier. A later update of a single packed field needs a preservation theorem for the other slices.
+[`certifyFieldReadIn`](../LeanC/Native/CertifiedField.lean) starts from the existing `PathCorrect` proof. It checks the parent's inherited qualification as well as the member's own declaration. The entry condition requires the computed composite environment, the expected root binding and a load of the in-range initial carrier at the computed offset. [Initialization](../LeanC/Native/FieldInitialization.lean) derives that condition from frame allocation and an actual store. The store initializes the entire carrier.
 
 The [evaluation proof](../LeanC/Native/FieldEvaluation.lean) proves source definedness, every Clight result and read-back of the destination register. The observation is the mathematical value for integers and the complete bit pattern for binary32 or binary64. The [window proof](../LeanC/Native/BitWindow.lean) covers both signed and unsigned 8-, 16- and 32-bit carriers. Sign extension depends on the declared carrier, even when a narrow unsigned field has a signed result type. [Lifetime theorems](../LeanC/Native/FieldLifetime.lean) prove preservation after a disjoint write. Loss of readability for any carrier byte, including through partial release or frame exit, rules out every Clight evaluation through that binding.
 
 The [nested read example](../Examples/NativeResources.lean) allocates a 16-byte local, stores any 16-bit input into the carrier at byte 10 and consumes the five-bit field selected through a struct, union and inner struct. Lean proves the destination receives the input modulo 32. Reading into the destination takes one Clight transition, changes no memory, adds zero live bytes and satisfies the client's limit of zero observable events. Allocation and initialization are prerequisites of this measurement.
+
+#### Writing a packed field
+
+[`certifyBitUpdateIn`](../LeanC/Native/CertifiedUpdate.lean) takes the original field path and a `CheckedInteger` expression. The frame must contain the correct initialized carrier and permit writing it. `initialize_writable_field` proves these conditions after allocation and initialization. The right operand must have matching input temporaries. The certificate derives the Clight value and cast from those conditions. [Conversion proof](../LeanC/Native/BitConversion.lean)
+
+For a source value `x` and width `w`, the result consists of the low `w` bits of `x`, interpreted with the declared signedness. The [assignment proof](../LeanC/Native/BitAssign.lean) establishes a unique successor with unchanged temporaries and no events. [Reload](../LeanC/Native/BitReload.lean) accounts for truncation to the carrier width. [`Written.neighbor`](../LeanC/Native/FieldUpdate.lean) preserves a previously evaluated disjoint slice of the same carrier on either side of the write. Overlapping slices can change.
+
+The [nested example](../Examples/NativeUpdates.lean) assigns any U64 input to the five-bit unsigned field at byte 10, then executes a second statement to read it. For every initial 16-bit carrier the destination receives the U64 input modulo 32. The assignment alone takes one Clight transition. The full sequence has a bound of four transitions including sequencing, zero additional live bytes and zero events. This is a theorem about these two expressions and the Clight statements consuming them. General assignment syntax, volatile storage and effectful right operands need further work.
 
 ### Earlier Rocq proof on AArch64
 
@@ -258,7 +267,7 @@ Install [`Static.global`](../LeanC/Native/StaticLayout.lean) under the identifie
 For the native target, the first command checks the library and both examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeStatic
+lake build +Examples.NativeUpdates
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

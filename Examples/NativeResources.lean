@@ -78,7 +78,7 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-abbrev ctx := CContext.setResource (ScopedDraft.empty [Container]) (EventLimit.mk 0)
+abbrev ctx := CContext.setResource (ScopedDraft.empty slots) (EventLimit.mk 0)
 abbrev rules : Rules ctx.rs := .cons observable .nil
 abbrev raw (x : Fin 65536) := (x.val : Int)
 

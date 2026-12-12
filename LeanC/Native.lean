@@ -9,5 +9,6 @@ import LeanC.Native.LocalAddress
 import LeanC.Native.NestedFields
 import LeanC.Native.CertifiedExpression
 import LeanC.Native.CertifiedField
+import LeanC.Native.CertifiedUpdate
 import LeanC.Native.FieldLifetime
 import LeanC.Native.CertifiedStatic

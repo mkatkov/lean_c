@@ -69,41 +69,65 @@ theorem guarantees (i : Input) (xi : ExternalCalls) (ge : genv) (fn : function) 
 
 end Certified
 
-/-- An extension supplies a rule for pure expressions once. Type class
-search composes this evidence across the context. The rule may inspect
-the emitted code, actual steps and all intermediate states. -/
-class SupportsPure (extras : Rules Rs) (extra : RStore Rs) : Prop where
-  sound : ∀ {xi ge s xs last n finish} (size : Nat),
-    Actual xi ge s xs last → Pure s n finish xs last → extras.Holds extra size s xs last
+/-- Facts established by a constructor about each execution, indexed by
+input size. A resource can use any of these facts and the Clight steps. -/
+abbrev Evidence := Nat → state → History → state → Prop
 
-instance (values : RStore []) : SupportsPure .nil values where
+class HistoryLaw (facts : Evidence) {R : Type} [CResourceType R] [CResource R]
+    (law : Law R) (v : R) : Prop where
+  sound : ∀ {xi ge s xs last} (size : Nat),
+    Actual xi ge s xs last → facts size s xs last → law.holds v size s xs last
+
+/-- The same recursive derivation discharges every slot for any constructor. -/
+class Supports (facts : Evidence) (extras : Rules Rs) (extra : RStore Rs) : Prop where
+  sound : ∀ {xi ge s xs last} (size : Nat),
+    Actual xi ge s xs last → facts size s xs last → extras.Holds extra size s xs last
+
+instance (facts : Evidence) (values : RStore []) : Supports facts .nil values where
   sound _ _ _ := by cases values; trivial
-
-class PureLaw {R : Type} [CResourceType R] [CResource R] (law : Law R) (v : R) : Prop where
-  sound : ∀ {xi ge s xs last n finish} (size : Nat),
-    Actual xi ge s xs last → Pure s n finish xs last → law.holds v size s xs last
 
 def tail : RStore (R :: Rs) → RStore Rs
   | .cons _ vs => vs
 
-instance {R : Type} [CResourceType R] [CResource R] {law : Law R}
+instance {facts : Evidence} {R : Type} [CResourceType R] [CResource R] {law : Law R}
     {rules : Rules Rs} {values : RStore (R :: Rs)}
-    [one : PureLaw law (values.get .head)] [more : SupportsPure rules (tail values)] :
-    SupportsPure (.cons law rules) values where
-  sound size run pure := by
+    [one : HistoryLaw facts law (values.get .head)] [more : Supports facts rules (tail values)] :
+    Supports facts (.cons law rules) values where
+  sound size run h := by
     cases values
-    exact ⟨one.sound size run pure, more.sound size run pure⟩
+    exact ⟨one.sound size run h, more.sound size run h⟩
 
-theorem include_context [support : SupportsPure extras ctx.store]
-    {base : RStore [StepCost, Storage]} {n size : Nat} {xi ge s t}
-    (run : standard.Guarantees base size xi ge s (Pure s n t)) :
-    (required extras).Guarantees (withExtras base ctx.store) size xi ge s (Pure s n t) := by
+theorem include_history (facts : Evidence) [support : Supports facts extras ctx.store]
+    {base : RStore [StepCost, Storage]} {size : Nat} {xi ge s} {P : History → state → Prop}
+    (run : standard.Guarantees base size xi ge s P)
+    (establish : ∀ xs last, P xs last → facts size s xs last) :
+    (required extras).Guarantees (withExtras base ctx.store) size xi ge s P := by
   apply Total.weaken (Total.record run)
   intro xs last h
   cases base with | cons time rest =>
   cases rest with | cons space tail =>
   cases tail
-  exact ⟨h.2.1, h.2.2.1, h.2.2.2.1, support.sound size h.1 h.2.1⟩
+  exact ⟨h.2.1, h.2.2.1, h.2.2.2.1, support.sound size h.1 (establish xs last h.2.1)⟩
+
+def pureHistory : Evidence := fun _ s xs last => ∃ n finish, Pure s n finish xs last
+
+abbrev SupportsPure := @Supports Rs pureHistory
+
+class PureLaw {R : Type} [CResourceType R] [CResource R] (law : Law R) (v : R) : Prop where
+  sound : ∀ {xi ge s xs last n finish} (size : Nat),
+    Actual xi ge s xs last → Pure s n finish xs last → law.holds v size s xs last
+
+instance {R : Type} [CResourceType R] [CResource R] {law : Law R} {v : R} [one : PureLaw law v] :
+    HistoryLaw pureHistory law v where
+  sound size run h := by
+    obtain ⟨_, _, pure⟩ := h
+    exact one.sound size run pure
+
+theorem include_context [SupportsPure extras ctx.store]
+    {base : RStore [StepCost, Storage]} {n size : Nat} {xi ge s t}
+    (run : standard.Guarantees base size xi ge s (Pure s n t)) :
+    (required extras).Guarantees (withExtras base ctx.store) size xi ge s (Pure s n t) :=
+  include_history pureHistory run (fun _ _ h => ⟨_, _, h⟩)
 
 instance (v : CellCost) : PureLaw temporaryBytes v where
   sound _ _ pure := pure.budget.relax (Nat.le_of_eq pure.length.symm) (Nat.zero_le _) (Nat.le_refl _)

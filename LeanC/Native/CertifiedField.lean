@@ -23,15 +23,38 @@ variable {scope : List Type} {S α : Type} [IsCType S] [IsCType α]
 /-- Only the local binding, registered layout and initialized bytes are
 required at entry. Neither a Clight evaluation nor an inferred result is
 a premise. The same local may have been modified since allocation. -/
-def Initialized (slot : Nat) (first : Selection) (ce : composite_env) (a : expr)
-    (r : FieldRead) (raw : Int) (ge : genv) (e : env) (m : mem) : Prop :=
-  ge.genv_cenv = ce ∧ rawRange r raw ∧ ∃ b off bf,
+def InitializedAt (slot : Nat) (first : Selection) (ce : composite_env) (a : expr)
+    (r : FieldRead) (raw : Int) (ge : genv) (e : env) (m : mem)
+    (b : block) (off : Int) (bf : bitfield) : Prop :=
+  ge.genv_cenv = ce ∧ rawRange r raw ∧
     PTree.get (tempId slot) e = some (b, annotation first) ∧
     coordinates ce a = some (off,bf) ∧
     Mem.load (readChunk r) m b (zOfInt off) = some (carrier r raw)
 
+def Initialized (slot : Nat) (first : Selection) (ce : composite_env) (a : expr)
+    (r : FieldRead) (raw : Int) (ge : genv) (e : env) (m : mem) : Prop :=
+  ∃ b off bf, InitializedAt slot first ce a r raw ge e m b off bf
+
 /-- Construct an entry state from an ordinary Clight frame allocation
 and a single store, for every in-range initial carrier value. -/
+theorem initialize_writable_field (cert : PathCorrect base source path u' tag v ds ce out)
+    (small : FitsPointer ce (annotation (root u' tag v ds))) (ok : readable out.1 = some r)
+    {ge : genv} {initial m : mem} {e : env} {vars : List (ident × Ctypes.type)} {n : Nat}
+    (envEq : ge.genv_cenv = ce) (run : alloc_variables ge empty_env initial vars e m)
+    (unique : (vars.map Prod.fst).Nodup)
+    (slot : vars[n]? = some (tempId base.toNat, annotation (root u' tag v ds)))
+    {raw : Int} (init : rawRange r raw) :
+    ∃ off bf after, coordinates ce out.2 = some (off,bf) ∧
+      Mem.store (readChunk r) m (frameBlock initial.nextblock n) (zOfInt off) (carrier r raw) = some after ∧
+      InitializedAt base.toNat (root u' tag v ds) ce out.2 r raw ge e after (frameBlock initial.nextblock n) off bf ∧
+      Mem.valid_access after (readChunk r) (frameBlock initial.nextblock n) (zOfInt off) .Writable := by
+  obtain ⟨_, _, off, bf, live⟩ := cert.live envEq small run unique slot
+  obtain ⟨after, stored, valid, loaded⟩ := live.initialize ok init
+  have measured := live.measured
+  rw [envEq] at measured
+  exact ⟨off, bf, after, measured, stored, ⟨envEq, init,
+    (allocated_local run unique slot).1, measured, loaded⟩, valid.access ok .Writable⟩
+
 theorem initialize_field (cert : PathCorrect base source path u' tag v ds ce out)
     (small : FitsPointer ce (annotation (root u' tag v ds))) (ok : readable out.1 = some r)
     {ge : genv} {initial m : mem} {e : env} {vars : List (ident × Ctypes.type)} {n : Nat}
@@ -42,12 +65,9 @@ theorem initialize_field (cert : PathCorrect base source path u' tag v ds ce out
     ∃ off bf after, coordinates ce out.2 = some (off,bf) ∧
       Mem.store (readChunk r) m (frameBlock initial.nextblock n) (zOfInt off) (carrier r raw) = some after ∧
       Initialized base.toNat (root u' tag v ds) ce out.2 r raw ge e after := by
-  obtain ⟨_, _, off, bf, live⟩ := cert.live envEq small run unique slot
-  obtain ⟨after, stored, _, loaded⟩ := live.initialize ok init
-  have measured := live.measured
-  rw [envEq] at measured
-  exact ⟨off, bf, after, measured, stored, envEq, init, _, off, bf,
-    (allocated_local run unique slot).1, measured, loaded⟩
+  obtain ⟨off, bf, after, coord, store, ready, _⟩ :=
+    initialize_writable_field cert small ok envEq run unique slot init
+  exact ⟨off, bf, after, coord, store, _, off, bf, ready⟩
 
 def fieldPost (ce : composite_env) (a : expr) (r : FieldRead) (raw : Int) (dst : ident)
     (le : temp_env) (m : mem) : Post :=
@@ -71,7 +91,7 @@ def certifyFieldReadIn {Input : Type w} (ctx : ScopedDraft scope) (extras : Rule
       (fun i le m => fieldPost ce out.2 r (raw i) dst le m) := by
   refine ⟨.Sset dst out.2, pureCosts, ⟨cert, ok, small, rfl⟩, ?_⟩
   intro i xi ge fn k e le m pre
-  obtain ⟨envEq, init, b, off, bf, binding, coords, load⟩ := pre
+  obtain ⟨b, off, bf, envEq, init, binding, coords, load⟩ := pre
   obtain ⟨x, bits, slice, fits, range, measured, loc⟩ := cert.exact ge envEq
   rw [envEq] at measured
   obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (coords.symm.trans measured))

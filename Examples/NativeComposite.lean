@@ -12,12 +12,14 @@ abbrev Alternatives := CUnionType [Record, CUInt64Type] (some 5)
 abbrev Members := [Record, Alternatives]
 abbrev Container := CStructType Members (some 6)
 abbrev table := (inferInstance : MemberEncodings Members)
-def base : CVarRef (ScopedDraft [Container]) Container := ⟨0, rfl⟩
+/-- The container is local 0. Temporary 1 supplies the input for the update. -/
+abbrev slots := [Container, CUInt64Type]
+def base : CVarRef (ScopedDraft slots) Container := ⟨0, rfl⟩
 
 /-- The same record occurs directly and through a union. -/
 example : (declarations false 6 table).map Prod.fst = [4,5,6] := by decide
 
-def term : CExpr (ScopedDraft [Container]) CInt16Type :=
+def term : CExpr (ScopedDraft slots) CInt16Type :=
   let container : Container := (CStructType.cons Record (.cons Alternatives .nil)).named 6
   let union : Alternatives := .mk (.cons Record (.cons CUInt64Type .nil))
   let nested := union.field (container.field (.var base) 1 (α := Alternatives)) 0 (α := Record)

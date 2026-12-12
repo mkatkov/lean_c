@@ -93,6 +93,11 @@ private theorem slice_annotation (ty : intType k = .Tint sz sg noattr) :
       omega
     · cases k <;> cases ty <;> rfl
 
+theorem slice_word (ty : intType k = .Tint sz sg noattr) (w : Nat) (x : Int) :
+    intValue (bitResultKind k w) x = .Vint (word x) := by
+  rw [bitResultKind]
+  split <;> cases k <;> cases ty <;> rfl
+
 private theorem slice_extract (ty : intType k = .Tint sz sg noattr)
     (ar : (FieldRead.sliceRead k w).Admits (intOfZ pos) raw)
     (source : readFieldValue (.sliceRead k w) (intOfZ pos) raw = some z) :
@@ -112,10 +117,7 @@ private theorem slice_extract (ty : intType k = .Tint sz sg noattr)
   have eq := extract_window k.signed (x := raw) (p := intOfZ pos) (w := w)
     (by omega) (by omega) (by omega)
   rw [zOfInt_intOfZ] at eq
-  have wordEq (x : Int) : intValue (bitResultKind k w) x = .Vint (word x) := by
-    rw [bitResultKind]
-    split <;> cases k <;> cases ty <;> rfl
-  rw [wordEq, ← eq]
+  rw [slice_word ty, ← eq]
   cases k <;> cases ty <;> rfl
 
 

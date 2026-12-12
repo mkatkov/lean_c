@@ -7,7 +7,7 @@ open LeanC.Clight LeanC.Clight.ObjectModel LeanC.Clight.IntegerModel
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
 open CompCert4Lean.Lib
 
-private theorem scale_mul {m n : Int} (hm : 0 ≤ m) (hn : 0 ≤ n) :
+theorem scale_mul {m n : Int} (hm : 0 ≤ m) (hn : 0 ≤ n) :
     shiftScale m * shiftScale n = shiftScale (m + n) := by
   change ((↑((2 : Nat) ^ m.toNat)) : Int) * (↑((2 : Nat) ^ n.toNat)) = ↑((2 : Nat) ^ (m+n).toNat)
   rw [← Int.natCast_mul, ← Nat.pow_add, show m.toNat + n.toNat = (m+n).toNat by omega]
