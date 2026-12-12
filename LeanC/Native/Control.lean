@@ -24,7 +24,7 @@ private def normalize (use : expr → statement) (v : expr) :=
 assignment needs a temporary. Clight evaluates each tested expression once. -/
 def emit {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) (use : expr → statement) : statement :=
   match sz, sg, a, p with
-  | _, _, _, .leaf h => use (certifyI32 _ h).val
+  | _, _, _, .leaf h => use (lower (I32.reify _ h))
   | _, _, _, @Control.integer _ _ kind t => use (lowerInteger t.tree)
   | _, _, _, @Control.scalar _ _ kind t => use (lowerScalarExpr t)
   | _, _, _, .cast dst p => p.emit (fun v => use (.Ecast v (intType dst)))
@@ -89,9 +89,9 @@ private theorem emittedAt {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches 
   induction h generalizing use q with
   | i32 run included =>
     rw [emit, Nat.zero_add]
-    have value := (certifyI32 _ (I32.covers run)).property
-    obtain ⟨fit, res⟩ := value.evaluate run (fun i y h => matchEnv i .s32 y (included i y h)) ge e mem₀
-    exact post _ value.type_correct (signed_range fit) res
+    have value := i32_coverage run
+    obtain ⟨fit, res⟩ := value.2 (fun i y h => matchEnv i .s32 y (included i y h)) ge e mem₀
+    exact post _ value.1 (signed_range fit) res
   | integer run =>
     rw [emit, Nat.zero_add]
     rw [ofCType_size] at post

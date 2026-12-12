@@ -74,13 +74,13 @@ namespace Staged
 open Examples.SourceComplexity
 
 /-- Lower a construction imported unchanged from the source-only build. -/
-def generated := increment.property.assign (tempId 2) (fun _ => 32) .nil
+def generated := increment.property.assign (fun _ => 32) .nil
 
 theorem generated_exact :
-    generated.code = .Sset (tempId 2) increment.property.lower ∧
-    I32Correct increment.val increment.property.lower ∧
+    generated.code = .Sset (tempId slots.length) increment.property.lower ∧
+    I32Correct context increment.val bindings output increment.property.lower ∧
     ∀ n, (generated.usage n).Fits 2 0 :=
-  ⟨rfl,increment.property.correct,increment_bounds⟩
+  ⟨increment.property.assign_exact _ _,increment.property.correct,increment_bounds⟩
 
 /-- No choice of target, correctness relation, postcondition, or empty
 input domain lets the linear call pass the constant-time constructor. -/

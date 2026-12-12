@@ -85,16 +85,6 @@ private def emptyGlobals : genv :=
 
 variable {bindings : I → IntegerBindings} {result : I → Int}
 
-theorem CExpr.DefinedI32.covered {a : CExpr (ScopedDraft scope) CInt32Type}
-    {inputs : I → I32Bindings (ScopedDraft scope)}
-    (h : a.DefinedI32 ctx inputs result) (size : I → Nat)
-    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
-    (h.assign (tempId scope.length) size extras).Covered := by
-  refine ⟨h.domain,?_⟩
-  intro i
-  obtain ⟨le,init⟩ := CExpr.DefinedI32.initialized (inputs i)
-  exact ⟨Main.noProviders,emptyGlobals,empty_env,le,Mem.empty,init⟩
-
 theorem Clight.CheckedScalarExpr.Prepared.covered
     {d : ScalarDecl} {value : I → d.Value}
     {a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64}
@@ -112,6 +102,13 @@ theorem Native.Control.Prepared.covered
   ⟨h.domain,fun i =>
     ⟨Main.noProviders,emptyGlobals,empty_env,_,Mem.empty,(bindings i).initialized scope⟩⟩
 
+theorem CExpr.DefinedI32.covered {a : CExpr (ScopedDraft scope) CInt32Type}
+    {inputs : I → I32Bindings (ScopedDraft scope)}
+    (h : a.DefinedI32 ctx inputs result) (size : I → Nat)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    (h.assign size extras).Covered :=
+  h.control.covered size extras
+
 theorem FloatControl.Prepared.covered {fmt : BinaryFloatFormat}
     {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)} {tree : FloatControl fmt a}
     {value : I → FloatModel.FloatObservation}
@@ -120,5 +117,53 @@ theorem FloatControl.Prepared.covered {fmt : BinaryFloatFormat}
     (h.assign size extras).Covered :=
   ⟨h.domain,fun i =>
     ⟨Main.noProviders,emptyGlobals,empty_env,_,Mem.empty,(bindings i).initialized scope⟩⟩
+
+open CompCert4Lean.Common.Events (E0)
+variable {k : Model.Kind} {source : CExpr (ScopedDraft scope) (ScalarType k)}
+    {lookup : I → Nat → Option Int} {value : I → Int} {body : expr}
+
+/-- A single source tree must work for every input. Its root kind follows
+from the source derivation on any member of the inhabited domain. -/
+theorem Native.scalar_certifiable_iff (ctx : ScopedDraft scope)
+    (source : CExpr (ScopedDraft scope) (ScalarType k)) (lookup : I → Nat → Option Int)
+    (value : I → Int) :
+    (∃ code, ScalarCorrect (k := k) ctx source lookup value code) ↔
+      Nonempty I ∧ ctx.admits source ∧
+        ∃ tree, ∀ i, ScalarEval (lookup i) k source tree (value i) := by
+  constructor
+  · rintro ⟨_,h⟩
+    obtain ⟨tree,_,run⟩ := h.source_term
+    exact ⟨h.domain,h.resources.accepted,tree,run⟩
+  · rintro ⟨domain,allowed,tree,run⟩
+    have typed : Model.resultKind tree = k := by
+      obtain ⟨i⟩ := domain
+      exact (run i).correct.1
+    let a : CheckedScalar (ScopedDraft scope) lookup k value := ⟨source,tree,typed,run⟩
+    let cert := certifyScalar (ctx := ctx) a (.derive allowed)
+    exact ⟨cert.val,cert.property⟩
+
+/-- Deliver the existing scalar expression at a fresh temporary. The
+context's target laws are required in addition to its source proof. -/
+def Native.ScalarCorrect.assign (h : ScalarCorrect (k := k) ctx source lookup value body)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    Certified ctx extras source
+      (fun src stmt => ∃ code, stmt = .Sset (tempId scope.length) code ∧
+        ScalarCorrect (k := k) ctx src lookup value code) size
+      (fun i _ _ _ le _ => Matches (CheckedScalar.inScope scope (lookup i)) le)
+      (fun i le m tr last after => tr = E0 ∧ after = m ∧
+        Matches (CheckedScalar.inScope scope (lookup i)) last ∧
+        last = PTree.set (tempId scope.length) (represent (value i)) le) := by
+  refine ⟨h.resources,.Sset (tempId scope.length) body,pureCosts,⟨body,rfl,h⟩,?_⟩
+  intro i xi ge fn cont e le m init
+  obtain ⟨kept,run⟩ := (h.implements i).2 init ge e m xi fn cont (size i)
+  apply Total.weaken (include_context (extras := extras) (ctx := ctx) run)
+  exact fun _ _ step => ⟨⟨_,m,step.1.result,step.1.silent,rfl,kept,rfl⟩,step.2⟩
+
+theorem Native.ScalarCorrect.covered (h : ScalarCorrect (k := k) ctx source lookup value body)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    (h.assign size extras).Covered := by
+  refine ⟨h.domain,fun i => ?_⟩
+  obtain ⟨le,init⟩ := (h.implements i).1
+  exact ⟨Main.noProviders,emptyGlobals,empty_env,le,Mem.empty,init⟩
 
 end LeanC

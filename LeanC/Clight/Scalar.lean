@@ -187,4 +187,42 @@ theorem narrow_preserves (a : CheckedScalar Γ env signedInt f) (x : Input)
   exact congrArg some (Int.emod_eq_of_lt range.1 (Int.lt_of_le_of_lt range.2 (by decide)))
 
 end CheckedScalar
+
+/-- Project a scalar lookup to the declared slots. An unrelated infinite
+tail of the input map cannot impose an impossible target precondition. -/
+def CheckedScalar.inScope (scope : List Type) (lookup : Nat → Option Int) : Nat → Option Int :=
+  fun i => if i < scope.length then lookup i else none
+
+theorem ScalarEval.inScope {scope : List Type} {lookup : Nat → Option Int}
+    {k : Kind} {source : CExpr (ScopedDraft scope) (ScalarType k)} {t : Tree} {z : Int}
+    (run : ScalarEval lookup k source t z) :
+    ScalarEval (CheckedScalar.inScope scope lookup) k source t z := by
+  induction run with
+  | @signed env _ t h =>
+    have same : CheckedScalar.inScope scope env.lookup = env.lookup := by
+      funext i
+      unfold CheckedScalar.inScope
+      split
+      · rfl
+      · cases found : env.lookup i with
+        | none => rfl
+        | some x =>
+          obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp (env.valid i x found).1
+          contradiction
+    rw [same]
+    exact .signed t h
+  | intTemp r init fits =>
+    obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp r.declared
+    exact .intTemp r ((ite_eq_left lt).trans init) fits
+  | byteTemp r init range =>
+    obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp r.declared
+    exact .byteTemp r ((ite_eq_left lt).trans init) range
+  | intLit x fits => exact .intLit x fits
+  | byteLit n => exact .byteLit n
+  | promote _ ih => exact .promote ih
+  | narrow _ ih => exact .narrow ih
+  | byteAdd _ _ l r => exact .byteAdd l r
+  | neg _ fits ih => exact .neg ih fits
+  | binary op _ _ h l r => exact .binary op l r h
+
 end LeanC.Clight

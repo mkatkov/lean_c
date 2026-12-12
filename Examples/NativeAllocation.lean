@@ -10,8 +10,8 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-def countCode := certifyScalar (CheckedScalar.ofI32 count)
-def byteCode := certifyScalar (CheckedScalar.ofI32 payload).narrow
+def countCode := certifyScalar (CheckedScalar.ofI32 count) count_resources
+def byteCode := certifyScalar (CheckedScalar.ofI32 payload).narrow byte_resources
 
 theorem inputs_match (n : Input) {le : temp_env}
     (init : PTree.get (tempId 0) le = some (represent n.val)) :
@@ -32,10 +32,10 @@ theorem operands_exact (n : Input) {le : temp_env}
     typeof byteCode.val = scalarType .unsignedByte ∧
     Exact ge e le m countCode.val n.val ∧
     Exact ge e le m byteCode.val (n.val % 127 : Nat) := by
-  have matching := inputs_match n init
+  have matching := (inputs_match n init).inScope [CInt32Type]
   refine ⟨countCode.property.type_correct, byteCode.property.type_correct,
-    ((countCode.property.evaluate n).2 matching ge e m).2, ?_⟩
-  have byte := ((byteCode.property.evaluate n).2 matching ge e m).2
+    ((countCode.property.evaluate n) matching ge e m).2, ?_⟩
+  have byte := ((byteCode.property.evaluate n) matching ge e m).2
   have bound := Nat.mod_lt n.val (by decide : 0 < 127)
   rw [Int.emod_eq_of_lt (Int.natCast_nonneg _) (by omega)] at byte
   exact byte
@@ -48,5 +48,10 @@ theorem byte_step (n : Input) {le : temp_env}
       tr = E0 ∧ next = .State f .Sskip k e
         (PTree.set dst (represent (n.val % 127 : Nat)) le) m :=
   (operands_exact n init ge e m).2.2.2.step_set xi f dst k tr next
+
+def byteDelivery := (byteCode.property.covered (fun _ => 32) .nil).deliver
+
+/-- The delivered statement is exactly the byte assignment proved above. -/
+theorem byte_delivered : byteDelivery.val = .Sset (tempId 1) byteCode.val := rfl
 
 end Examples.ClightAllocation

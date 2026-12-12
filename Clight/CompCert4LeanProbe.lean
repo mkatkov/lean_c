@@ -1424,7 +1424,7 @@ theorem byte_add_routes :
       .literal .u8 2
     let wide : CheckedInteger DraftCtx (fun (_ : Unit) _ => none) (.fixed .s32) (fun _ => 3) :=
       CheckedInteger.ring .sumOp a b
-    (certifyScalar small).val ≠ (certifyInteger wide).val ∧
+    (certifyScalar (ctx := CExpr.constantLimits []) small sourceResources).val ≠ (certifyInteger wide).val ∧
       ∀ n, exprTimeFn small.expr n = 1 ∧ exprTimeFn wide.term.expr n = 3 := by
   dsimp only
   refine ⟨?_,fun _ => ⟨rfl,rfl⟩⟩
@@ -1453,3 +1453,20 @@ theorem float_builder_code {I : Type v} {env : I → IntegerBindings}
 #print axioms float_builder_code
 
 end LeanCPortCheck
+
+#print axioms LeanC.CExpr.DefinedI32.control
+#print axioms LeanC.CExpr.DefinedI32.assign_exact
+#print axioms LeanC.Native.i32_certifiable_iff
+#print axioms LeanC.Native.I32Correct.same_code
+#print axioms LeanC.Clight.ScalarEval.inScope
+#print axioms LeanC.Native.ScalarCorrect.implements
+#print axioms Examples.ClightAllocation.count_resources
+#print axioms Examples.ClightAllocation.byte_resources
+#print axioms Examples.NativeControl.unguarded_rejected
+#print axioms Examples.NativeControl.unguarded_no_code
+#print axioms Examples.NativeControl.divisionReady
+#print axioms Examples.NativeControl.guardedDelivery
+#print axioms LeanC.Native.scalar_certifiable_iff
+#print axioms LeanC.Native.ScalarCorrect.assign
+#print axioms LeanC.Native.ScalarCorrect.covered
+#print axioms Examples.ClightAllocation.byte_delivered

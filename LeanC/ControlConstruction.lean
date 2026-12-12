@@ -72,3 +72,23 @@ theorem prepareConstant [Nonempty I] (tree : Control e)
   exact tree.prepare _ run (CExpr.constantResources tree.constant)
 
 end LeanC.Native.Control
+
+namespace LeanC.CExpr.DefinedI32
+open LeanC.Clight LeanC.Native
+variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
+    {source : CExpr (ScopedDraft scope) CInt32Type}
+    {bindings : I → I32Bindings (ScopedDraft scope)} {result : I → Int}
+    (h : source.DefinedI32 ctx bindings result)
+
+include h in
+theorem admitted : I32.Admitted source := by
+  obtain ⟨i⟩ := h.domain
+  exact I32.covers (h.value i)
+
+/-- Reuse the exact source contract as a control leaf. This needs
+neither an additional cost proof nor a target environment. -/
+theorem control : Control.Prepared ctx (.leaf h.admitted : Control source)
+    (fun i => Control.signedBindings (bindings i)) result :=
+  ⟨h.resources,h.domain,fun i => ⟨0,Control.EvalIn.leaf (h.value i)⟩⟩
+
+end LeanC.CExpr.DefinedI32

@@ -1,5 +1,4 @@
-import LeanC.Construction
-import LeanC.Native.CertifiedExpression
+import LeanC.Native.ControlConstruction
 
 /-!
 A single translation theorem for every source-defined I32 expression.
@@ -19,49 +18,20 @@ variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
     {bindings : I → I32Bindings (ScopedDraft scope)} {result : I → Int}
     (h : source.DefinedI32 ctx bindings result)
 
-include h in
-theorem admitted : I32.Admitted source := by
-  obtain ⟨i⟩ := h.domain
-  exact I32.covers (h.value i)
-
 /-- One expression for the entire input family. -/
-def lower : expr := (certifyI32 source h.admitted).val
+def lower : expr := (certifyI32 source h).val
 
-theorem correct : I32Correct source h.lower :=
-  (certifyI32 source h.admitted).property
+theorem correct : I32Correct ctx source bindings result h.lower :=
+  (certifyI32 source h).property
 
 /-- Every source binding environment has a Clight realization. A client
 can also supply any other matching environment. -/
 theorem initialized (env : I32Bindings (ScopedDraft scope)) :
     ∃ le : temp_env, Matches env.lookup le := by
-  have prefixOK : ∀ k : Nat, ∃ le : temp_env, ∀ i < k, ∀ x, env.lookup i = some x →
-      PTree.get (tempId i) le = some (represent x) := by
-    intro k
-    induction k with
-    | zero => exact ⟨PTree.empty _, fun _ lt => False.elim (by omega)⟩
-    | succ k ih =>
-      obtain ⟨le,prior⟩ := ih
-      cases found : env.lookup k with
-      | none =>
-        refine ⟨le,?_⟩
-        intro i lt x hx
-        by_cases last : i = k
-        · subst i; rw [found] at hx; contradiction
-        exact prior i (by omega) x hx
-      | some z =>
-        refine ⟨PTree.set (tempId k) (represent z) le,?_⟩
-        intro i lt x hx
-        by_cases last : i = k
-        · subst i
-          rw [found] at hx
-          cases hx
-          exact PTree.gss _ _ _
-        exact (PTree.gso (represent z) le (fun eq => last (tempId_injective eq))).trans
-          (prior i (by omega) x hx)
-  obtain ⟨le,ok⟩ := prefixOK scope.length
-  refine ⟨le,fun i x hx => ?_⟩
+  refine ⟨(Control.signedBindings env).temps scope.length,fun i x hx => ?_⟩
   obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp (env.valid i x hx).1
-  exact ok i lt x hx
+  exact IntegerBindings.temps_slot (Control.signedBindings env) _ _ lt (kind := .s32) (x := x)
+    (by simp [Control.signedBindings,hx])
 
 /-- No proof about a particular generated expression is required from its
 author. Clight executes the assignment silently, preserving memory and
@@ -75,21 +45,81 @@ theorem implements (i : I) {le : temp_env} (init : Matches (bindings i).lookup l
     typeof h.lower = scalarType .signedInt ∧ Fits (result i) ∧
     Exact ge e le m h.lower (result i) ∧
     Resource.standard.Guarantees pureCosts size xi ge start (Resource.Pure start 1 finish) := by
-  obtain ⟨ok,eval⟩ := h.correct.evaluate (h.value i) init ge e m
+  obtain ⟨ok,eval⟩ := h.correct.evaluate i init ge e m
   exact ⟨h.correct.type_correct,ok,eval,value_resources eval size xi fn dst k⟩
 
-/-- Attach the existing context's history laws to the same assignment. -/
-def assign (dst : ident) (size : I → Nat)
-    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
-    Certified ctx extras source
-      (fun src stmt => ∃ a, stmt = .Sset dst a ∧ I32Correct src a) size
-      (fun i _ _ _ le _ => Matches (bindings i).lookup le)
-      (fun i le m tr last after => tr = E0 ∧ after = m ∧
-        last = PTree.set dst (represent (result i)) le) := by
-  refine ⟨h.resources,.Sset dst h.lower,pureCosts,⟨_,rfl,h.correct⟩,?_⟩
-  intro i xi ge fn k e le m init
-  have run := (h.implements i init ge e m xi fn dst k (size i)).2.2.2
-  apply Total.weaken (include_context (extras := extras) (ctx := ctx) run)
-  exact fun _ _ step => ⟨⟨_,_,step.1.result,step.1.silent,rfl,rfl⟩,step.2⟩
+/-- The existing control compiler reserves the first slot beyond the
+scope and proves that every input remains available after assignment. -/
+def assign (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
+  h.control.assign size extras
+
+theorem assign_exact (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    (h.assign size extras).code = .Sset (tempId scope.length) h.lower := rfl
 
 end LeanC.CExpr.DefinedI32
+
+namespace LeanC.Native
+open LeanC.Clight LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
+
+/-- Exact admission criterion, stated entirely in source terms on the right.
+In particular, a budget proof alone can never justify undefined arithmetic. -/
+theorem i32_certifiable_iff (ctx : ScopedDraft scope) (a : CExpr (ScopedDraft scope) CInt32Type)
+    (env : I → I32Bindings (ScopedDraft scope)) (result : I → Int) :
+    (∃ code, I32Correct ctx a env result code) ↔
+      Nonempty I ∧ ctx.admits a ∧ ∀ i, I32EvaluatesIn (env i) a (result i) := by
+  constructor
+  · rintro ⟨_,h⟩
+    exact ⟨h.defined.domain,h.defined.resources.accepted,h.defined.value⟩
+  · rintro ⟨domain,allowed,run⟩
+    let cert := certifyI32 (ctx := ctx) a (bindings := env) (result := result)
+      ⟨.derive allowed,domain,run⟩
+    exact ⟨cert.val,cert.property⟩
+
+/-- Restricting the input domain or strengthening a budget cannot change
+the output expression. Each context must still pass independently. -/
+theorem I32Correct.same_code {J : Type v} {other : ScopedDraft scope}
+    {a : CExpr (ScopedDraft scope) CInt32Type} {env : I → I32Bindings (ScopedDraft scope)}
+    {env' : J → I32Bindings (ScopedDraft scope)} {result : I → Int} {result' : J → Int}
+    {x y : expr} (h : I32Correct ctx a env result x) (h' : I32Correct other a env' result' y) :
+    x = y := h.lowered.trans h'.lowered.symm
+
+/-- The finite prefix suffices even if the mathematical lookup has infinite
+support. The assignment is silent and preserves memory and all input slots. -/
+theorem ScalarCorrect.implements {k : Model.Kind} {source : CExpr (ScopedDraft scope) (ScalarType k)}
+    {bindings : I → Nat → Option Int} {result : I → Int} {code : expr}
+    (h : ScalarCorrect (k := k) ctx source bindings result code) (i : I) :
+    let lookup := CheckedScalar.inScope scope (bindings i)
+    (∃ le, Matches lookup le) ∧
+    ∀ {le : temp_env}, Matches lookup le →
+      ∀ (ge : genv) (e : env) (m : CompCert4Lean.Common.Memory.mem)
+        (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls) (fn : function) (k : cont) (size : Nat),
+        let dst := tempId scope.length
+        let last := PTree.set dst (represent (result i)) le
+        let start := state.State fn (.Sset dst code) k e le m
+        Matches lookup last ∧
+        standard.Guarantees pureCosts size xi ge start
+          (Resource.Pure start 1 (.State fn .Sskip k e last m)) := by
+  let env : IntegerBindings := fun j => (bindings i j).map (.s32, ·)
+  refine ⟨⟨env.temps scope.length,?_⟩,?_⟩
+  · intro j x found
+    unfold CheckedScalar.inScope at found
+    split at found
+    · exact env.temps_slot _ _ (by assumption) (kind := .s32) (x := x) (by simp [env,found])
+    · contradiction
+  · intro le init ge e m xi fn k size
+    refine ⟨?_,value_resources (h.evaluate i init ge e m).2 size xi fn _ k⟩
+    intro j x found
+    have earlier : j < scope.length := by
+      unfold CheckedScalar.inScope at found
+      split at found
+      · assumption
+      · contradiction
+    exact (PTree.gso _ _ (fun eq => Nat.ne_of_lt earlier (tempId_injective eq))).trans (init j x found)
+
+end LeanC.Native
