@@ -4,7 +4,9 @@
 
 This is the current implementation plan for all stages. One input-dependent Clight program meets the target for its supported fragment. Functional correctness is stated over CompCert evaluation and execution. Resource bounds must count transitions or storage on those same runs. The earlier C99 experiment uses a separate interpreter. The P0–P2 documents record how the prototype was built. Later stages below describe goals and acceptance criteria. [Clight implementation](clight.md) · [C99 experiment](scoped_allocation.md)
 
-The general Lean–Rocq semantic correspondence is an open proof obligation. The published allocation example has an independent Rocq proof of its concrete program contract. [Proof boundary](clight.md#how-the-two-kernels-interact) · [Coverage and construction audit](expression_hardening.md#what-would-establish-complete-coverage)
+For x86-64, CompCert4Lean supplies Clight semantics directly in Lean. The first integration milestone is a theorem relating the existing signed-I32 expressions to their exact CompCert4Lean ASTs. [Single-kernel target](clight.md#clight-in-the-lean-kernel)
+
+For the existing AArch64 target, the general Lean–Rocq semantic correspondence is an open proof obligation. The published allocation example has an independent Rocq proof of its concrete program contract. [Proof boundary](clight.md#how-the-two-kernels-interact) · [Coverage and construction audit](expression_hardening.md#what-would-establish-complete-coverage)
 
 ## Dependencies and present priority
 
