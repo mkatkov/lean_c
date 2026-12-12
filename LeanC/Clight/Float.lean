@@ -1,4 +1,4 @@
-import LeanC.Clight.Shared
+import LeanC.Clight.IntegerModel
 
 namespace LeanC.Clight
 open IntegerModel BinaryFloatFormat IntTree
@@ -7,11 +7,16 @@ open Model (bind1)
 namespace FloatModel
 open IntKind
 private abbrev sameN (a b : Nat) := decide (a = b)
-private abbrev None {α} := @Option.none α
 
-def floatBitsKind (fmt : BinaryFloatFormat) : IntKind := float_shared% "floatBitsKind"
-def readFloatBits (fmt : BinaryFloatFormat) (t : IntTree) : Option Int := float_shared% "readFloatBits"
-def floatLiteralBits (fmt : BinaryFloatFormat) (w : String) : Option Int := float_shared% "floatLiteralBits"
+def floatBitsKind (fmt : BinaryFloatFormat) : IntKind :=
+  match fmt with | binary32 => u32 | binary64 => u64
+def readFloatBits (fmt : BinaryFloatFormat) (t : IntTree) : Option Int :=
+  match t with
+  | intLit k z => if sameN (kindNumber k) (kindNumber (floatBitsKind fmt)) then checkInt k z else none
+  | _ => none
+def floatLiteralBits (fmt : BinaryFloatFormat) (w : String) : Option Int :=
+  bind1 (readFloatBits fmt) (decodeInt w)
+
 /-- Observe the exact source format and bits carried by a raw literal node. -/
 def sourceBits? {Γ : Type u} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → Option (BinaryFloatFormat × Int)
@@ -39,7 +44,7 @@ theorem word_correct (a : FloatLiteral fmt) :
   refine ⟨IntTree.word_ascii _, ?_⟩
   rw [word, floatLiteralBits, IntegerModel.decode_word]
   change (if decide (kindNumber _ = kindNumber _) then checkInt _ _ else none) = _
-  rw [if_pos (decide_eq_true rfl), checkInt_some]
+  rw [ite_eq_left (decide_eq_true rfl), checkInt_some]
   refine ⟨rfl, ?_⟩
   cases fmt <;> exact ⟨Int.natCast_nonneg _, Int.ofNat_lt.mpr a.bits.isLt⟩
 

@@ -1,4 +1,4 @@
-import LeanC.Clight.Float
+import LeanC.Clight.Shared
 import LeanC.Clight.Integer
 
 namespace LeanC.Clight

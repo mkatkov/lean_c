@@ -64,6 +64,8 @@ end LeanCPortCheck
 #print axioms LeanC.Native.common_values
 #print axioms LeanC.Native.integer_exact
 #print axioms LeanC.Native.certifyInteger
+#print axioms LeanC.Native.certifyFloatLiteral
+#print axioms LeanC.Native.float_literal_coverage
 #print axioms LeanC.Native.ExactValue.step_set
 #print axioms Examples.ClightAllocation.operands_exact
 #print axioms Examples.ClightAllocation.byte_step

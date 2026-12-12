@@ -1,5 +1,5 @@
 import RocqModels
-import LeanC.Clight.IntegerModel
+import LeanC.Clight.Float
 import Lean
 
 namespace LeanC.Clight
@@ -153,5 +153,18 @@ example (w : List Char) (s : IntState) : intScan w s = (integer_shared% "intScan
 example (w : String) : decodeInt w = (integer_shared% "decodeInt") := by rfl
 example (lookup : Nat → Option (IntKind × Int)) (w : String) : intWordValue lookup w = (integer_shared% "intWordValue") := by rfl
 end IntegerModel
+
+namespace FloatModel
+open IntegerModel IntegerModel.IntKind IntegerModel.IntTree BinaryFloatFormat
+open Model (bind1)
+private abbrev sameN (a b : Nat) := decide (a = b)
+private abbrev None {α} := @Option.none α
+
+example (fmt : BinaryFloatFormat) : floatBitsKind fmt = (float_shared% "floatBitsKind") := rfl
+example (fmt : BinaryFloatFormat) (t : IntTree) :
+    readFloatBits fmt t = (float_shared% "readFloatBits") := rfl
+example (fmt : BinaryFloatFormat) (w : String) :
+    floatLiteralBits fmt w = (float_shared% "floatLiteralBits") := rfl
+end FloatModel
 
 end LeanC.Clight
