@@ -33,9 +33,7 @@ Lemma byte_repr n (H : 0 <= n <= Int.max_signed) :
     Int.zero_ext 8 (Int.repr (output n)) = Int.repr (output n).
 Proof.
   pose proof (output_range n H) as B.
-  rewrite <- (Int.repr_unsigned (Int.zero_ext _ _)), Int.zero_ext_mod by (change (0 <= 8 < 32); lia).
-  rewrite Int.unsigned_repr by (change (0 <= output n <= 4294967295); lia).
-  change (Int.repr (output n mod 256) = Int.repr (output n)). rewrite Z.mod_small by lia. reflexivity.
+  rewrite zero_ext_byte, narrow_preserves_byte by lia. reflexivity.
 Qed.
 
 (* Keep the actual CompCert memory operations in the witness. The extent
@@ -166,8 +164,8 @@ Proof.
   eapply starN_step; [eapply step_assign with (v := iv (output n))| |reflexivity].
   - apply eval_Ederef. temp_value.
   - apply (eval_byte n); [lia|reflexivity].
-  - rewrite code_type. change (Some (Vint (Int.zero_ext 8 (Int.repr (output n)))) = Some (iv (output n))).
-    rewrite byte_repr by lia. reflexivity.
+  - rewrite code_type. rewrite (cast_byte_value I32Model.signedInt) by reflexivity.
+    rewrite narrow_preserves_byte; [reflexivity|pose proof (output_range n ltac:(lia)); lia].
   - eapply assign_loc_value; [reflexivity|exact store].
   - transition step_skip_seq. transition step_seq.
     advance step_set.

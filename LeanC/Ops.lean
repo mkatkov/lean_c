@@ -5,43 +5,15 @@ import LeanC.Values
 /-!
 # Operators — per-operation types + grouping classes (open extension)
 
-Why not one `inductive CBinOp` with 15 cases (old design): a single
-closed type forces `binop : CBinOp → Expr α → Expr α → Expr α`
-(homogeneous, same-type-in/out for every op). Consequences:
-- `lt`/`land` (which in C return `int`) could produce *any* `α`
-  (e.g. a pointer) — unsound, and no per-op typing rule can be stated.
-- "sum of unsigned is unsigned" is trivial-but-meaningless (output is
-  `α` by construction for *every* op, including `lt`), so the real
-  property — "`add` preserves unsigned *while `lt` returns signed
-  int*" — is inexpressible without `if op = .add then …` hypotheses
-  threaded through every lemma.
+Each operator is a distinct Lean type. Its signature determines the result
+index from the operand type. Built-in addition promotes 8- and 16-bit
+integer operands to signed I32 on the selected target. I32/U32 and I64/U64
+addition retain their type. Comparisons and logical operators produce I32.
 
-The instances below specify the draft DSL result indices. For small C
-integer operands, promotions and the usual arithmetic conversions can
-change the result type. An extension to the certified language must relate
-its typing and spelling to the target semantics. The acceptance cases are
-in `doc/expression_hardening.md`.
-
-Design (same pattern as `CTypes`: one type per case, classes for groups):
-- Each operator is its own singleton type (`CAddOp`, `CLtOp`, …) with
-  one constructor (kept named `.add`, `.lt`, … so `.add` syntax keeps
-  working — `Op` is inferred from the constructor).
-- `IsCUnOp`/`IsCBinOp` are the base emission classes.
-- Group classes mirror C families: arithmetic / comparison / bitwise /
-  shift / logic (binary) and arithmetic / logic / bitwise (unary).
-- `UnOpSig Op In Out` / `BinOpSig Op In Out` are the typing rules:
-  arithmetic/bitwise/shift preserve (`In = Out`, needs
-  `[IsIntegerType In]`); comparison/logic/logical-not return signed
-  `I32` (`Out = CIntType .I32 true`). Adding a new operator (e.g.
-  C11 `_Generic` op, embedded saturating-add) is a new type + instances
-  in your own file — no edits here.
-
-Unsigned preservation (the motivating theorem) now reads:
-`add` on `α` with `[IsIntegerNonnegative α]` yields `α` (same instance
-carries over), while `lt` yields signed `I32` — see `BinOpSig` instances
-and `add_preserves_unsigned`/`lt_returns_signed` in `Expr.lean`.
-`IsIntegerNonnegative` (see `Values.lean`) is the existing "unsigned"
-marker (`CIntType sz false`). -/
+An extension can register a new operator and signature. The checked Clight
+interface additionally requires a semantic rule for its operands and result.
+The remaining draft signatures and proof obligations are inventoried in
+`doc/expression_hardening.md`. -/
 
 namespace LeanC
 
@@ -119,7 +91,7 @@ instance : IsCBinOp CShrOp where emitBin | .shr => ">>"
 instance : IsCBinOp CLandOp where emitBin | .land => "&&"
 instance : IsCBinOp CLorOp where emitBin | .lor => "||"
 
-/-- Group: arithmetic (`+ - * / %`, preserve type). -/
+/-- Group: arithmetic (`+ - * / %`). -/
 class IsArithBinOp (Op : Type) extends IsCBinOp Op where
 /-- Group: comparison (`< <= ==`, return signed int). -/
 class IsCmpBinOp (Op : Type) extends IsCBinOp Op where
@@ -146,14 +118,15 @@ instance : IsShiftBinOp CShrOp where emitBin | .shr => ">>"
 instance : IsLogicBinOp CLandOp where emitBin | .land => "&&"
 instance : IsLogicBinOp CLorOp where emitBin | .lor => "||"
 
-/-- Typing rule for binary operators: `Op` maps `In` (both operands,
-homogeneous — C promotions beyond this are future work) to `Out`.
-Arithmetic/bitwise/shift preserve; comparison/logic return signed
-`I32` (C `int` for `0`/`1`). All need integer operands in this draft
-(float arith is an added instance, no edits to `Expr`). -/
-class BinOpSig (Op In Out : Type) where
+/-- The homogeneous raw operator's result can be inferred from its operands.
+Checked mixed addition inserts the required conversions at construction. -/
+class BinOpSig (Op In : Type) (Out : outParam Type) where
 
-instance [IsIntegerType α] : BinOpSig CAddOp α α where
+/-- CompCert's 32-bit int represents all values of narrower integer operands. -/
+instance {signed} : BinOpSig CAddOp (CIntType .I8 signed) CInt32Type where
+instance {signed} : BinOpSig CAddOp (CIntType .I16 signed) CInt32Type where
+instance {signed} : BinOpSig CAddOp (CIntType .I32 signed) (CIntType .I32 signed) where
+instance {signed} : BinOpSig CAddOp (CIntType .I64 signed) (CIntType .I64 signed) where
 instance [IsIntegerType α] : BinOpSig CSubOp α α where
 instance [IsIntegerType α] : BinOpSig CMulOp α α where
 instance [IsIntegerType α] : BinOpSig CDivOp α α where

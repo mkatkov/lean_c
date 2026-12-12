@@ -6,6 +6,7 @@ import LeanC.Literals
 import LeanC.Variables
 import LeanC.Ops
 import LeanC.Expr
+import LeanC.Clight.Scalar
 import LeanC.Stmt
 import LeanC.Func
 
@@ -23,7 +24,7 @@ Pilot (friction discovery, not coverage):
 - `hello`: `strLit` in pool + `puts` call.
 - `aget`: table access with an index in `Fin 4`.
 - `map_step`: single-iteration body `y = x + 1` via `emitAssign`.
-- Per-op typing: unsigned `add` preserves, `lt` returns signed `I32`.
+- Per-op typing: U32 `add` preserves, `lt` returns signed `I32`.
 
 Costs (if any) are assigned per resource type via `CContext.setResource`
 + `CResource` instances (see `Examples/Resources.lean`) — no hardwired
@@ -64,7 +65,7 @@ def add2Func : CFunc :=
 def putsFunc : CFunc :=
   mkLeafFunc "puts" (fun _ => 10) (fun _ => 0)
 
-/-! ## Per-op typing: unsigned `add` preserves, `lt` returns signed `I32` -/
+/-! ## Per-op typing: U32 `add` preserves, `lt` returns signed `I32` -/
 
 /-- Unsigned `1u + 2u`: `add` on `CUInt32Type` yields `CUInt32Type`. -/
 def uaddExpr : CExpr DraftCtx CUInt32Type :=
@@ -79,6 +80,27 @@ def ultExpr : CExpr DraftCtx (CIntType .I32 true) :=
     (CExpr.lit (α := CUInt32Type) (.intLit .I32 false 2 rfl) rfl)
 
 example : (emitExpr ultExpr) = "(1u < 2u)" := rfl
+
+section BytePromotion
+open Clight
+
+private abbrev noSlots := fun (_ : Unit) (_ : Nat) => (none : Option Int)
+private def byte (n : Nat) (bound : n < 256 := by decide) :=
+  CheckedScalar.byteLit (Γ := DraftCtx) (env := noSlots) n bound
+
+-- The raw operator infers the promoted type even in the absence of an expected result.
+private def rawByteSum := CExpr.binop CAddOp.add (byte 250).expr (byte 10).expr
+example : CExpr DraftCtx CInt32Type := rawByteSum
+example : True := by
+  fail_if_success have _ : CExpr DraftCtx CUInt8Type := rawByteSum
+  fail_if_success have _ := CheckedScalar.byteLit (Γ := DraftCtx) (env := noSlots) 300
+  trivial
+
+example : Model.wordValue (noSlots ()) ((byte 250).add (byte 10)).tree.word = some 260 ∧
+    Model.wordValue (noSlots ()) ((byte 250).add (byte 10)).narrow.tree.word = some 4 :=
+  CheckedScalar.byte_add_and_narrow (byte 250) (byte 10) ()
+
+end BytePromotion
 
 /-! ## P2 E3b/c hardening: valid casts + struct fields (enforcing, not culture) -/
 

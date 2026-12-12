@@ -25,7 +25,21 @@ From LeanCProof Require Import I32Lowering.
 Definition difference := certifyWord "v1v-"%string.
 ```
 
-An application claiming a result for *every* input in its own domain must also establish definedness throughout that domain. `CheckedI32.word_correct` supplies that fact on the Lean side. `checkedWord` accepts the corresponding binding and value contract for clients stating it in Rocq. The allocation program uses this constructor for its count and payload. Lean checks their exact words in the standalone module, and Rocq checks that the published AST is definitionally equal to the certified program. Casts, other widths, pointer reads and calls still require their own lowering proofs. [Lean allocation operands](../Examples/ClightAllocation.lean) · [Published program](../Clight/AllocationProgram.v) · [Allocation proof](../Clight/AllocationProof.v)
+An application claiming a result for *every* input in its own domain must also establish definedness throughout that domain. `CheckedI32.word_correct` supplies that fact on the Lean side. `checkedWord` accepts the corresponding binding and value contract for clients stating it in Rocq. The allocation program uses this constructor for its count and payload. Lean checks their exact words in the standalone module, and Rocq checks that the published AST is definitionally equal to the certified program. The U8/I32 extension below uses the same decoder and gives the root its declared byte or signed-int type. [Lean allocation operands](../Examples/ClightAllocation.lean) · [Published program](../Clight/AllocationProgram.v) · [Allocation proof](../Clight/AllocationProof.v)
+
+## Byte promotion and narrowing
+
+`CheckedScalar` builds scoped `CExpr` terms for U8 and I32. A byte temporary carries initialization evidence and a bound of 0 through 255. A byte literal checks the supplied natural number before construction. Adding two bytes gives I32, with a sum between 0 and 510. Adding an I32 and a byte in either order requests a range proof for the sum on the input domain. Explicit narrowing returns U8 with value `z mod 256`, including for negative signed operands. The constructors compose, so a narrowed result can be read as a byte operand in a larger expression. [Lean constructors and source judgment](../LeanC/Clight/Scalar.lean)
+
+`CheckedScalar.word_correct` identifies the tree and its root type and proves its value for every admissible input. In Rocq, `certifyScalarWord` returns the decoded root kind, the actual Clight expression and its `ScalarWordCorrect` proof. For any matching environment and memory, `scalarWord_correct` proves the declared target type, the result range and the unique `Clight.eval_expr` result whenever the shared evaluation is defined. `certifyScalarWord_exact` identifies both data projections of that public constructor with the decoded tree’s kind and lowered AST. The earlier `certifyWord` API requests an I32 result. [Shared syntax and evaluation](../Clight/I32Model.v) · [Target constructor and theorem](../Clight/I32Lowering.v)
+
+| Expression | Clight type | Proved value |
+|---|---|---|
+| `x + y` for any two byte operands | `tint` | `x + y` |
+| `(uint8_t)(x + y)` | `tuchar` | `(x + y) mod 256` |
+| Allocation payload converted at the byte store | `tuchar` destination | `n % 127`, since the payload lies in 0 through 126 |
+
+For 250 and 10 the promoted sum is 260 and the narrowed value is 4. Rocq’s `byte_add_and_narrow` covers arbitrary computed operands. Its corollary `all_byte_sums` quantifies directly over all pairs of byte values. The allocation’s assignment conversion and store/load proof use the same byte law. The source and target byte theorems have the same respective kernel assumptions listed for signed I32 above. [Arithmetic proof](../Clight/I32Lowering.v) · [Allocation proof](../Clight/AllocationProof.v) · [Remaining proof order](expression_hardening.md#implementation-order-and-completion-criteria)
 
 ## Build the proofs
 

@@ -1,4 +1,4 @@
-import LeanC.Clight
+import LeanC.Clight.Scalar
 
 namespace Examples.ClightAllocation
 open LeanC LeanC.Clight
@@ -22,6 +22,16 @@ def count : CheckedI32 bindings (fun n => (n.val : Int)) :=
 def payload : CheckedI32 bindings (fun n => ((n.val % 127 : Nat) : Int)) :=
   count.rem (.literal 127 rfl)
     (fun n => ⟨by decide, fits n _ (Nat.div_le_self n.val 127)⟩)
+
+/-- The conversion at the byte store preserves this particular payload for
+every input, by the same narrowing law as an explicit byte cast. -/
+theorem payload_narrow_exact (n : Input) :
+    Model.wordValue (bindings n).lookup (CheckedScalar.ofI32 payload).narrow.tree.word =
+      some ((n.val % 127 : Nat) : Int) := by
+  apply (CheckedScalar.ofI32 payload).narrow_preserves n
+  have := Nat.mod_lt n.val (by decide : 0 < 127)
+  dsimp
+  omega
 
 /-- This is also the static module imported by the Rocq program certificate. -/
 def artifact : String := include_str "../Clight/AllocationProgram.v"

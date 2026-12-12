@@ -36,14 +36,11 @@ instance {v : Nat} : CIndex (CNatIndex v) where
   isIndex := True
   value := v
 
-/-- P2 E3b valid casts only (home: `Expr.lean`, agent's choice — keeps
-import closure small; `Ops.lean` rejected to avoid `Context` import).
-Each ctor IS the permission: `cast e (fun _ _ => True)` no longer
-elaborates (second arg must be `ValidCast`, not a function). Minimal ctor
-set: signed widening chain + unsigned + float.
-`α β` are indices (after `:`), not params, so ctors may vary them
-(same reason `CExpr` uses indices; params would force `α` fixed). -/
+/-- Each constructor determines both the source and destination of a permitted cast.
+The U8/I32 promotion and narrowing witnesses have Clight semantics in the checked scalar API. -/
 inductive ValidCast : (α β : Type) → Type where
+| promoteU8 : ValidCast CUInt8Type CInt32Type
+| narrowU8 : ValidCast CInt32Type CUInt8Type
 | widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)
 | widen16_32 : ValidCast (CIntType .I16 true) (CIntType .I32 true)
 | widen32_64 : ValidCast (CIntType .I32 true) (CIntType .I64 true)
@@ -52,6 +49,8 @@ inductive ValidCast : (α β : Type) → Type where
 
 /-- The target type is determined by the cast witness. -/
 def ValidCast.targetName {α β} : ValidCast α β → String
+  | .promoteU8 => "int32_t"
+  | .narrowU8 => "uint8_t"
   | .widen8_16 => "int16_t"
   | .widen16_32 => "int32_t"
   | .widen32_64 => "int64_t"
@@ -194,24 +193,15 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 | .tern g t e => s!"({emitExpr g} ? {emitExpr t} : {emitExpr e})"
 | .call fname argStrs _ _ _ _ => s!"{fname}({String.intercalate ", " argStrs})"
 
-/-! ## Per-operation typing facts (the payoff for per-op types)
-
-The `BinOpSig` instance *is* the typing rule, resolved by typeclass
-search per `Op`. Arithmetic preserves (`Out = In`, so the input's
-`IsIntegerNonnegative` instance carries over); comparison/logic return
-signed `I32` by construction. -/
-
-/-- `add` preserves the operand type (hence unsigned): output `Out`
-unifies with input `In`, so `[IsIntegerNonnegative In]` is still the
-output's marker — no cast, no side condition on `op`. -/
+/-- Same-type addition requires a signature whose result really is the input type. -/
 theorem add_preserves_type {Γ : Type v} [CContext Γ]
-    {α : Type} [IsCType α] [IsIntegerType α]
-    (l r : CExpr Γ α) :
+    {α : Type} [IsCType α] [BinOpSig CAddOp α α] (l r : CExpr Γ α) :
     ∃ (e : CExpr Γ α), e = CExpr.binop (Op := CAddOp) .add l r :=
   ⟨_, rfl⟩
 
-/-- `add` on unsigned yields unsigned-typed result: same `α`. Demonstrated
-on concrete unsigned `CUInt32Type`. -/
+example {Γ : Type v} [CContext Γ] (l r : CExpr Γ CUInt8Type) : CExpr Γ CInt32Type :=
+  CExpr.binop CAddOp.add l r
+
 example {Γ : Type v} [CContext Γ]
     (l r : CExpr Γ CUInt32Type) :
     CExpr Γ CUInt32Type :=

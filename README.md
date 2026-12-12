@@ -2,7 +2,7 @@
 
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
-For every defined signed-I32 expression over variables, literals, negation, addition, subtraction, multiplication, division and remainder, the lowered Clight expression has the same unique value. Lean and Rocq check the theorem for arbitrary trees and inputs before export. [Arithmetic theorem](doc/clight.md#the-signed-i32-theorem)
+For every defined signed-I32 expression over variables, literals, negation, addition, subtraction, multiplication, division and remainder, the lowered Clight expression has the same unique value. The U8/I32 extension proves that adding two bytes produces their exact signed-int sum and that explicit narrowing reduces it modulo 256. Lean and Rocq check these theorems for arbitrary trees and admissible inputs before export. [Arithmetic theorems](doc/clight.md#byte-promotion-and-narrowing)
 
 The allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
 

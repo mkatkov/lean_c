@@ -5,11 +5,22 @@ Local Open Scope Z_scope.
 (* Lean also elaborates the definition bodies of the decoder and the partial
    evaluator. Keep their terms in the common functional syntax of both kernels. *)
 Inductive Op := plusOp | minusOp | timesOp | quotOp | remOp.
+Inductive Kind := signedInt | unsignedByte.
 Inductive Tree :=
   | slot (index : N)
   | literal (value : Z)
   | neg (operand : Tree)
-  | binary (op : Op) (left right : Tree).
+  | binary (op : Op) (left right : Tree)
+  | byteSlot (index : N)
+  | byteLiteral (magnitude : N)
+  | narrow (operand : Tree)
+  | promote (operand : Tree).
+
+Definition resultKind (t : Tree) :=
+  match t with
+  | byteSlot _ => unsignedByte | byteLiteral _ => unsignedByte | narrow _ => unsignedByte
+  | _ => signedInt
+  end.
 
 Definition zadd := Z.add. Definition zsub := Z.sub. Definition zmul := Z.mul.
 Definition zquot := Z.quot. Definition zrem := Z.rem. Definition zneg := Z.opp.
@@ -32,17 +43,20 @@ Definition applyOp (op : Op) (x y : Z) : option Z :=
 
 Definition checkedNeg (z : Z) :=
   checked (zneg z).
-Fixpoint foldTree {A} (var : N -> A) (lit : Z -> A) (un : A -> A)
-    (bin : Op -> A -> A -> A) (t : Tree) : A :=
-  match t with
-  | slot n => var n | literal z => lit z
-  | neg a => un (foldTree var lit un bin a)
-  | binary op l r => bin op (foldTree var lit un bin l) (foldTree var lit un bin r)
-  end.
+Definition zmod := Z.modulo.
+Definition checkedByte (z : Z) : option Z :=
+  if both (leZ 0 z) (leZ z 255) then Some z else None.
+Definition byteValue (z : Z) := zmod z 256.
 
-Definition meaning (lookup : N -> option Z) (t : Tree) : option Z :=
-  foldTree (fun i => bind1 checked (lookup i)) checked (bind1 checkedNeg)
-           (fun op => bind2 (applyOp op)) t.
+Fixpoint meaning (lookup : N -> option Z) (t : Tree) : option Z :=
+  match t with
+  | slot i => bind1 checked (lookup i) | literal z => checked z
+  | neg a => bind1 checkedNeg (meaning lookup a)
+  | binary op l r => bind2 (applyOp op) (meaning lookup l) (meaning lookup r)
+  | byteSlot i => bind1 checkedByte (lookup i) | byteLiteral n => checkedByte (toZ n)
+  | narrow a => bind1 (fun z => Some (byteValue z)) (meaning lookup a)
+  | promote a => meaning lookup a
+  end.
 
 (* Postfix ASCII with binary operands. A pending numeral must be consumed by
    a leaf. Stack operations pop the right operand first. *)
@@ -58,9 +72,9 @@ Definition positiveLit (n : N) :=
   literal (toZ n).
 Definition negativeLit (n : N) :=
   literal (zsub (zneg 1) (toZ n)).
-Definition unary (s : State) :=
+Definition unary (operation : Tree -> Tree) (s : State) :=
   match digits s, stack s with
-  | None, t :: rest => Some (state None (neg t :: rest)) | _, _ => None end.
+  | None, t :: rest => Some (state None (operation t :: rest)) | _, _ => None end.
 Definition pairOp (op : Op) (s : State) :=
   match digits s, stack s with
   | None, r :: l :: rest => Some (state None (binary op l r :: rest)) | _, _ => None end.
@@ -68,7 +82,9 @@ Definition wireStep (c : N) (s : State) : option State :=
   match c with
   | 48 => digit 0 s | 49 => digit 1 s
   | 118 => push slot s | 105 => push positiveLit s | 106 => push negativeLit s
-  | 126 => unary s
+  | 126 => unary neg s
+  | 98 => push byteSlot s | 117 => push byteLiteral s
+  | 110 => unary narrow s | 112 => unary promote s
   | 43 => pairOp plusOp s | 45 => pairOp minusOp s | 42 => pairOp timesOp s
   | 47 => pairOp quotOp s | 37 => pairOp remOp s
   | _ => None

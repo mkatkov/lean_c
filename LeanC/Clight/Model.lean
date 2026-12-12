@@ -4,12 +4,17 @@ import LeanC.Verification
 namespace LeanC.Clight.Model
 
 inductive Op where | plusOp | minusOp | timesOp | quotOp | remOp
+inductive Kind where | signedInt | unsignedByte
 inductive Tree where
   | slot (index : Nat)
   | literal (value : Int)
   | neg (operand : Tree)
   | binary (op : Op) (left right : Tree)
-open Op Tree
+  | byteSlot (index : Nat)
+  | byteLiteral (magnitude : Nat)
+  | narrow (operand : Tree)
+  | promote (operand : Tree)
+open Op Tree Kind
 
 open List
 
@@ -41,10 +46,15 @@ theorem division_eq (x y result : Int) : division x y result =
 def chooseOp (op : Op) (a s m q r : α) : α := i32_shared% "chooseOp"
 def applyOp (op : Op) (x y : Int) : Option Int := i32_shared% "applyOp"
 def checkedNeg (z : Int) := i32_shared% "checkedNeg"
-def foldTree (var : Nat → α) (lit : Int → α) (un : α → α) (bin : Op → α → α → α)
-    (t : Tree) : α := i32_shared% "foldTree"
-
+private abbrev zmod := Int.emod
+def checkedByte (z : Int) : Option Int := i32_shared% "checkedByte"
+def byteValue (z : Int) : Int := i32_shared% "byteValue"
+def resultKind (t : Tree) : Kind := i32_shared% "resultKind"
 def meaning (lookup : Nat → Option Int) (t : Tree) : Option Int := i32_shared% "meaning"
+
+theorem checkedByte_eq (z : Int) :
+    checkedByte z = (if 0 ≤ z ∧ z ≤ 255 then some z else none) := by
+  simp [checkedByte, leZ, both]
 
 structure State where
   digits : Option Nat
@@ -57,7 +67,7 @@ def digit (bit : Nat) (s : State) : Option State := i32_shared% "digit"
 def push (leaf : Nat → Tree) (s : State) : Option State := i32_shared% "push"
 def positiveLit (n : Nat) : Tree := i32_shared% "positiveLit"
 def negativeLit (n : Nat) : Tree := i32_shared% "negativeLit"
-def unary (s : State) : Option State := i32_shared% "unary"
+def unary (operation : Tree → Tree) (s : State) : Option State := i32_shared% "unary"
 def pairOp (op : Op) (s : State) : Option State := i32_shared% "pairOp"
 def wireStep (c : Nat) (s : State) : Option State := i32_shared% "wireStep"
 
@@ -82,6 +92,10 @@ def Tree.chars : Tree → List Char
   | .slot i => bits i ++ ['v']
   | .literal (.ofNat n) => bits n ++ ['i']
   | .literal (.negSucc n) => bits n ++ ['j']
+  | .byteSlot i => bits i ++ ['b']
+  | .byteLiteral n => bits n ++ ['u']
+  | .narrow t => t.chars ++ ['n']
+  | .promote t => t.chars ++ ['p']
   | .neg t => t.chars ++ ['~']
   | .binary op l r => l.chars ++ r.chars ++ [op.symbol]
 
@@ -101,10 +115,10 @@ private theorem bits_ascii (fuel n : Nat) : (bitDigits fuel n).all (fun c => dec
 theorem Tree.word_ascii (t : Tree) : t.word.toList.all (fun c => decide (c.toNat < 128)) = true := by
   change t.chars.all _ = true
   induction t with
-  | slot i => rw [Tree.chars, List.all_append, bits, bits_ascii]; rfl
+  | slot i | byteSlot i | byteLiteral i => rw [Tree.chars, List.all_append, bits, bits_ascii]; rfl
   | literal z =>
     cases z <;> rw [Tree.chars, List.all_append, bits, bits_ascii] <;> rfl
-  | neg a ih => rw [Tree.chars, List.all_append, ih]; rfl
+  | neg a ih | narrow a ih | promote a ih => rw [Tree.chars, List.all_append, ih]; rfl
   | binary op l r hl hr =>
     rw [Tree.chars, List.all_append, List.all_append, hl, hr]
     cases op <;> rfl
@@ -144,10 +158,9 @@ private theorem scan_bits (n : Nat) (stack : List Tree) :
 private theorem scan_chars (t : Tree) (stack : List Tree) :
     scan t.chars ⟨none, stack⟩ = some ⟨none, t :: stack⟩ := by
   induction t generalizing stack with
-  | slot i =>
+  | slot i | byteSlot i | byteLiteral i =>
     rw [Tree.chars, scan_append, scan_bits]
-    change some (State.mk none (slot (magnitude ⟨if i = 0 then none else some i, stack⟩) :: stack)) = _
-    by_cases h : i = 0 <;> simp [h, magnitude]
+    by_cases h : i = 0 <;> simp only [h, if_pos, if_false] <;> rfl
   | literal z =>
     cases z with
     | ofNat n | negSucc n =>
@@ -156,7 +169,7 @@ private theorem scan_chars (t : Tree) (stack : List Tree) :
       | rfl
       | change some (State.mk none (literal ((-1 : Int) - n) :: stack)) = _
         rw [show (-1 : Int) - n = Int.negSucc n by omega]
-  | neg t ih =>
+  | neg t ih | narrow t ih | promote t ih =>
     rw [Tree.chars, scan_append, ih]; rfl
   | binary op l r ihl ihr =>
     rw [Tree.chars, scan_append, scan_append, ihl]
