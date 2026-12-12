@@ -148,7 +148,7 @@ theorem zero16 (x : Int) : Integers.Int.zero_ext (zOfInt 16) (word x) = word (x 
 
 /-- Separate the destination's subword conversion from the two possible
 source registers. Clight's cast classifier chooses these same operations. -/
-private def resize (dst : IntKind) (i : Integers.Int.int) (l : Integers.Int64.int) : val :=
+def resize (dst : IntKind) (i : Integers.Int.int) (l : Integers.Int64.int) : val :=
   match dst with
   | .s8 => .Vint (Integers.Int.sign_ext (zOfInt 8) i)
   | .u8 => .Vint (Integers.Int.zero_ext (zOfInt 8) i)
@@ -157,7 +157,7 @@ private def resize (dst : IntKind) (i : Integers.Int.int) (l : Integers.Int64.in
   | .s32 | .u32 => .Vint i
   | .s64 | .u64 => .Vlong l
 
-private theorem resized (k : IntKind) (x : Int) :
+theorem resized (k : IntKind) (x : Int) :
     resize k (word x) (longWord x) = intValue k (convertInt k x) := by
   cases k with
   | s8 => exact congrArg val.Vint (sign8 x)

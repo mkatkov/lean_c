@@ -6,7 +6,7 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`certifyInteger`](LeanC/Native/Integer.lean) covers every `CheckedInteger` tree, including all 64 pairs of signed and unsigned 8-, 16-, 32- and 64-bit conversions. Lean proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the unique value for every admitted input. Character bytes use U8 in this interface.
 
-[`certifyFloatLiteral`](LeanC/Native/FloatLiteral.lean) preserves every binary32 and binary64 bit pattern, including both zeros and all NaN payloads. The proof covers direct `CExpr.lit` uses of `floatBits`.
+[`certifyFloatLiteral`](LeanC/Native/FloatLiteral.lean) preserves every binary32 and binary64 bit pattern, including both zeros and all NaN payloads. The proof covers direct `CExpr.lit` uses of `floatBits`. [`FloatCode`](LeanC/Native/FloatUnary.lean) also certifies unary minus, logical negation, [same-format comparisons](LeanC/Native/FloatComparison.lean) and [casts to integer](LeanC/Native/FloatToInteger.lean). See the [eight milestones](doc/expression_hardening.md#status-of-the-eight-expression-milestones) for remaining work.
 
 [`Control.certifyFor`](LeanC/Native/Control.lean) covers integer conditionals, `&&` and `||` for signed and unsigned 8-, 16-, 32- and 64-bit operands. It requires a proof for every declared input. The conditional applies C's usual arithmetic conversions to its arms. Logical results are signed I32. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
 

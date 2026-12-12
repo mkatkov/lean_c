@@ -80,3 +80,16 @@ end LeanCPortCheck
 #print axioms Examples.NativeControl.Wide.guardedCode
 #print axioms Examples.NativeControl.Wide.skipped_source
 #print axioms Examples.NativeControl.Wide.promoted_exact
+#print axioms LeanC.Native.decoded_class
+#print axioms LeanC.Native.float_neg_bits
+#print axioms LeanC.Native.FloatRep.unique
+#print axioms LeanC.Native.FloatCode.correct
+#print axioms LeanC.Native.FloatCode.neg
+#print axioms LeanC.Native.FloatCode.logicalNot
+#print axioms LeanC.Native.float_comparison
+#print axioms LeanC.Native.FloatCode.compare
+#print axioms LeanC.Native.ScalarIntegerCode.correct
+#print axioms LeanC.Native.float_to_int
+#print axioms LeanC.Native.FloatCode.cast_evaluation
+#print axioms LeanC.Native.FloatCode.toInteger
+#print axioms LeanC.Native.FloatCode.toIntegerExact
