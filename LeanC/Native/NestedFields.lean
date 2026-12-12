@@ -43,12 +43,14 @@ private theorem lowerPath_ok (p : LocalSelection base source path) (first : Sele
 
 variable {rows : List Row} {ge : genv} {first s : Selection} {code : expr}
 
-/-- Lvalue semantics relative to the actual local binding. Offsets are
-Clight pointer offsets. Load permissions require a separate proof. -/
+/-- Lvalue semantics relative to the actual local binding. The same
+mathematical byte offset determines the range, alignment and Clight pointer. -/
 def Located (ge : genv) (slot : Nat) (first s : Selection) (code : expr) : Prop :=
-  ∃ ofs bf, Slice s.2.2.spec bf ∧ ∀ {e : env} {b : block},
+  ∃ off bf, Slice s.2.2.spec bf ∧ SliceFits bf ∧
+    Within ge.genv_cenv (annotation first) (annotation s) off ∧
+    coordinates ge.genv_cenv code = some (off,bf) ∧ ∀ {e : env} {b : block},
     PTree.get (tempId slot) e = some (b, annotation first) →
-    ∀ le m, ExactLocation ge e le m code b ofs bf
+    ∀ le m, ExactLocation ge e le m code b (Ptrofs.repr (zOfInt off)) bf
 
 private theorem located_child (built : Built rows ge.genv_cenv) {slot : Nat}
     {parent : Selection} {a : expr} {i : Nat}
@@ -65,16 +67,23 @@ private theorem located_child (built : Built rows ge.genv_cenv) {slot : Nat}
     obtain ⟨same, atIndex, deps⟩ := lookup_exact (vol || v) ds i s selected
     have declared := present (row u tag ds) (List.mem_append_right _ (.head _))
     refine ⟨fun r h => present r (List.mem_append_left _ (deps _ h)), ?_⟩
-    obtain ⟨ofs, bf, shape, loc⟩ := prior
+    obtain ⟨x, bf, shape, _, parentRange, priorCoord, loc⟩ := prior
     change bf = .Full at shape
     subst bf
     have index : (row u tag ds).2.2[i]? = some (⟨s.2.2.spec, s.2.2.valid⟩ : CheckedMember) := atIndex
-    obtain ⟨_, off, slice, bits, place⟩ := built.field declared index named (v := vol || v) ty
-    refine ⟨Ptrofs.add ofs (Ptrofs.repr off), slice, bits, ?_⟩
-    intro e b binding le m
-    unfold annotation
-    rw [same]
-    exact place (loc binding le m)
+    obtain ⟨_, off, slice, bits, fits, fieldRange, childCoord, place⟩ := built.field declared index named (v := vol || v) ty
+    refine ⟨x + intOfZ off, slice, bits, fits, ?_, ?_, ?_⟩
+    · rw [ty] at fieldRange
+      unfold annotation
+      rw [same]
+      exact parentRange.trans fieldRange
+    · unfold annotation
+      rw [same]
+      exact childCoord priorCoord
+    · intro e b binding le m
+      unfold annotation
+      rw [same, ← add_offset]
+      exact place (loc binding le m)
 
 theorem path_location (p : LocalSelection base source path) (built : Built rows ge.genv_cenv)
     (present : ∀ r ∈ first.2.2.collect row, r ∈ rows) (whole : Slice first.2.2.spec .Full)
@@ -83,7 +92,7 @@ theorem path_location (p : LocalSelection base source path) (built : Built rows 
   induction p generalizing s code with
   | here =>
     cases lowered
-    exact ⟨present, Ptrofs.zero, .Full, whole, fun found le m => exact_local ge _ le m found⟩
+    exact ⟨present, 0, .Full, whole, trivial, Within.refl _ _, rfl, fun found le m => exact_local ge _ le m found⟩
   | field prior i member ih =>
     obtain ⟨parent, cur, found, _, _, named⟩ := ok
     obtain ⟨prev, a, h, input, _, ty⟩ := lowerPath_ok prior first parent

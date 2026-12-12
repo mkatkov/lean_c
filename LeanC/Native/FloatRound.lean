@@ -78,14 +78,14 @@ private theorem zdiv (m d : Int) (pos : 0 < d) :
   simp only [intOfZ_zOfInt, Int.ne_of_gt pos, pos, ite_true, ite_false,
     Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt pos)]
 
-private theorem zmod (m d : Int) (pos : 0 < d) :
+theorem zmod (m d : Int) (pos : 0 < d) :
     Bits.Zmod (zOfInt m) (zOfInt d) = zOfInt (m.fmod d) := by
   change zOfInt (if intOfZ (zOfInt d) = 0 then intOfZ (zOfInt m)
     else if 0 < intOfZ (zOfInt d) then intOfZ (zOfInt m) % intOfZ (zOfInt d) else _) = _
   simp only [intOfZ_zOfInt, Int.ne_of_gt pos, pos, ite_true, ite_false,
     Int.fmod_eq_emod_of_nonneg _ (Int.le_of_lt pos)]
 
-private theorem pow_shift {k : Int} (pos : 0 < k) :
+theorem pow_shift {k : Int} (pos : 0 < k) :
     Bits.Zpower Bits.Ztwo (zOfInt k) = zOfInt (shiftScale k) := by
   change (if intOfZ (zOfInt k) < 0 then _ else zOfInt ((2 : Int) ^ (intOfZ (zOfInt k)).toNat)) =
     zOfInt ((↑((2 : Nat) ^ k.toNat)) : Int)

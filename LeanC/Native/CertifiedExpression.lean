@@ -94,7 +94,7 @@ instance {R : Type} [CResourceType R] [CResource R] {law : Law R}
     cases values
     exact ⟨one.sound size run pure, more.sound size run pure⟩
 
-private theorem include_context [support : SupportsPure extras ctx.store]
+theorem include_context [support : SupportsPure extras ctx.store]
     {base : RStore [StepCost, Storage]} {n size : Nat} {xi ge s t}
     (run : standard.Guarantees base size xi ge s (Pure s n t)) :
     (required extras).Guarantees (withExtras base ctx.store) size xi ge s (Pure s n t) := by

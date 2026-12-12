@@ -69,4 +69,62 @@ theorem conditional_bounds (i : Input) le (init : IntegerMatches (bindings i) le
   intro xs last h
   exact ⟨h.2.1, Nat.eq_zero_of_le_zero h.2.2.1⟩
 
+namespace Field
+open Examples.NativeComposite
+open LeanC.Clight LeanC.Clight.ObjectModel LeanC.Native.Aggregate
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+abbrev ctx := CContext.setResource (ScopedDraft.empty [Container]) (EventLimit.mk 0)
+abbrev rules : Rules ctx.rs := .cons observable .nil
+abbrev raw (x : Fin 65536) := (x.val : Int)
+
+def read := certifyFieldReadIn ctx rules (fun _ => 16) raw nested_exact (tempId 1)
+  fits readable_field
+
+private theorem value {x z : Int}
+    (h : readFieldValue (.sliceRead .u16 5) 0 x = some z) : z = x % 32 := by
+  rw [readFieldValue] at h
+  split at h <;> try contradiction
+  cases Option.some.inj h
+  change (x.fdiv 1 - 0).fmod 32 + 0 = x % 32
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (by decide), Int.ediv_one, Int.sub_zero,
+    Int.fmod_eq_emod_of_nonneg _ (by decide), Int.add_zero]
+
+/-- For every initial memory and every 16-bit input, allocate a real
+frame, initialize the carrier and evaluate the original nested field.
+The transition and byte budget covers the read after setup. -/
+theorem nested_read (ge : genv) (envEq : ge.genv_cenv = checked.val.1)
+    (initial : mem) (x : Fin 65536) :
+    let vars := [(tempId 0, annotation (root false 6 false table))]
+    ∃ e m after, alloc_variables ge empty_env initial vars e m ∧
+      Mem.store .Mint16unsigned m initial.nextblock (zOfInt 10) (represent (raw x)) = some after ∧
+      ∀ xi fn k le, let start := state.State fn read.code k e le after
+        Total xi ge start fun xs last =>
+          last = .State fn .Sskip k e (PTree.set (tempId 1) (represent (raw x % 32)) le) after ∧
+          Budget start xs last 1 0 0 ∧ (events xs).length = 0 := by
+  intro vars
+  obtain ⟨e,m,alloc⟩ := allocate_frame ge empty_env initial vars
+  have init : rawRange (.sliceRead .u16 5) (raw x) := by
+    change 0 ≤ (x.val : Int) ∧ (x.val : Int) < 65536
+    omega
+  obtain ⟨off,bf,after,coord,stored,pre⟩ := initialize_field nested_exact fits readable_field
+    envEq alloc (List.nodup_cons.mpr ⟨List.not_mem_nil, .nil⟩) (n := 0) rfl init
+  cases Option.some.inj (coord.symm.trans offset)
+  refine ⟨e, m, after, alloc, stored, ?_⟩
+  intro xi fn k le start
+  apply (read.guarantees x xi ge fn k e le after pre).weaken
+  intro xs last h
+  obtain ⟨⟨le',m',stop,_,same,y,slice,z,coords,result,_,out,_⟩,budget,quiet⟩ := h
+  cases Option.some.inj (coords.symm.trans offset)
+  have answer := value (x := raw x) (z := z) result
+  refine ⟨?_, budget, Nat.eq_zero_of_le_zero quiet.1⟩
+  rw [stop, same, out, answer]
+  rfl
+
+end Field
+
 end Examples.NativeResources

@@ -54,13 +54,13 @@ private theorem count_checked (ce : Ctypes.composite_env) (m : mem) (op : ShiftO
   all_goals cases op <;> cases j <;> first | exact short | exact long
 
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq.ZArith.BinInt
-private theorem shift_left (x : Int) {n : Int} (pos : 0 ≤ n) :
+theorem shift_left (x : Int) {n : Int} (pos : 0 ≤ n) :
     Z.shiftl (zOfInt x) (zOfInt n) = zOfInt (x * shiftScale n) := by
   rw [Z.shiftl, intOfZ_zOfInt, intOfZ_zOfInt, ite_eq_left pos]
   change zOfInt (x * (2 : Int) ^ n.toNat) = zOfInt (x * ((2 ^ n.toNat : Nat) : Int))
   rw [Int.natCast_pow]; rfl
 
-private theorem shift_right (x : Int) {n : Int} (pos : 0 ≤ n) :
+theorem shift_right (x : Int) {n : Int} (pos : 0 ≤ n) :
     Z.shiftr (zOfInt x) (zOfInt n) = zOfInt (x.fdiv (shiftScale n)) := by
   rw [Z.shiftr, intOfZ_zOfInt, intOfZ_zOfInt, ite_eq_left pos,
     Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt (scale_pos n))]
