@@ -352,12 +352,18 @@ In [the linked example](../Examples/NativeCall.lean), the volatile program body 
 
 These proofs fix evaluation order in the returned Clight statements. The C text printer provides no such proof for effectful arguments. Raw argument strings, variadic calls, nonscalar parameters and general program export remain outside this interface.
 
+#### Binary operators with calls
+
+[`certifyBinaryIn`](../LeanC/Native/CertifiedBinary.lean) uses the same saved operands, conversions and sequencing as typed calls. [`BinaryInteger.agrees`](../LeanC/Native/BinaryInteger.lean) relates the rules to the existing `IntegerTerm` source constructors on pure operands. The result must be defined for every pair of values allowed by the two ordered operand contracts. This includes the signed overflow, division and shift premises. The operator rules cover the three arithmetic operations, quotient and remainder, three bitwise operators, six comparisons and both shifts. Logical operators have a separate short-circuit lowering.
+
+[The nested calculation](../Examples/NativeBinary.lean) evaluates one sample, then `combine(sample(), sample())`, and converts both results to U32. For each of addition, subtraction and multiplication Lean proves the ordered observations, the arithmetic result modulo 2³², preservation of old memory and the complete cost. [The limit proof](../Examples/NativeLimits.lean) covers the exact statement in this linked environment. The theorem for the calculation starts at the expression, with a supplied caller and continuation. The two earlier programs also have proofs starting from `initial_state`.
+
 ## Build the proofs
 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeArguments
+lake build +Examples.NativeLimits
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

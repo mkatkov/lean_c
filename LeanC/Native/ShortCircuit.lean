@@ -27,7 +27,7 @@ def normalize (code : statement) (slot dst : ident) (kind : IntKind) :=
 
 def normalizationCost (r : RStore [StepCost, Storage]) := conditionalBounds r oneStepCosts oneStepCosts
 
-def normalizationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (rc : RStore ctx.rs) :=
+@[instance_reducible] def normalizationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (rc : RStore ctx.rs) :=
   conditionalContext ctx extras rc ctx.store ctx.store
 
 theorem constant (z : Int) (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) s)
@@ -79,7 +79,7 @@ def bounds (isAnd : Bool) (l r : RStore [StepCost, Storage]) :=
   let use := normalizationCost r
   conditionalBounds l (if isAnd then use else oneStepCosts) (if isAnd then oneStepCosts else use)
 
-def context (isAnd : Bool) (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (lc rc : RStore ctx.rs) :=
+@[instance_reducible] def context (isAnd : Bool) (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (lc rc : RStore ctx.rs) :=
   let use := (normalizationContext ctx extras rc).store
   conditionalContext ctx extras lc (if isAnd then use else ctx.store) (if isAnd then ctx.store else use)
 

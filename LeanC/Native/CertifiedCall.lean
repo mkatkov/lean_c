@@ -38,7 +38,7 @@ theorem nullary_costs (scope : List Type) (name : String)
     exprMemFn src n = (usage.get (.tail .head)).peak.val n := by
   exact ⟨rfl,rfl⟩
 
-def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
+@[instance_reducible] def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
   estimates ctx (invocationCost extras ctx.store body)
 
 theorem invocation_split {Rs : List Type} (extras : Rules Rs) (tick body : RStore Rs)

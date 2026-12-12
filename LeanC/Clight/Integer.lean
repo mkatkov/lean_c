@@ -42,7 +42,7 @@ theorem integer_literal_range (k : IntKind) (z : Int) :
     cases k <;> rfl
   simp [intFits, bounds, InRange, Int.le_sub_one_iff]
 
-private theorem common_promoted (a b : IntKind) : promoteInt (commonInt a b) = commonInt a b := by
+theorem common_promoted (a b : IntKind) : promoteInt (commonInt a b) = commonInt a b := by
   cases a <;> cases b <;> rfl
 
 private theorem common_self {k : IntKind} (h : promoteInt k = k) : commonInt k k = k := by
@@ -76,7 +76,7 @@ inductive IntegerTerm (Γ : Type u) [CContext Γ] : IntegerDecl → Type (u+1) w
 namespace IntegerTerm
 variable {Γ : Type u} [CContext Γ]
 
-private def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
+def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
   cases k <;> try contradiction
   all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
@@ -85,7 +85,7 @@ private def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
     | differenceOp => exact .binop CSubOp.sub l r
     | productOp => exact .binop CMulOp.mul l r
 
-private def divisionExpr (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
+def divisionExpr (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
   cases k <;> try contradiction
   all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
@@ -102,7 +102,7 @@ private def unaryExpr (op : UnaryIntOp) (k : IntKind) (wide : promoteInt k = k) 
     case complement => exact .unop CBnotOp.bnot a
     case logicalNot => exact .unop CNotOp.not a
 
-private def bitExpr (op : BitOp) (k : IntKind) (wide : promoteInt k = k)
+def bitExpr (op : BitOp) (k : IntKind) (wide : promoteInt k = k)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
   cases k <;> try contradiction
   all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
@@ -111,7 +111,7 @@ private def bitExpr (op : BitOp) (k : IntKind) (wide : promoteInt k = k)
   | bitOr => exact .binop COrOp.or l r
   | bitXor => exact .binop CXorOp.xor l r
 
-private def comparisonExpr (op : CmpOp) (k : IntKind)
+def comparisonExpr (op : CmpOp) (k : IntKind)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ CInt32Type := by
   simp only [IntegerDecl.type] at l r
   cases op with
@@ -122,7 +122,7 @@ private def comparisonExpr (op : CmpOp) (k : IntKind)
   | greaterThan => exact .binop CGtOp.gt l r
   | atLeast => exact .binop CGeOp.ge l r
 
-private def shiftExpr (op : ShiftOp) (k j : IntKind) (wide : promoteInt k = k)
+def shiftExpr (op : ShiftOp) (k j : IntKind) (wide : promoteInt k = k)
     (l : CExpr Γ (IntegerDecl.fixed k).type) (r : CExpr Γ (IntegerDecl.fixed j).type) :
     CExpr Γ (IntegerDecl.fixed k).type := by
   cases k <;> try contradiction

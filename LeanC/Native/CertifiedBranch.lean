@@ -13,10 +13,10 @@ variable {scope : List Type} {I : Type u} {Y : Type v} {N : Type w}
 
 /-- Change only the stored bounds. Both operands share the scope, literal
 pool and the interpretation of every resource. -/
-def estimates (ctx : ScopedDraft scope) (cost : RStore ctx.rs) : ScopedDraft scope :=
+@[instance_reducible] def estimates (ctx : ScopedDraft scope) (cost : RStore ctx.rs) : ScopedDraft scope :=
   {ctx with store := cost}
 
-def choiceContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+@[instance_reducible] def choiceContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (yes no : RStore ctx.rs) : ScopedDraft scope :=
   estimates ctx (branchExtras extras ctx.store yes no)
 

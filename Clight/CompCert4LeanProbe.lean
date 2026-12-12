@@ -1,5 +1,5 @@
 /- Check the assumptions of the native lowering and its allocation client. -/
-import Examples.NativeArguments
+import Examples.NativeLimits
 
 namespace LeanCPortCheck
 open LeanC LeanC.Native
@@ -534,3 +534,32 @@ end LeanCPortCheck
 #print axioms Examples.NativeArguments.setup
 #print axioms Examples.NativeArguments.exit
 #print axioms Examples.NativeArguments.all_starts
+#print axioms LeanC.Clight.common_promoted
+#print axioms LeanC.Clight.IntegerTerm.ringExpr
+#print axioms LeanC.Clight.IntegerTerm.divisionExpr
+#print axioms LeanC.Clight.IntegerTerm.bitExpr
+#print axioms LeanC.Clight.IntegerTerm.comparisonExpr
+#print axioms LeanC.Clight.IntegerTerm.shiftExpr
+#print axioms LeanC.Native.Resource.BinaryInteger.agrees
+#print axioms LeanC.Native.Resource.BinaryInteger.correct
+#print axioms LeanC.Native.Resource.BinaryInteger.read_exact
+#print axioms LeanC.Native.Resource.BinaryInteger.delivers
+#print axioms LeanC.Native.Resource.BinaryInteger.costs
+#print axioms LeanC.Native.Resource.certifyBinaryIn
+#print axioms LeanC.Native.Resource.Law.Check.sound
+#print axioms LeanC.Native.Resource.Rules.Check.sound
+#print axioms LeanC.Native.Resource.Certified.withResource
+#print axioms LeanC.Native.Resource.Certified.withResource_preserves
+#print axioms LeanC.Native.Resource.Certified.fitsAt_sound
+#print axioms LeanC.Native.Resource.Certified.deliverWithin
+#print axioms Examples.NativeBinary.calculation
+#print axioms Examples.NativeBinary.costs
+#print axioms Examples.NativeBinary.saved
+#print axioms Examples.NativeBinary.ready
+#print axioms Examples.NativeBinary.left_result
+#print axioms Examples.NativeBinary.right_result
+#print axioms Examples.NativeBinary.run
+#print axioms Examples.NativeLimits.unchanged
+#print axioms Examples.NativeLimits.within_iff
+#print axioms Examples.NativeLimits.deliver
+#print axioms Examples.NativeLimits.exact_code

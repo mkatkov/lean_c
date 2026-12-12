@@ -1,0 +1,140 @@
+import LeanC.Native.CertifiedBranch
+
+namespace LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {R : Type} [CResourceType R] [CResource R] {Rs : List Type}
+
+/-- A resource can support a decidable sufficient check for a requested
+limit. The comparison must preserve its interpretation on every history.
+Certification itself never requires decidable comparison. -/
+class Law.Check (law : Law R) where
+  fits : R → R → Nat → Bool
+  sound : ∀ {derived limit size s xs t}, fits derived limit size = true →
+    law.holds derived size s xs t → law.holds limit size s xs t
+
+instance : Law.Check transitions where
+  fits a b n := decide (a.val n ≤ b.val n)
+  sound ok h := Nat.le_trans h (of_decide_eq_true ok)
+
+instance : Law.Check storage where
+  fits a b n := decide (a.peak.val n ≤ b.peak.val n ∧ a.retained.val n ≤ b.retained.val n)
+  sound ok h := by
+    obtain ⟨peak,kept⟩ := of_decide_eq_true ok
+    exact h.relax (Nat.le_refl _) peak kept
+
+instance : Law.Check temporaryBytes where
+  fits a b n := decide (a.val n ≤ b.val n)
+  sound ok h := h.relax (Nat.le_refl _) (of_decide_eq_true ok) (Nat.le_refl _)
+
+/-- Compare every slot under its own law. A missing checker cannot
+silently remove an obligation. -/
+class Rules.Check (rules : Rules Rs) where
+  fits : RStore Rs → RStore Rs → Nat → Bool
+  sound : ∀ {derived limit size s xs t}, fits derived limit size = true →
+    rules.Holds derived size s xs t → rules.Holds limit size s xs t
+
+instance : Rules.Check .nil where
+  fits _ _ _ := true
+  sound := by intro _ limit _ _ _ _ _ _; cases limit; trivial
+
+instance {law : Law R} {rules : Rules Rs} [head : Law.Check law] [rest : Rules.Check rules] :
+    Rules.Check (.cons law rules) where
+  fits a b n := head.fits (a.get .head) (b.get .head) n && rest.fits (tail a) (tail b) n
+  sound := by
+    intro a b n s xs t ok h
+    cases a
+    cases b
+    obtain ⟨one,more⟩ := Bool.and_eq_true_iff.mp ok
+    exact ⟨head.sound one h.1,rest.sound more h.2⟩
+
+instance {rules : Rules Rs} [Rules.Check rules] : Rules.Check (required rules) := by
+  unfold required
+  infer_instance
+
+namespace Certified
+variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
+    {extras : Rules ctx.rs} {size : I → Nat}
+    {α : Type} [IsCType α] {source : CExpr (ScopedDraft scope) α}
+    {correct : CExpr (ScopedDraft scope) α → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (c : Certified ctx extras source correct size pre post)
+
+/-- This evidence describes exactly what an existing certificate lets
+an extension use, including all previously certified resources. -/
+def evidence : Evidence := fun n s xs last =>
+  ∃ i fn k e le m le' m', n = size i ∧ s = .State fn c.code k e le m ∧
+    last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m' ∧
+    Budget s xs last (c.time.val n) (c.space.peak.val n) (c.space.retained.val n) ∧
+    extras.Holds ctx.store n s xs last
+
+/-- Register another resource on a completed certificate. Preserve
+the input contract, source proof, code, base costs and earlier laws. -/
+def withResource (law : Law R) (value : R) [support : HistoryLaw c.evidence law value] :
+    Certified (CContext.setResource ctx value) (.cons law extras) source correct size pre post := by
+  refine ⟨c.code,c.bounds,c.original,?_⟩
+  intro i xi g fn k e le m init
+  apply Total.weaken (Total.record (c.execute i xi g fn k e le m init))
+  rintro xs last ⟨run,out,steps,space,more⟩
+  obtain ⟨le',m',eq,result⟩ := out
+  have proof := support.sound (size i) run
+    ⟨i,fn,k,e,le,m,le',m',rfl,rfl,eq,result,⟨steps,space.space,space.exit⟩,more⟩
+  exact ⟨⟨le',m',eq,result⟩,steps,space,proof,more⟩
+
+theorem withResource_preserves (law : Law R) (value : R) [HistoryLaw c.evidence law value] :
+    (c.withResource law value).code = c.code ∧ (c.withResource law value).bounds = c.bounds ∧
+    ∀ i xi g fn k e le m, pre i xi g e le m →
+      let start := state.State fn c.code k e le m
+      Total xi g start fun xs last =>
+        (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
+        Budget start xs last (c.time.val (size i)) (c.space.peak.val (size i))
+          (c.space.retained.val (size i)) ∧
+        law.holds value (size i) start xs last ∧ extras.Holds ctx.store (size i) start xs last :=
+  ⟨rfl,rfl,(c.withResource law value).guarantees⟩
+
+variable [Rules.Check extras]
+
+def fitsAt (n : Nat) (time : StepCost) (space : Storage) (limits : RStore ctx.rs) : Bool :=
+  Rules.Check.fits (rules := required extras) (withExtras c.bounds ctx.store)
+    (withExtras (costs time space.peak space.retained) limits) n
+
+theorem fitsAt_sound {time : StepCost} {space : Storage} {limits : RStore ctx.rs}
+    (i : I) (ok : c.fitsAt (size i) time space limits = true)
+    (xi : ExternalCalls) (g : genv) (fn : function) (k : cont) (e : env) (le : temp_env) (m : mem)
+    (init : pre i xi g e le m) :
+    let start := state.State fn c.code k e le m
+    Total xi g start fun xs last =>
+      (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
+      Budget start xs last (time.val (size i)) (space.peak.val (size i)) (space.retained.val (size i)) ∧
+      extras.Holds limits (size i) start xs last := by
+  apply Total.weaken (c.execute i xi g fn k e le m init)
+  intro xs last h
+  obtain ⟨steps,bytes,additional⟩ := Rules.Check.sound (rules := required extras) ok h.2
+  exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩
+
+/-- Deliver the exact Clight statement at the caller’s stated domain.
+Every input must have an admissible initial state. The domain must
+imply the constructor precondition, including operator definedness.
+Check all limits for every input size before projecting the code. -/
+def deliverWithin (domain : Entry I) (time : StepCost) (space : Storage) (limits : RStore ctx.rs)
+    (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
+    (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
+    (fits : ∀ i, c.fitsAt (size i) time space limits = true) :
+    { code : statement // code = c.code ∧ correct source code ∧
+      (∀ i, ∃ xi g e le m, domain i xi g e le m) ∧
+      ∀ i xi g fn k e le m, domain i xi g e le m →
+        let start := state.State fn code k e le m
+        Total xi g start fun xs last =>
+          (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
+          Budget start xs last (time.val (size i)) (space.peak.val (size i))
+            (space.retained.val (size i)) ∧
+          extras.Holds limits (size i) start xs last } :=
+  ⟨c.code,rfl,c.original,inhabited,fun i xi g fn k e le m init =>
+    c.fitsAt_sound i (fits i) xi g fn k e le m (covers i xi g e le m init)⟩
+
+end Certified
+end LeanC.Native.Resource

@@ -33,7 +33,7 @@ def conditionalCode (guard yes no : statement) (slot : ident) (k : IntKind) :=
 def conditionalBounds (g y n : RStore [StepCost, Storage]) :=
   sequenceCost standard oneStepCosts g (selectedBounds 1 y n)
 
-def conditionalContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
+@[instance_reducible] def conditionalContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (gc yc nc : RStore ctx.rs) : ScopedDraft scope :=
   estimates ctx (sequenceCost extras ctx.store gc (branchExtras extras ctx.store yc nc))
 

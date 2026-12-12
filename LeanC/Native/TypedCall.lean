@@ -27,7 +27,7 @@ def source (as : Arguments ctx extras size params) (name : String)
   .invoke name decl as.terms (usage.get .head).val (usage.get (.tail .head)).peak.val
     (fun n => (base.get .head).val n + 1) (fun n => max (storage.peak.val n) (storage.retained.val n))
 
-def context (as : Arguments ctx extras size params) (body : RStore ctx.rs) :=
+@[instance_reducible] def context (as : Arguments ctx extras size params) (body : RStore ctx.rs) :=
   estimates ctx (as.extra (invocationContext ctx extras body).store)
 
 theorem projections (as : Arguments ctx extras size params) (name : String)

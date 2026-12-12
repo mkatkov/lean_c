@@ -23,7 +23,7 @@ def code (l r : statement) (left right dst : ident) :=
   statement.Ssequence l (.Ssequence r
     (.Sset dst (.Ebinop .Oadd (wide left) (wide right) (intType .s64))))
 
-def context (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (lc rc : RStore ctx.rs) :=
+@[instance_reducible] def context (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (lc rc : RStore ctx.rs) :=
   estimates ctx (binaryCost extras ctx.store lc rc ctx.store)
 
 def bounds (l r : RStore [StepCost, Storage]) :=
