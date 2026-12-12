@@ -1,4 +1,4 @@
-import LeanC.Clight.Objects
+import LeanC.Clight.SharedObjects
 
 namespace LeanC.Clight
 open IntegerModel ScalarModel

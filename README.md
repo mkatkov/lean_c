@@ -12,6 +12,8 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [`Control.certifyFor`](LeanC/Native/Control.lean) covers integer conditionals, `&&` and `||` for signed and unsigned 8-, 16-, 32- and 64-bit operands. It requires a proof for every declared input. The conditional applies C's usual arithmetic conversions to its arms. Logical results are signed I32. Lean proves the exact number of Clight transitions, the result temporary, unchanged memory and an empty trace. For example, `n && (n / n)` takes two transitions at zero and three otherwise. The proof never requires division by zero. [Guarded division](Examples/NativeControl.lean)
 
+[`certifyLocalAddress`](LeanC/Native/LocalAddress.lean) returns the Clight lvalue and address for a declared scalar local. Lean proves the exact fresh block, byte extent, alignment and pointer, and proves that frame release revokes the permissions. [Addressable locals](doc/clight.md#addressable-locals)
+
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash

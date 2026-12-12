@@ -128,3 +128,16 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.mixed_exact
 #print axioms LeanC.Native.scalar_inputs_ready
 #print axioms LeanC.Native.scalar_domain_exact
+#print axioms LeanC.Native.scalar_layout
+#print axioms LeanC.Native.Frame.names_unique
+#print axioms LeanC.Native.Frame.disjoint
+#print axioms LeanC.Native.Frame.local_nth
+#print axioms LeanC.Native.Frame.block_count
+#print axioms LeanC.Native.frame_block_count
+#print axioms LeanC.Native.frame_keeps_block
+#print axioms LeanC.Native.allocated_local
+#print axioms LeanC.Native.allocated_frame_releases
+#print axioms LeanC.Native.local_released
+#print axioms LeanC.Native.distinct_locals
+#print axioms LeanC.Native.exact_local
+#print axioms LeanC.Native.certifyLocalAddress

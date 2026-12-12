@@ -1,4 +1,3 @@
-import LeanC.Clight.SharedFloat
 import LeanC.Clight.ScalarExpr
 
 namespace LeanC.Clight
@@ -17,24 +16,42 @@ private abbrev nextOrdinal := Nat.succ
 
 inductive FrameEntry where | localObject (k : ScalarKind) | temporaryValue (k : ScalarKind)
 open FrameEntry
-def entryKind (entry : FrameEntry) : ScalarKind := object_shared% "entryKind"
-def localKind (entry : FrameEntry) : Option ScalarKind := object_shared% "localKind"
-def scalarObjectBytes (k : ScalarKind) : Int := object_shared% "scalarObjectBytes"
-def readEntry (role : Nat) (k : ScalarKind) : Option FrameEntry := object_shared% "readEntry"
-def decodeEntry (w : String) : Option FrameEntry := object_shared% "decodeEntry"
-def decodeFrame (words : List String) : Option (List FrameEntry) := object_shared% "decodeFrame"
-def readAddressIndex (t : IntTree) : Option Nat := object_shared% "readAddressIndex"
-def decodeAddressIndex (w : String) : Option Nat := object_shared% "decodeAddressIndex"
+def entryKind (entry : FrameEntry) : ScalarKind :=
+  match entry with
+  | localObject k | temporaryValue k => k
+def localKind (entry : FrameEntry) : Option ScalarKind :=
+  match entry with | localObject k => Some k | temporaryValue _ => None
+def scalarObjectBytes (k : ScalarKind) : Int :=
+  match k with | scalarInt i => floorDiv (width i) 8 | scalarFloat binary32 => 4 | scalarFloat binary64 => 8
+def readEntry (role : Nat) (k : ScalarKind) : Option FrameEntry :=
+  if sameN role 76 then Some (localObject k) else
+  if sameN role 84 then Some (temporaryValue k) else None
+def decodeEntry (w : String) : Option FrameEntry :=
+  match letters w with
+  | role :: tag :: nil => bind1 (readEntry (byteCode role)) (scalarCastTag (byteCode tag))
+  | _ => None
+def decodeFrame (words : List String) : Option (List FrameEntry) :=
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun d => bind1 (fun ds => Some (d :: ds)) (decodeFrame rest)) (decodeEntry w)
+def readAddressIndex (t : IntTree) : Option Nat := match t with | intSlot u8 i => Some i | _ => None
+def decodeAddressIndex (w : String) : Option Nat := bind1 readAddressIndex (decodeInt w)
 private abbrev entryAt (ds : List FrameEntry) (i : Nat) := ds[i]?
-def addressKind (ds : List FrameEntry) (i : Nat) : Option ScalarKind := object_shared% "addressKind"
-def countObjects (ds : List FrameEntry) : Nat := object_shared% "countObjects"
+def addressKind (ds : List FrameEntry) (i : Nat) : Option ScalarKind := bind1 localKind (entryAt ds i)
+def countObjects (ds : List FrameEntry) : Nat :=
+  match ds with
+  | nil => 0 | localObject _ :: rest => nextOrdinal (countObjects rest)
+  | temporaryValue _ :: rest => countObjects rest
 private abbrev prefixEntries (ds : List FrameEntry) (i : Nat) := ds.take i
-def objectOrdinal (ds : List FrameEntry) (i : Nat) : Nat := object_shared% "objectOrdinal"
+def objectOrdinal (ds : List FrameEntry) (i : Nat) : Nat := countObjects (prefixEntries ds i)
 inductive AddressSpec where | atLocalSlot (ds : List FrameEntry) (slot : Nat) (k : ScalarKind)
 open AddressSpec
-def addressAt (ds : List FrameEntry) (slot : Nat) : Option AddressSpec := object_shared% "addressAt"
-def readFrameAddress (ref : String) (ds : List FrameEntry) : Option AddressSpec := object_shared% "readFrameAddress"
-def decodeLocalAddress (words : List String) (ref : String) : Option AddressSpec := object_shared% "decodeLocalAddress"
+def addressAt (ds : List FrameEntry) (slot : Nat) : Option AddressSpec :=
+  bind1 (fun k => Some (atLocalSlot ds slot k)) (addressKind ds slot)
+def readFrameAddress (ref : String) (ds : List FrameEntry) : Option AddressSpec :=
+  bind1 (addressAt ds) (decodeAddressIndex ref)
+def decodeLocalAddress (words : List String) (ref : String) : Option AddressSpec :=
+  bind1 (readFrameAddress ref) (decodeFrame words)
 end ObjectModel
 
 open ObjectModel
