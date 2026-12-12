@@ -54,6 +54,8 @@ def decodeLocalAddress (words : List String) (ref : String) : Option AddressSpec
   bind1 (readFrameAddress ref) (decodeFrame words)
 end ObjectModel
 
+deriving instance DecidableEq for ScalarKind
+
 open ObjectModel
 /-- Addressable storage and temporaries are separate Clight declaration lists. -/
 inductive FrameDecl where | localVar (d : ScalarDecl) | temp (d : ScalarDecl)

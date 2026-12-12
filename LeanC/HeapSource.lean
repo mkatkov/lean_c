@@ -92,5 +92,41 @@ structure Input (d : ScalarDecl) where
   read : read? contents ref index = some value
   range : scalarRange d.kind value
 
+section
+variable {h' : CHeap scalarTarget} {prev : ScalarDecl} {old count : Int} {reply : CAllocatorReply}
+    {ref : CDynamicMemoryBlock h' ⟨d,count⟩}
+
+def forget (contents : Contents) (g : Nat) : Contents :=
+  fun i j => if i = g then none else contents i j
+
+/-- A new generation inherits known values only for a matching
+representation and complete elements in the common extent. Unknown
+elements stay unknown even if an earlier heap used the same index. -/
+def resizedContents (contents : Contents) (original : CDynamicMemoryBlock h ⟨prev,old⟩)
+    (d : ScalarDecl) (count : Int) : Contents := fun g j =>
+  if g = h.nextId then
+    if prev.kind = d.kind ∧ j < old.toNat ∧ j < count.toNat then contents original.id j else none
+  else contents g j
+
+theorem read_resized (original : CDynamicMemoryBlock h ⟨prev,old⟩)
+    (outcome : CAllocationResult (.resize original) ⟨d,count⟩ reply h')
+    (grant : outcome.block? = some ref) {x z : Int} :
+    read? (resizedContents contents original d count) ref x = some z ↔
+      prev.kind = d.kind ∧ x < count ∧ read? contents original x = some z := by
+  have idx := (outcome.fresh_generation grant).1
+  rw [read_some,read_some]
+  simp only [resizedContents,idx,ite_true]
+  constructor
+  · rintro ⟨j,rfl,known⟩
+    split at known
+    · rename_i eq
+      exact ⟨eq.1,by omega,⟨j.val,eq.2.1⟩,rfl,known⟩
+    · contradiction
+  · rintro ⟨kind,inside,i,rfl,known⟩
+    have fits : i.val < count.toNat := by omega
+    exact ⟨⟨i.val,fits⟩,rfl,by rw [ite_eq_left ⟨kind,i.isLt,fits⟩]; exact known⟩
+
+end
+
 end Heap
 end LeanC.Native

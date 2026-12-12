@@ -26,6 +26,7 @@ import LeanC.Native.PointerConstruction
 import LeanC.Native.CertifiedBranch
 import LeanC.Native.AllocationBranch
 import LeanC.Native.ResizeBranch
+import LeanC.Native.AllocationConstruction
 import LeanC.Native.CertifiedVolatile
 import LeanC.Native.EffectfulBranch
 import LeanC.Native.ShortCircuit

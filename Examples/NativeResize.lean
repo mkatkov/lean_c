@@ -5,7 +5,7 @@ namespace Examples.NativeResize
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource
 open Examples.NativeResources (EventLimit observable)
 open Examples.NativeHeap (element)
-open Examples.NativeAdmission (slots ctx rules Input bindings check decision checked count request response agrees)
+open Examples.NativeAdmission (slots rules Input bindings check decision count request response base requested)
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Events (E0)
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
@@ -20,23 +20,21 @@ instance (cap : EventLimit) : HistoryLaw Heap.Copy.history observable cap where
     rw [h.1]
     exact Nat.zero_le _
 
-def old : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) (fun _ => 1) := .literal .s64 1
+abbrev ctx := CContext.setResource (Heap.resizeLimits slots) (EventLimit.mk 0)
 
-def code := branchCode check
-  (Heap.Resize.code (tempId 3) (tempId 4) (tempId 6) (tempId 5) (tempId 2)
-    element element (certifyInteger old).val (certifyInteger count).val) .Sskip
-
-private theorem fresh (i : Input) : Control.FreshFor (tempId 5) (bindings i) := by
-  intro j kind z found
-  match j with
-  | 0 | 1 => decide
-  | j+2 => contradiction
+theorem monitored : Heap.PreparedResize ctx check decision base old element count response requested id :=
+  ⟨resize.decision,resize.separate,resize.possible,resize.fits,resize.accepted⟩
 
 private theorem tick (size : Nat) :
     Tick (required rules) (withExtras oneStepCosts ctx.store) size := by
   intro s t same
   have h := standard_tick size s t same
   exact ⟨h.1,h.2.1,Nat.zero_le _,trivial⟩
+
+def delivered := monitored.deliver rules tick
+def code := delivered.val
+
+theorem same_code : (resize.deliver .nil).val = code := rfl
 
 variable {h h' : CHeap Heap.scalarTarget} {ids : Heap.Blocks} {contents : Heap.Contents}
     {ge : genv} {e : env} {le : temp_env} {m : mem}
@@ -60,12 +58,8 @@ theorem execute (i : Input) (original : CDynamicMemoryBlock h ⟨element,1⟩)
         Heap.Resize.requested outcome ids contents m (tempId 6) (tempId 5) le (events xs) le' after) ∧
       Budget start xs last (6*bytes+20) (bytes+8) (bytes+8) ∧ (events xs).length = 0 := by
   intro start bytes
-  apply Total.weaken (Heap.Resize.request (ctx := ctx) (extras := rules)
-    (take := ctx.store) (move := ctx.store) (drop := ctx.store)
-    (allocId := tempId 3) (freeId := tempId 4) (slot := tempId 6)
-    (toId := tempId 5) (fromId := tempId 2) (d := element) (prev := element)
-    i old count original world agree outcome (checked i) init (agrees i outcome) (fresh i)
-    (by intro h; cases h) (by intro h; cases h) (by intro h; cases h) (fun on => ⟨init,ready on⟩) (tick bytes))
+  apply Total.weaken (delivered.property i original world agree outcome
+    (IntegerBindings.restrict init slots) ready)
   rintro xs last ⟨result,time,space,extra,_⟩
   have b : Budget start xs last (3 + max ((Heap.Resize.bounds.get .head).val bytes) 0)
       (max ((Heap.Resize.bounds.get (.tail .head)).peak.val bytes) 0)

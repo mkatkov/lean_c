@@ -90,9 +90,6 @@ theorem allocation_args {a : expr} {src : IntKind}
   rw [size_exact fits]
   rfl
 
-def forget (contents : Contents) (g : Nat) : Contents :=
-  fun i j => if i = g then none else contents i j
-
 theorem Agrees.allocate {ref : CDynamicMemoryBlock h' ⟨d,count⟩}
     (agree : Agrees h contents ids m) (world : Realizes h ids m)
     (outcome : CAllocationResult (.fresh (heap := h)) ⟨d,count⟩ reply h')

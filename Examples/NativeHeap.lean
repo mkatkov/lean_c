@@ -1,3 +1,4 @@
+import LeanC.Native.AllocationConstruction
 import Examples.SourcePointers
 import LeanC.Construction
 import Examples.NativeIndex
@@ -20,8 +21,15 @@ abbrev rules : Rules ctx.rs := .cons observable .nil
 def store := certifyHeapStoreIn (resources := sourceResources) ctx rules (dst := .fixed .u16) ptr count
 def read := certifyHeapReadIn (resources := sourceResources) ctx rules (d := element) ptr (tempId 2) (by decide)
 
+instance (cap : EventLimit) (ef) : HistoryLaw (callHistory ef) observable cap where
+  sound _ _ h := by
+    obtain ⟨_, _, _, _, _, rfl⟩ := h
+    exact Nat.zero_le _
+
 def allocate := Heap.mallocCode (tempId 1) (tempId 3) element (certifyInteger count).val
-def release := Heap.freeCode (tempId 4) (Heap.pointer ptr)
+abbrev releaseCtx := (ctx.requiring (.time TimeComplexity_O1)).requiring (.memory MemoryComplexity_O1)
+def releasedCode := (Heap.prepareRelease releaseCtx ptr).deliver rules
+def release := releasedCode.val
 def body := statement.Ssequence allocate (.Ssequence store.code (.Ssequence read.code release))
 
 def locals := [(tempId 0, intType .s64),
@@ -39,11 +47,6 @@ private theorem matched (n : Input) (le : temp_env) (arg : PTree.get (tempId 0) 
   cases he
   cases Option.some.inj h
   exact arg
-
-instance (cap : EventLimit) (ef) : HistoryLaw (callHistory ef) observable cap where
-  sound _ _ h := by
-    obtain ⟨_, _, _, _, _, rfl⟩ := h
-    exact Nat.zero_le _
 
 abbrev charge := withExtras oneStepCosts ctx.store
 abbrev enterCost := withExtras (callCosts Heap.allocationCost) ctx.store
@@ -156,8 +159,7 @@ theorem runAt {ge : genv} {e : env}
           (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n))) =
         some (.Vptr (mapped ref.id) Ptrofs.zero) :=
       (PTree.gso _ _ (show tempId 1 ≠ tempId 2 by decide)).trans (PTree.gss _ _ _)
-    apply Total.weaken (Heap.free_statement (ctx := ctx) (extras := rules) dest.ref kept updated free
-      (a := Heap.pointer ptr) rfl (temp_exact _ bound))
+    apply Total.weaken (releasedCode.property dest.ref kept updated free bound)
     rintro xs last ⟨⟨le, after, eq, _, rfl, _, _, gone, zero, _⟩, cost⟩
     refine ⟨⟨_, _, eq, ?_, ?_, Heap.no_retained other (Extra.store stored) zero gone⟩, cost⟩
     · rw [← addr]; rfl

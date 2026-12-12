@@ -1,3 +1,4 @@
+import LeanC.Storage
 import LeanC.Native.Resources
 
 namespace LeanC.Native.Resource
@@ -75,22 +76,7 @@ def temporaryBytes : Law CellCost where
     | inl h => exact h.relax (Nat.le_refl _) (Nat.le_max_left _ _) (Nat.le_refl _)
     | inr h => exact h.relax (Nat.le_refl _) (Nat.le_max_right _ _) (Nat.le_refl _)
 
-/-- Cell counts use bytes as the unit. Keep the amount surviving return
-when a subsequent operation can observe it. -/
-structure Storage where
-  peak : CellCost
-  retained : CellCost
-
-instance : CResourceType Storage where isResourceType := True
-instance : HasCost Storage where cost a := a.peak.val
-instance : CResource Storage where
-  zero := ⟨CResource.zero, CResource.zero⟩
-  seqCombine a b :=
-    ⟨⟨fun n => max (a.peak.val n) (a.retained.val n + b.peak.val n)⟩,
-     ⟨fun n => a.retained.val n + b.retained.val n⟩⟩
-  branchCombine a b := ⟨CResource.branchCombine a.peak b.peak,
-    CResource.branchCombine a.retained b.retained⟩
-
+/-- In the Clight execution model both quantities count accessible bytes. -/
 def storage : Law Storage where
   holds a size s xs t := Budget s xs t xs.length (a.peak.val size) (a.retained.val size)
   seq _ _ _ := by

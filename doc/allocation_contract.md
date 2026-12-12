@@ -34,6 +34,25 @@ example : ((CHeap.empty byteTarget).allocate .fresh ⟨(), 7⟩
     some ⟨(), 7⟩ := rfl
 ```
 
+## Resource proofs before lowering
+
+The [source constructors](../LeanC/AllocationConstruction.lean) reuse the typed counts, `CEvaluatedAllocation`, and live handles. A guard must evaluate for every admitted input and agree with the allocator's decision, including invalid counts, size overflow and refusal. The element types in these constructors are fixed scalar declarations. Resize may change the declaration. The more general computed-type interface above still needs a corresponding lowering theorem.
+
+[Heap accounting](../LeanC/HeapAccounting.lean) sums the sizes of live generations. Let `L` be the initial live cells, `m` the old count, and `n` the new count on a grant. For these pure operands the following bounds include the lifetime of the objects.
+
+| Operation | Peak live cells | Live cells on return |
+|---|---|---|
+| Refused allocation or resize | L | L |
+| Granted allocation | L + n | L + n |
+| Granted resize | L + n | L + n − m |
+| Release | L | L − m |
+
+The [source model](../LeanC/AllocationUsage.lean) charges the guard and decision on either path. Success also pays for the count operands, conversion, scaling and reserve. Resize includes length selection, a read and write per copied byte and release. Reserve and release each cost one abstract operation. A claim about allocator internals requires a separate model.
+
+The [source example](../Examples/SourceAllocation.lean) uses requested cells as its size measure. With the identity capacity, Lean proves constant work for fresh allocation, a linear work bound for resize, and a linear bound on additional storage for both. It rejects that *capacity function* under a constant storage requirement. A proof that every grant fits 32 cells permits constant capacity, even with large refused requests. These are upper bounds. The rejection theorem concerns the chosen function on natural sizes and makes no lower-bound claim about a finite-width machine.
+
+[Delivery](../LeanC/Native/AllocationConstruction.lean) returns one Clight statement with its proof for every matching initial state. The library installs the allocator symbols, realizes every valid heap and supplies the input temporaries. It also proves that every admitted old size has a possible live handle. [Allocation](../Examples/NativeAdmission.lean) and [resize](../Examples/NativeResize.lean) use the same code with and without an additional event limit. [The heap program](../Examples/NativeHeap.lean) uses the delivered release. These are statement proofs. The universal expression export and the C printer remain separate obligations.
+
 ## Migration and backend obligations
 
 Code that formerly constructed `CDynamicMemoryBlock.mk` from an unsigned type, used `CVarIndex.value`, or treated `CFixedSizeMemoryBlock` as allocated should use `CHeap.allocate` and the success handle. A known count is a constant request. An unknown count comes from evaluation. The separate dynamic `CArrayType` constructors and coercions to raw pointers were removed. For `CExpr.index` on a static block, pass `Fin n` directly.

@@ -3,7 +3,7 @@ import LeanC.Clight.CompositeDeclarations
 namespace LeanC.Clight
 open IntegerModel ScalarModel ObjectModel
 
-deriving instance DecidableEq for ScalarKind, PlainMember, NativeMember
+deriving instance DecidableEq for PlainMember, NativeMember
 
 def ObjectModel.NativeMember.Valid : NativeMember → Prop
   | .arrayField _ n _ => 0 < n

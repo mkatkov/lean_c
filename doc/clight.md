@@ -331,6 +331,10 @@ The [pointer read](../LeanC/Native/CertifiedPointer.lean) starts with `CExpr.der
 
 These theorems prove an empty trace, a peak of at most `2n + 8` newly accessible bytes and zero retained bytes. The example context adds a zero-event limit. These programs take the granted path. The published AArch64 example below still has separate volatile-input and refusal paths. [Resize and remaining obligations](allocation_contract.md#compcert-memory-and-execution)
 
+### Source contracts for allocator calls
+
+[LeanC construction](allocation_contract.md#resource-proofs-before-lowering) proves the guard, growth requirements and changes in live cells. [The lowering](../LeanC/Native/AllocationConstruction.lean) restricts the integer environment to declared slots, chooses fresh result and copy temporaries and proves the resulting statement correct for every matching memory. The coverage proof installs malloc and free before constructing heap blocks. The allocation and resize examples use the delivered statements with an extra event limit. For the standard context, `fresh.deliver .nil` and `resize.deliver .nil` need no client proof about Clight. The external symbols are fixed by this harness. General linking and temporary reservation across an enclosing function remain open.
+
 ### Guarded resize
 
 [`Resize.request`](../LeanC/Native/ResizeBranch.lean) proves the outcome for an existing live allocation and a guard whose decision agrees with the allocator reply. A denied, invalid or empty request skips the operation. A grant requires linked allocation and release functions, a pointer to the original block, checked old and new counts and distinct temporary slots. The [statement](../LeanC/Native/ResizeStatement.lean) allocates a fresh block, [selects the smaller byte extent](../LeanC/Native/CopyLength.lean), [copies one byte per iteration](../LeanC/Native/CopyLoop.lean) and frees the original block. The [memory proof](../LeanC/Native/ResizeMemory.lean) gives typed readback for initialized elements of the same scalar kind in the common prefix, an uninitialized tail, permission revocation for old aliases and preservation of unrelated blocks.
@@ -405,7 +409,7 @@ These proofs fix evaluation order in the returned Clight statements. The C text 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
