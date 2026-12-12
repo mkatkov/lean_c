@@ -1,4 +1,4 @@
-import LeanC.Clight.SharedObjects
+import LeanC.Clight.Objects
 
 namespace LeanC.Clight
 open IntegerModel ScalarModel
@@ -16,23 +16,38 @@ private abbrev leZ (a b : Int) := decide (a ≤ b)
 
 inductive StaticLiteralForm where | stringStorage | tableStorage (k : IntKind)
 open StaticLiteralForm
-def literalKind (form : StaticLiteralForm) : IntKind := object_shared% "literalKind"
-def integerBytes (k : IntKind) : Int := object_shared% "integerBytes"
-def readStaticValue (k : IntKind) (t : IntTree) : Option Int := object_shared% "readStaticValue"
-def decodeStaticValue (k : IntKind) (w : String) : Option Int := object_shared% "decodeStaticValue"
-def decodeStaticValues (k : IntKind) (words : List String) : Option (List Int) := object_shared% "decodeStaticValues"
+def literalKind (form : StaticLiteralForm) : IntKind :=
+  match form with | stringStorage => u8 | tableStorage k => k
+def integerBytes (k : IntKind) : Int :=
+  scalarObjectBytes (scalarInt k)
+def readStaticValue (k : IntKind) (t : IntTree) : Option Int :=
+  match t with
+  | intLit src z => if sameN (kindNumber src) (kindNumber k) then checkInt k z else None
+  | _ => None
+def decodeStaticValue (k : IntKind) (w : String) : Option Int :=
+  bind1 (readStaticValue k) (decodeInt w)
+def decodeStaticValues (k : IntKind) (words : List String) : Option (List Int) :=
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun z => bind1 (fun zs => Some (z :: zs)) (decodeStaticValues k rest)) (decodeStaticValue k w)
 def terminateBytes (zs : List Int) := zs ++ [0]
-def storageValues (form : StaticLiteralForm) (zs : List Int) : List Int := object_shared% "storageValues"
+def storageValues (form : StaticLiteralForm) (zs : List Int) : List Int :=
+  match form with | stringStorage => terminateBytes zs | tableStorage _ => zs
 def elementCount (zs : List Int) := (zs.length : Int)
-def staticBytes (k : IntKind) (zs : List Int) : Int := object_shared% "staticBytes"
-def fitsStatic (k : IntKind) (zs : List Int) : Bool := object_shared% "fitsStatic"
-def checkStorageValues (k : IntKind) (zs : List Int) : Option (List Int) := object_shared% "checkStorageValues"
-def finishStorage (form : StaticLiteralForm) (zs : List Int) : Option (List Int) := object_shared% "finishStorage"
-def decodeStorage (form : StaticLiteralForm) (words : List String) : Option (List Int) := object_shared% "decodeStorage"
+def staticBytes (k : IntKind) (zs : List Int) : Int :=
+  zmul (integerBytes k) (elementCount zs)
+def fitsStatic (k : IntKind) (zs : List Int) : Bool :=
+  both (lessZ 0 (elementCount zs)) (leZ (staticBytes k zs) 18446744073709551615)
+def checkStorageValues (k : IntKind) (zs : List Int) : Option (List Int) :=
+  if fitsStatic k zs then Some zs else None
+def finishStorage (form : StaticLiteralForm) (zs : List Int) : Option (List Int) :=
+  checkStorageValues (literalKind form) (storageValues form zs)
+def decodeStorage (form : StaticLiteralForm) (words : List String) : Option (List Int) :=
+  bind1 (finishStorage form) (decodeStaticValues (literalKind form) words)
 
 def staticElementAt (zs : List Int) (i : Nat) := zs[i]?
 def staticElement (form : StaticLiteralForm) (words : List String) (ref : String) : Option Int :=
-  object_shared% "staticElement"
+  bind1 (fun zs => bind1 (staticElementAt zs) (decodeAddressIndex ref)) (decodeStorage form words)
 
 def storageWords (k : IntKind) (zs : List Int) := zs.map (fun z => (IntTree.intLit k z).word)
 theorem storageWords_decode (k : IntKind) (zs : List Int) (fits : ∀ z ∈ zs, InRange k z) :

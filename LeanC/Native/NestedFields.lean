@@ -1,0 +1,133 @@
+import LeanC.Native.FieldPath
+import LeanC.Native.FieldLocation
+
+namespace LeanC.Native.Aggregate
+open LeanC.Clight LeanC.Clight.ObjectModel LeanC.Clight.IntegerModel LeanC.Clight.ScalarModel
+open CompCert4Lean.Cfrontend CompCert4Lean.Cfrontend.Ctypes
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Lib.Integers
+open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def annotation (s : Selection) := selectedType s.1 s.2.2.spec
+
+variable {Γ : Type u} [CContext Γ] {S α : Type} [IsCType S] [IsCType α]
+    {base : CVarRef Γ S} {source : CExpr Γ α} {path : List Nat}
+
+/-- Walk the original expression. Keep the actual declaration at each step
+so that a child is always selected from its own parent's member list. -/
+def lowerPath (first : Selection) {β : Type} [IsCType β] : CExpr Γ β → Option (Selection × expr)
+  | .var r => some (first, localPlace (tempId r.toNat) (annotation first))
+  | @CExpr.field _ _ _ _ _ _ _ e i _ _ _ => do
+      let (p, a) ← lowerPath first e
+      let s ← child p i
+      return (s, .Efield a (tempId i) (annotation s))
+  | _ => none
+
+private theorem lowerPath_ok (p : LocalSelection base source path) (first : Selection)
+    (ok : Agrees first source) :
+    ∃ s code, lowerPath first source = some (s,code) ∧ inspect first source = some s ∧
+      resultType s = α ∧ typeof code = annotation s := by
+  induction p with
+  | here => exact ⟨_, _, rfl, rfl, ok, rfl⟩
+  | field prior i member ih =>
+    obtain ⟨parent, s, found, _, result, _⟩ := ok
+    obtain ⟨prev, code, lowered, input, _, _⟩ := ih parent
+    rw [input, Option.bind_some] at found
+    exact ⟨s, .Efield code (tempId i) (annotation s), by simp [lowerPath, lowered, found],
+      by simp [inspect, input, found], result, rfl⟩
+
+variable {rows : List Row} {ge : genv} {first s : Selection} {code : expr}
+
+/-- Lvalue semantics relative to the actual local binding. Offsets are
+Clight pointer offsets. Load permissions require a separate proof. -/
+def Located (ge : genv) (slot : Nat) (first s : Selection) (code : expr) : Prop :=
+  ∃ ofs bf, Slice s.2.2.spec bf ∧ ∀ {e : env} {b : block},
+    PTree.get (tempId slot) e = some (b, annotation first) →
+    ∀ le m, ExactLocation ge e le m code b ofs bf
+
+private theorem located_child (built : Built rows ge.genv_cenv) {slot : Nat}
+    {parent : Selection} {a : expr} {i : Nat}
+    (prior : Located ge slot first parent a)
+    (present : ∀ r ∈ parent.2.2.collect row, r ∈ rows)
+    (ty : typeof a = annotation parent) (selected : child parent i = some s)
+    (named : padding s.2.2.spec = false) :
+    (∀ r ∈ s.2.2.collect row, r ∈ rows) ∧
+      Located ge slot first s (.Efield a (tempId i) (annotation s)) := by
+  obtain ⟨v, _, member⟩ := parent
+  cases member with
+  | scalar | bits => cases selected
+  | composite u tag vol ds =>
+    obtain ⟨same, atIndex, deps⟩ := lookup_exact (vol || v) ds i s selected
+    have declared := present (row u tag ds) (List.mem_append_right _ (.head _))
+    refine ⟨fun r h => present r (List.mem_append_left _ (deps _ h)), ?_⟩
+    obtain ⟨ofs, bf, shape, loc⟩ := prior
+    change bf = .Full at shape
+    subst bf
+    have index : (row u tag ds).2.2[i]? = some (⟨s.2.2.spec, s.2.2.valid⟩ : CheckedMember) := atIndex
+    obtain ⟨_, off, slice, bits, place⟩ := built.field declared index named (v := vol || v) ty
+    refine ⟨Ptrofs.add ofs (Ptrofs.repr off), slice, bits, ?_⟩
+    intro e b binding le m
+    unfold annotation
+    rw [same]
+    exact place (loc binding le m)
+
+theorem path_location (p : LocalSelection base source path) (built : Built rows ge.genv_cenv)
+    (present : ∀ r ∈ first.2.2.collect row, r ∈ rows) (whole : Slice first.2.2.spec .Full)
+    (ok : Agrees first source) (lowered : lowerPath first source = some (s,code)) :
+    (∀ r ∈ s.2.2.collect row, r ∈ rows) ∧ Located ge base.toNat first s code := by
+  induction p generalizing s code with
+  | here =>
+    cases lowered
+    exact ⟨present, Ptrofs.zero, .Full, whole, fun found le m => exact_local ge _ le m found⟩
+  | field prior i member ih =>
+    obtain ⟨parent, cur, found, _, _, named⟩ := ok
+    obtain ⟨prev, a, h, input, _, ty⟩ := lowerPath_ok prior first parent
+    rw [input, Option.bind_some] at found
+    obtain ⟨deps, loc⟩ := ih parent h
+    simp [lowerPath, h, found] at lowered
+    obtain ⟨rfl, rfl⟩ := lowered
+    exact located_child built loc deps ty found named
+
+variable {fs : List Type} {u' v : Bool} {tag : Nat} {ds : MemberEncodings fs}
+
+/-- Both target outputs are computed from the source declaration and the
+original path. A surrounding function can allocate the local in any
+duplicate-free frame and use the result at any matching binding. -/
+structure PathCorrect (base : CVarRef Γ S) (source : CExpr Γ α) (path : List Nat)
+    (u' : Bool) (tag : Nat) (v : Bool) (ds : MemberEncodings fs)
+    (ce : composite_env) (out : Selection × expr) : Prop where
+  original : LocalSelection base source path
+  agrees : Agrees (root u' tag v ds) source
+  registration : Built (declarations u' tag ds) ce
+  lowering : lowerPath (root u' tag v ds) source = some out
+  sourceType : resultType out.1 = α
+  targetType : typeof out.2 = annotation out.1
+  exact : ∀ ge : genv, ge.genv_cenv = ce →
+    Located ge base.toNat (root u' tag v ds) out.1 out.2
+
+def certifyPath (u' : Bool) (tag : Nat) (v : Bool) (ds : MemberEncodings fs)
+    (p : LocalSelection base source path) (ok : Agrees (root u' tag v ds) source)
+    (unique : UniqueTags (declarations u' tag ds) := by decide) :
+    { out : composite_env × (Selection × expr) //
+      PathCorrect base source path u' tag v ds out.1 out.2 } := by
+  let ce := register u' tag ds unique
+  have h := lowerPath_ok p _ ok
+  let selected := lowerPath (root u' tag v ds) source
+  have present : selected.isSome := by obtain ⟨_, _, eq, _⟩ := h; simp [selected, eq]
+  let out := selected.get present
+  have eq : lowerPath (root u' tag v ds) source = some out := (Option.some_get present).symm
+  refine ⟨(ce.val,out), p, ok, ce.property, eq, ?_, ?_, ?_⟩
+  · obtain ⟨s, a, found, _, result, _⟩ := h
+    exact (Option.some.inj (found.symm.trans eq)) ▸ result
+  · obtain ⟨s, a, found, _, _, ty⟩ := h
+    exact (Option.some.inj (found.symm.trans eq)) ▸ ty
+  · intro ge same
+    have built : Built (declarations u' tag ds) ge.genv_cenv := same.symm ▸ ce.property
+    exact (path_location (first := root u' tag v ds) p built (fun _ h => List.mem_eraseDups.mpr h) rfl ok eq).2
+
+end LeanC.Native.Aggregate

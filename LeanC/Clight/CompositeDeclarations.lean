@@ -22,20 +22,47 @@ inductive NativeMember where
   | compositeField (isUnion : Bool) (tag : Nat) (vol : Bool)
   | bitField (k : IntKind) (w : Nat) (vol padding : Bool)
 open NativeMember IntKind ScalarKind
-def readCompositeRole (c tag : Nat) : Option NativeMember := object_shared% "readCompositeRole"
-def bitCarrierOK (k : IntKind) : Bool := object_shared% "bitCarrierOK"
-def bitWidthOK (k : IntKind) (w : Nat) (padding : Bool) : Bool := object_shared% "bitWidthOK"
-def signedBitKind (k : IntKind) : IntKind := object_shared% "signedBitKind"
-def bitResultKind (k : IntKind) (w : Nat) : IntKind := object_shared% "bitResultKind"
-def readBitTag (role : Nat) (k : ScalarKind) (w : Nat) : Option NativeMember := object_shared% "readBitTag"
-def readBitWidth (role tag w : Nat) : Option NativeMember := object_shared% "readBitWidth"
-def readScalarPayload (header payload : String) : Option NativeMember := object_shared% "readScalarPayload"
+def readCompositeRole (c tag : Nat) : Option NativeMember :=
+  if sameN c 83 then Some (compositeField false tag false) else
+  if sameN c 115 then Some (compositeField false tag true) else
+  if sameN c 85 then Some (compositeField true tag false) else
+  if sameN c 117 then Some (compositeField true tag true) else None
+def bitCarrierOK (k : IntKind) : Bool :=
+  match k with | s64 | u64 => false | _ => true
+def bitWidthOK (k : IntKind) (w : Nat) (padding : Bool) : Bool :=
+  both (bitCarrierOK k) (both (leZ (toZ w) (width k)) (either padding (lessZ 0 (toZ w))))
+def signedBitKind (k : IntKind) : IntKind :=
+  match k with | u8 => s8 | u16 => s16 | u32 => s32 | u64 => s64 | _ => k
+def bitResultKind (k : IntKind) (w : Nat) : IntKind :=
+  if lessZ (toZ w) (width k) then signedBitKind k else k
+def readBitTag (role : Nat) (k : ScalarKind) (w : Nat) : Option NativeMember :=
+  match k with
+  | scalarFloat _ => None
+  | scalarInt i =>
+      if sameN role 66 then (if bitWidthOK i w false then Some (bitField i w false false) else None) else
+      if sameN role 98 then (if bitWidthOK i w false then Some (bitField i w true false) else None) else
+      if sameN role 80 then (if bitWidthOK i w true then Some (bitField i w false true) else None) else
+      if sameN role 112 then (if bitWidthOK i w true then Some (bitField i w true true) else None) else None
+
+def readBitWidth (role tag w : Nat) : Option NativeMember :=
+  bind1 (fun k => readBitTag role k w) (scalarCastTag tag)
+def readScalarPayload (header payload : String) : Option NativeMember :=
+  match letters payload with
+  | nil => bind1 (fun d => Some (scalarField d)) (decodeMember header)
+  | _ => None
 def readMemberPayload (role tag : Nat) (header payload : String) : Option NativeMember :=
-  object_shared% "readMemberPayload"
-def decodeNativeMember (header payload : String) : Option NativeMember := object_shared% "decodeNativeMember"
+  if either (sameN role 70) (sameN role 86) then readScalarPayload header payload
+  else bind1 (readBitWidth role tag) (decodeAddressIndex payload)
+def decodeNativeMember (header payload : String) : Option NativeMember :=
+  match letters header with
+  | c :: nil => bind1 (readCompositeRole (byteCode c)) (decodeAddressIndex payload)
+  | role :: tag :: nil => readMemberPayload (byteCode role) (byteCode tag) header payload
+  | _ => None
 def decodeMemberPair (p : String × String) := decodeNativeMember p.1 p.2
 def decodeNativeMembers (words : List (String × String)) : Option (List NativeMember) :=
-  object_shared% "decodeNativeMembers"
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun d => bind1 (fun ds => Some (d :: ds)) (decodeNativeMembers rest)) (decodeMemberPair w)
 
 end ObjectModel
 
@@ -141,7 +168,7 @@ private theorem scalar_member_decode (d : ScalarMemberDecl) :
     String.toList_ofList]
   cases v <;> exact h
 
-private theorem bit_width_agrees (c : CBitfieldCarrier α) (w : Nat) (p : Bool) :
+theorem bit_width_agrees (c : CBitfieldCarrier α) (w : Nat) (p : Bool) :
     bitWidthOK (.ofCType c.size c.signed) w p = c.widthOK w p := by
   obtain ⟨sz, s, v, h⟩ := c
   have w8 : ((w : Int) ≤ 8) ↔ w ≤ 8 := by omega
@@ -205,14 +232,27 @@ structure CompositeEncoding where
   members : List (String × String)
   deriving DecidableEq
 
+/-- Visit nested declarations before their uses. The Clight lowering and
+the legacy word encoder share the same traversal of the source fields. -/
+abbrev MemberEncodings.Visitor (R : Type) :=
+  {fields : List Type} → Bool → Nat → MemberEncodings fields → R
+
 mutual
-def MemberEncoding.dependencies : MemberEncoding α → List CompositeEncoding
+def MemberEncoding.collect {R : Type} (visit : MemberEncodings.Visitor R) :
+    MemberEncoding α → List R
   | .scalar _ | .bits .. => []
-  | .composite u tag _ ds => ds.dependencies ++ [⟨u, slotWord tag, ds.words⟩]
-def MemberEncodings.dependencies : MemberEncodings fs → List CompositeEncoding
+  | .composite u tag _ ds => ds.collect visit ++ [visit u tag ds]
+def MemberEncodings.collect {R : Type} (visit : MemberEncodings.Visitor R) :
+    MemberEncodings fs → List R
   | .nil => []
-  | .cons d ds => d.dependencies ++ ds.dependencies
+  | .cons d ds => d.collect visit ++ ds.collect visit
 end
+
+def CompositeEncoding.encode : MemberEncodings.Visitor CompositeEncoding :=
+  fun u tag ds => ⟨u, slotWord tag, ds.words⟩
+
+def MemberEncoding.dependencies (d : MemberEncoding α) := d.collect CompositeEncoding.encode
+def MemberEncodings.dependencies (ds : MemberEncodings fs) := ds.collect CompositeEncoding.encode
 
 /-- Register the dependencies of the original declaration before the declaration itself.
 Identical definitions can occur at several fields. Distinct definitions that claim

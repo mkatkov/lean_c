@@ -1,4 +1,4 @@
-import LeanC.Clight.SharedObjects
+import LeanC.Clight.Objects
 
 namespace LeanC.Clight
 open IntegerModel ScalarModel
@@ -24,34 +24,61 @@ private abbrev zeroZ (a : Int) := decide (a = 0)
 
 inductive PlainMember where | plainMember (k : ScalarKind) (vol : Bool)
 open PlainMember
-def memberKind (d : PlainMember) : ScalarKind := object_shared% "memberKind"
-def memberVolatile (d : PlainMember) : Bool := object_shared% "memberVolatile"
-def readMemberTag (role : Nat) (k : ScalarKind) : Option PlainMember := object_shared% "readMemberTag"
-def decodeMember (w : String) : Option PlainMember := object_shared% "decodeMember"
-def decodeMembers (words : List String) : Option (List PlainMember) := object_shared% "decodeMembers"
-def memberBytes (d : PlainMember) : Int := object_shared% "memberBytes"
-def alignUp (pos size : Int) : Int := object_shared% "alignUp"
-def memberBits (d : PlainMember) : Int := object_shared% "memberBits"
-def afterPlainMember (pos : Int) (d : PlainMember) : Int := object_shared% "afterPlainMember"
-def structEnd (pos : Int) (ds : List PlainMember) : Int := object_shared% "structEnd"
-def largestMember (ds : List PlainMember) (initial : Int) : Int := object_shared% "largestMember"
-def schemaAlignment (ds : List PlainMember) : Int := object_shared% "schemaAlignment"
-def schemaBytes (isUnion : Bool) (ds : List PlainMember) : Int := object_shared% "schemaBytes"
-def memberPosition (isUnion : Bool) (prior : List PlainMember) (d : PlainMember) : Int := object_shared% "memberPosition"
+def memberKind (d : PlainMember) : ScalarKind :=
+  match d with | plainMember k _ => k
+def memberVolatile (d : PlainMember) : Bool :=
+  match d with | plainMember _ v => v
+def readMemberTag (role : Nat) (k : ScalarKind) : Option PlainMember :=
+  if sameN role 70 then Some (plainMember k false) else
+  if sameN role 86 then Some (plainMember k true) else None
+def decodeMember (w : String) : Option PlainMember :=
+  match letters w with
+  | role :: tag :: nil => bind1 (readMemberTag (byteCode role)) (scalarCastTag (byteCode tag))
+  | _ => None
+def decodeMembers (words : List String) : Option (List PlainMember) :=
+  match words with
+  | nil => Some nil
+  | w :: rest => bind1 (fun d => bind1 (fun ds => Some (d :: ds)) (decodeMembers rest)) (decodeMember w)
+def memberBytes (d : PlainMember) : Int :=
+  scalarObjectBytes (memberKind d)
+def alignUp (pos size : Int) : Int :=
+  zmul (floorDiv (zsub (zadd pos size) 1) size) size
+def memberBits (d : PlainMember) : Int :=
+  zmul (memberBytes d) 8
+def afterPlainMember (pos : Int) (d : PlainMember) : Int :=
+  zadd (alignUp pos (memberBits d)) (memberBits d)
+def structEnd (pos : Int) (ds : List PlainMember) : Int :=
+  match ds with | nil => pos | d :: rest => structEnd (afterPlainMember pos d) rest
+def largestMember (ds : List PlainMember) (initial : Int) : Int :=
+  match ds with | nil => initial | d :: rest => maxZ (memberBytes d) (largestMember rest initial)
+def schemaAlignment (ds : List PlainMember) : Int :=
+  largestMember ds 1
+def schemaBytes (isUnion : Bool) (ds : List PlainMember) : Int :=
+  alignUp (if isUnion then largestMember ds 0 else floorDiv (zadd (structEnd 0 ds) 7) 8) (schemaAlignment ds)
+def memberPosition (isUnion : Bool) (prior : List PlainMember) (d : PlainMember) : Int :=
+  floorDiv (alignUp (if isUnion then 0 else structEnd 0 prior) (memberBits d)) 8
 def memberPrefix (ds : List PlainMember) (i : Nat) := ds.take i
 def memberSlot (ds : List PlainMember) (i : Nat) := ds[i]?
 def projectionFits (isUnion : Bool) (ds : List PlainMember) (d : PlainMember) (ofs : Int) : Bool :=
-  object_shared% "projectionFits"
+  both (leZ 0 ofs) (both (lessZ 0 (memberBytes d))
+    (both (leZ (zadd ofs (memberBytes d)) (schemaBytes isUnion ds))
+    (both (zeroZ (zmod ofs (memberBytes d))) (both (zeroZ (zmod (schemaAlignment ds) (memberBytes d)))
+    (leZ (schemaBytes isUnion ds) 18446744073709551616)))))
 inductive PlainProjection where | plainProjection (k : ScalarKind) (vol : Bool) (ofs : Int)
 open PlainProjection
 def projectionAt (isUnion parentVol : Bool) (ds : List PlainMember) (d : PlainMember) (ofs : Int) :
-    Option PlainProjection := object_shared% "projectionAt"
+    Option PlainProjection :=
+  if projectionFits isUnion ds d ofs then Some (plainProjection (memberKind d) (either (memberVolatile d) parentVol) ofs)
+  else None
 def projectMember (isUnion parentVol : Bool) (ds : List PlainMember) (i : Nat) (d : PlainMember) :
-    Option PlainProjection := object_shared% "projectMember"
+    Option PlainProjection :=
+  projectionAt isUnion parentVol ds d (memberPosition isUnion (memberPrefix ds i) d)
 def projectSlot (isUnion parentVol : Bool) (ds : List PlainMember) (i : Nat) :
-    Option PlainProjection := object_shared% "projectSlot"
+    Option PlainProjection :=
+  bind1 (projectMember isUnion parentVol ds i) (memberSlot ds i)
 def decodeProjection (isUnion parentVol : Bool) (words : List String) (ref : String) :
-    Option PlainProjection := object_shared% "decodeProjection"
+    Option PlainProjection :=
+  bind1 (fun ds => bind1 (projectSlot isUnion parentVol ds) (decodeAddressIndex ref)) (decodeMembers words)
 end ObjectModel
 
 open ObjectModel

@@ -21,12 +21,26 @@ inductive FieldRead where
   | sliceRead (k : IntKind) (w : Nat)
 open FieldRead
 
-def fieldReadOf (m : NativeMember) : Option FieldRead := object_shared% "fieldReadOf"
-def resultOfRead (r : FieldRead) : ScalarKind := object_shared% "resultOfRead"
-def windowBase (signed : Bool) (w : Int) : Int := object_shared% "windowBase"
-def windowValue (signed : Bool) (w x : Int) : Int := object_shared% "windowValue"
-def sliceInputOK (k : IntKind) (w : Nat) (pos raw : Int) : Bool := object_shared% "sliceInputOK"
-def readFieldValue (r : FieldRead) (pos raw : Int) : Option Int := object_shared% "readFieldValue"
+def fieldReadOf (m : NativeMember) : Option FieldRead :=
+  match m with
+  | scalarField (plainMember k false) => Some (plainRead k)
+  | bitField k w false false => if bitWidthOK k w false then Some (sliceRead k w) else None
+  | _ => None
+def resultOfRead (r : FieldRead) : ScalarKind :=
+  match r with | plainRead k => k | sliceRead k w => scalarInt (bitResultKind k w)
+def windowBase (signed : Bool) (w : Int) : Int :=
+  if signed then zneg (shiftScale (zsub w 1)) else 0
+def windowValue (signed : Bool) (w x : Int) : Int :=
+  zadd (zmod (zsub x (windowBase signed w)) (shiftScale w)) (windowBase signed w)
+def sliceInputOK (k : IntKind) (w : Nat) (pos raw : Int) : Bool :=
+  both (bitWidthOK k w false) (both (leZ 0 pos) (both (leZ (zadd pos (toZ w)) (width k))
+    (both (leZ 0 raw) (lessZ raw (span k)))))
+def readFieldValue (r : FieldRead) (pos raw : Int) : Option Int :=
+  match r with
+  | plainRead (scalarInt k) => if zeroZ pos then checkInt k raw else None
+  | plainRead (scalarFloat f) => if zeroZ pos then checkInt (floatBitsKind f) raw else None
+  | sliceRead k w => if sliceInputOK k w pos raw then
+      Some (windowValue (lessZ (lowerBound k) 0) (toZ w) (floorDiv raw (shiftScale pos))) else None
 
 /-- A scalar carries an initialized value; a packed field carries the unsigned
     bits of its storage unit and its checked position within that unit. -/

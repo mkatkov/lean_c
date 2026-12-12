@@ -1,5 +1,4 @@
-import LeanC.Clight.FieldReads
-import LeanC.Clight.StaticLiterals
+import LeanC.Clight.SharedAggregates
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
