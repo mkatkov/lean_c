@@ -40,8 +40,7 @@ def emitString (s : String) : String := String.mk ('"' :: s.toUTF8.data.toList.f
 /-- Intrinsically typed C literal. Equality proofs are trailing `α = …` args
 so `rfl` discharges them at use sites.
 NOTE (universe): `α : Type` (i.e. `Type 0`), not `Type u` — the scalar and static-block
-indices used here live in `Type 0`. The current `CStructType` representation
-lives in a higher universe. -/
+indices used here live in `Type 0`. -/
 inductive CLiteral (α : Type) [IsCType α] where
 | intLit   : (sz : CIntSize) → (sgn : Bool) → (v : Int) → α = CIntType sz sgn → CLiteral α
 | charLit  : (v : UInt8) → α = CCharType Unit → CLiteral α

@@ -52,6 +52,16 @@ section
 open Clight Clight.IntegerModel Clight.IntegerModel.IntKind
 variable {Γ : Type} [CContext Γ] {Input : Type} {env : Input → IntegerBindings}
 
+/-- The public operator and the checked word agree on byte multiplication's result type. -/
+example (byte : CExpr Γ CUInt8Type) : CExpr Γ CInt32Type := .binop CMulOp.mul byte byte
+example (byte : CExpr Γ CUInt8Type) : True := by
+  fail_if_success have _ : CExpr Γ CUInt8Type := .binop CMulOp.mul byte byte
+  trivial
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) u8 20).ring .productOp
+      (CheckedInteger.literal u8 20)).term.tree.word = some 400 :=
+  ((CheckedInteger.literal u8 20).ring .productOp (CheckedInteger.literal u8 20)).word_correct.2.2 x
+
 /-- This narrowing crosses the signed boundary. Widening must retain the sign. -/
 example (x : Input) :
     let a := (CheckedInteger.literal (Γ := Γ) (env := env) u64 255).cast s8
@@ -367,11 +377,16 @@ example : emitExpr pairField0 = "x0.f0" := rfl
 namespace AggregateProjection
 open LeanC.Clight
 
-private def flag : ScalarMemberDecl := ⟨.integer .character, false⟩
+private abbrev Fields := [CCharType Unit, CInt32Type]
+private def record : CStructType Fields (some 3) :=
+  (CStructType.cons (CCharType Unit) (CStructType.cons CInt32Type .nil)).named 3
+private def alternatives : CUnionType Fields (some 3) :=
+  .mk (.cons (CCharType Unit) (.cons CInt32Type .nil))
 private def counter : ScalarMemberDecl := ⟨.integer (.fixed .s32), false⟩
-private def sample (isUnion : Bool) : AggregateDecl := ⟨3, isUnion, [flag, counter]⟩
+private def sample (isUnion : Bool) : AggregateDecl :=
+  if isUnion then .ofUnion alternatives else .ofStruct record
 private def second (isUnion : Bool) : AggregateMemberRef (sample isUnion) counter :=
-  (sample isUnion).member ⟨1, by change 1 < 2; decide⟩ (by cases isUnion <;> decide)
+  by cases isUnion <;> exact ⟨1, rfl, by decide⟩
 private def base : CVarRef (ScopedDraft [DeclaredAggregate (sample false) true]) (DeclaredAggregate (sample false) true) :=
   ⟨0, rfl⟩
 
@@ -389,6 +404,23 @@ example (r : AggregateMemberRef (sample false) ⟨.integer (.fixed .u8), false�
   exact (by decide : some counter.word ≠ some (ScalarMemberDecl.word ⟨.integer (.fixed .u8), false⟩)) tags
 example : ¬ HasStructField (DeclaredAggregate (sample false) false) 2 CInt32Type :=
   fun h => by have bad := h.declared; contradiction
+
+private abbrev Inner := CStructType Fields (some 3)
+private abbrev Choice := CUnionType [Inner, CUInt16Type] (some 4)
+private def choice : Choice := .mk (.cons Inner (.cons CUInt16Type .nil))
+private abbrev Outer := CStructType [CUInt8Type, Choice] (some 5)
+private def outer : Outer := (CStructType.cons CUInt8Type (CStructType.cons Choice .nil)).named 5
+
+-- Each projection uses the actual declaration that determined the type of its base.
+example (x : CExpr (ScopedDraft [Outer]) Outer) : CExpr (ScopedDraft [Outer]) CInt32Type :=
+  record.field (choice.field (outer.field x 1) 0) 1
+
+example (x : CExpr (ScopedDraft [Inner]) Inner) : CExpr (ScopedDraft [Inner]) CInt32Type :=
+  by
+    let i : Fin 2 := ⟨1, by decide⟩
+    exact ((AggregateDecl.ofStruct record).member i).structExpr record x
+
+example : DeclaredAggregate (.ofStruct record) false = Inner := rfl
 end AggregateProjection
 
 namespace StaticLiteralStorage

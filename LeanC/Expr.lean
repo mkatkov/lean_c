@@ -72,6 +72,11 @@ def ValidCast.targetName {α β} : ValidCast α β → String
 class CFieldTypes (S : Type) where
   fieldType : Nat → Option Type
 
+instance (fields : List Type) (tag : Option Nat) : CFieldTypes (CStructType fields tag) where
+  fieldType i := fields[i]?
+instance (fields : List Type) (tag : Option Nat) : CFieldTypes (CUnionType fields tag) where
+  fieldType i := fields[i]?
+
 class HasStructField (S : Type) (idx : Nat) (α : Type) [CFieldTypes S] : Prop where
   declared : CFieldTypes.fieldType S idx = some α
 
@@ -104,6 +109,19 @@ inductive CExpr (Γ : Type v) [CContext Γ] : (α : Type) → [IsCType α] → T
 | call  {α : Type} [IsCType α] :
     (fname : String) → (argStrs : List String) →
     (argTime argMem declaredTime declaredMem : Nat → Nat) → CExpr Γ α
+
+/-- Project an ordinary field using the member list of the original declaration. -/
+def CStructType.field {ts : List Type} {tag : Option Nat} (_ : CStructType ts tag) {Γ : Type v} [CContext Γ]
+    (base : CExpr Γ (CStructType ts tag)) (i : Nat) {α : Type} [IsCType α]
+    (member : ts[i]? = some α := by rfl) : CExpr Γ α :=
+  letI : HasStructField (CStructType ts tag) i α := ⟨member⟩
+  .field base i
+
+def CUnionType.field {ts : List Type} {tag : Option Nat} (_ : CUnionType ts tag) {Γ : Type v} [CContext Γ]
+    (base : CExpr Γ (CUnionType ts tag)) (i : Nat) {α : Type} [IsCType α]
+    (member : ts[i]? = some α := by rfl) : CExpr Γ α :=
+  letI : HasStructField (CUnionType ts tag) i α := ⟨member⟩
+  .field base i
 
 /-- Untyped argument syntax used by `mkCallWithRaw` to render arguments and
 compute their modeled costs. Direct `CExpr.call` construction accepts the
@@ -249,10 +267,8 @@ example {Γ : Type v} [CContext Γ]
     CExpr Γ (CIntType .I32 true) :=
   CExpr.unop (Op := CNotOp) .not e
 
-/-- `-x` preserves (signed or unsigned input stays same type). -/
-example {Γ : Type v} [CContext Γ]
-    {α : Type} [IsCType α] [IsIntegerType α]
-    (e : CExpr Γ α) : CExpr Γ α :=
+/-- Unary minus promotes a byte before negation. -/
+example {Γ : Type v} [CContext Γ] (e : CExpr Γ CUInt8Type) : CExpr Γ CInt32Type :=
   CExpr.unop (Op := CNegOp) .neg e
 
 end LeanC

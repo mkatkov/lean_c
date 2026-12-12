@@ -160,13 +160,27 @@ inductive CBitfield (α :Type ) [IsIntegerType α] (n:Nat) where
 instance {α : Type} {n : Nat } [IsIntegerType α] : IsStructType (CBitfield α n) where
  isStructType := True
 
-inductive CStructType : (List (Type u)) -> Type (u+1) where
-  | nil : CStructType []
-  | cons {τs : List (Type u)}
-     (τ : Type u ) [IsStructType τ]
-     (_: CStructType τs ): CStructType (τ :: τs)
+structure CStructType (τs : List (Type u)) (tag : Option Nat := none) : Type where
+  private ofMembers ::
+  members : CMemberWitnesses IsStructType τs
 
-instance {α : List Type}: IsCType (CStructType α) where
+@[match_pattern] def CStructType.nil : CStructType ([] : List (Type u)) := ⟨PUnit.unit⟩
+@[match_pattern] def CStructType.cons {τs : List (Type u)} (τ : Type u) [h : IsStructType τ] (tail : CStructType τs) :
+    CStructType (τ :: τs) := ⟨h, tail.members⟩
+
+@[elab_as_elim, induction_eliminator]
+def CStructType.inductionOnMembers {motive : {ts : List (Type u)} → CStructType ts → Sort v}
+    (nil : motive .nil)
+    (cons : ∀ {ts : List (Type u)} (t : Type u) [IsStructType t] (rest : CStructType ts),
+      motive rest → motive (.cons t rest)) {ts : List (Type u)} (decl : CStructType ts) : motive decl :=
+  match ts, decl with
+  | [], ⟨.unit⟩ => nil
+  | t :: ts, ⟨⟨w, tail⟩⟩ => @cons ts t w ⟨tail⟩ (CStructType.inductionOnMembers nil cons ⟨tail⟩)
+
+def CStructType.named {τs : List (Type u)} (d : CStructType τs old) (tag : Nat) : CStructType τs (some tag) :=
+  ⟨d.members⟩
+
+instance {α : List (Type u)} {tag : Option Nat} : IsCType (CStructType α tag) where
   isCType := True
 
 example :CStructType [CUInt32Type] := CStructType.cons CUInt32Type CStructType.nil
@@ -174,9 +188,13 @@ example :CStructType [CUInt32Type] := CStructType.cons CUInt32Type CStructType.n
 -- example :CStructType [CVoidType, CUInt32Type] := CStructType.cons CVoidType (CStructType.cons CUInt32Type CStructType.nil )
 
 /-- CUnion is similat to CStruct Type-/
-inductive CUnionType (α: List Type) where
-  | mk : CVarScope α → CUnionType α
-instance {α: List Type} : IsCType (CUnionType α) where
+inductive CUnionType (α : List (Type u)) (tag : Option Nat := none) where
+  | mk : CVarScope α → CUnionType α tag
+
+def CUnionType.named {τs : List (Type u)} (d : CUnionType τs old) (tag : Nat) : CUnionType τs (some tag) :=
+  match d with | .mk fields => .mk fields
+
+instance {α : List (Type u)} {tag : Option Nat} : IsCType (CUnionType α tag) where
   isCType := True
 
 /-- CFunction represents a C function type.
@@ -191,7 +209,7 @@ instance (arg_types : CVarScope γ) (elipses : Bool) (ret_type : Type u) [IsCFun
   isPointedCType := True
 
 example := CVarScope.nil
-example := CVarScope []
+example := CVarScope ([] : List Type)
 example : CVarScope [CFloatType CFloatSize.F64] := CVarScope.cons (CFloatType .F64) CVarScope.nil
 example : CVarScope [CTypeQualificationVolatile CInt32Type, CFloatType CFloatSize.F64] := CVarScope.cons
   (CTypeQualificationVolatile CInt32Type) (CVarScope.cons

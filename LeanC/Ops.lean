@@ -6,9 +6,8 @@ import LeanC.Values
 # Operators — per-operation types + grouping classes (open extension)
 
 Each operator is a distinct Lean type. Its signature determines the result
-index from the operand type. Built-in addition promotes 8- and 16-bit
-integer operands to signed I32 on the selected target. I32/U32 and I64/U64
-addition retain their type. Comparisons and logical operators produce I32.
+index from the operand type. Built-in fixed-width arithmetic, bitwise and shift operators promote 8- and
+16-bit integers to signed I32. I32/U32 and I64/U64 retain their type. Comparisons and logical operators produce I32.
 
 An extension can register a new operator and signature. The checked Clight
 interface additionally requires a semantic rule for its operands and result.
@@ -42,8 +41,15 @@ instance : IsArithUnOp CNegOp where emitUn | .neg => "-"
 instance : IsLogicUnOp CNotOp where emitUn | .not => "!"
 instance : IsBitUnOp CBnotOp where emitUn | .bnot => "~"
 
+/-- The selected Clight target promotes 8- and 16-bit integers to signed I32. -/
+abbrev PromotedInteger (sz : CIntSize) (signed : Bool) :=
+  match sz with
+  | .I8 | .I16 => CInt32Type
+  | .I32 => CIntType .I32 signed
+  | .I64 => CIntType .I64 signed
+
 /-- Typing rule for unary operators: `Op` maps `In` to `Out`. -/
-class UnOpSig (Op In Out : Type) where
+class UnOpSig (Op In : Type) (Out : outParam Type) where
 
 instance : UnOpSig CNegOp (CFloatType .F32) (CFloatType .F32) where
 instance : UnOpSig CNegOp (CFloatType .F64) (CFloatType .F64) where
@@ -53,8 +59,8 @@ instance (fmt : BinaryFloatFormat) : UnOpSig CNegOp (CFloatType fmt.size) (CFloa
   cases fmt <;> simp only [BinaryFloatFormat.size] <;> infer_instance
 instance (fmt : BinaryFloatFormat) : UnOpSig CNotOp (CFloatType fmt.size) (CIntType .I32 true) := by
   cases fmt <;> simp only [BinaryFloatFormat.size] <;> infer_instance
-instance [IsIntegerType α] : UnOpSig CNegOp α α where
-instance [IsIntegerType α] : UnOpSig CBnotOp α α where
+instance : UnOpSig CNegOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : UnOpSig CBnotOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : UnOpSig CNotOp α (CIntType .I32 true) where
 
 /-- Emit (generic over `Op`). Keeps old `emitUnOp op` call shape. -/
@@ -109,9 +115,9 @@ instance : IsCBinOp CLorOp where emitBin | .lor => "||"
 class IsArithBinOp (Op : Type) extends IsCBinOp Op where
 /-- Group: comparison (`< <= ==`, return signed int). -/
 class IsCmpBinOp (Op : Type) extends IsCBinOp Op where
-/-- Group: bitwise (`& | ^`, preserve type). -/
+/-- Group: bitwise (`& | ^`, integer promotions). -/
 class IsBitwiseBinOp (Op : Type) extends IsCBinOp Op where
-/-- Group: shift (`<< >>`, preserve type). -/
+/-- Group: shift (`<< >>`, promoted left operand). -/
 class IsShiftBinOp (Op : Type) extends IsCBinOp Op where
 /-- Group: logic (`&& ||`, return signed int). -/
 class IsLogicBinOp (Op : Type) extends IsCBinOp Op where
@@ -139,32 +145,20 @@ instance : IsLogicBinOp CLorOp where emitBin | .lor => "||"
 Checked mixed addition inserts the required conversions at construction. -/
 class BinOpSig (Op In : Type) (Out : outParam Type) where
 
-/-- CompCert's 32-bit int represents all values of narrower integer operands. -/
-instance {signed} : BinOpSig CAddOp (CIntType .I8 signed) CInt32Type where
-instance {signed} : BinOpSig CAddOp (CIntType .I16 signed) CInt32Type where
-instance {signed} : BinOpSig CAddOp (CIntType .I32 signed) (CIntType .I32 signed) where
-instance {signed} : BinOpSig CAddOp (CIntType .I64 signed) (CIntType .I64 signed) where
-instance [IsIntegerType α] : BinOpSig CSubOp α α where
-instance [IsIntegerType α] : BinOpSig CMulOp α α where
-instance [IsIntegerType α] : BinOpSig CDivOp α α where
-instance [IsIntegerType α] : BinOpSig CModOp α α where
+instance : BinOpSig CAddOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CSubOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CMulOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CDivOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CModOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : BinOpSig CLtOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CLeOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CEqOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CGeOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CGtOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CNeOp α (CIntType .I32 true) where
-instance [IsIntegerType α] : BinOpSig CAndOp α α where
-instance [IsIntegerType α] : BinOpSig COrOp α α where
-instance [IsIntegerType α] : BinOpSig CXorOp α α where
-/-- A shift inherits the promoted left operand's type. Its count can be
-represented at a different width. -/
-abbrev PromotedInteger (sz : CIntSize) (signed : Bool) :=
-  match sz with
-  | .I8 | .I16 => CInt32Type
-  | .I32 => CIntType .I32 signed
-  | .I64 => CIntType .I64 signed
-
+instance : BinOpSig CAndOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig COrOp (CIntType sz signed) (PromotedInteger sz signed) where
+instance : BinOpSig CXorOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance : BinOpSig CShlOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance : BinOpSig CShrOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : BinOpSig CLandOp α (CIntType .I32 true) where

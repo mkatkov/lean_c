@@ -84,14 +84,23 @@ theorem words_decode (ds : List ScalarMemberDecl) : decodeMembers (ds.map word) 
   | cons d ds ih => simp only [List.map_cons, decodeMembers, word_decodes, Model.bind1, ih]
 end ScalarMemberDecl
 
-/-- A nominal declaration. The tag, kind and member table participate in the expression type. -/
+/-- CompCert metadata. The native struct or union supplies its tag and member list. -/
 structure AggregateDecl where
   tag : Nat
   isUnion : Bool
   members : List ScalarMemberDecl
 
-inductive DeclaredAggregate (a : AggregateDecl) (vol : Bool) : Type where | mk
-instance : IsCType (DeclaredAggregate a vol) := ⟨True⟩
+/-- Compatibility name for the original tagged struct or union as an expression type. -/
+def DeclaredAggregate (a : AggregateDecl) (vol : Bool) : Type :=
+  let fields := a.members.map (ScalarMemberDecl.type false)
+  if a.isUnion then
+    if vol then CTypeQualificationVolatile (CUnionType fields (some a.tag)) else CUnionType fields (some a.tag)
+  else
+    if vol then CTypeQualificationVolatile (CStructType fields (some a.tag)) else CStructType fields (some a.tag)
+
+instance : IsCType (DeclaredAggregate a vol) := by
+  unfold DeclaredAggregate; dsimp only; split <;> split <;> infer_instance
+
 instance : CFieldTypes (DeclaredAggregate a vol) where
   fieldType i := a.members[i]?.map (ScalarMemberDecl.type vol)
 
@@ -150,4 +159,68 @@ theorem projection_decodes (r : AggregateMemberRef a d) (vol : Bool) :
   rw [if_pos r.fits] <;> rfl
 end AggregateMemberRef
 
+end LeanC.Clight
+
+namespace LeanC.Clight
+open IntegerModel
+
+/-- Encoding evidence for the field type already present in a Lean declaration. -/
+class ScalarMemberEncoding (α : Type) where
+  data : ScalarMemberDecl
+  source : data.type false = α
+
+private def integerKindOf : CIntSize → Bool → IntKind
+  | .I8, true => .s8 | .I8, false => .u8 | .I16, true => .s16 | .I16, false => .u16
+  | .I32, true => .s32 | .I32, false => .u32 | .I64, true => .s64 | .I64, false => .u64
+instance (sz : CIntSize) (sgn : Bool) : ScalarMemberEncoding (CIntType sz sgn) where
+  data := ⟨.integer (.fixed (integerKindOf sz sgn)), false⟩
+  source := by cases sz <;> cases sgn <;> rfl
+instance : ScalarMemberEncoding (CCharType Unit) := ⟨⟨.integer .character, false⟩, rfl⟩
+instance : ScalarMemberEncoding (CFloatType .F32) := ⟨⟨.floating .binary32, false⟩, rfl⟩
+instance : ScalarMemberEncoding (CFloatType .F64) := ⟨⟨.floating .binary64, false⟩, rfl⟩
+
+instance (sz : CIntSize) (sgn : Bool) : ScalarMemberEncoding (CTypeQualificationVolatile (CIntType sz sgn)) where
+  data := ⟨.integer (.fixed (integerKindOf sz sgn)), true⟩
+  source := by cases sz <;> cases sgn <;> rfl
+instance : ScalarMemberEncoding (CTypeQualificationVolatile (CCharType Unit)) := ⟨⟨.integer .character, true⟩, rfl⟩
+instance : ScalarMemberEncoding (CTypeQualificationVolatile (CFloatType .F32)) := ⟨⟨.floating .binary32, true⟩, rfl⟩
+instance : ScalarMemberEncoding (CTypeQualificationVolatile (CFloatType .F64)) := ⟨⟨.floating .binary64, true⟩, rfl⟩
+
+/-- Derive the target member list and prove agreement with the original Lean fields. -/
+class ScalarMemberList (fields : List Type) where
+  data : List ScalarMemberDecl
+  source : data.map (ScalarMemberDecl.type false) = fields
+
+instance : ScalarMemberList [] := ⟨[], rfl⟩
+instance [f : ScalarMemberEncoding α] [fs : ScalarMemberList rest] : ScalarMemberList (α :: rest) where
+  data := f.data :: fs.data
+  source := by simp only [List.map_cons, f.source, fs.source]
+
+namespace AggregateDecl
+def ofStruct {fields : List Type} {tag : Nat} (_ : CStructType fields (some tag)) [fs : ScalarMemberList fields] : AggregateDecl :=
+  ⟨tag, false, fs.data⟩
+def ofUnion {fields : List Type} {tag : Nat} (_ : CUnionType fields (some tag)) [fs : ScalarMemberList fields] : AggregateDecl :=
+  ⟨tag, true, fs.data⟩
+end AggregateDecl
+
+private theorem native_field_at [fs : ScalarMemberList fields] {i : Nat} {d : ScalarMemberDecl}
+    (h : fs.data[i]? = some d) : fields[i]? = some (d.type false) := by
+  calc
+    fields[i]? = (fs.data.map (ScalarMemberDecl.type false))[i]? := congrArg (fun xs : List Type => xs[i]?) fs.source.symm
+    _ = _ := by rw [List.getElem?_map, h]; rfl
+
+namespace AggregateMemberRef
+/-- Use the actual source aggregate as the expression's type. -/
+def structExpr {fields : List Type} {tag : Nat} (decl : CStructType fields (some tag)) [fs : ScalarMemberList fields]
+    {d : ScalarMemberDecl} (r : AggregateMemberRef (.ofStruct decl) d)
+    {Γ : Type u} [CContext Γ] (base : CExpr Γ (CStructType fields (some tag))) : CExpr Γ (d.type false) :=
+  letI : HasStructField (CStructType fields (some tag)) r.slot (d.type false) := ⟨native_field_at r.declared⟩
+  .field base r.slot
+
+def unionExpr {fields : List Type} {tag : Nat} (decl : CUnionType fields (some tag)) [fs : ScalarMemberList fields]
+    {d : ScalarMemberDecl} (r : AggregateMemberRef (.ofUnion decl) d)
+    {Γ : Type u} [CContext Γ] (base : CExpr Γ (CUnionType fields (some tag))) : CExpr Γ (d.type false) :=
+  letI : HasStructField (CUnionType fields (some tag)) r.slot (d.type false) := ⟨native_field_at r.declared⟩
+  .field base r.slot
+end AggregateMemberRef
 end LeanC.Clight

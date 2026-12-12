@@ -22,6 +22,14 @@ def IntegerDecl.kind : IntegerDecl → IntKind
 def IntegerDecl.type : IntegerDecl → Type
   | .fixed k => CIntType k.size k.signed | .character => CCharType Unit
 
+theorem promoted_type (k : IntKind) :
+    PromotedInteger k.size k.signed = (IntegerDecl.fixed (promoteInt k)).type := by
+  cases k <;> rfl
+
+theorem common_self_type (k : IntKind) :
+    PromotedInteger k.size k.signed = (IntegerDecl.fixed (commonInt k k)).type := by
+  cases k <;> rfl
+
 instance (d : IntegerDecl) : IsCType d.type := by cases d <;> unfold IntegerDecl.type <;> infer_instance
 
 theorem integer_literal_range (k : IntKind) (z : Int) :
@@ -73,24 +81,28 @@ private def ringExpr (op : RingOp) (k : IntKind) (wide : promoteInt k = k)
     | differenceOp => exact .binop CSubOp.sub l r
     | productOp => exact .binop CMulOp.mul l r
 
-private def divisionExpr (op : DivOp) (k : IntKind)
+private def divisionExpr (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
-  simp only [IntegerDecl.type] at l r ⊢
-  cases op with
+  cases k <;> try contradiction
+  all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
+  all_goals cases op with
   | quotient => exact .binop CDivOp.div l r
   | remainder => exact .binop CModOp.mod l r
 
-private def unaryExpr (op : UnaryIntOp) (k : IntKind) (a : CExpr Γ (IntegerDecl.fixed k).type) :
+private def unaryExpr (op : UnaryIntOp) (k : IntKind) (wide : promoteInt k = k) (a : CExpr Γ (IntegerDecl.fixed k).type) :
     CExpr Γ (IntegerDecl.fixed (unaryResultKind op k)).type := by
-  cases op <;> simp only [unaryResultKind, IntegerDecl.type, IntKind.size, IntKind.signed] at a ⊢
-  case opposite => exact .unop CNegOp.neg a
-  case complement => exact .unop CBnotOp.bnot a
-  case logicalNot => exact .unop CNotOp.not a
+  cases k <;> try contradiction
+  all_goals
+    cases op <;> simp only [unaryResultKind, IntegerDecl.type, IntKind.size, IntKind.signed] at a ⊢
+    case opposite => exact .unop CNegOp.neg a
+    case complement => exact .unop CBnotOp.bnot a
+    case logicalNot => exact .unop CNotOp.not a
 
-private def bitExpr (op : BitOp) (k : IntKind)
+private def bitExpr (op : BitOp) (k : IntKind) (wide : promoteInt k = k)
     (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
-  simp only [IntegerDecl.type] at l r ⊢
-  cases op with
+  cases k <;> try contradiction
+  all_goals simp only [IntegerDecl.type, IntKind.size, IntKind.signed] at l r ⊢
+  all_goals cases op with
   | bitAnd => exact .binop CAndOp.and l r
   | bitOr => exact .binop COrOp.or l r
   | bitXor => exact .binop CXorOp.xor l r
@@ -120,9 +132,9 @@ def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .character c => .lit (.charLit c rfl) rfl
   | _, .temp ref => .var ref
   | _, .ring op k h l r => ringExpr op k h l.expr r.expr
-  | _, .division op k _ l r => divisionExpr op k l.expr r.expr
-  | _, .unary op k _ a => unaryExpr op k a.expr
-  | _, .bitwise op k _ l r => bitExpr op k l.expr r.expr
+  | _, .division op k h l r => divisionExpr op k h l.expr r.expr
+  | _, .unary op k h a => unaryExpr op k h a.expr
+  | _, .bitwise op k h l r => bitExpr op k h l.expr r.expr
   | _, .compare op k _ l r => comparisonExpr op k l.expr r.expr
   | _, .shift op k j h l r => shiftExpr op k j h l.expr r.expr
   | _, @IntegerTerm.cast _ _ dst (.fixed _) a => .cast a.expr (.integer dst.size dst.signed)
