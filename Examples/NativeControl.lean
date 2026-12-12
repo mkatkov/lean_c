@@ -1,5 +1,6 @@
 import Examples.NativeAllocation
-import LeanC.Native.ControlUsage
+import Examples.SourceScalar
+import LeanC.Native.Control
 
 namespace Examples.NativeControl
 open Examples.ClightAllocation
@@ -106,36 +107,12 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-abbrev Scope := ScopedDraft [CUInt64Type]
-abbrev Input := {x : Int // InRange .u64 x}
-def bindings (n : Input) : IntegerBindings := fun i =>
-  if i = 0 then some (.u64, n.val) else none
-
-def input : CheckedInteger Scope bindings (.fixed .u64) Subtype.val :=
-  .temp _ ⟨0, rfl⟩ (fun _ => rfl) (fun x => x.property)
-
 theorem fresh (n : Input) : Control.FreshFor (tempId 1) (bindings n) := by
   intro i kind x h
   unfold bindings at h
   split at h
   · subst i; decide
   · contradiction
-
-/-- n ? n : (int64_t)-1. The common type is U64, even on the zero path. -/
-def fallback : CheckedInteger Scope bindings (.fixed .s64) (fun _ => -1) := .literal _ _
-def selectWide := Control.select (.integer input.term) (.integer input.term) (.integer fallback.term)
-def result (n : Input) : Int := if n.val = 0 then 18446744073709551615 else n.val
-
-theorem selected (n : Input) : Control.EvalIn (bindings n) selectWide (result n) 1 := by
-  have arg := Control.EvalIn.checked input n
-  unfold result selectWide
-  split
-  next zero =>
-    rw [zero] at arg
-    exact .selectNo arg (.checked fallback n)
-  next nz =>
-    rw [← convert_preserves n.property]
-    exact .selectYes arg nz arg
 
 def exported := selectWide.certifyFor (tempId 1) (bindings := bindings)
   (value := result) (tests := fun _ => 1) selected fresh

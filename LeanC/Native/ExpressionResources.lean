@@ -1,5 +1,6 @@
 import LeanC.Native.ResourceStore
-import LeanC.Native.ControlUsage
+import LeanC.ControlUsage
+import LeanC.Native.Control
 import LeanC.Native.ScalarExpr
 import LeanC.Native.LocalAddress
 
@@ -74,13 +75,14 @@ def maxTests {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) : Nat :=
   match sz, sg, a, p with
   | _, _, _, .leaf _ => 0
   | _, _, _, @Control.integer _ _ _kind _t => 0
+  | _, _, _, @Control.scalar _ _ _kind _t => 0
   | _, _, _, .cast _ p => maxTests p
   | _, _, _, .tern c t f _ => maxTests c + (max (maxTests t) (maxTests f) + 1)
   | _, _, _, .land l r | _, _, _, .lor l r => maxTests l + (maxTests r + 2)
 
 theorem maxTests_sound (run : Control.EvalIn b ctrl x n) : n ≤ maxTests ctrl := by
   induction run with
-  | i32 | integer => exact Nat.zero_le _
+  | i32 | integer | scalar => exact Nat.zero_le _
   | cast _ _ ih => exact ih
   | yes _ _ _ guard arm =>
     rw [maxTests]

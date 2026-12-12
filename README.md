@@ -6,6 +6,8 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [Build the source construction](Examples/SourceComplexity.lean) before requesting code. `CExpr.constructI32` accepts a source evaluation proof and derives the resource proof for `x + 1` under constant work and storage requirements. A loop-free expression can still call a linear function. Lean proves that a nested call with that contract cannot produce a `Certified` value in the constant-time context. [One lowering theorem](LeanC/Native/Construction.lean) covers every expression with the signed-I32 source contract, including all matching inputs, and [the client](Examples/NativeResources.lean) invokes it without a per-expression Clight proof. [Scope and output formats](doc/clight.md#output-after-clight)
 
+[Checked scalar and conditional constructions](Examples/SourceScalar.lean) use the same order. For example, a binary32 guard selects a binary64 result and skips a potentially undefined division. LeanC proves definedness on all U64 inputs and derives constant work and storage bounds. [The target theorem](Examples/NativeScalar.lean) proves the exact result for every such input. [Eight expression milestones](doc/expression_hardening.md#status-of-the-eight-expression-milestones)
+
 **The primary target is x86-64 Linux Clight in CompCert4Lean.** Lean checks the original signed-I32 arithmetic expressions and the checked U8/I32 constructors against the exact Clight expressions returned by the compiler interface. For each defined input the target has the declared type and a unique value. This includes truncating division and remainder, byte promotion and narrowing modulo 256. The theorem applies to the AST under the pinned semantics. Compiling printed C or running a binary involves additional steps. [Native proofs](doc/clight.md#clight-in-the-lean-kernel)
 
 [`certifyInteger`](LeanC/Native/Integer.lean) covers every `CheckedInteger` tree, including all 64 pairs of signed and unsigned 8-, 16-, 32- and 64-bit conversions. Lean proves the common type for mixed arithmetic and comparisons, the promoted result type for shifts, and the unique value for every admitted input. Character bytes use U8 in this interface.
@@ -49,7 +51,7 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

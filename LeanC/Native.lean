@@ -30,6 +30,7 @@ import LeanC.Native.CertifiedCall
 import LeanC.Native.TypedCall
 import LeanC.Native.CertifiedBinary
 import LeanC.Native.CertifiedLimits
+import LeanC.Native.FloatControl
 import LeanC.Native.CertifiedComplexity
 import LeanC.Native.FrameBudget
 import LeanC.Native.ParameterReturn

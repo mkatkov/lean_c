@@ -83,6 +83,8 @@ In the earlier Lean 4.23.0 experiment the matching `lean4export` exported the ac
 
 The [source constructor](../LeanC/Construction.lean) combines a nonempty input domain, a proof of `I32EvaluatesIn` on every input and `CExpr.ResourceProof`. The domain prevents vacuous coverage. [`DefinedI32.lower`](../LeanC/Native/Construction.lean) obtains membership from a source evaluation and uses the existing reifier on the original expression. The result is independent of the chosen witness. `DefinedI32.implements` proves its type, representable and unique value, and the silent assignment with unchanged memory for every matching environment. `DefinedI32.assign` adds context-specific target history laws. An author using [the source example](../Examples/SourceComplexity.lean) can instantiate the theorem without supplying a new Clight proof. [Target use](../Examples/NativeResources.lean)
 
+The [scalar](../LeanC/ScalarConstruction.lean), [integer control](../LeanC/ControlConstruction.lean) and [floating-point control](../LeanC/FloatControl.lean) source proofs also build with no CompCert or Rocq dependency. Modules under `LeanC.Clight` used by these proofs define LeanC's existing scalar terms and mathematical functions in Lean. The [scalar lowering](../LeanC/Native/ScalarConstruction.lean) maps the declared input slots to a finite Clight environment. The first slot after the scope is available for the result. The [integer](../LeanC/Native/ControlConstruction.lean) and [floating-point](../LeanC/Native/FloatControl.lean) proofs extend this to nested conditionals. Freshness here is relative to the declared expression inputs. An enclosing function must also protect other live temporaries.
+
 Every expression built from initialized signed-I32 variables, in-range literals, negation, addition, subtraction, multiplication, division and remainder has a certified lowering on its defined inputs. Every intermediate must fit in signed I32. Division and remainder require a nonzero divisor and a representable quotient, and use truncation toward zero. These are obligations on the input domain. A client using `CheckedI32` supplies the obligations when constructing the expression. [Lean constructors and source theorem](../LeanC/Clight.lean)
 
 The two kernels check the following statements about the same ASCII word.
@@ -387,7 +389,7 @@ These proofs fix evaluation order in the returned Clight statements. The C text 
 For the native target, the first command checks the library and its native examples. The second prints their assumptions.
 
 ```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity
+lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 

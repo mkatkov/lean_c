@@ -11,8 +11,7 @@ open CompCert4Lean.Common.Events (E0 Eapp)
 /-- Input size is the width of this fixed-width register, in bits. -/
 def size (_ : Input) := 64
 
-def basic := certifyScalarIn (resources := sourceResources) (ScopedDraft.empty [CUInt64Type]) .nil size
-  Examples.NativeScalar.checked (tempId 1) fresh
+def basic := Examples.NativeScalar.checked.prepareConstant.assign size .nil
 
 theorem mandatory (n : Nat) :
     basic.steps.val n = 1 ∧ basic.space.peak.val n = 0 ∧ basic.space.retained.val n = 0 :=
@@ -46,7 +45,7 @@ abbrev extra : Rules quiet.rs := .cons observable .nil
 
 -- Before supplying a proof for the resource, certification must fail.
 example : True := by
-  fail_if_success have _ := certifyScalarIn (resources := sourceResources) quiet extra size Examples.NativeScalar.checked (tempId 1) fresh
+  fail_if_success have _ := (Examples.NativeScalar.checked.prepare quiet).assign size extra
   trivial
 
 instance (cap : EventLimit) : PureLaw observable cap where
@@ -55,16 +54,16 @@ instance (cap : EventLimit) : PureLaw observable cap where
     rw [h.silent]
     exact Nat.zero_le _
 
-def monitored := certifyScalarIn (resources := sourceResources) quiet extra size Examples.NativeScalar.checked (tempId 1) fresh
+def monitored := (Examples.NativeScalar.checked.prepare quiet).assign size extra
 
-def conditional := certifyControlIn (resources := sourceResources) quiet extra size (bindings := bindings)
-  (answer := result) (tests := fun _ => 1) selectWide (tempId 1) selected fresh
+def conditional := (selectWide.prepare (bindings := bindings) (result := result)
+  quiet (fun i => ⟨_,selected i⟩)).assign size extra
 
 /-- This context needs both the event law and constant source work. -/
 abbrev fast := quiet.requiring (.time TimeComplexity_O1)
 
-def fastConditional := certifyControlIn (resources := sourceResources) fast extra size (bindings := bindings)
-  (answer := result) (tests := fun _ => 1) selectWide (tempId 1) selected fresh
+def fastConditional := (selectWide.prepare (bindings := bindings) (result := result)
+  fast (fun i => ⟨_,selected i⟩)).assign size extra
 
 theorem fast_conditional :
     costInClass (axis := .time) StepCost TimeComplexity_O1 fastConditional.time ∧
@@ -102,7 +101,7 @@ theorem conditional_bounds (i : Input) le (init : IntegerMatches (bindings i) le
     let start := state.State fn conditional.code k e le m
     Total xi ge start fun xs last =>
       Budget start xs last (conditional.steps.val (size i)) 0 0 ∧ (events xs).length = 0 := by
-  apply (conditional.guarantees i xi ge fn k e le m init).weaken
+  apply (conditional.guarantees i xi ge fn k e le m (Clight.IntegerBindings.restrict init _)).weaken
   intro xs last h
   exact ⟨h.2.1, Nat.eq_zero_of_le_zero h.2.2.1⟩
 
