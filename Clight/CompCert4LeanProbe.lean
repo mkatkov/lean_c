@@ -101,3 +101,9 @@ end LeanCPortCheck
 #print axioms LeanC.Native.certifyFloat
 #print axioms LeanC.Native.ScalarIntegerCode.toFloat
 #print axioms LeanC.Native.ScalarIntegerCode.cast
+#print axioms LeanC.Native.encode_decode
+#print axioms LeanC.Native.FloatFields.converted
+#print axioms LeanC.Native.FloatRep.change
+#print axioms LeanC.Native.float_format_cast
+#print axioms LeanC.Native.FloatCode.cast
+#print axioms LeanC.Native.FloatCode.compareMixed

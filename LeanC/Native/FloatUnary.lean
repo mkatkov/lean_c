@@ -67,6 +67,32 @@ private theorem encode_fields (fmt : BinaryFloatFormat) (sign : Bool) (m e : Int
         · change e + leastExponent fmt - 1 - leastExponent fmt + 1 = e
           omega
 
+/-- Decoding a register and encoding its fields preserves every bit. -/
+theorem encode_decode (fmt : BinaryFloatFormat) (bits : BitVec fmt.width) :
+    encodeClass fmt (decodeBits fmt bits.toNat) = bits.toNat := by
+  have fpos : 0 < fractionSpan fmt := by cases fmt <;> decide
+  have epos : 0 < exponentSpan fmt := by cases fmt <;> decide
+  have bound := bits.isLt
+  unfold decodeBits
+  rw [encode_fields]
+  · let x : Int := bits.toNat
+    let f := fractionSpan fmt
+    let e := exponentSpan fmt
+    change ((if decide (f * e ≤ x) then e else 0) + ((x.fdiv f).fmod e)) * f + x.fmod f = x
+    rw [Int.fmod_eq_emod_of_nonneg _ (Int.le_of_lt epos), Int.fdiv_eq_ediv_of_nonneg _ (Int.le_of_lt fpos),
+      Int.fmod_eq_emod_of_nonneg _ (Int.le_of_lt fpos)]
+    have quot := Int.emod_add_mul_ediv (x / f) e
+    rw [Int.ediv_ediv_of_nonneg (Int.le_of_lt fpos)] at quot
+    by_cases sign : f * e ≤ x
+    · rw [ite_eq_left (decide_eq_true sign)]
+      simp only [x, f, e] at quot sign ⊢
+      cases fmt <;> simp only [fractionSpan, exponentSpan, BinaryFloatFormat.width] at bound quot sign ⊢ <;> omega
+    · rw [ite_eq_right (fun h => sign (of_decide_eq_true h))]
+      simp only [x, f, e] at quot sign ⊢
+      cases fmt <;> simp only [fractionSpan, exponentSpan, BinaryFloatFormat.width] at bound quot sign ⊢ <;> omega
+  · exact Int.fmod_nonneg_of_pos _ fpos
+  · exact Int.fmod_lt_of_pos _ fpos
+
 /-- The source decoder and encoder implement the bit-vector operation even
 for subnormals, signed zeros, infinities and signaling NaNs. -/
 theorem float_neg_bits (fmt : BinaryFloatFormat) (bits : BitVec fmt.width) :
