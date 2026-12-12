@@ -141,3 +141,27 @@ Proof.
     try apply Z.leb_le in H; try apply Z.leb_gt in H; split; intros;
     try discriminate; intuition congruence || lia.
 Qed.
+
+(* The same equality test works for both word sizes and either signedness
+   once reading a represented integer gives back its mathematical value. *)
+Lemma repr_eqb {V : Type} (repr : Z -> V) (read : V -> Z) (eqb : V -> V -> bool)
+    (test : forall i j, if eqb i j then i = j else i <> j) x y
+    (X : read (repr x) = x) (Y : read (repr y) = y) :
+  eqb (repr x) (repr y) = Z.eqb x y.
+Proof.
+  specialize (test (repr x) (repr y)). destruct (eqb (repr x) (repr y)).
+  - symmetry. apply Z.eqb_eq. rewrite <- X, <- Y, test. reflexivity.
+  - symmetry. apply Z.eqb_neq. intros ->. contradiction.
+Qed.
+
+Lemma promoted_repr k z (P : promoteInt k = k) :
+  intValue k z = intValue k (convertInt k z).
+Proof.
+  destruct k; try discriminate; cbn [intValue]; f_equal;
+    lazymatch goal with
+    | |- Int.repr _ = Int.repr (convertInt ?t _) =>
+      apply Int.eqm_samerepr; exact (convert_congruent t z)
+    | |- Int64.repr _ = Int64.repr (convertInt ?t _) =>
+      apply Int64.eqm_samerepr; exact (convert_congruent t z)
+    end.
+Qed.

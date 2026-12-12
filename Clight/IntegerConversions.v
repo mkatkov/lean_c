@@ -5,7 +5,7 @@ Local Open Scope Z_scope.
 
 From LeanCProof Require IntegerValues.
 Include IntegerValues.
-From LeanCProof Require Import IntegerArithmetic IntegerDivision.
+From LeanCProof Require Import IntegerArithmetic IntegerDivision IntegerBitwise IntegerComparison.
 
 Definition integerMatches (lookup : N -> option (IntKind * Z)) (le : temp_env) :=
   forall i k z, lookup i = Some (k, z) -> PTree.get (N.succ_pos i) le = Some (intValue k z).
@@ -22,17 +22,22 @@ Fixpoint lowerInteger t :=
       (intType (commonInt (integerKind l) (integerKind r)))
   | intDiv op l r => Ebinop (divisionOperator op) (lowerInteger l) (lowerInteger r)
       (intType (commonInt (integerKind l) (integerKind r)))
+  | intUnary op a => Eunop (unaryOperator op) (lowerInteger a)
+      (intType (unaryResultKind op (promoteInt (integerKind a))))
+  | intBit op l r => Ebinop (bitOperator op) (lowerInteger l) (lowerInteger r)
+      (intType (commonInt (integerKind l) (integerKind r)))
+  | intCompare op l r => Ebinop (comparisonOperator op) (lowerInteger l) (lowerInteger r) (intType s32)
   | intCast k a => Ecast (lowerInteger a) (intType k)
   end.
 
 Lemma lowerInteger_type t : typeof (lowerInteger t) = intType (integerKind t).
-Proof. destruct t as [k| | | |]; [destruct k| | | |]; reflexivity. Qed.
+Proof. destruct t as [k| | | | | | |]; [destruct k| | | | | | |]; reflexivity. Qed.
 
 Theorem lowerInteger_correct t lookup le (M : integerMatches lookup le) ge e m z
     (D : intMeaning lookup t = Some z) :
   inRange (integerKind t) z /\ eval_expr ge e le m (lowerInteger t) (intValue (integerKind t) z).
 Proof.
-  revert z D. induction t as [k v|k i|k a IH|op l IL r IR|op l IL r IR]; intros z D.
+  revert z D. induction t as [k v|k i|k a IH|op l IL r IR|op l IL r IR|op a IH|op l IL r IR|op l IL r IR]; intros z D.
   - apply checkInt_some in D as [-> R]. split; [exact R|]. destruct k; constructor.
   - cbn [intMeaning] in D. destruct (lookup i) as [[j v]|] eqn:L; [|discriminate].
     change ((if sameN (kindNumber k) (kindNumber j) then checkInt k v else None) = Some z) in D.
@@ -51,6 +56,18 @@ Proof.
       try discriminate. destruct (IL x eq_refl) as [X EL]. destruct (IR y eq_refl) as [Y ER].
     destruct (division_operation_correct ge m op _ _ x y z X Y D) as [B S]. split; [exact B|].
     eapply eval_Ebinop; [exact EL|exact ER|]. rewrite !lowerInteger_type. exact S.
+  - cbn [intMeaning] in D. destruct (intMeaning lookup a) as [x|]; [|discriminate].
+    destruct (IH x eq_refl) as [X E].
+    destruct (unary_operation_correct m op _ _ _ X D) as [B S]. split; [exact B|].
+    eapply eval_Eunop; [exact E|]. rewrite lowerInteger_type. exact S.
+  - cbn [intMeaning] in D. destruct (intMeaning lookup l) as [x|], (intMeaning lookup r) as [y|];
+      inversion D; subst. destruct (IL x eq_refl) as [X EL]. destruct (IR y eq_refl) as [Y ER].
+    split; [apply convert_range|]. eapply eval_Ebinop; [exact EL|exact ER|].
+    rewrite !lowerInteger_type. apply bit_operation_correct; assumption.
+  - cbn [intMeaning] in D. destruct (intMeaning lookup l) as [x|], (intMeaning lookup r) as [y|];
+      inversion D; subst. destruct (IL x eq_refl) as [X EL]. destruct (IR y eq_refl) as [Y ER].
+    split; [apply truth_range|]. eapply eval_Ebinop; [exact EL|exact ER|].
+    rewrite !lowerInteger_type. apply comparison_correct; assumption.
 Qed.
 
 Definition IntegerWordCorrect w k (ast : expr) :=

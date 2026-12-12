@@ -57,17 +57,53 @@ Definition divideValues (op : DivOp) (k : IntKind) (x y : Z) :=
 Definition divisionAt (op : DivOp) (k : IntKind) (x y : Z) :=
   divideValues op k (convertInt k x) (convertInt k y).
 
+Inductive UnaryIntOp := opposite | complement | logicalNot.
+Definition unaryResultKind (op : UnaryIntOp) (k : IntKind) :=
+  match op with | logicalNot => s32 | _ => k end.
+Definition truthInt (b : bool) : Z := if b then 1 else 0.
+Definition complementValue (x : Z) := zsub (zneg x) 1.
+Definition unaryAt (op : UnaryIntOp) (k : IntKind) (x : Z) : option Z :=
+  match op with
+  | opposite => finishInt k (zneg x)
+  | complement => Some (convertInt k (complementValue x))
+  | logicalNot => Some (truthInt (zeroZ x))
+  end.
+
+Inductive BitOp := bitAnd | bitOr | bitXor.
+Definition naturalBits := Z.to_N. Definition andBits := N.land.
+Definition orBits := N.lor. Definition xorBits := N.lxor.
+Definition bitValue (op : BitOp) (x y : N) :=
+  match op with | bitAnd => andBits x y | bitOr => orBits x y | bitXor => xorBits x y end.
+Definition unsignedBits (k : IntKind) (x : Z) := naturalBits (zmod x (span k)).
+Definition bitAt (op : BitOp) (k : IntKind) (x y : Z) :=
+  convertInt k (toZ (bitValue op (unsignedBits k x) (unsignedBits k y))).
+
+Inductive CmpOp := equalTo | differentFrom | lessThan | atMost | greaterThan | atLeast.
+Definition lessZ := Z.ltb. Definition boolNot := negb.
+Definition compareValues (op : CmpOp) (x y : Z) :=
+  match op with
+  | equalTo => sameZ x y | differentFrom => boolNot (sameZ x y)
+  | lessThan => lessZ x y | atMost => leZ x y | greaterThan => lessZ y x | atLeast => leZ y x
+  end.
+Definition compareAt (op : CmpOp) (k : IntKind) (x y : Z) :=
+  truthInt (compareValues op (convertInt k x) (convertInt k y)).
+
 Inductive IntTree :=
   | intLit (k : IntKind) (z : Z)
   | intSlot (k : IntKind) (i : N)
   | intCast (k : IntKind) (a : IntTree)
   | intRing (op : RingOp) (l r : IntTree)
-  | intDiv (op : DivOp) (l r : IntTree).
+  | intDiv (op : DivOp) (l r : IntTree)
+  | intUnary (op : UnaryIntOp) (a : IntTree)
+  | intBit (op : BitOp) (l r : IntTree)
+  | intCompare (op : CmpOp) (l r : IntTree).
 
 Fixpoint integerKind (t : IntTree) : IntKind :=
   match t with
   | intLit k _ | intSlot k _ | intCast k _ => k
-  | intRing _ l r | intDiv _ l r => commonInt (integerKind l) (integerKind r) end.
+  | intCompare _ _ _ => s32
+  | intUnary op a => unaryResultKind op (promoteInt (integerKind a))
+  | intRing _ l r | intDiv _ l r | intBit _ l r => commonInt (integerKind l) (integerKind r) end.
 Definition kindNumber (k : IntKind) : N :=
   match k with | s8 => 0 | u8 => 1 | s16 => 2 | u16 => 3
                | s32 => 4 | u32 => 5 | s64 => 6 | u64 => 7 end.
@@ -83,6 +119,11 @@ Fixpoint intMeaning (lookup : N -> option (IntKind * Z)) (t : IntTree) : option 
                             (intMeaning lookup l) (intMeaning lookup r)
   | intDiv op l r => bind2 (divisionAt op (commonInt (integerKind l) (integerKind r)))
                            (intMeaning lookup l) (intMeaning lookup r)
+  | intUnary op a => bind1 (unaryAt op (promoteInt (integerKind a))) (intMeaning lookup a)
+  | intBit op l r => bind2 (fun x y => Some (bitAt op (commonInt (integerKind l) (integerKind r)) x y))
+                           (intMeaning lookup l) (intMeaning lookup r)
+  | intCompare op l r => bind2 (fun x y => Some (compareAt op (commonInt (integerKind l) (integerKind r)) x y))
+                               (intMeaning lookup l) (intMeaning lookup r)
   | intCast k a => bind1 (fun z => Some (convertInt k z)) (intMeaning lookup a)
   end.
 
@@ -101,9 +142,11 @@ Definition currentNumber (s : IntState) : N :=
 Definition addDigit (s : IntState) (bit : N) :=
   intState (Some (2 * currentNumber s + bit)) (operands s).
 Definition group := fun n : N => n / 8. Definition member := fun n : N => n mod 8.
-Definition castTop (s : IntState) (k : IntKind) :=
+Definition unaryTop (s : IntState) (make : IntTree -> IntTree) :=
   match numeral s, operands s with
-  | None, a :: rest => Some (intState None (intCast k a :: rest)) | _, _ => None end.
+  | None, a :: rest => Some (intState None (make a :: rest)) | _, _ => None end.
+Definition castTop (s : IntState) (k : IntKind) :=
+  unaryTop s (intCast k).
 Definition readIntOp (s : IntState) (g : N) (k : IntKind) : option IntState :=
   match g with
   | 8 => Some (intState None (intLit k (toZ (currentNumber s)) :: operands s))
@@ -121,6 +164,12 @@ Definition intStep (c : N) (s : IntState) :=
   match c with
   | 43 => ringTop s sumOp | 45 => ringTop s differenceOp | 42 => ringTop s productOp
   | 47 => binaryTop s (intDiv quotient) | 37 => binaryTop s (intDiv remainder)
+  | 110 => unaryTop s (intUnary opposite) | 126 => unaryTop s (intUnary complement)
+  | 33 => unaryTop s (intUnary logicalNot)
+  | 38 => binaryTop s (intBit bitAnd) | 124 => binaryTop s (intBit bitOr) | 120 => binaryTop s (intBit bitXor)
+  | 61 => binaryTop s (intCompare equalTo) | 100 => binaryTop s (intCompare differentFrom)
+  | 60 => binaryTop s (intCompare lessThan) | 108 => binaryTop s (intCompare atMost)
+  | 62 => binaryTop s (intCompare greaterThan) | 103 => binaryTop s (intCompare atLeast)
   | 48 => Some (addDigit s 0) | 49 => Some (addDigit s 1)
   | _ => readIntOp s (group c) (kindOfNumber (member c))
   end.

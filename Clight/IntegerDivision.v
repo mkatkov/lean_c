@@ -48,18 +48,6 @@ Proof.
     destruct op; cbn [divValue zquot zrem]; tauto.
 Qed.
 
-(* The same equality test works for both word sizes and either signedness
-   once reading a represented integer gives back its mathematical value. *)
-Local Lemma repr_eqb {V : Type} (repr : Z -> V) (read : V -> Z) (eqb : V -> V -> bool)
-    (test : forall i j, if eqb i j then i = j else i <> j) x y
-    (X : read (repr x) = x) (Y : read (repr y) = y) :
-  eqb (repr x) (repr y) = Z.eqb x y.
-Proof.
-  specialize (test (repr x) (repr y)). destruct (eqb (repr x) (repr y)).
-  - symmetry. apply Z.eqb_eq. rewrite <- X, <- Y, test. reflexivity.
-  - symmetry. apply Z.eqb_neq. intros ->. contradiction.
-Qed.
-
 Theorem division_operation_exact ce m op a b x y (X : inRange a x) (Y : inRange b y) :
   let k := commonInt a b in
   sem_binary_operation ce (divisionOperator op) (intValue a x) (intType a) (intValue b y) (intType b) m =

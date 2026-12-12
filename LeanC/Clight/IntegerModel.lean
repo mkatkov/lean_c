@@ -44,17 +44,44 @@ def invalidDiv (k : IntKind) (x y : Int) : Bool := integer_shared% "invalidDiv"
 def divideValues (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divideValues"
 def divisionAt (op : DivOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "divisionAt"
 
+inductive UnaryIntOp where | opposite | complement | logicalNot
+open UnaryIntOp
+def unaryResultKind (op : UnaryIntOp) (k : IntKind) : IntKind := integer_shared% "unaryResultKind"
+def truthInt (b : Bool) : Int := integer_shared% "truthInt"
+def complementValue (x : Int) : Int := integer_shared% "complementValue"
+
+inductive BitOp where | bitAnd | bitOr | bitXor
+open BitOp
+private abbrev naturalBits := Int.toNat
+private abbrev andBits := Nat.land
+private abbrev orBits := Nat.lor
+private abbrev xorBits := Nat.xor
+def bitValue (op : BitOp) (x y : Nat) : Nat := integer_shared% "bitValue"
+def unsignedBits (k : IntKind) (x : Int) : Nat := integer_shared% "unsignedBits"
+def bitAt (op : BitOp) (k : IntKind) (x y : Int) : Int := integer_shared% "bitAt"
+
+inductive CmpOp where | equalTo | differentFrom | lessThan | atMost | greaterThan | atLeast
+open CmpOp
+private abbrev lessZ (x y : Int) := decide (x < y)
+private abbrev boolNot := Bool.not
+def compareValues (op : CmpOp) (x y : Int) : Bool := integer_shared% "compareValues"
+def compareAt (op : CmpOp) (k : IntKind) (x y : Int) : Int := integer_shared% "compareAt"
+
 inductive IntTree where
   | intLit (k : IntKind) (z : Int)
   | intSlot (k : IntKind) (i : Nat)
   | intCast (k : IntKind) (a : IntTree)
   | intRing (op : RingOp) (l r : IntTree)
   | intDiv (op : DivOp) (l r : IntTree)
+  | intUnary (op : UnaryIntOp) (a : IntTree)
+  | intBit (op : BitOp) (l r : IntTree)
+  | intCompare (op : CmpOp) (l r : IntTree)
 open IntTree
 
 def integerKind (t : IntTree) : IntKind := integer_shared% "integerKind"
 def checkInt (k : IntKind) (z : Int) : Option Int := integer_shared% "checkInt"
 def finishInt (k : IntKind) (z : Int) : Option Int := integer_shared% "finishInt"
+def unaryAt (op : UnaryIntOp) (k : IntKind) (x : Int) : Option Int := integer_shared% "unaryAt"
 def ringAt (op : RingOp) (k : IntKind) (x y : Int) : Option Int := integer_shared% "ringAt"
 def kindNumber (k : IntKind) : Nat := integer_shared% "kindNumber"
 theorem invalidDiv_false {k x y} : invalidDiv k x y = false ↔
@@ -107,6 +134,7 @@ def currentNumber (s : IntState) : Nat := integer_shared% "currentNumber"
 def addDigit (s : IntState) (bit : Nat) : IntState := integer_shared% "addDigit"
 private abbrev group (n : Nat) := n / 8
 private abbrev member (n : Nat) := n % 8
+def unaryTop (s : IntState) (make : IntTree → IntTree) : Option IntState := integer_shared% "unaryTop"
 def castTop (s : IntState) (k : IntKind) : Option IntState := integer_shared% "castTop"
 def readIntOp (s : IntState) (g : Nat) (k : IntKind) : Option IntState := integer_shared% "readIntOp"
 def binaryTop (s : IntState) (make : IntTree → IntTree → IntTree) : Option IntState := integer_shared% "binaryTop"
@@ -127,6 +155,15 @@ private def RingOp.symbol : RingOp → Char
 private def DivOp.symbol : DivOp → Char
   | quotient => '/' | remainder => '%'
 
+private def UnaryIntOp.symbol : UnaryIntOp → Char
+  | opposite => 'n' | complement => '~' | logicalNot => '!'
+
+private def BitOp.symbol : BitOp → Char
+  | bitAnd => '&' | bitOr => '|' | bitXor => 'x'
+
+private def CmpOp.symbol : CmpOp → Char
+  | equalTo => '=' | differentFrom => 'd' | lessThan => '<' | atMost => 'l' | greaterThan => '>' | atLeast => 'g'
+
 def IntTree.chars : IntTree → List Char
   | .intLit k (.ofNat n) => Model.bits n ++ [tag 8 k]
   | .intLit k (.negSucc n) => Model.bits n ++ [tag 9 k]
@@ -134,6 +171,9 @@ def IntTree.chars : IntTree → List Char
   | .intCast k t => t.chars ++ [tag 11 k]
   | .intRing op l r => l.chars ++ r.chars ++ [op.symbol]
   | .intDiv op l r => l.chars ++ r.chars ++ [op.symbol]
+  | .intUnary op a => a.chars ++ [op.symbol]
+  | .intBit op l r => l.chars ++ r.chars ++ [op.symbol]
+  | .intCompare op l r => l.chars ++ r.chars ++ [op.symbol]
 
 def IntTree.word (t : IntTree) := String.mk t.chars
 
@@ -142,8 +182,8 @@ theorem IntTree.word_ascii (t : IntTree) : t.word.toList.all (fun c => decide (c
   induction t with
   | intLit k z => cases z <;> rw [IntTree.chars, List.all_append, Model.bits_ascii] <;> cases k <;> rfl
   | intSlot k i => rw [IntTree.chars, List.all_append, Model.bits_ascii]; cases k <;> rfl
-  | intCast k t ih => rw [IntTree.chars, List.all_append, ih]; cases k <;> rfl
-  | intRing op l r hl hr | intDiv op l r hl hr =>
+  | intCast k t ih | intUnary k t ih => rw [IntTree.chars, List.all_append, ih]; cases k <;> rfl
+  | intRing op l r hl hr | intDiv op l r hl hr | intBit op l r hl hr | intCompare op l r hl hr =>
     rw [IntTree.chars, List.all_append, List.all_append, hl, hr]; cases op <;> rfl
 
 private theorem scan_append (a b : List Char) (s : IntState) :
@@ -173,8 +213,8 @@ private theorem scan_chars (t : IntTree) (stack : List IntTree) :
       | rfl
       | change some (IntState.mk none (intLit _ ((-1 : Int) - n) :: stack)) = _
         rw [show (-1 : Int) - n = Int.negSucc n by omega] <;> rfl
-  | intCast k t ih => rw [IntTree.chars, scan_append, ih]; cases k <;> rfl
-  | intRing op l r hl hr | intDiv op l r hl hr =>
+  | intCast k t ih | intUnary k t ih => rw [IntTree.chars, scan_append, ih]; cases k <;> rfl
+  | intRing op l r hl hr | intDiv op l r hl hr | intBit op l r hl hr | intCompare op l r hl hr =>
     rw [IntTree.chars, scan_append, scan_append, hl]
     simp only [Option.bind_some, hr]
     cases op <;> rfl

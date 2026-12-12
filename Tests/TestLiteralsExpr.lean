@@ -88,6 +88,20 @@ example (a : CheckedInteger Γ env (.fixed u64) f) (b : CheckedInteger Γ env (.
 
 example (op : DivOp) : divisionAt op s64 (-9223372036854775808) (-1) = none := by cases op <;> rfl
 example (op : DivOp) : divisionAt op u64 1 0 = none := by cases op <;> rfl
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) u8 255).unary .complement).term.tree.word = some (-256) :=
+  ((CheckedInteger.literal u8 255).unary .complement).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) s8 (-1)).bitwise .bitXor
+      (CheckedInteger.literal u64 255)).term.tree.word = some 18446744073709551360 :=
+  ((CheckedInteger.literal s8 (-1)).bitwise .bitXor (CheckedInteger.literal u64 255)).word_correct.2.2 x
+
+example (x : Input) : intWordValue (env x)
+    ((CheckedInteger.literal (Γ := Γ) (env := env) s32 (-1)).compare .lessThan
+      (CheckedInteger.literal u32 1)).term.tree.word = some 0 :=
+  ((CheckedInteger.literal s32 (-1)).compare .lessThan (CheckedInteger.literal u32 1)).word_correct.2.2 x
 end
 
 /-! ## Pilot: add2 (binop) -/

@@ -63,6 +63,9 @@ inductive CModOp where | mod deriving DecidableEq, Repr
 inductive CLtOp where | lt deriving DecidableEq, Repr
 inductive CLeOp where | le deriving DecidableEq, Repr
 inductive CEqOp where | eq deriving DecidableEq, Repr
+inductive CGeOp where | ge deriving DecidableEq, Repr
+inductive CGtOp where | gt deriving DecidableEq, Repr
+inductive CNeOp where | ne deriving DecidableEq, Repr
 inductive CAndOp where | and deriving DecidableEq, Repr
 inductive COrOp where | or deriving DecidableEq, Repr
 inductive CXorOp where | xor deriving DecidableEq, Repr
@@ -83,6 +86,9 @@ instance : IsCBinOp CModOp where emitBin | .mod => "%"
 instance : IsCBinOp CLtOp where emitBin | .lt => "<"
 instance : IsCBinOp CLeOp where emitBin | .le => "<="
 instance : IsCBinOp CEqOp where emitBin | .eq => "=="
+instance : IsCBinOp CGeOp where emitBin | .ge => ">="
+instance : IsCBinOp CGtOp where emitBin | .gt => ">"
+instance : IsCBinOp CNeOp where emitBin | .ne => "!="
 instance : IsCBinOp CAndOp where emitBin | .and => "&"
 instance : IsCBinOp COrOp where emitBin | .or => "|"
 instance : IsCBinOp CXorOp where emitBin | .xor => "^"
@@ -110,6 +116,9 @@ instance : IsArithBinOp CModOp where emitBin | .mod => "%"
 instance : IsCmpBinOp CLtOp where emitBin | .lt => "<"
 instance : IsCmpBinOp CLeOp where emitBin | .le => "<="
 instance : IsCmpBinOp CEqOp where emitBin | .eq => "=="
+instance : IsCmpBinOp CGeOp where emitBin | .ge => ">="
+instance : IsCmpBinOp CGtOp where emitBin | .gt => ">"
+instance : IsCmpBinOp CNeOp where emitBin | .ne => "!="
 instance : IsBitwiseBinOp CAndOp where emitBin | .and => "&"
 instance : IsBitwiseBinOp COrOp where emitBin | .or => "|"
 instance : IsBitwiseBinOp CXorOp where emitBin | .xor => "^"
@@ -134,6 +143,9 @@ instance [IsIntegerType α] : BinOpSig CModOp α α where
 instance [IsIntegerType α] : BinOpSig CLtOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CLeOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CEqOp α (CIntType .I32 true) where
+instance [IsIntegerType α] : BinOpSig CGeOp α (CIntType .I32 true) where
+instance [IsIntegerType α] : BinOpSig CGtOp α (CIntType .I32 true) where
+instance [IsIntegerType α] : BinOpSig CNeOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CAndOp α α where
 instance [IsIntegerType α] : BinOpSig COrOp α α where
 instance [IsIntegerType α] : BinOpSig CXorOp α α where

@@ -61,6 +61,12 @@ The proof of `ring_expression_correct` uses the actual Clight binary operation. 
 
 Rocq’s `division_expression_exact` covers every Clight result once both operands evaluate. A defined input has the unique represented answer, and an exceptional input has no evaluation of the binary expression. This theorem uses CompCert’s own `sem_div`, `sem_mod` and expression rules. The word certificate composes division and remainder with scoped inputs, casts and nested arithmetic. [Clight theorem](../Clight/IntegerDivision.v) · [Word certificate](../Clight/IntegerConversions.v)
 
+## Unary operators, bitwise operations and comparisons
+
+Integer negation and complement act at the promoted operand width. For example, complementing U8 255 produces signed I32 −256. Signed negation requires its result to fit, unsigned negation wraps, and logical negation produces I32 1 exactly when its operand is zero. For `&`, `|` and `^`, the model combines the two finite bit patterns at the common width and reads the result with that type’s signedness. [Clight unary and bitwise proofs](../Clight/IntegerBitwise.v)
+
+All six comparisons compute an I32 zero or one after the usual conversions. Thus signed I32 −1 compares greater than U32 1, whereas signed I64 −1 compares less than U32 1. The type and unique value theorems apply to nested checked expressions and open inputs. [Clight comparison proof](../Clight/IntegerComparison.v) · [Lean constructors](../LeanC/Clight/Integer.lean)
+
 ## Build the proofs
 
 Use the repository’s Lean toolchain and put `rocq` with CompCert on `PATH` for the initial target build. The checked configuration is Rocq 9.1.0, CompCert 3.17, AArch64 with 64-bit pointers. These two commands check the Lean construction and the Rocq library independently. Both can run before the exporter has even been built. [Rocq Platform release](https://github.com/rocq-prover/platform/releases/tag/2026.07.0)

@@ -1,4 +1,5 @@
 import LeanC.Clight.IntegerDivision
+import LeanC.Clight.IntegerBits
 
 namespace LeanC.Clight
 open IntegerModel IntegerModel.IntKind
@@ -56,6 +57,12 @@ inductive IntegerTerm (Γ : Type u) [CContext Γ] : IntegerDecl → Type (u+1) w
       (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
   | division (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
       (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
+  | unary (op : UnaryIntOp) (k : IntKind) (wide : promoteInt k = k)
+      (arg : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed (unaryResultKind op k))
+  | bitwise (op : BitOp) (k : IntKind) (wide : promoteInt k = k)
+      (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed k)
+  | compare (op : CmpOp) (k : IntKind) (wide : promoteInt k = k)
+      (left right : IntegerTerm Γ (.fixed k)) : IntegerTerm Γ (.fixed s32)
 
 namespace IntegerTerm
 variable {Γ : Type u} [CContext Γ]
@@ -76,12 +83,41 @@ private def divisionExpr (op : DivOp) (k : IntKind)
   | quotient => exact .binop CDivOp.div l r
   | remainder => exact .binop CModOp.mod l r
 
+private def unaryExpr (op : UnaryIntOp) (k : IntKind) (a : CExpr Γ (IntegerDecl.fixed k).type) :
+    CExpr Γ (IntegerDecl.fixed (unaryResultKind op k)).type := by
+  cases op <;> simp only [unaryResultKind, IntegerDecl.type, IntKind.size, IntKind.signed] at a ⊢
+  case opposite => exact .unop CNegOp.neg a
+  case complement => exact .unop CBnotOp.bnot a
+  case logicalNot => exact .unop CNotOp.not a
+
+private def bitExpr (op : BitOp) (k : IntKind)
+    (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ (IntegerDecl.fixed k).type := by
+  simp only [IntegerDecl.type] at l r ⊢
+  cases op with
+  | bitAnd => exact .binop CAndOp.and l r
+  | bitOr => exact .binop COrOp.or l r
+  | bitXor => exact .binop CXorOp.xor l r
+
+private def comparisonExpr (op : CmpOp) (k : IntKind)
+    (l r : CExpr Γ (IntegerDecl.fixed k).type) : CExpr Γ CInt32Type := by
+  simp only [IntegerDecl.type] at l r
+  cases op with
+  | equalTo => exact .binop CEqOp.eq l r
+  | differentFrom => exact .binop CNeOp.ne l r
+  | lessThan => exact .binop CLtOp.lt l r
+  | atMost => exact .binop CLeOp.le l r
+  | greaterThan => exact .binop CGtOp.gt l r
+  | atLeast => exact .binop CGeOp.ge l r
+
 def expr : {d : IntegerDecl} → IntegerTerm Γ d → CExpr Γ d.type
   | _, .literal k z fits => .lit (.intLit k.size k.signed z rfl) ((integer_literal_range k z).mpr fits)
   | _, .character c => .lit (.charLit c rfl) rfl
   | _, .temp ref => .var ref
   | _, .ring op k h l r => ringExpr op k h l.expr r.expr
   | _, .division op k _ l r => divisionExpr op k l.expr r.expr
+  | _, .unary op k _ a => unaryExpr op k a.expr
+  | _, .bitwise op k _ l r => bitExpr op k l.expr r.expr
+  | _, .compare op k _ l r => comparisonExpr op k l.expr r.expr
   | _, @IntegerTerm.cast _ _ dst (.fixed _) a => .cast a.expr (.integer dst.size dst.signed)
   | _, @IntegerTerm.cast _ _ dst .character a => .cast a.expr (.charToInt dst.size dst.signed)
 
@@ -92,12 +128,16 @@ def tree : {d : IntegerDecl} → IntegerTerm Γ d → IntTree
   | _, .cast dst a => .intCast dst a.tree
   | _, .ring op _ _ l r => .intRing op l.tree r.tree
   | _, .division op _ _ l r => .intDiv op l.tree r.tree
+  | _, .unary op _ _ a => .intUnary op a.tree
+  | _, .bitwise op _ _ l r => .intBit op l.tree r.tree
+  | _, .compare op _ _ l r => .intCompare op l.tree r.tree
 
 theorem tree_kind (a : IntegerTerm Γ d) : integerKind a.tree = d.kind := by
   induction a with
-  | literal | character | temp | cast => rfl
-  | ring op k h l r hl hr | division op k h l r hl hr =>
+  | literal | character | temp | cast | compare => rfl
+  | ring op k h l r hl hr | division op k h l r hl hr | bitwise op k h l r hl hr =>
     simp only [tree, integerKind, hl, hr, IntegerDecl.kind, common_self h]
+  | unary op k h a ha => simp only [tree, integerKind, ha, IntegerDecl.kind, h]
 
 /-- Source judgments are indexed by the scoped term and mathematical value.
 Temporary reads require a matching initialized declaration. -/
@@ -113,6 +153,15 @@ inductive Evaluates (env : IntegerBindings) : {d : IntegerDecl} → IntegerTerm 
   | division (op : DivOp) {k : IntKind} (wide : promoteInt k = k)
       {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y)
       (safe : DivisionSafe k x y) : Evaluates env (.division op k wide l r) (divValue op x y)
+  | unary (op : UnaryIntOp) {k : IntKind} (wide : promoteInt k = k)
+      {a : IntegerTerm Γ (.fixed k)} (arg : Evaluates env a x) (defined : unaryAt op k x = some z) :
+      Evaluates env (.unary op k wide a) z
+  | bitwise (op : BitOp) {k : IntKind} (wide : promoteInt k = k)
+      {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y) :
+      Evaluates env (.bitwise op k wide l r) (bitAt op k x y)
+  | compare (op : CmpOp) {k : IntKind} (wide : promoteInt k = k)
+      {l r : IntegerTerm Γ (.fixed k)} (left : Evaluates env l x) (right : Evaluates env r y) :
+      Evaluates env (.compare op k wide l r) (truthInt (compareValues op x y))
 
 theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange d.kind z := by
   induction h with
@@ -121,6 +170,9 @@ theorem Evaluates.range {a : IntegerTerm Γ d} (h : Evaluates env a z) : InRange
   | cast => apply convert_range
   | ring _ _ _ _ defined => exact finish_range defined
   | division op _ _ _ safe hx hy => exact division_range op hx hy safe
+  | unary _ _ _ defined => exact unary_range defined
+  | bitwise => exact convert_range _ _
+  | compare => exact truthInt_range _
 
 theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     intMeaning env a.tree = some z := by
@@ -141,6 +193,17 @@ theorem Evaluates.correct {a : IntegerTerm Γ d} (h : Evaluates env a z) :
     simp only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr, Model.bind2,
       divisionAt, convert_preserves hx, convert_preserves hy]
     exact divideValues_safe op safe
+  | unary op wide arg defined ha =>
+    simpa only [tree, intMeaning, tree_kind, IntegerDecl.kind, wide, ha, Model.bind1] using defined
+  | bitwise op wide left right hl hr =>
+    simp only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr, Model.bind2]
+
+  | compare op wide left right hl hr =>
+    have hx := left.range
+    have hy := right.range
+    simp only [IntegerDecl.kind] at hx hy
+    simp only [tree, intMeaning, tree_kind, IntegerDecl.kind, common_self wide, hl, hr,
+      Model.bind2, compareAt, convert_preserves hx, convert_preserves hy]
 
 end IntegerTerm
 
@@ -229,6 +292,42 @@ def division (op : DivOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ
   let wide := common_promoted l.kind r.kind
   exact ⟨.division op k wide (a.cast k).term (b.cast k).term,
     fun x => .division op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x) (safe x)⟩
+
+def bitwise (op : BitOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g) :
+    CheckedInteger Γ env (.fixed (commonInt l.kind r.kind)) (fun x =>
+      let k := commonInt l.kind r.kind
+      bitAt op k (convertInt k (f x)) (convertInt k (g x))) := by
+  let k := commonInt l.kind r.kind
+  let wide := common_promoted l.kind r.kind
+  exact ⟨.bitwise op k wide (a.cast k).term (b.cast k).term,
+    fun x => .bitwise op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x)⟩
+
+def unaryValue (op : UnaryIntOp) (k : IntKind) (v : Int) : Int :=
+  match op with
+  | .opposite => arithmeticResult k (-v)
+  | .complement => convertInt k (complementValue v)
+  | .logicalNot => truthInt (decide (v = 0))
+
+/-- Complement and logical negation are total. Arithmetic negation only needs
+a bound on a signed promoted result. -/
+def unary (op : UnaryIntOp) (a : CheckedInteger Γ env d f)
+    (safe : op = .opposite → (promoteInt d.kind).signed = true →
+      ∀ x, InRange (promoteInt d.kind) (-(f x)) := by intros; first | contradiction | decide) :
+    CheckedInteger Γ env (.fixed (unaryResultKind op (promoteInt d.kind)))
+      (fun x => unaryValue op (promoteInt d.kind) (f x)) := by
+  let k := promoteInt d.kind
+  have wide : promoteInt k = k := by dsimp [k]; cases d.kind <;> rfl
+  refine ⟨.unary op k wide a.promote.term, fun x => .unary op wide (a.promote.evaluates x) ?_⟩
+  cases op with
+  | opposite => exact finish_result k _ (fun signed => safe rfl signed x)
+  | complement | logicalNot => rfl
+
+def compare (op : CmpOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g) :
+    CheckedInteger Γ env (.fixed s32) (fun x => compareAt op (commonInt l.kind r.kind) (f x) (g x)) := by
+  let k := commonInt l.kind r.kind
+  let wide := common_promoted l.kind r.kind
+  exact ⟨.compare op k wide (a.cast k).term (b.cast k).term,
+    fun x => .compare op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x)⟩
 
 end CheckedInteger
 end LeanC.Clight

@@ -20,16 +20,12 @@ Proof. destruct a,b; reflexivity. Qed.
 Lemma common_promoted a b : promoteInt (commonInt a b) = commonInt a b.
 Proof. destruct a,b; reflexivity. Qed.
 
-Local Lemma finish_promoted k v z (P : promoteInt k = k) (D : finishInt k v = Some z) :
+Lemma finish_promoted k v z (P : promoteInt k = k) (D : finishInt k v = Some z) :
   inRange k z /\ intValue k v = intValue k z.
 Proof.
   destruct k; try discriminate; cbn [finishInt] in D;
     first [apply checkInt_some in D as [-> R]; split; [exact R|reflexivity]
-          |injection D as <-; split; [apply convert_range|]; cbn [intValue]; f_equal;
-            lazymatch goal with
-            | |- Int.repr _ = _ => apply Int.eqm_samerepr; exact (convert_congruent u32 v)
-            | |- Int64.repr _ = _ => apply Int64.eqm_samerepr; exact (convert_congruent u64 v)
-            end].
+          |injection D as <-; split; [apply convert_range|apply promoted_repr; reflexivity]].
 Qed.
 
 Local Lemma ring_machine op k x y
