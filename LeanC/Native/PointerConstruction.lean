@@ -18,10 +18,17 @@ variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u} {d : ScalarD
     {heap : I → CHeap scalarTarget} {len : I → Int}
     {ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩}
 
+theorem freshAt (p : Pointer d ptr) (b : IntegerBindings) (n : Nat) (ok : scope.length ≤ n) :
+    Fresh p (tempId n) (b.inScope scope) := by
+  refine ⟨atRoot_all (fun r eq => ?_),fun j t x found eq => ?_⟩
+  · exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (List.getElem?_eq_some_iff.mp r.declared).1 ok)
+      (tempId_injective eq)
+  · exact Nat.ne_of_lt (Nat.lt_of_lt_of_le (IntegerBindings.inScope_slot found).1 ok)
+      (tempId_injective eq)
+
 theorem freshResult (p : Pointer d ptr) (b : IntegerBindings) :
-    Fresh p (tempId scope.length) (b.inScope scope) := by
-  refine ⟨atRoot_all fun r eq => ?_,b.fresh scope⟩
-  exact Nat.ne_of_lt (List.getElem?_eq_some_iff.mp r.declared).1 (tempId_injective eq)
+    Fresh p (tempId scope.length) (b.inScope scope) :=
+  freshAt p b _ (Nat.le_refl _)
 
 /-- Installing one selected pointer preserves every declared integer
 input. Other pointer slots can have been initialized already. -/
@@ -100,13 +107,18 @@ def Prepared.assign (h : Prepared ctx p env ref first atPos)
 
 variable {input : I → Input d}
 
-def PreparedRead.assign (h : PreparedRead ctx p env first input)
-    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
-  Certified.fromProof (p.readCode (tempId scope.length)) (testedCosts p.testsBound)
-    ⟨certifyPointerReadIn ctx h.resources extras size p (tempId scope.length) input
+def PreparedRead.assignAt (h : PreparedRead ctx p env first input)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (n : Nat) (fresh : scope.length ≤ n) :=
+  Certified.fromProof (p.readCode (tempId n)) (testedCosts p.testsBound)
+    ⟨certifyPointerReadIn ctx h.resources extras size p (tempId n) input
       (bindings := fun i => (env i).inScope scope) (start := first)
       (tests := fun i => (h.defined.run i).choose) (evaluation h.defined)
-      (fun i => freshResult p (env i)),rfl,rfl⟩
+      (fun i => freshAt p (env i) n fresh),rfl,rfl⟩
+
+def PreparedRead.assign (h : PreparedRead ctx p env first input)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
+  h.assignAt size extras scope.length (Nat.le_refl _)
 
 private def witnessGlobals : genv :=
   globalenv ⟨[],[],tempId 0,[],PTree.empty _,rfl⟩

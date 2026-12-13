@@ -869,27 +869,6 @@ def Prepared.fn {proof : ComputesScalar ctx d x e} (_ready : proof.Prepared) : f
 theorem Prepared.signature {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) :
     Clight.type_of_fundef (.Internal ready.fn) = .Tfunction [] (scalarExprType d) cc_default := rfl
 
-/-- Read the direct calls in textual order, including both arms. Reject
-statements outside this fragment. This observes the actual Clight body. -/
-def directCalls : statement → Option (List ident)
-  | .Sset _ _ | .Sreturn _ => some []
-  | .Scall _ (.Evar id _) _ => some [id]
-  | .Ssequence a b | .Sifthenelse _ a b =>
-    match directCalls a, directCalls b with
-    | some left, some right => some (left ++ right)
-    | _, _ => none
-  | _ => none
-
-private theorem calls_seq {a b : statement} {l r : List ident}
-    (left : directCalls a = some l) (right : directCalls b = some r) :
-    directCalls (.Ssequence a b) = some (l ++ r) := by
-  rw [directCalls,left,right]
-
-private theorem calls_choose {a b : statement} {l r : List ident}
-    (left : directCalls a = some l) (right : directCalls b = some r) (v : expr) :
-    directCalls (Control.choose a b v) = some (l ++ r) := by
-  rw [Control.choose,directCalls,left,right]
-
 def callId (site : CallSite) : ident := poolId 0 site.slot
 
 /-- Clight dispatches a call after its argument. The declaration

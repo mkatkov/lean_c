@@ -302,7 +302,7 @@ existing array length. The caller supplies the converted value. -/
 def input (n : Input) := convertInt .u16 n.val
 
 abbrev Writes (ctx : ScopedDraft scope) :=
-  Heap.WriteThrough.Prepared ctx fn pointer arg handle index unknown input
+  Heap.WriteThrough.Prepared ctx fn (.locals pointer arg) handle index unknown input
 
 abbrev ReadsBack (ctx : ScopedDraft scope) :=
   CExpr.SequenceProof ctx (Heap.WriteThrough.call fn pointer arg) none (.deref (.var pointer)) none
@@ -400,5 +400,93 @@ theorem missing_consumer (limit : Nat) :
       countLaw ⟨limit⟩) := by
   rintro ⟨_,a⟩
   exact (by decide : ¬ 1 ≤ 0) a.accounted.2
+
+namespace Computed
+
+def writer : Heap.WriteThrough.FunctionRef slots element := ⟨4,rfl⟩
+def consumer : Heap.WriteThrough.Consumer slots element (.floating .binary32) := ⟨5,rfl⟩
+
+/-- Select the original checked pointer, then narrow the length itself.
+The caller has no variable containing a precomputed pointer or U16. -/
+def actuals := Heap.WriteThrough.Actuals.computed chooseAt (fun _ => 0) (count.cast .u16).scalar
+def bits (i : Input) := element.stored (input i)
+
+theorem stored (i : Input) : bits i = input i := convert_idem .u16 i.val
+
+abbrev Writes (ctx : ScopedDraft slots) :=
+  Heap.WriteThrough.Prepared ctx writer actuals handle index unknown bits
+
+theorem ready : Writes (CExpr.constantLimits slots) :=
+  Heap.WriteThrough.computeConstant writer
+    (choiceComputes.define handle (fun i => by rw [chosenSlot]; rfl))
+    (fun _ => Heap.ValidContents.empty _) (count.cast .u16).scalar
+
+theorem applied : ready.Applied sum consumer ready.inputs :=
+  ready.consumeConstant sum consumer ready.inputs
+
+theorem initialized (i : Input) :
+    Heap.read? (ready.updated i).contents (handle i) (index i).val = some (input i) :=
+  (ready.updated i).read.trans (congrArg some (stored i))
+
+abbrev Nested (ctx : ScopedDraft slots) :=
+  ∃ h : Writes ctx, h.Applied sum consumer ready.inputs
+
+abbrev cap (work cells : Nat) :=
+  (ScopedDraft.empty slots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem limits (work cells : Nat) :
+    Nested (cap work cells) ↔ 34 ≤ work ∧ 2 ≤ cells :=
+  applied.fits_iff work cells
+
+/-- A budget covering the first call and the second address evaluation
+must still cover the complete consumer. -/
+theorem denied : ¬ Nested (cap 33 2) ∧ ¬ Nested (cap 34 1) :=
+  ⟨fun h => (by decide : ¬ 34 ≤ 33) ((limits 33 2).mp h).1,
+   fun h => (by decide : ¬ 2 ≤ 1) ((limits 34 1).mp h).2⟩
+
+/-- A consumer may be defined on a larger domain, but it must be
+applied to the actual pair for this input. -/
+theorem stale : ¬ ready.Applied sum consumer (fun _ => ready.inputs two) := by
+  intro h
+  let one : Input := ⟨1,by decide⟩
+  have bad := congrArg (fun vs : Pair => (vs 1).val) (h.actual one)
+  exact (by decide : (2 : Int) ≠ 1) bad
+
+/-- The singleton takes a shorter branch on both visits. The context
+still has to cover the longer path for the entire input domain. -/
+theorem selected (i : Input) (n : Nat) :
+    applied.source.usage n (if i.val = 1 then 30 else 34) 2 := by
+  have test := Control.EvalIn.checked previous i
+  have usage : actuals.path.pathCost (actuals.env i) n =
+      CExpr.Usage.exactCost (if i.val = 1 then 5 else 7) 0 := by
+    change chooseAt.pathCost (bindings i) n = _
+    unfold chooseAt choice Heap.Pointer.Computes.pointer
+    erw [Heap.Pointer.pathCost,CExpr.Usage.branch,test.choice true]
+    by_cases one : i.val = 1
+    · rw [show i.val-1 = 0 by omega,ite_eq_right (by decide),ite_eq_left one]
+      simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
+        zero.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+      rfl
+    · rw [decide_eq_true (show i.val-1 ≠ 0 by omega),ite_eq_left rfl,ite_eq_right one]
+      simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
+        before.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+      rfl
+  have charge := (applied.usage_of_path i n (if i.val = 1 then 5 else 7) (by rw [usage]; exact ⟨rfl,rfl⟩)).2.1
+  by_cases one : i.val = 1 <;> simp only [one, ↓reduceIte] at charge ⊢ <;> exact charge
+
+/-- Count pointer additions as well as stores, returns and dispatches.
+The original address occurs once per operand. -/
+def observations := {leafCounts with pointerAdd := fun _ _ => ⟨1⟩}
+
+abbrev monitored (limit : Nat) :=
+  (CExpr.constantLimits slots).limiting (applied.prices observations) countLaw ⟨limit⟩
+
+theorem observation_limit (limit : Nat) : Nested (monitored limit) ↔ 7 ≤ limit := by
+  refine (applied.limiting_iff observations countLaw ⟨limit⟩).trans ?_
+  exact ⟨fun h => h.2.2.2.2.2,fun b => ⟨Nat.le_trans (by decide : 4 ≤ 7) b,
+    Nat.le_trans (by decide : 1 ≤ 7) b,Nat.le_trans (by decide : 5 ≤ 7) b,
+    Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 7) b,b⟩⟩
+
+end Computed
 
 end Examples.WriteThrough

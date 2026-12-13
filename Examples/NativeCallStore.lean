@@ -224,4 +224,54 @@ theorem all_inputs (i : Input) (xi : ExternalCalls) :
   rintro xs last ⟨⟨_,_,_,done,_,_,live,_,got,_⟩,quiet,budget,_⟩
   exact ⟨⟨_,_,done,live.initialized,got⟩,quiet,budget⟩
 
+namespace Computed
+
+def delivered := applied.deliver .nil
+
+theorem available (work cells : Nat) :
+    (∃ h : Writes (cap work cells), ∃ a : h.Applied sum consumer ready.inputs,
+      (a.deliver .nil).val = delivered.val) ↔ 34 ≤ work ∧ 2 ≤ cells := by
+  refine Iff.trans ?_ (limits work cells)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+theorem monitored_iff (limit : Nat) :
+    (∃ h : Writes (monitored limit), ∃ a : h.Applied sum consumer ready.inputs,
+      (a.deliver .nil).val = delivered.val) ↔ 7 ≤ limit := by
+  refine Iff.trans ?_ (observation_limit limit)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+/-- Both branches are inspected, including an unreachable shift on a
+singleton input. There is one call per source occurrence. -/
+theorem sites : CExpr.ComputesScalar.directCalls delivered.val =
+    some [ready.symbol,applied.calleeId] :=
+  (applied.dispatches .nil applied.blocks standard_tick (fun _ _ _ _ ok => ok)).1
+
+/-- With only the length and the selected root initialized, the
+computed expression gives the same heap and sum as the slot example. -/
+theorem all_inputs (i : Input) (xi : ExternalCalls) :
+    let g := globalenv applied.linked
+    ∃ le m, applied.entry applied.blocks i xi g empty_env le m ∧
+      ∀ (f : function) (k : cont),
+        let start := state.State f delivered.val k empty_env le m
+        Total xi g start fun xs last =>
+          (∃ output after, last = .State f .Sskip k empty_env output after ∧
+            Heap.Initialized (applied.blocks i) after (handle i) (index i) (input i) ∧
+            chooseAt.Ready ((bindings i).inScope slots) (applied.blocks i) (handle i) 0 output after ∧
+            (PTree.get applied.resultId output).bind (readBack (ScalarDecl.floating .binary32).kind) =
+              some (answer i)) ∧ events xs = E0 ∧ Budget start xs last 21 10 0 := by
+  intro g
+  obtain ⟨le,m,start⟩ := delivered.property.2.2.1 i xi
+  refine ⟨le,m,start,?_⟩
+  intro f k initial
+  apply Total.weaken (delivered.property.2.2.2 _ i xi g f k _ le m start)
+  rintro xs last ⟨⟨_,_,_,done,_,_,live,root,got,_⟩,quiet,budget,_⟩
+  refine ⟨⟨_,_,done,?_,root,?_⟩,quiet,budget⟩
+  · rw [← stored i]
+    exact live.initialized
+  · unfold answer
+    rw [← stored i]
+    exact got
+
+end Computed
+
 end Examples.WriteThrough

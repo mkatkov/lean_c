@@ -1,4 +1,4 @@
-import LeanC.PointerConstruction
+import LeanC.CallStore
 
 /-!
 Form the one-past pointer, step back to store a converted U16 and
@@ -12,7 +12,9 @@ abbrev Input := { x : Int // 0 < x ∧ x ≤ 9223372036854775807 }
 abbrev element := ScalarDecl.integer (.fixed .u16)
 abbrev slots := [CInt64Type, CPointerType CUInt16Type,
   CFunctionType (CVarScope.cons CInt64Type .nil) false CInt64Type,
-  CFunctionType (CVarScope.cons CInt64Type .nil) false CInt64Type]
+  CFunctionType (CVarScope.cons CInt64Type .nil) false CInt64Type,
+  CFunctionType (Heap.WriteThrough.params element) false element.type,
+  CFunctionType (ScalarDecl.parameters [element,element]) false (ScalarDecl.floating .binary32).type]
 def bindings (n : Input) : IntegerBindings := fun i => if i = 0 then some (.s64,n.val) else none
 
 def count : CheckedInteger (ScopedDraft slots) bindings (.fixed .s64) Subtype.val :=

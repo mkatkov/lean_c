@@ -127,3 +127,45 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
   exact ⟨first,mid,mem',vs,rest,x,ev,range,out,rfl,rfl⟩
 
 end LeanC.Native.Resource
+
+namespace LeanC.CExpr.ComputesScalar
+open LeanC.Native CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.AST (ident)
+
+/-- Read the direct calls in textual order, including both arms. Reject
+statements outside this fragment. This observes the actual Clight body. -/
+def directCalls : statement → Option (List ident)
+  | .Sset _ _ | .Sassign _ _ | .Sreturn _ => some []
+  | .Scall _ (.Evar id _) _ => some [id]
+  | .Ssequence a b | .Sifthenelse _ a b =>
+    match directCalls a, directCalls b with
+    | some left, some right => some (left ++ right)
+    | _, _ => none
+  | _ => none
+
+theorem calls_seq {a b : statement} {l r : List ident}
+    (left : directCalls a = some l) (right : directCalls b = some r) :
+    directCalls (.Ssequence a b) = some (l ++ r) := by
+  rw [directCalls,left,right]
+
+theorem calls_choose {a b : statement} {l r : List ident}
+    (left : directCalls a = some l) (right : directCalls b = some r) (v : expr) :
+    directCalls (Control.choose a b v) = some (l ++ r) := by
+  rw [Control.choose,directCalls,left,right]
+
+/-- A pure control tree cannot introduce a call into either arm.
+The continuation may emit further tests, but must itself be call-free. -/
+theorem control_calls {Γ : Type u} [CContext Γ] {sz sg} {a : CExpr Γ (CIntType sz sg)}
+    (tree : Control a) (use : expr → statement) (pure : ∀ x, directCalls (use x) = some []) :
+    directCalls (tree.emit use) = some [] := by
+  induction tree generalizing use with
+  | leaf | integer | scalar => exact pure _
+  | cast _ _ ih => exact ih _ (fun _ => pure _)
+  | tern _ _ _ _ guard yes no =>
+    exact guard _ (calls_choose (yes use pure) (no use pure))
+  | land _ _ l r =>
+    exact l _ (calls_choose (r _ (calls_choose (pure _) (pure _))) (pure _))
+  | lor _ _ l r =>
+    exact l _ (calls_choose (pure _) (r _ (calls_choose (pure _) (pure _))))
+
+end LeanC.CExpr.ComputesScalar

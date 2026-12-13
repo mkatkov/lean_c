@@ -228,7 +228,7 @@ For [the guarded sum](clight.md#calls-in-guards-and-branches), the [source path 
 
 ### Charging a call that writes through a pointer
 
-The [source constructor](../LeanC/CallStore.lean#L262) uses the existing sequence rule for an assignment and a read. It derives the activation from that sequence. Both parameters stay live until return. The input heap already exists and the assignment creates no new allocation.
+The [source constructor](../LeanC/CallStore.lean#L280) uses the existing sequence rule for an assignment and a read. It derives the activation from that sequence. Both parameters stay live until return. The input heap already exists and the assignment creates no new allocation.
 
 | Operation | Additional work | Running total | Peak additional cells so far |
 |---|---:|---:|---:|
@@ -238,13 +238,22 @@ The [source constructor](../LeanC/CallStore.lean#L262) uses the existing sequenc
 | Read through the pointer again and return | 3 | 10 | 2 |
 | Read again in the caller | 2 | 12 | 2 |
 
-[`activation`](../LeanC/CallStore.lean#L274) bounds source usage and [`bounds`](../LeanC/CallStore.lean#L301) computes the projections for any supported scalar declaration. The [U16 example](../Examples/SourceCallStore.lean#L329) proves an equivalence for arbitrary caps. The combined construction exists exactly when work is at least 12 and storage at least two cells. A cap of ten permits the call alone. The cost of preparing the caller’s inputs belongs to the enclosing computation.
+[`activation`](../LeanC/CallStore.lean#L292) bounds source usage and [`bounds`](../LeanC/CallStore.lean#L387) computes the projections for any supported scalar declaration. The [U16 example](../Examples/SourceCallStore.lean#L329) proves an equivalence for arbitrary caps. The combined construction exists exactly when work is at least 12 and storage at least two cells. A cap of ten permits the call alone. The cost of preparing the caller’s inputs belongs to the enclosing computation.
 
-[Additional resources](../LeanC/CallStore.lean#L311) derive the price of the selected slot from the same assignment, read and return. [`counted_iff`](../Examples/SourceCallStore.lean#L351) uses a resource that counts stores, returns and dispatches. Three units suffice and are necessary. Pricing the body at zero fails `coversCall` even with an arbitrarily generous outer limit. [The generated call](../Examples/NativeCallStore.lean#L163) is identical under the additional requirement. [Clight transitions and frame bytes](clight.md#a-callee-that-writes-through-a-pointer) are proved separately.
+[Additional resources](../LeanC/CallStore.lean#L407) derive the price of the selected slot from the same assignment, read and return. [`counted_iff`](../Examples/SourceCallStore.lean#L351) uses a resource that counts stores, returns and dispatches. Three units suffice and are necessary. Pricing the body at zero fails `coversCall` even with an arbitrarily generous outer limit. [The generated call](../Examples/NativeCallStore.lean#L163) is identical under the additional requirement. [Clight transitions and frame bytes](clight.md#a-callee-that-writes-through-a-pointer) are proved separately.
 
-**Adding a consumer.** Write `w` for LeanC’s derived work of the consumer’s scalar expression. [The source theorem](../LeanC/CallStore.lean#L460) proves exact admission thresholds once the body and input map are justified. The two operands cost 12 units, the consumer costs `w + 1` including return, and dispatch adds one. The peak stays at two cells because the first frame has been released. [The shared parameter context](../LeanC/IntegerCall.lean#L7) retains the caller’s resource model and obligations.
+**Adding a consumer.** Write `w` for LeanC’s derived work of the consumer’s scalar expression. [The source theorem](../LeanC/CallStore.lean#L659) proves exact admission thresholds once the body and input map are justified. For two caller variables the operands cost 12 units, the consumer costs `w + 1` including return, and dispatch adds one. The peak stays at two cells because the first frame has been released. [The shared parameter context](../LeanC/IntegerCall.lean#L7) retains the caller’s resource model and obligations.
 
-[The binary32 sum](../Examples/SourceCallStore.lean#L378) fits exactly at 21 work units and two cells. [The extension rule](../LeanC/CallStore.lean#L512) checks both operands, their sequence, the consumer expression and activation, and the complete nested call under the same model. The [counting example](../Examples/SourceCallStore.lean#L388) needs five units for one store, two returns and two dispatches. [Omitting the consumer price](../Examples/SourceCallStore.lean#L398) prevents construction at every limit. [Both threshold theorems for delivery](../Examples/NativeCallStore.lean#L188) refer to the same statement. These calculations require no Clight transition counts.
+[The binary32 sum](../Examples/SourceCallStore.lean#L378) fits exactly at 21 work units and two cells. [The extension rule](../LeanC/CallStore.lean#L730) checks both operands, their sequence, the consumer expression and activation, and the complete nested call under the same model. The [counting example](../Examples/SourceCallStore.lean#L388) needs five units for one store, two returns and two dispatches. [Omitting the consumer price](../Examples/SourceCallStore.lean#L398) prevents construction at every limit. [Both threshold theorems for delivery](../Examples/NativeCallStore.lean#L188) refer to the same statement. These calculations require no Clight transition counts.
+
+**Computed arguments.** Let `p` be the work of the pointer expression, `v` the work of the scalar value including conversions, and `w` the consumer expression’s work. [The writer](../LeanC/CallStore.lean#L362) costs `p + v + 7 + 1`. The caller then evaluates the address again and loads, costing `p + 1`. [The consumer](../LeanC/CallStore.lean#L547) adds `w + 1 + 1`. Peak additional storage remains two cells. [The selected path theorem](../LeanC/CallStore.lean#L647) uses the pointer evaluation proof to fix the same branch on both visits. The uniform bound covers all admitted inputs.
+
+| [U16 example](../Examples/SourceCallStore.lean#L457) | Address work per visit | Writer including arguments | Reload | Consumer including dispatch | Total work |
+|---|---:|---:|---:|---:|---:|
+| Length one | 5 | 15 | 6 | 9 | 30 |
+| Length at least two | 7 | 17 | 8 | 9 | 34 |
+
+[The delivery equivalences](../Examples/NativeCallStore.lean#L231) show that a 33-unit cap excludes the whole input domain from certification as one program. A context that counts pointer additions in addition to stores, returns and dispatches needs seven units. The two address evaluations account for the two additional charges. Admitting either requirement leaves the statement unchanged.
 
 ### Charging a load inside a call
 
