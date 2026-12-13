@@ -52,9 +52,8 @@ time, `BigO.max_bound` for memory) is reused here, not moved.
   The local bound assumes the declared callee contract. The program
   checks the signature and both bounds at the referenced position.
   External function contracts remain assumptions.
-* Statements (`CAssign`/`CDecl`/`CReturn` are payload-free markers, see
-  `F8`): costs are parallel value-level combinators over resource
-  values (`assignTime rhs`, …), not type-level fields.
+* Statement charges use value-level resource combinators. Assignment
+  and return use the original operands through OperationSequence.
 
 Expression costs are `O1` iff their call specs are `O1` (leaf/external
 `fun _ => K` via `const_le_one`); parametric `n` threads through calls
@@ -639,10 +638,8 @@ theorem fitsExprAt_true {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
 
 /-! ## Statement measurement (value-level combinators, F8)
 
-`CAssign`/`CDecl`/`CReturn` are payload-free markers, so a type-level
-`stmtBound` field cannot depend on the RHS value. Costs are parallel
-combinators over resource values: sequencing adds time (`BigO.add`
-shape) and maxes memory; `return`/`decl` add the `O1` store/dispatch.
+These combinators account for the value and final store or return.
+A complete assignment also charges its destination expression.
 -/
 
 /-- `x = rhs`: sequence `rhs` then the `O1` store. -/

@@ -198,113 +198,160 @@ end LeanC.Native.Static
 namespace LeanC.Native.Static.Copy
 open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
 
-variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
-    (lit : CheckedStaticLiteral) (src dst pick : Fin lit.source.count)
-
-abbrev Signature := CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type
 abbrev Callee (scope : List Type) := CVarRef (ScopedDraft scope) Signature
 
-/-- One table occurrence in the literal pool. Source, destination and
-return read use its existing element type and checked extent. -/
-def returned : CExpr DraftCtx CInt32Type :=
-  .cast (lit.indexExpr DraftCtx pick) (by
-    cases lit.source with
-    | string => exact .charToInt .I32 true
-    | table => exact .integer .I32 true)
+variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
+    {lit : CheckedStaticLiteral} {update : Contents lit → Contents lit}
+    {observe : Contents lit → Int} (body : Returning lit update observe)
+    {need : SourceRequirement} (admission : Admitted body need) (callee : Callee scope)
 
-def work :=
-  (lit.indexExpr DraftCtx dst).operationCost (storeRhs (lit.indexExpr DraftCtx src))
-    CExpr.work ⟨fun _ => 1⟩
+def call := (CFunc.withSteps.{0} body admission).invoke callee rfl (fun i => Fin.elim0 i)
 
-def cells :=
-  (lit.indexExpr DraftCtx dst).operationCost (storeRhs (lit.indexExpr DraftCtx src))
-    CExpr.scratch CResource.zero
+def read := computedExpr (lit.expr (ScopedDraft scope)) (resolve_original lit _)
+    (call body admission callee)
 
-/-- Measure the return expression with the preceding assignment. This
-measurement alone cannot authorize either a certified invocation or a program. -/
-def contract :=
-  let r := returned lit pick
-  measureFunc (CFunctionType.mk : Signature) r
-    (CResource.seqCombine (work lit src dst) (returnTime (exprTimeCost r))).val
-    (CResource.seqCombine (cells lit src dst) (returnMem (exprMemCost r))).val
-    ⟨fun _ => Nat.le_trans (Nat.le_succ _) (Nat.le_add_left _ _),
-     fun _ => Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)⟩
+variable (values : I → Contents lit) (index : I → Fin lit.source.count)
 
-variable (callee : Callee scope)
+def result (i : I) := (body.run (values i)).1 (index i)
 
-def call := (contract lit src dst pick).invoke callee rfl (fun i => Fin.elim0 i)
-
-def read := computedExpr (lit.expr (ScopedDraft scope)) (resolve_original lit _) (call lit src dst pick callee)
-
-/-- The read of the source cell precedes the write, including self-copy. -/
-def updated (values : Fin lit.source.count → Int) (j : Fin lit.source.count) :=
-  if j = dst then values src else values j
-
-variable (values : I → Fin lit.source.count → Int) (index : I → Fin lit.source.count)
-
-def result (i : I) := updated lit src dst (values i) (index i)
-
-/-- The returned index is read after the store and cast to the prototype's
-signed result type. Every input must select a live cell. -/
+/-- The same source requirement applies to the body, the call and the
+enclosing load. The new state determines the index and the selected value. -/
 structure Prepared (ctx : ScopedDraft scope) : Prop where
-  writable : lit.source.form ≠ .stringStorage
+  admitted : Admitted body ctx.requiresCost
   domain : Nonempty I
-  valid : ∀ i j, InRange (literalKind lit.source.form) (values i j)
-  selected : ∀ i, convertInt .s32 (updated lit src dst (values i) pick) = (index i).val
-  invocation : CExpr.ResourceProof ctx (call lit src dst pick callee)
-  resources : CExpr.ResourceProof ctx (read lit src dst pick callee)
+  valid : ∀ i, Valid lit (values i)
+  selected : ∀ i, (body.run (values i)).2 = (index i).val
+  invocation : CExpr.ResourceProof ctx (call body admitted callee)
+  resources : CExpr.ResourceProof ctx (read body admitted callee)
 
-theorem prepare [Nonempty I]
-    (writable : lit.source.form ≠ .stringStorage)
-    (valid : ∀ i j, InRange (literalKind lit.source.form) (values i j))
-    (selected : ∀ i, convertInt .s32 (updated lit src dst (values i) pick) = (index i).val)
-    (invocation : CExpr.ResourceProof ctx (call lit src dst pick callee) := by exact sourceResources)
-    (resources : CExpr.ResourceProof ctx (read lit src dst pick callee) := by exact sourceResources) :
-    Prepared lit src dst pick callee values index ctx :=
-  ⟨writable,inferInstance,valid,selected,invocation,resources⟩
+theorem prepare [Nonempty I] (admitted : Admitted body ctx.requiresCost)
+    (valid : ∀ i, Valid lit (values i))
+    (selected : ∀ i, (body.run (values i)).2 = (index i).val)
+    (invocation : CExpr.ResourceProof ctx (call body admitted callee) := by exact sourceResources)
+    (resources : CExpr.ResourceProof ctx (read body admitted callee) := by exact sourceResources) :
+    Prepared body callee values index ctx :=
+  ⟨admitted,inferInstance,valid,selected,invocation,resources⟩
+
+def writes (action : SequentialProcess (Write lit) update) :=
+  action.fold (fun _ => 1) Nat.add
+
+theorem charges (action : SequentialProcess (Write lit) update) (n : Nat) :
+    (action.fold (fun a => (Write.assignment a).cost CExpr.work ⟨fun _ => 1⟩) CResource.seqCombine).val n =
+      5 * writes action ∧
+    (action.fold (fun a => (Write.assignment a).cost CExpr.scratch CResource.zero) CResource.seqCombine).val n =
+      lit.source.count := by
+  induction action with
+  | one a =>
+    cases a with
+    | copy src dst =>
+      have lhs := index_cost (lit := lit) (selects_original lit DraftCtx dst) n
+      have rhs := index_cost (lit := lit) (selects_original lit DraftCtx src) n
+      change ((lit.indexExpr DraftCtx dst).resource CExpr.work).val n +
+        (((lit.indexExpr DraftCtx src).resource CExpr.work).val n + 1) = 5 ∧
+        max (((lit.indexExpr DraftCtx dst).resource CExpr.scratch).val n)
+          (max (((lit.indexExpr DraftCtx src).resource CExpr.scratch).val n) 0) = _
+      rw [((lit.indexExpr DraftCtx dst).standard n).1,((lit.indexExpr DraftCtx src).standard n).1,
+        ((lit.indexExpr DraftCtx dst).standard n).2,((lit.indexExpr DraftCtx src).standard n).2,
+        lhs.1,rhs.1,lhs.2,rhs.2]
+      simp
+  | seq a b l r =>
+    constructor
+    · exact (congr (congrArg Nat.add l.1) r.1).trans (Nat.mul_add 5 (writes a) (writes b)).symm
+    · exact (congr (congrArg Nat.max l.2) r.2).trans (Nat.max_self _)
+
+theorem body_costs (n : Nat) :
+    (body.time Write.assignment Observe.expression).val n = 5 * writes body.action + 4 ∧
+    (body.cells Write.assignment Observe.expression).val n = lit.source.count := by
+  obtain ⟨action,ret⟩ := body
+  cases ret with
+  | cell pick =>
+    have op := charges action n
+    have val := index_cost (lit := lit) (selects_original lit DraftCtx pick) n
+    have read := (Observe.expression (Observe.cell (lit := lit) pick)).standard n
+    have t : exprTimeFn (Observe.expression (Observe.cell (lit := lit) pick)) n = 3 :=
+      congrArg Nat.succ val.1
+    have m : exprMemFn (Observe.expression (Observe.cell (lit := lit) pick)) n = lit.source.count := val.2
+    have time := congr (congrArg Nat.add op.1) (congrArg Nat.succ (read.1.trans t))
+    exact ⟨time,
+      (congr (congrArg Nat.max op.2) ((congrArg (fun x => Nat.max x 0) (read.2.trans m)).trans
+        (Nat.max_zero _))).trans (Nat.max_self _)⟩
 
 theorem costs (n : Nat) :
-    (contract lit src dst pick).declaredTime n = 9 ∧
-    (contract lit src dst pick).declaredMem n = lit.source.count ∧
-    exprTimeFn (call lit src dst pick callee) n = 10 ∧
-    exprMemFn (call lit src dst pick callee) n = lit.source.count ∧
-    exprTimeFn (read lit src dst pick callee) n = 12 ∧
-    exprMemFn (read lit src dst pick callee) n = lit.source.count := by
-  have lhs := index_cost (lit := lit) (selects_original lit DraftCtx dst) n
-  have rhs := index_cost (lit := lit) (selects_original lit DraftCtx src) n
-  have ret := index_cost (lit := lit) (selects_original lit DraftCtx pick) n
+    (CFunc.withSteps.{0} body admission).declaredTime n = 5 * writes body.action + 4 ∧
+    (CFunc.withSteps.{0} body admission).declaredMem n = lit.source.count ∧
+    exprTimeFn (call body admission callee) n = 5 * writes body.action + 5 ∧
+    exprMemFn (call body admission callee) n = lit.source.count ∧
+    exprTimeFn (read body admission callee) n = 5 * writes body.action + 7 ∧
+    exprMemFn (read body admission callee) n = lit.source.count := by
   have base := literal_cost (resolve_original lit (ScopedDraft scope)) n
-  have workEq : (work lit src dst).val n = 5 := by
-    change ((lit.indexExpr DraftCtx dst).resource CExpr.work).val n +
-      (((lit.indexExpr DraftCtx src).resource CExpr.work).val n + 1) = 5
-    rw [((lit.indexExpr DraftCtx dst).standard n).1,((lit.indexExpr DraftCtx src).standard n).1,lhs.1,rhs.1]
-  have memEq : (cells lit src dst).val n = lit.source.count := by
-    change max (((lit.indexExpr DraftCtx dst).resource CExpr.scratch).val n)
-      (max (((lit.indexExpr DraftCtx src).resource CExpr.scratch).val n) 0) = _
-    rw [((lit.indexExpr DraftCtx dst).standard n).2,((lit.indexExpr DraftCtx src).standard n).2,lhs.2,rhs.2]
-    simp
-  have t : (contract lit src dst pick).declaredTime n = 9 := by
-    change (work lit src dst).val n + (exprTimeFn (lit.indexExpr DraftCtx pick) n + 1 + 1) = _
-    rw [workEq,ret.1]
-  have m : (contract lit src dst pick).declaredMem n = lit.source.count := by
-    change max ((cells lit src dst).val n) (max (exprMemFn (lit.indexExpr DraftCtx pick) n) 0) = _
-    rw [memEq,ret.2]
-    simp
-  have ct : exprTimeFn (call lit src dst pick callee) n = 10 := by
-    change 0 + (contract lit src dst pick).declaredTime n + 1 = _
-    rw [t]
-  have cm : exprMemFn (call lit src dst pick callee) n = lit.source.count := m
+  obtain ⟨t,m⟩ := body_costs body n
+  have ct : exprTimeFn (call body admission callee) n = 5 * writes body.action + 5 := by
+    change 0 + (body.time Write.assignment Observe.expression).val n + 1 = _
+    rw [t,Nat.zero_add]
+  have cm : exprMemFn (call body admission callee) n = lit.source.count := m
   refine ⟨t,m,ct,cm,?_,?_⟩
-  · change exprTimeFn (lit.expr (ScopedDraft scope)) n + exprTimeFn (call lit src dst pick callee) n + 1 = _
+  · change exprTimeFn (lit.expr (ScopedDraft scope)) n + exprTimeFn (call body admission callee) n + 1 = _
     rw [base.1,ct]
-  · change max (exprMemFn (lit.expr (ScopedDraft scope)) n) (exprMemFn (call lit src dst pick callee) n) = _
+    omega
+  · change max (exprMemFn (lit.expr (ScopedDraft scope)) n) (exprMemFn (call body admission callee) n) = _
     rw [base.2,cm,Nat.max_self]
 
-theorem Prepared.indexRange {lit : CheckedStaticLiteral} {src dst pick : Fin lit.source.count}
-    {callee : Callee scope} {values : I → Fin lit.source.count → Int} {index : I → Fin lit.source.count}
-    (h : Prepared lit src dst pick callee values index ctx) (i : I) :
+/-- For a fixed returning sequence these costs are constant for all input
+sizes, even when the sequence and its input family are abstract. -/
+theorem prepareConstant [Nonempty I]
+    (writable : lit.source.form ≠ .stringStorage)
+    (valid : ∀ i, Valid lit (values i))
+    (selected : ∀ i, (body.run (values i)).2 = (index i).val) :
+    Prepared body callee values index (constantContext scope) := by
+  have admitted : Admitted body (constantContext scope).requiresCost := by
+    refine ⟨writable,⟨trivial,constant_work _ _ ?_⟩,constant_cells _ _ ?_⟩
+    · exact fun n => Nat.le_of_eq ((body_costs body n).1.trans (body_costs body 0).1.symm)
+    · exact fun n => Nat.le_of_eq ((body_costs body n).2.trans (body_costs body 0).2.symm)
+  have all := fun n => (costs body admitted callee n).2.2
+  refine ⟨admitted,inferInstance,valid,selected,CExpr.fixedResources ?_,CExpr.fixedResources ?_⟩
+  · exact fun n => ⟨(all n).1.trans (all 0).1.symm,(all n).2.1.trans (all 0).2.1.symm⟩
+  · exact fun n => ⟨(all n).2.2.1.trans (all 0).2.2.1.symm,(all n).2.2.2.trans (all 0).2.2.2.symm⟩
+
+/-- Characterize admission for exact numerical caps without asking a
+client to charge the individual calls and stores. -/
+theorem fits_iff (work cells : Nat) :
+    let ctx := (ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+    Prepared body callee values index ctx ↔
+      lit.source.form ≠ .stringStorage ∧ Nonempty I ∧
+      (∀ i, Valid lit (values i)) ∧ (∀ i, (body.run (values i)).2 = (index i).val) ∧
+      5 * writes body.action + 7 ≤ work ∧ lit.source.count ≤ cells := by
+  intro ctx
+  constructor
+  · intro h
+    refine ⟨h.admitted.writable,h.domain,h.valid,h.selected,?_⟩
+    have bound := ((ctx.admits_iff _).mp h.resources.accepted).2 0
+    obtain ⟨t,m⟩ := (costs body h.admitted callee 0).2.2.2.2
+    rw [← t,← m]
+    exact bound
+  · rintro ⟨writable,domain,valid,selected,time,space⟩
+    have admitted : Admitted body ctx.requiresCost := by
+      refine ⟨writable,trivial,fun n => ?_⟩
+      rw [(body_costs body n).1,(body_costs body n).2]
+      exact ⟨by omega,space⟩
+    refine ⟨admitted,domain,valid,selected,.derive ((ctx.admits_iff _).mpr ⟨trivial,?_⟩),
+      .derive ((ctx.admits_iff _).mpr ⟨trivial,?_⟩)⟩
+    · intro n
+      change exprTimeFn _ _ ≤ _ ∧ exprMemFn _ _ ≤ _
+      obtain ⟨t,m,_⟩ := (costs body admitted callee n).2.2
+      rw [t,m]
+      exact ⟨by omega,space⟩
+    · intro n
+      change exprTimeFn _ _ ≤ _ ∧ exprMemFn _ _ ≤ _
+      obtain ⟨t,m⟩ := (costs body admitted callee n).2.2.2.2
+      rw [t,m]
+      exact ⟨time,space⟩
+
+theorem Prepared.indexRange {body : Returning lit update observe} {callee : Callee scope}
+    {values : I → Contents lit} {index : I → Fin lit.source.count}
+    (h : Prepared body callee values index ctx) (i : I) :
     InRange .s32 (index i).val := by
   rw [← h.selected i]
-  exact convert_range _ _
+  exact result_range body _
 
 end LeanC.Native.Static.Copy

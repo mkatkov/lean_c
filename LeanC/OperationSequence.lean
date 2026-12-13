@@ -63,3 +63,59 @@ theorem ResourceProof.seqConstant (p : ResourceProof (constantLimits scope) a le
   · exact BigO.max_bound p.accepted.2 q.accepted.2
 
 end LeanC.CExpr
+
+namespace LeanC
+open CExpr
+
+namespace CAssign
+variable {scope : List Type}
+
+def cost (op : CAssign scope) {R : Type} [CResourceType R] [CResource R]
+    (charge : {α : Type} → [IsCType α] → CExpr (ScopedDraft scope) α → R) (store : R) :=
+  letI := op.decl
+  op.dest.operationCost (storeRhs op.rhs) charge store
+
+def usage (op : CAssign scope) (n : Nat) :=
+  letI := op.decl
+  op.dest.assignment op.rhs n
+
+theorem fits (op : CAssign scope) (n : Nat) : (op.usage n).Fits
+    ((op.cost work ⟨fun _ => 1⟩).val n) ((op.cost scratch CResource.zero).val n) := by
+  letI := op.decl
+  exact op.dest.assignment_fits op.rhs n
+
+end CAssign
+
+namespace CReturn
+variable {σ β : Type} {Step : (σ → σ) → Type u} {Read : (σ → β) → Type v}
+    {update : σ → σ} {observe : σ → β} (body : CReturn Step Read update observe)
+    {scope : List Type} {α : Type} [IsCType α]
+    (write : ∀ {f}, Step f → CAssign scope)
+    (read : ∀ {g}, Read g → CExpr (ScopedDraft scope) α)
+
+/-- Use one traversal for both standard projections and any additional
+source resource. A store and a return can have different charges. -/
+def cost {R : Type} [CResourceType R] [CResource R]
+    (charge : {δ : Type} → [IsCType δ] → CExpr (ScopedDraft scope) δ → R)
+    (store ret : R) :=
+  CResource.seqCombine (body.action.fold (fun op => (write op).cost charge store) CResource.seqCombine)
+    (CResource.seqCombine ((read body.result).resource charge) ret)
+
+def time := body.cost write read work ⟨fun _ => 1⟩ ⟨fun _ => 1⟩
+def cells := body.cost write read scratch CResource.zero CResource.zero
+
+def usage (n : Nat) :=
+  (body.action.fold (fun op => (write op).usage n) Usage.seq).seq
+    (((read body.result).usage n).seq .unit)
+
+theorem bounds (n : Nat) :
+    (body.usage write read n).Fits ((body.time write read).val n) ((body.cells write read).val n) := by
+  obtain ⟨action,result⟩ := body
+  apply Usage.Fits.seq
+  · induction action with
+    | one op => exact (write op).fits n
+    | seq _ _ l r => exact l.seq r
+  · exact ((read result).resource_fits n).seq (Usage.exact_fits 1 0)
+
+end CReturn
+end LeanC

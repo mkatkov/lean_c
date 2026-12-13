@@ -15,18 +15,17 @@ namespace LeanC
 
 /-- This prototype prints parameterless functions and discards their values.
 It cannot supply arguments or link external implementations. -/
-private def emitFuncDef (slot : Nat) (f : CFunc) (proof : f.Executable)
-    (_closed : f.parameters = []) : String :=
+private def emitFuncDef (slot : Nat) (f : CFunc) (proof : f.Printable) : String :=
   "void " ++ emitFunctionId slot ++ "(void) {\n  " ++ f.bodySrc proof ++ "\n}\n"
 
 /-- Emit only the definitions in the proved registry. Preservation through
 the C text printer is still a separate obligation. -/
-def emitProgram (p : CProgram) (proof : ProgramMeetsSpec p)
-    (closed : ∀ f ∈ programFuncs p, f.parameters = []) : String :=
+def emitProgram (p : CProgram) (_proof : ProgramMeetsSpec p)
+    (closed : ∀ f ∈ programFuncs p, f.Printable) : String :=
   let header := "#include <stdint.h>\n#include <stdio.h>\n"
   let poolComment := "// pool cells: " ++ toString (programPoolCells p) ++ "\n"
   let funcs := String.intercalate "\n" ((programFuncs p).attach.zipIdx.map fun (f,i) =>
-    emitFuncDef i f.val (proof.defined f.val f.property) (closed f.val f.property))
+    emitFuncDef i f.val (closed f.val f.property))
   let mainFn := "int main(void) {\n  " ++ emitFunctionId p.main ++ "();\n  return 0;\n}\n"
   header ++ poolComment ++ funcs ++ "\n" ++ mainFn
 

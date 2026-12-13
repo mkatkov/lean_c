@@ -1,3 +1,4 @@
+import LeanC.OperationSequence
 import LeanC.Clight.StaticLiterals
 
 namespace LeanC.Native.Static
@@ -112,5 +113,78 @@ theorem lookup_selects (same : resolve base = some s) (read : lookup s x = some 
       Selects s i (.index base ((resolve_type same).trans s.arrayType) i) := by
   obtain ⟨i, eq, item⟩ := lookup_iff.mp read
   exact ⟨i, eq, item, same, rfl, rfl, rfl⟩
+
+abbrev Contents (lit : CheckedStaticLiteral) := Fin lit.source.count → Int
+
+variable {lit : CheckedStaticLiteral}
+
+def Valid (lit : CheckedStaticLiteral) (s : Contents lit) :=
+  ∀ j, InRange (literalKind lit.source.form) (s j)
+
+theorem initial_valid (lit : CheckedStaticLiteral) : Valid lit (element lit.source) :=
+  fun j => values_range _ _ (List.mem_of_getElem? (element_at lit.source j))
+
+/-- All occurrences use the same global. Read the old source before
+updating the destination, including when both positions coincide. -/
+def Copy.updated (lit : CheckedStaticLiteral) (src dst : Fin lit.source.count)
+    (s : Contents lit) (j : Fin lit.source.count) :=
+  if j = dst then s src else s j
+
+inductive Write (lit : CheckedStaticLiteral) : (Contents lit → Contents lit) → Type where
+  | copy (src dst : Fin lit.source.count) : Write lit (Copy.updated lit src dst)
+
+/-- A return observation is indexed by what it reads in the final state. -/
+inductive Observe (lit : CheckedStaticLiteral) : (Contents lit → Int) → Type where
+  | cell (pick : Fin lit.source.count) :
+      Observe lit (fun s => convertInt .s32 (s pick))
+
+abbrev Returning (lit : CheckedStaticLiteral) := CReturn (Write lit) (Observe lit)
+
+variable {update : Contents lit → Contents lit} {observe : Contents lit → Int}
+
+def Write.assignment {f} (a : Write lit f) : CAssign [] :=
+  match f, a with
+  | _, .copy src dst =>
+    ⟨lit.source.element.type, lit.indexExpr DraftCtx dst, lit.indexExpr DraftCtx src⟩
+
+def Observe.expression {g} (r : Observe lit g) : CExpr DraftCtx CInt32Type :=
+  match g, r with
+  | _, .cell pick => .cast (lit.indexExpr DraftCtx pick) (by
+      cases lit.source with
+      | string => exact .charToInt .I32 true
+      | table => exact .integer .I32 true)
+
+theorem preserves (p : SequentialProcess (Write lit) update)
+    {s : Contents lit} (ok : Valid lit s) : Valid lit (update s) := by
+  induction p generalizing s with
+  | one a =>
+    cases a with
+    | copy src dst =>
+      intro j
+      unfold Copy.updated
+      split
+      · exact ok src
+      · exact ok j
+  | seq _ _ first second => exact second (first ok)
+
+variable (body : Returning lit update observe)
+
+theorem result_range (body : Returning lit update observe) (s : Contents lit) :
+    InRange .s32 (body.run s).2 := by
+  obtain ⟨_,r⟩ := body
+  cases r
+  exact convert_range _ _
+
+/-- The type of the body determines both the updated table and result.
+Admit its complete source cost before requesting a call or a function. -/
+structure Admitted (body : Returning lit update observe) (need : SourceRequirement) : Prop where
+  writable : lit.source.form ≠ .stringStorage
+  accepted : need (body.time Write.assignment Observe.expression)
+    (body.cells Write.assignment Observe.expression)
+
+theorem prepareBody (writable : lit.source.form ≠ .stringStorage) {need : SourceRequirement}
+    (accepted : need (body.time Write.assignment Observe.expression)
+      (body.cells Write.assignment Observe.expression) := by exact sourceCosts) : Admitted body need :=
+  ⟨writable,accepted⟩
 
 end LeanC.Native.Static

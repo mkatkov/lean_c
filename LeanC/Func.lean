@@ -2,6 +2,7 @@ import LeanC.Context
 import LeanC.Expr
 import LeanC.CostSpec
 import LeanC.FloatControl
+import LeanC.StaticSource
 
 /-!
 A function body has no identifier. Its position in the enclosing context
@@ -124,12 +125,31 @@ theorem admitted (b : CFunc.Body scope e) :
 
 end CFunc.Body
 
+open Native.Static
+
+namespace Native.Static
+abbrev Copy.Signature := CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type
+
+/-- Follow both operands of every assignment and the returned expression.
+The same traversal computes registry obligations and nested slots. -/
+def collect {A : Type u}
+    (visit : {α : Type} → [IsCType α] → CExpr DraftCtx α → List A)
+    {lit : CheckedStaticLiteral} {update observe} (body : Returning lit update observe) : List A :=
+  body.action.fold (fun op =>
+    let a := op.assignment
+    @visit a.type a.decl a.dest ++ @visit a.type a.decl a.rhs) List.append ++ visit body.result.expression
+
+end Native.Static
+
 /-- Cost analysis can refer to measured expressions and external contracts.
 Only a definition with a prepared source body is executable. -/
 inductive CFunc where
 | withBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
     (definition : CFunc.Body.{v} ts body) : CFunc
+| withSteps {lit : CheckedStaticLiteral} {update observe}
+    (body : Returning lit update observe) {need : SourceRequirement}
+    (ready : Admitted body need) : CFunc
 | measured {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     {ts : List Type} {params : CVarScope ts} (prototype : CFunctionType params false α)
     (body : CExpr Γ α)
@@ -145,14 +165,20 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
       {prototype : CFunctionType params false α} {body : CExpr (ScopedDraft ts) α}
       {definition : CFunc.Body.{v} ts body} : Executable (.withBody prototype definition)
 
+  | steps {lit : CheckedStaticLiteral} {update observe} {body : Returning lit update observe}
+      {need : SourceRequirement} {ready : Admitted body need} :
+      Executable (.withSteps body ready)
+
 def CFunc.parameters : CFunc → List Type
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
+  | .withSteps _ _ => []
   | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
   | @CFunc.leaf _ _ ts _ _ _ _ => ts
 
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
+| .withSteps _ _ => Copy.Signature
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
@@ -167,31 +193,37 @@ def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
 
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
+| .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
+| .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.calls : CFunc → List CallSite
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
+| .withSteps body _ => Native.Static.collect exprCalls body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprCalls body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 def CFunc.nested : CFunc → List Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
+| .withSteps body _ => Native.Static.collect exprNested body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
@@ -200,6 +232,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyMem n ≤ f.declaredMem n) :=
   match f with
   | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
+  | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 

@@ -11,6 +11,7 @@ def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   match f with
   | @CFunc.withBody _ _ ts _ _ body _ => fun t m =>
     ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
+  | .withSteps body _ => body.usage Native.Static.Write.assignment Native.Static.Observe.expression n
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
 
@@ -28,6 +29,7 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     refine ⟨⟨t+1,m+ts.length,t,m,path,rfl,rfl⟩,?_⟩
     rintro _ _ ⟨_,_,actual,rfl,rfl⟩
     exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
+  | withSteps body _ => exact body.bounds Native.Static.Write.assignment Native.Static.Observe.expression n
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)
   | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
 

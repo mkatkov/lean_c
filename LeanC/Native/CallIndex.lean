@@ -1,6 +1,5 @@
 import LeanC.Native.StaticConstruction
 import LeanC.Native.CertifiedCall
-import LeanC.Native.HeapAssignment
 import LeanC.CallIndex
 import LeanC.Native.ArrayConstruction
 import LeanC.Native.EffectfulIndex
@@ -75,177 +74,106 @@ open CompCert4Lean.Common.Events (E0)
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Common.AST (ident)
 open CompCert4Lean.Lib.Maps
-open CompCert4Lean.Foundation.Numbers.Rocq.Coq (zOfInt)
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
-    (lit : CheckedStaticLiteral) (src dst pick : Fin lit.source.count)
-
-def fn (id : ident) := Main.functionOf [] (.Ssequence
-    (.Sassign (indexCode id lit.source dst) (indexCode id lit.source src))
-    (.Sreturn (some (.Ecast (indexCode id lit.source pick) (intType .s32)))))
-
-def written (values : Fin lit.source.count → Int) (b : block) (m after : mem) :=
-  Mem.store (chunk (literalKind lit.source.form)) m b (zOfInt (offset lit.source dst.val))
-    (intValue (literalKind lit.source.form) (values src)) = some after
-
-def outcome (values : I → Fin lit.source.count → Int) (index : I → Fin lit.source.count)
-    (b : block) (i : I) (m : mem) : ReturnPost :=
-  fun tr v after => tr = E0 ∧ written lit src dst (values i) b m after ∧
-    v = intValue .s32 (index i).val
-
-def bodyCost {rs : List Type} (rules : Rules rs) (tick : RStore rs) :=
-  rules.seq tick (sequenceCost rules tick tick tick)
+    {lit : CheckedStaticLiteral} {update : Contents lit → Contents lit} {observe : Contents lit → Int}
 
 namespace Prepared
-variable {lit : CheckedStaticLiteral} {src dst pick : Fin lit.source.count} {callee : Callee scope}
-    {values : I → Fin lit.source.count → Int} {index : I → Fin lit.source.count}
-    (h : Prepared lit src dst pick callee values index ctx)
-
-include h in
-theorem returns (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
-    {n : Nat} (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) n)
-    {i : I} {ge id m b} (init : Initialized ge id lit.source m b (values i)) (xi : ExternalCalls) :
-    Returns (required extras) (withExtras (bodyCost standard oneStepCosts) (bodyCost extras ctx.store))
-      n xi ge (.Internal (fn lit src dst pick id)) [] m (outcome lit src dst values index b i m) := by
-  let bodyPost : Post := fun tr _ after => tr = E0 ∧ written lit src dst (values i) b m after ∧
-    Initialized ge id lit.source after b (updated lit src dst (values i))
-  apply Returns.afterStatement (post := bodyPost) (bound := withExtras oneStepCosts ctx.store) tick
-  · intro f c
-    let le := create_undef_temps []
-    have arg := (index_current (le := le) lit init (PTree.gempty _ _) src rfl
-      (integerLiteral_exact .u64 src.val)).2.2
-    obtain ⟨unsigned,loc,_⟩ := index_current (le := le) lit init (PTree.gempty _ _) dst rfl
-      (integerLiteral_exact .u64 dst.val)
-    obtain ⟨after,write,next⟩ := init.store h.writable dst (init.range src)
-    have cast := int_cast _ (literalKind lit.source.form) (init.range src) m
-    rw [convert_preserves (init.range src)] at cast
-    have step := Heap.assign_step loc (element_layout ge.genv_cenv (literalKind lit.source.form) 0).mode
-      arg cast (after := after) (by rw [unsigned]; exact write) xi f c
-    exact Executes.store (ctx := ctx) (extras := extras) write step ⟨rfl,write,next⟩ n
-  · rintro _ le after ⟨rfl,write,next⟩
-    have val := (index_current (le := le) lit next (PTree.gempty _ _) pick rfl
-      (integerLiteral_exact .u64 pick.val)).2.2
-    have cast := int_cast _ .s32 (next.range pick) after
-    rw [h.selected i] at cast
-    have final := int_cast .s32 .s32 (h.indexRange i) after
-    rw [convert_preserves (h.indexRange i)] at final
-    exact ⟨_,_,cast_exact (intType .s32) val cast,final,rfl,write,rfl⟩
-
+variable {body : Returning lit update observe} {callee : Callee scope}
+    {values : I → Contents lit} {index : I → Fin lit.source.count}
+    (h : Prepared body callee values index ctx)
 variable (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
 
-def invoke (h : Prepared lit src dst pick callee values index ctx) :=
+def invoke (h : Prepared body callee values index ctx) :=
   let id := poolId scope.length 1
   let table := poolId scope.length 0
   certifyNullaryIn ctx extras size (IntegerCall.symbols callee.toNat id)
-    (contract lit src dst pick) id (tempId scope.length) callee rfl h.invocation
-    (.Internal (fn lit src dst pick table)) (IntegerCall.named _ _) rfl
-    (bodyCost standard oneStepCosts) (bodyCost extras ctx.store)
+    (CFunc.withSteps.{0} body h.admitted) id (tempId scope.length) callee rfl h.invocation
+    (.Internal (fn h.admitted table)) (IntegerCall.named _ _) rfl
+    (bodyCost body standard oneStepCosts) (bodyCost body extras ctx.store)
     (fun i _ ge m => Initialized ge table lit.source m b (values i))
-    (outcome lit src dst values index b) (fun _ => tick _)
-    (fun _ xi _ _ init => h.returns extras (tick _) init xi)
-    (by rintro i _ _ _ _ ⟨_,_,eq⟩; exact ⟨_,h.indexRange i,eq⟩)
+    (fun i => outcome body (values i) b) (fun _ => tick _)
+    (fun _ xi _ _ init => returns (ctx := ctx) h.admitted extras (tick _) init xi)
+    (by rintro i _ _ _ _ ⟨_,_,eq⟩; exact ⟨_,result_range body (values i),eq⟩)
 
-def operand (h : Prepared lit src dst pick callee values index ctx) :=
+def operand (h : Prepared body callee values index ctx) :=
   Argument.scalar (d := .integer (.fixed .s32)) (ctx := ctx) (extras := extras) (size := size)
-    (extra := (invocationContext ctx extras (bodyCost extras ctx.store)).store)
+    (extra := (invocationContext ctx extras (bodyCost body extras ctx.store)).store)
     (tempId scope.length) (h.invoke size extras b tick)
     (by rintro _ _ _ _ _ _ ⟨z,range,_,rfl⟩; exact ⟨z,range,PTree.gss _ _ _⟩)
 
-def assign (h : Prepared lit src dst pick callee values index ctx)
+def assign (h : Prepared body callee values index ctx)
     (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
       by exact standard_tick) :=
   certifyStaticAfterIn (lit.expr (ScopedDraft scope)) lit (h.operand size extras b tick)
     (poolId scope.length 0) (tempId scope.length) (fun _ => tick _) (resolve_original lit _)
     h.resources (fun i _ m tr _ after j z =>
-      tr = E0 ∧ written lit src dst (values i) b m after ∧ j = index i ∧
-      z = result lit src dst values index i)
+      tr = E0 ∧ written body.action (values i) b m after ∧ j = index i ∧
+      z = result body values index i)
 
 /-- The callee and the consumer see the same block. No preservation
 assumption is made about the contents at the selected position. -/
 theorem ready {i : I} {ge e le m} (xi : ExternalCalls)
     (link : Resolves ge e (poolId scope.length 1)
-      (.Internal (fn lit src dst pick (poolId scope.length 0))) [] (intType .s32))
+      (.Internal (fn h.admitted (poolId scope.length 0))) [] (intType .s32))
     (visible : PTree.get (poolId scope.length 0) e = none)
     (init : Initialized ge (poolId scope.length 0) lit.source m b (values i)) :
     (h.assign size extras b tick).entry i xi ge e le m := by
   refine ⟨⟨link,init⟩,?_⟩
   rintro tr mid after z ⟨⟨x,_,⟨silent,write,eq⟩,rfl⟩,range,held⟩
+  rw [h.selected i] at eq
   have ok : HoldsInt (PTree.set (tempId scope.length) (intValue .s32 x) le)
       (tempId scope.length) .s32 (index i).val :=
     ⟨h.indexRange i,(PTree.gss _ _ _).trans (congrArg some eq)⟩
-  obtain ⟨other,store,next⟩ := init.store h.writable dst (init.range src)
-  cases Option.some.inj (store.symm.trans write)
+  have next := contents_after body.action h.admitted.writable init write
   exact ⟨index i,(ok.unique (y := z) ⟨range,held⟩).symm,b,_,next,visible,silent,write,rfl,rfl⟩
-
-/-- A single caller image supplies both global definitions for all inputs. -/
-def linked (slots : Nat) (lit : CheckedStaticLiteral) (src dst pick : Fin lit.source.count) : program :=
-  let id := poolId slots 0
-  let f := poolId slots 1
-  ⟨[(id,.Gvar (global lit.source)),(f,.Gfun (.Internal (fn lit src dst pick id)))],
-    [],f,[],PTree.empty _,rfl⟩
-
-theorem initialized (slots : Nat) (lit : CheckedStaticLiteral) (src dst pick : Fin lit.source.count) :
-    let p := linked slots lit src dst pick
-    let ge := globalenv p
-    (∃ m, Genv.init_mem (image p) = some m ∧
-      Initialized ge (poolId slots 0) lit.source m (tempId 0)) ∧
-    Resolves ge empty_env (poolId slots 1) (.Internal (fn lit src dst pick (poolId slots 0)))
-      [] (intType .s32) := by
-  intro p ge
-  let table := PTree.set (poolId slots 0) (tempId 0) (PTree.empty ident)
-  refine ⟨?_,rfl,PTree.gempty _ _,tempId 1,PTree.gss _ (tempId 1) table,rfl⟩
-  have diff : poolId slots 0 ≠ poolId slots 1 := fun eq => Nat.zero_ne_one (poolId_injective eq)
-  have installed : Installed p (poolId slots 0) lit.source := by
-    apply CompCert4Lean.Common.AST.prog_defmap_norepet _ _ (image p) _ _
-    · exact .cons _ (by change poolId slots 0 ∉ [poolId slots 1]; simp [diff]) (.cons _ List.not_mem_nil (.nil _))
-    · exact .head _
-  obtain ⟨m,init⟩ := init_exists p (by
-    intro id v here
-    cases here with
-    | head => exact ⟨lit.source,rfl⟩
-    | tail _ later => cases later with
-      | tail _ last => cases last)
-  obtain ⟨b,ready⟩ := global_initialized installed init
-  have sym : Genv.find_symbol ge.genv_genv (poolId slots 0) = some (tempId 0) :=
-    (PTree.gso (tempId 1) table diff).trans (PTree.gss _ _ _)
-  cases Option.some.inj (ready.symbol.symm.trans sym)
-  exact ⟨m,init,ready⟩
 
 theorem covered (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
     by exact standard_tick) : (h.assign size extras (tempId 0) tick).Covered := by
-  obtain ⟨⟨m,_,live⟩,link⟩ := initialized scope.length lit src dst pick
+  obtain ⟨⟨m,_,live⟩,link⟩ := initialized scope.length h.admitted
   refine ⟨h.domain,?_⟩
   intro i
-  obtain ⟨next,ready⟩ := live.fill h.writable (values i) (h.valid i)
+  obtain ⟨next,ready⟩ := live.fill h.admitted.writable (values i) (h.valid i)
   exact ⟨Main.noProviders,_,empty_env,PTree.empty _,next,
     h.ready size extras _ tick _ link (PTree.gempty _ _) ready⟩
+
+theorem bounds :
+    (h.assign size extras b tick).bounds =
+      Resource.costs ⟨fun _ => 3 * writes body.action + 7⟩ CResource.zero CResource.zero := by
+  change sequenceCost standard oneStepCosts
+    (invocationCost standard oneStepCosts (bodyCost body standard oneStepCosts)) oneStepCosts = _
+  rw [body_standard]
+  have eq : 1 + (1 + (3 * writes body.action + 2 + 1) + (1 + 1)) =
+      3 * writes body.action + 7 := by omega
+  exact congrArg (fun n => Resource.costs ⟨fun _ => n⟩ CResource.zero CResource.zero) eq
 
 /-- The source result and the complete table after execution, for every
 matching entry state. The existing global is reused, with no fresh bytes. -/
 theorem implements {i : I} {ge e m} (xi : ExternalCalls) (f : function) (c : cont) (le : temp_env)
     (link : Resolves ge e (poolId scope.length 1)
-      (.Internal (fn lit src dst pick (poolId scope.length 0))) [] (intType .s32))
+      (.Internal (fn h.admitted (poolId scope.length 0))) [] (intType .s32))
     (visible : PTree.get (poolId scope.length 0) e = none)
     (init : Initialized ge (poolId scope.length 0) lit.source m b (values i)) :
     let op := h.assign size extras b tick
     let start := state.State f op.code c e le m
     Total xi ge start fun xs last =>
-      let z := result lit src dst values index i
+      let z := result body values index i
       let out := PTree.set (tempId scope.length) (intValue lit.source.element.kind z) le
-      (∃ after, last = .State f .Sskip c e out after ∧ written lit src dst (values i) b m after ∧
-        Initialized ge (poolId scope.length 0) lit.source after b (updated lit src dst (values i))) ∧
+      (∃ after, last = .State f .Sskip c e out after ∧ written body.action (values i) b m after ∧
+        Initialized ge (poolId scope.length 0) lit.source after b (update (values i))) ∧
       HoldsInt out (tempId scope.length) lit.source.element.kind z ∧ events xs = E0 ∧
-      Budget start xs last 10 0 0 ∧
+      Budget start xs last (3 * writes body.action + 7) 0 0 ∧
       extras.Holds (Index.context (h.operand size extras b tick)).store (size i) start xs last := by
   intro op start
   apply Total.weaken (op.guarantees i xi ge f c e le m (h.ready size extras b tick xi link visible init))
   rintro xs last ⟨⟨_,after,done,_,_,_,⟨⟨_,_,_,rfl⟩,_,_⟩,⟨silent,write,rfl,rfl⟩,range,rfl,_⟩,budget,more⟩
-  obtain ⟨_,store,next⟩ := init.store h.writable dst (init.range src)
-  cases Option.some.inj (store.symm.trans write)
+  have next := contents_after body.action h.admitted.writable init write
+  unfold Certified.steps Certified.space at budget
+  rw [show op.bounds = _ from h.bounds size extras b tick] at budget
   erw [PTree.set2] at done
   exact ⟨⟨_,done,write,next⟩,⟨range,PTree.gss _ _ _⟩,silent,budget,more⟩
 

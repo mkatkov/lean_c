@@ -70,7 +70,17 @@ For a binary operation such as `f(x) + g(y)`, [`Executes.binary`](../LeanC/Nativ
 
 [A call in an array subscript](../Examples/NativeArrayAfter.lean) illustrates how costs follow the evaluation order. The conditional argument needs two transitions. Sequencing that argument, dispatching and resuming the call, and entering and returning from the callee add two transitions each. [The subscript rule](../LeanC/Native/EffectfulIndex.lean) adds two sequencing transitions and one final load and assignment. The resulting bound is 11. The caller's array already exists at entry. The callee adds four bytes at peak and releases them on return. The context independently requires zero events. In general, the read preserves the operand’s retained bound and uses the maximum of its peak and retained bounds.
 
-[The writable table example](../LeanC/StaticConstruction.lean) uses the same table throughout. The two constant-index operands and assignment cost five units. The return read, cast and return cost four. Dispatch adds one, and the enclosing base and subscript add two. The source charge is therefore 12 and peak storage is the table extent in cells. [For three cells](../Examples/SourceObjects.lean), Lean proves admission exactly when the two limits are at least 12 and three. [The Clight bound](../LeanC/Native/CallIndex.lean) is ten transitions and zero extra bytes. Five transitions execute the body, two handle dispatch and resumption and three sequence the index and load. The global is already allocated at entry. These are independent measures.
+[The generic sequence theorem](../LeanC/OperationSequence.lean) charges each assignment’s destination, value and store, then the expression and return. The fold accepts other `CResource` instances and separate store and return charges. The required time and reusable cells use that same fold. [The table interpretation](../LeanC/StaticConstruction.lean) proves the following for any fixed nonempty sequence of `k` copies within a writable table of `n` cells.
+
+| Construction | LeanC work | LeanC peak cells | Clight transition bound | Additional live bytes |
+|---|---:|---:|---:|---:|
+| Body including return | `5k + 4` | `n` | `3k + 2` | 0 |
+| Call including dispatch | `5k + 5` | `n` | `3k + 4` | 0 |
+| Load indexed by the call | `5k + 7` | `n` | `3k + 7` | 0 |
+
+The two indexed operands and store cost five source units. A signed return read costs four. The global already exists at Clight entry. [The Clight proof](../LeanC/Native/StaticConstruction.lean) uses one transition per store, two per internal sequence and four for function entry, sequencing and return. [The consumer](../LeanC/Native/CallIndex.lean) adds two transitions for the call and three for sequencing and loading. These charges measure different operations.
+
+[`prepareConstant`](../LeanC/StaticConstruction.lean) discharges constant source work and storage for the fixed body and its use as a subscript. This says nothing about a family in which the number of writes grows with the input. `Copy.fits_iff` characterizes the precise numeric caps for the complete read. In the [two-write example](../Examples/SourceObjects.lean), 13 work units exclude the body and 16 exclude the read. The program’s three-cell table excludes a two-cell registry limit.
 
 ### From growth classes to Clight executions
 

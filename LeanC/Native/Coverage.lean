@@ -226,11 +226,9 @@ def deliver (b : CFunc.Body scope e) (size : b.inputs → Nat)
 
 end CFunc.Body
 
-/-- Every named definition comes with the exact source admission proof and
-the corresponding covered Clight assignment. Linking whole functions and
-proving the behavior of a printed translation unit are separate tasks. -/
-theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSpec p)
-    {slot : Nat} {f : CFunc.{v}} (found : programFindFunc p slot = some f) :
+/-- The expression case of the registry guarantee. Its result includes
+the original costs and the covered assignment for every input. -/
+def CFunc.ExpressionLowering (f : CFunc.{v}) : Prop :=
     ∃ (α : Type) (_ : IsCType α) (ts : List Type) (params : CVarScope ts)
       (prototype : CFunctionType params false α) (e : CExpr (ScopedDraft ts) α)
       (b : CFunc.Body.{v} ts e),
@@ -238,10 +236,13 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
       (∀ n, f.bodyTime n = exprTimeFn e n ∧ f.bodyMem n = exprMemFn e n ∧
         f.declaredTime n = exprTimeFn e n + 1 ∧ f.declaredMem n = exprMemFn e n + ts.length) ∧
       ∀ (size : b.inputs → Nat) (extras : Rules b.context.rs) [sup : SupportsPure extras b.context.store],
-        b.Implements size extras sup (b.deliver size extras).val := by
-  cases spec.definition found with
-  | @defined α inst ts params proto e b =>
-    exact ⟨α,inst,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2,
-      fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
+        b.Implements size extras sup (b.deliver size extras).val
+
+theorem CFunc.Body.lowering {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
+    (proto : CFunctionType params false α) {e : CExpr (ScopedDraft ts) α}
+    (b : CFunc.Body.{v} ts e) :
+    (mkFuncWithBody proto b).ExpressionLowering :=
+  ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2,
+    fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
 end LeanC

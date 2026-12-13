@@ -1,5 +1,6 @@
 import LeanC.ObjectConstruction
 import LeanC.StaticConstruction
+import LeanC.Program
 import Examples.SourceScalar
 
 /-!
@@ -133,36 +134,85 @@ def callee : Callee slots := ⟨0,rfl⟩
 def contents (x : Int) (j : Fin lit.source.count) := if j = src then x else if j = dst then 1 else 0
 def data (i : Fin 3) := contents i.val
 
+def copy : Returning lit (updated lit src dst) (fun s => convertInt .s32 (s dst)) :=
+  ⟨.one (.copy src dst),.cell dst⟩
+
 /-- The copy changes the value returned by the call and the caller's
 load. Looking up the old index or loading from the old table is wrong. -/
 theorem changed :
     (∀ j, element lit.source j = data 2 j) ∧
     data 2 dst = 1 ∧ data 2 ⟨1,by decide⟩ = 0 ∧
-    updated lit src dst (data 2) dst = 2 ∧ result lit src dst data id 2 = 2 := by
+    updated lit src dst (data 2) dst = 2 ∧ result copy data id 2 = 2 := by
   decide +kernel
 
-theorem ready : Copy.Prepared lit src dst dst callee data id (constantContext slots) :=
-  Copy.prepare lit src dst dst callee data id (by intro eq; cases eq) (by decide) (by decide)
+theorem ready : Copy.Prepared copy callee data id (constantContext slots) :=
+  Copy.prepareConstant copy callee data id (by intro eq; cases eq)
+    (by intro i; unfold Valid; revert i; decide) (by decide)
 
 abbrev budget (work cells : Nat) :=
   (ScopedDraft.empty slots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
 
 theorem fits_iff (work cells : Nat) :
-    Copy.Prepared lit src dst dst callee data id (budget work cells) ↔ 12 ≤ work ∧ 3 ≤ cells := by
-  constructor
-  · exact fun h => h.resources.accepted.2 0
-  · rintro ⟨w,c⟩
-    exact ⟨ready.writable,ready.domain,ready.valid,ready.selected,
-      .derive ⟨trivial,fun _ => ⟨Nat.le_trans (show 10 ≤ 12 by decide) w,c⟩⟩,
-      .derive ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
+    Copy.Prepared copy callee data id (budget work cells) ↔ 12 ≤ work ∧ 3 ≤ cells := by
+  rw [show Copy.Prepared copy callee data id (budget work cells) ↔ _ from
+    Copy.fits_iff copy callee data id work cells]
+  exact ⟨fun h => h.2.2.2.2,fun h => ⟨ready.admitted.writable,ready.domain,ready.valid,ready.selected,h⟩⟩
 
 /-- The old index is valid. Copying 3 into its cell makes this invocation
 unsafe for a three-element array, regardless of the resource limit. -/
 theorem invalid (ctx : ScopedDraft slots) (index : Unit → Fin lit.source.count) :
-    ¬ Copy.Prepared lit src dst dst callee (fun _ => contents 3) index ctx := by
+    ¬ Copy.Prepared copy callee (fun _ => contents 3) index ctx := by
   intro h
   have eq : (3 : Int) = (index ()).val := h.selected ()
   have lt : (index ()).val < 3 := (index ()).isLt
+  omega
+
+/-- Both writes read their actual input state. In reverse order, the last
+cell would contain the old middle value, zero, on every input. -/
+def middle : Fin lit.source.count := ⟨1,by decide⟩
+
+def twice : Returning lit (fun s => updated lit middle dst (updated lit src middle s))
+    (fun s => convertInt .s32 (s dst)) :=
+  ⟨.seq (.one (.copy src middle)) (.one (.copy middle dst)),.cell dst⟩
+
+theorem twice_ready : Copy.Prepared twice callee data id (constantContext slots) :=
+  Copy.prepareConstant twice callee data id ready.admitted.writable
+    ready.valid (by decide)
+
+def definition : CFunc.{0} := .withSteps twice twice_ready.admitted
+
+theorem changed_twice :
+    (∀ i j, (twice.run (data i)).1 j = (i.val : Int)) ∧
+    (∀ i, result twice data id i = (i.val : Int)) := by decide +kernel
+
+theorem body_rejected : ¬ Admitted twice (budget 13 3).requiresCost := by
+  intro h
+  have bad : 14 ≤ 13 := (h.accepted.2 0).1
+  omega
+
+theorem read_rejected : ¬ Copy.Prepared twice callee data id (budget 16 3) := by
+  intro h
+  have bad : 17 ≤ 16 := (h.resources.accepted.2 0).1
+  omega
+
+def registry : CProgram.{0} :=
+  ⟨[⟨[definition],[cellEntry lit]⟩],0,[cellEntry lit],(budget 14 3).requiresCost⟩
+
+theorem registered : ProgramMeetsSpec registry := by
+  refine mkProgramMeetsSpec registry ⟨definition,rfl⟩ ?_ ?_ ?_ ?_
+  · intro f hf
+    obtain rfl := List.mem_singleton.mp (show f ∈ [definition] from hf)
+    exact .steps
+  · intro _ h
+    exact False.elim (List.not_mem_nil h)
+  · intro _ h
+    exact False.elim (List.not_mem_nil h)
+  · exact ⟨trivial,fun _ => ⟨Nat.le_refl _,Nat.le_refl _⟩⟩
+
+theorem registry_rejected :
+    ¬ ProgramMeetsSpec {registry with requiresCost := (budget 14 2).requiresCost} := by
+  intro h
+  have bad : 3 ≤ 2 := (h.cost.2 0).2
   omega
 
 end Examples.CopyIndex

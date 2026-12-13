@@ -112,11 +112,16 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     let actuals := List.ofFn fun i => @emitExpr Γ _ (ts.get i) (params.witnessAt i) (args i)
     s!"{emitFunctionId callee.toNat}({String.intercalate ", " actuals})"
 
-/-- A registry measurement never supplies source text for a definition. -/
-def CFunc.bodySrc (f : CFunc) (proof : f.Executable) : String := by
+/-- The prototype printer cannot declare global tables or reproduce
+the effects of a returning sequence. Reject those definitions here. -/
+def CFunc.Printable : CFunc → Prop
+  | @CFunc.withBody _ _ ts _ _ _ _ => ts = []
+  | _ => False
+
+def CFunc.bodySrc (f : CFunc) (proof : f.Printable) : String := by
   cases f with
   | @withBody _ _ _ _ _ body _ => exact emitExpr body ++ ";"
-  | measured | leaf => exact False.elim (by cases proof)
+  | withSteps | measured | leaf => exact False.elim proof
 
 /-- C sketch: `x{idx} = <rhs>;`. -/
 def emitAssign {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
