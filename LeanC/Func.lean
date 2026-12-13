@@ -208,6 +208,33 @@ def inputs (b : CFunc.Body.{v} scope e) : Type v :=
   | .floating (I := I) _ => I
   | .scalar (I := I) _ => I
 
+def bindings (b : CFunc.Body scope e) : b.inputs → IntegerBindings := by
+  cases b with
+  | @integer _ _ _ _ _ env _ _ _ => exact env
+  | @floating _ _ _ _ env _ _ _ => exact env
+  | @scalar _ _ _ env _ _ _ => exact env
+
+
+/-- Recover the result declaration and its value from the original
+construction. The caller need not repeat a specification after registration. -/
+def decl (b : CFunc.Body scope e) : ScalarDecl :=
+  match b with
+  | .integer (sz := sz) (sg := sg) _ => .integer (.fixed (.ofCType sz sg))
+  | .floating (fmt := fmt) _ => .floating fmt
+  | .scalar (d := d) _ => d
+
+theorem decl_type (b : CFunc.Body scope e) : b.decl.type = α := by
+  cases b with
+  | @integer _ _ sz sg => cases sz <;> cases sg <;> rfl
+  | floating | scalar => rfl
+
+def value (b : CFunc.Body scope e) : b.inputs → b.decl.Value := by
+  cases b with
+  | @integer _ _ _ _ _ _ result _ _ => exact result
+  | @floating _ _ _ _ _ result _ _ => exact result
+  | @scalar _ _ _ _ result _ _ => exact result
+
+
 @[instance_reducible] def context (b : CFunc.Body scope e) : ScopedDraft scope :=
   match b with
   | .integer (ctx := ctx) _ => ctx
@@ -364,6 +391,43 @@ def CFunc.nested : CFunc → List Nat
 | .withSteps body _ => Native.Static.collect exprNested body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
+
+/-- The parameter scope is the entire expression context. When empty,
+even an invocation inside an unreachable operand would need a slot. -/
+def CFunc.ClosedExpression : CFunc → Prop
+  | @CFunc.withBody _ _ ts _ _ _ _ => ts = []
+  | _ => False
+
+instance CFunc.closedDecidable (f : CFunc) : Decidable f.ClosedExpression := by
+  cases f with
+  | @withBody _ _ ts _ _ _ _ => cases ts <;> unfold CFunc.ClosedExpression <;> infer_instance
+  | _ => exact isFalse (fun h => h)
+
+
+theorem exprNested_empty {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
+    (e : CExpr Γ α) (none : exprCalls e = []) : exprNested e = [] := by
+  induction e <;> simp only [exprCalls,exprNested,List.append_eq_nil_iff] at none ⊢
+  case invoke => contradiction
+  case tern _ _ _ g y n => exact ⟨⟨g none.1.1,y none.1.2⟩,n none.2⟩
+  case binop l r | shift l r | ptrAdd l r | indexAt l r => exact ⟨l none.1,r none.2⟩
+  all_goals first | rfl | (rename_i ih; exact ih none)
+
+theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
+    f.Executable ∧ f.calls = [] ∧ f.nested = [] := by
+  cases f with
+  | @withBody _ _ ts _ _ e _ =>
+    change ts = [] at h
+    subst ts
+    have none : exprCalls e = [] := by
+      cases eq : exprCalls e with
+      | nil => rfl
+      | cons site _ =>
+        have bad := exprCalls_declared e (site := site) (by rw [eq]; exact List.mem_cons_self)
+        change ([] : List Type)[site.slot]? = some _ at bad
+        simp at bad
+    exact ⟨.defined,none,exprNested_empty e none⟩
+  | withSteps | measured | leaf => exact False.elim h
+
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧

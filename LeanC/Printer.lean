@@ -114,9 +114,7 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 
 /-- The prototype printer cannot declare global tables or reproduce
 the effects of a returning sequence. Reject those definitions here. -/
-def CFunc.Printable : CFunc → Prop
-  | @CFunc.withBody _ _ ts _ _ _ _ => ts = []
-  | _ => False
+abbrev CFunc.Printable := CFunc.ClosedExpression
 
 def CFunc.bodySrc (f : CFunc) (proof : f.Printable) : String := by
   cases f with

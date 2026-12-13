@@ -238,4 +238,57 @@ theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
     (same : a.slot = b.slot) : a = b :=
   valid.callsResolve.same_slot ha hb same
 
+namespace CProgram
+open Clight
+
+/-- A closed registry of expression definitions, with the source entry
+fixed by lookup. These bodies require no global data or external callees.
+Both the program and its modules must therefore declare empty pools. -/
+structure ClosedExpressions (p : CProgram.{u}) {e : CExpr DraftCtx CInt32Type}
+    (b : CFunc.Body.{u} [] e) : Prop where
+  bodies : ∀ f ∈ programFuncs p, f.ClosedExpression
+  entry : programFindFunc p p.main = some (mkFuncWithBody (params := .nil) .mk b)
+  signed : b.decl = .integer (.fixed .s32)
+  pool : p.pool = []
+  modules : ∀ m ∈ p.mods, m.pool = []
+  cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩
+
+variable {p : CProgram.{u}} {e : CExpr DraftCtx CInt32Type} {b : CFunc.Body.{u} [] e}
+
+theorem prepareExpressions (p : CProgram.{u}) (b : CFunc.Body.{u} [] e)
+    (bodies : ∀ f ∈ programFuncs p, f.ClosedExpression := by
+      intro f member
+      refine of_decide_eq_true ((List.all_eq_true
+        (p := fun g : CFunc => decide g.ClosedExpression)).mp ?_ f member)
+      rfl)
+    (modules : ∀ m ∈ p.mods, m.pool = [] := by
+      intro m member
+      refine List.isEmpty_iff.mp ((List.all_eq_true
+        (p := fun x : CModule => x.pool.isEmpty)).mp ?_ m member)
+      rfl)
+    (entry : programFindFunc p p.main = some (mkFuncWithBody (params := .nil) .mk b) := by rfl)
+    (signed : b.decl = .integer (.fixed .s32) := by rfl)
+    (pool : p.pool = [] := by rfl)
+    (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts) :
+    p.ClosedExpressions b :=
+  ⟨bodies,entry,signed,pool,modules,cost⟩
+
+theorem ClosedExpressions.spec (h : p.ClosedExpressions b) : ProgramMeetsSpec p := by
+  refine mkProgramMeetsSpec p ⟨_,h.entry⟩ (fun f member => (h.bodies f member).facts.1) ?_ ?_ h.cost
+  · intro s used
+    obtain ⟨f,member,call⟩ := List.mem_flatMap.mp used
+    rw [(h.bodies f member).facts.2.1] at call
+    contradiction
+  · intro slot used
+    obtain ⟨f,member,call⟩ := List.mem_flatMap.mp used
+    rw [(h.bodies f member).facts.2.2] at call
+    contradiction
+
+/-- The exit value comes from the prepared body at the entry slot. -/
+def ClosedExpressions.result (h : p.ClosedExpressions b) (i : b.inputs) : Int :=
+  cast (congrArg ScalarDecl.Value h.signed) (b.value i)
+
+end CProgram
+
+
 end LeanC

@@ -339,6 +339,55 @@ def deliver (b : CFunc.Body scope e) (size : b.inputs → Nat)
     let w := h.covered size extras
     exact ⟨w.deliver.val,w,rfl⟩
 
+/-- The code retained by a registry is the family's existing assignment.
+Its result is always in the first fresh temporary. -/
+def assignment (b : CFunc.Body scope e) : statement :=
+  match b with
+  | .integer h => h.lower
+  | .floating h => h.lower
+  | @CFunc.Body.scalar _ _ _ _ env _ a h =>
+    (scalarAssignment a.inScope h.resources (tempId scope.length) (fun i => (env i).fresh scope)).val
+
+theorem deliver_exact (b : CFunc.Body scope e) (size : b.inputs → Nat)
+    (extras : Rules b.context.rs) [SupportsPure extras b.context.store] :
+    (b.deliver size extras).val = b.assignment := by
+  cases b <;> rfl
+
+def tests (b : CFunc.Body scope e) : Nat :=
+  match b with
+  | .integer (tree := p) _ => maxTests p
+  | .floating (tree := p) _ => p.testBound
+  | .scalar _ => 0
+
+/-- A common value and execution theorem for every registered expression
+body. It applies to the exact statement returned by delivery, regardless
+of which extra target resources are tracked there. -/
+theorem execution (b : CFunc.Body scope e) (i : b.inputs) :
+    ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
+      ∀ {le}, IntegerMatches ((b.bindings i).inScope scope) le →
+        ∀ xi ge fn k env m,
+          Silent xi ge (n+1) (.State fn b.assignment k env le m)
+            (.State fn .Sskip k env (PTree.set (tempId scope.length) v le) m) := by
+  cases b with
+  | @integer _ _ sz sg _ env result _ h =>
+    obtain ⟨n,run⟩ := h.defined i
+    refine ⟨n,maxTests_sound run,intValue (.ofCType sz sg) (result i),
+      ⟨run.range,rfl,observe_int run.range⟩,?_⟩
+    intro le matched
+    exact (h.correct.executeIn run.inScope ((env i).fresh scope) matched).2.2.2
+  | floating h =>
+    obtain ⟨_,_,v,obs,_,_,n,bound,all⟩ := h.implements i 0
+    refine ⟨n,bound,v,obs,?_⟩
+    intro le matched xi ge fn k env m
+    obtain ⟨eval,path,_⟩ := all matched ge env m xi fn k
+    exact Control.join path (.next (eval.step_set xi fn _ k) rfl (.done _))
+  | scalar h =>
+    obtain ⟨_,_,v,obs,all⟩ := h.implements i
+    refine ⟨0,Nat.le_refl _,v,obs,?_⟩
+    intro le matched xi ge fn k env m
+    exact .next ((all matched ge env m xi fn k 0).1.step_set xi fn _ k) rfl (.done _)
+
+
 end CFunc.Body
 
 /-- The expression case of the registry guarantee. Its result includes

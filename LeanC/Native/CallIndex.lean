@@ -435,19 +435,6 @@ theorem noDuplicates (h : Applied vs ps pick consumer ref ctx) :
     rw [List.getElem_ofFn hi,List.getElem_ofFn hj] at eq
     exact congrArg Fin.val (h.unique _ _ (functionId_injective eq))
 
-/-- A registered function with the requested signature resolves through
-the actual CompCert global environment. -/
-private theorem resolvesFunction {p : program} {id : ident} {f : Clight.fundef} {tys ret}
-    (unique : ((image p).prog_defs.map Prod.fst).Nodup)
-    (here : (id,.Gfun f) ∈ (image p).prog_defs)
-    (signature : Clight.type_of_fundef f = .Tfunction tys ret CompCert4Lean.Common.AST.cc_default) :
-    Resolves (globalenv p) empty_env id f tys ret := by
-  have installed := prog_defmap_norepet _ _ (image p) _ _ (Parameters.norepet unique) here
-  obtain ⟨b,sym,found⟩ := (Genv.find_def_symbol _ _ (image p) _ _).mp installed
-  refine ⟨signature,PTree.gempty _ _,b,sym,?_⟩
-  rw [Genv.find_funct_find_funct_ptr _ _ _ _,Genv.find_funct_ptr_iff _ _ _ _ _]
-  exact found
-
 theorem initialized (h : Applied vs ps pick consumer ref ctx) :
     let slots := scope.length + ks.length
     let ge := globalenv h.linked

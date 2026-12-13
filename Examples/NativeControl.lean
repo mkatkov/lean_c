@@ -108,4 +108,52 @@ theorem skipped_exact {le : temp_env} :
     .andSkip (.i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ e; cases e))
   exact ready.correct.executeIn h (by intro _ _ _ e; cases e) (by intro _ _ _ e; cases e)
 
+namespace Registry
+open LeanC.Native.Resource
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Smallstep (starN)
+open CompCert4Lean.Common.Events (E0)
+
+def firstImage := first.deliver
+def lastImage := admitted.deliver
+
+theorem same_definitions : firstImage.val.prog_defs = lastImage.val.prog_defs := rfl
+
+theorem different_entry : firstImage.val.prog_main ≠ lastImage.val.prog_main := by
+  intro same
+  exact (by decide : (0 : Nat) ≠ 2) (Static.poolId_injective (slots := 0) same)
+
+/-- The existing assignment for the guarded division is used verbatim. -/
+theorem same_assignment :
+    safeBody.closedFunction.fn_body = .Ssequence delivered.val
+      (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) := rfl
+
+theorem float_installed :
+    Resolves (globalenv lastImage.val) empty_env (Static.poolId 0 1) (.Internal floatBody.closedFunction)
+      [] (floatType .binary64) :=
+  (lastImage.property.installed (slot := 1) (params := .nil) (proto := .mk)
+    (body := floatBody) rfl).2.1
+
+/-- The two registries differ only in which declared position starts
+execution. The prototype alone would not distinguish their results. -/
+theorem exits (xi : ExternalCalls) (tr r) :
+    ((∃ s n last, initial_state firstImage.val s ∧
+      starN (step1 xi) (globalenv firstImage.val) n s tr last ∧ final_state last r) ↔
+      tr = E0 ∧ r = word 0) ∧
+    ((∃ s n last, initial_state lastImage.val s ∧
+      starN (step1 xi) (globalenv lastImage.val) n s tr last ∧ final_state last r) ↔
+      tr = E0 ∧ r = word 37) :=
+  ⟨firstImage.property.returns_iff () xi tr r,lastImage.property.returns_iff () xi tr r⟩
+
+theorem all_starts (xi : ExternalCalls) {s : state} (start : initial_state lastImage.val s) :
+    Total xi (globalenv lastImage.val) s fun xs last =>
+      final_state last (word 37) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
+      Budget s xs last 5 0 0 := by
+  apply Total.weaken (lastImage.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,same,_,bounds,_⟩
+  exact ⟨done,quiet,same,bounds⟩
+
+end Registry
+
+
 end Examples.BodyAdmission

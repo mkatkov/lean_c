@@ -4,6 +4,8 @@ import LeanC.Native.CallResources
 import LeanC.Native.ArrayElement
 import LeanC.Native.Coverage
 import LeanC.Native.StaticPool
+import LeanC.Native.ParameterReturn
+import LeanC.Native.ScalarStorage
 
 /-!
 Prepared source objects can be installed at any position in a checked
@@ -515,5 +517,215 @@ def ProgramMeetsSpec.deliverSteps {p : CProgram.{v}} (spec : ProgramMeetsSpec p)
   · intro n
     simp only [programWorstTime,programWorstMem,only,List.foldl_cons,List.foldl_nil,Nat.zero_max]
     exact Copy.body_costs body n
+
+end LeanC
+
+namespace LeanC
+open Clight Native Native.Static Native.Resource Native.Aggregate
+open CompCert4Lean.Cfrontend CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values CompCert4Lean.Common.Globalenvs
+open CompCert4Lean.Common.AST (ident globdef prog_defmap_norepet cc_default)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- A registered function with the requested signature resolves through
+the actual CompCert global environment. -/
+theorem Native.Static.resolvesFunction {p : program} {id : ident} {f : Clight.fundef} {tys ret}
+    (unique : ((image p).prog_defs.map Prod.fst).Nodup)
+    (here : (id,.Gfun f) ∈ (image p).prog_defs)
+    (signature : Clight.type_of_fundef f = .Tfunction tys ret CompCert4Lean.Common.AST.cc_default) :
+    Resolves (globalenv p) empty_env id f tys ret := by
+  have installed := prog_defmap_norepet _ _ (image p) _ _ (Parameters.norepet unique) here
+  obtain ⟨b,sym,found⟩ := (Genv.find_def_symbol _ _ (image p) _ _).mp installed
+  refine ⟨signature,PTree.gempty _ _,b,sym,?_⟩
+  rw [Genv.find_funct_find_funct_ptr _ _ _ _,Genv.find_funct_ptr_iff _ _ _ _ _]
+  exact found
+
+namespace CFunc.Body
+variable {α : Type} [IsCType α] {e : CExpr DraftCtx α}
+
+/-- Run the assignment already proved for the registered body, then
+return its fresh temporary using the body's own scalar declaration. -/
+def closedFunction (b : CFunc.Body [] e) : function :=
+  let ty := scalarExprType b.decl
+  Main.returning ty [(tempId 0,ty)]
+    (.Ssequence b.assignment (.Sreturn (some (.Etempvar (tempId 0) ty))))
+
+theorem closedReturns (b : CFunc.Body [] e) (i : b.inputs)
+    (xi : ExternalCalls) (ge : genv) (k : cont) (m : mem) :
+    ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
+      Silent xi ge (n + 5) (.Callstate (.Internal b.closedFunction) [] k m)
+        (.Returnstate v (call_cont k) m) := by
+  obtain ⟨n,bound,v,observed,steps⟩ := b.execution i
+  let ty := scalarExprType b.decl
+  let le := create_undef_temps [(tempId 0,ty)]
+  let ret := statement.Sreturn (some (.Etempvar (tempId 0) ty))
+  have init : IntegerMatches ((b.bindings i).inScope []) le := by
+    intro j kind x found
+    exact (Nat.not_lt_zero _ (IntegerBindings.inScope_slot found).1).elim
+  have run := steps init xi ge b.closedFunction (.Kseq ret k) empty_env m
+  have cast : Cop.sem_cast v ty ty m = some v := by
+    obtain ⟨_,range,rfl⟩ := scalar_result observed
+    have eq := scalar_cast b.decl range m
+    rw [scalar_unqualified] at eq
+    exact eq
+  refine ⟨n,bound,v,observed,.next (Main.enterReturning ge _ _ _ m xi) rfl
+    (.next (Main.begin_sequence xi ge _ _ _ _ _ _ _) rfl (Control.join (i := n+1) (j := 2) run ?_))⟩
+  exact .next (Main.resume_sequence xi ge _ _ _ _ _ _) rfl
+    (.next (Main.return_value b.closedFunction (temp_exact ty (PTree.gss _ _ _)) cast xi) rfl (.done _))
+
+end CFunc.Body
+
+def CFunc.ClosedExpression.function {f : CFunc} (closed : f.ClosedExpression) : function := by
+  cases f with
+  | @withBody _ _ ts _ _ _ body =>
+    change ts = [] at closed
+    subst ts
+    exact body.closedFunction
+  | withSteps | measured | leaf => exact False.elim closed
+
+namespace CProgram.ClosedExpressions
+variable {p : CProgram.{u}} {e : CExpr DraftCtx CInt32Type} {b : CFunc.Body.{u} [] e}
+
+/-- The expression temporary occupies slot zero. Global identifiers use
+the same positional map as literal pools, one per registry position. -/
+def definitions (h : p.ClosedExpressions b) : List (ident × globdef Clight.fundef Ctypes.type) :=
+  List.ofFn fun j : Fin (programFuncs p).length =>
+    (poolId 0 j, .Gfun (.Internal (h.bodies _ (List.get_mem (programFuncs p) j)).function))
+
+def linked (h : p.ClosedExpressions b) : program :=
+  ⟨h.definitions,h.definitions.map Prod.fst,poolId 0 p.main,[],PTree.empty _,rfl⟩
+
+theorem distinct (h : p.ClosedExpressions b) :
+    ((image h.linked).prog_defs.map Prod.fst).Nodup := by
+  change (h.definitions.map Prod.fst).Nodup
+  simp only [definitions,List.map_ofFn,Function.comp_def]
+  apply List.nodup_iff_eq_of_getElem_eq.mpr
+  intro i j hi hj same
+  rw [List.getElem_ofFn hi,List.getElem_ofFn hj] at same
+  exact poolId_injective same
+
+theorem atSlot (h : p.ClosedExpressions b) {slot : Nat} {f : CFunc.{u}}
+    (found : programFindFunc p slot = some f) :
+    (poolId 0 slot,.Gfun (.Internal (h.bodies f (List.mem_of_getElem? found)).function)) ∈
+      (image h.linked).prog_defs := by
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
+  exact List.mem_ofFn.mpr ⟨⟨slot,lt⟩,rfl⟩
+
+/-- Every slot resolves to its own definition, also when different
+functions have the same signature or exactly the same body. -/
+theorem resolves (h : p.ClosedExpressions b) {slot : Nat} {α : Type} [IsCType α]
+    {params : CVarScope []} {proto : CFunctionType params false α}
+    {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
+    (found : programFindFunc p slot = some (mkFuncWithBody proto body)) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 slot) (.Internal body.closedFunction) []
+      (scalarExprType body.decl) :=
+  resolvesFunction h.distinct (h.atSlot found) rfl
+
+theorem initialized (h : p.ClosedExpressions b) :
+    ∃ m, initial_state h.linked (.Callstate (.Internal b.closedFunction) [] .Kstop m) := by
+  obtain ⟨m,init⟩ := init_exists h.linked (by
+    intro id v member
+    change (id,.Gvar v) ∈ h.definitions at member
+    obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
+    cases eq)
+  obtain ⟨sig,_,block,symbol,found⟩ := h.resolves h.entry
+  rw [Genv.find_funct_find_funct_ptr _ _ _ _] at found
+  rw [h.signed] at sig
+  exact ⟨m,.intro block _ _ init symbol found sig⟩
+
+private theorem signedValue {d : ScalarDecl} {x : d.Value} {v}
+    (signed : d = .integer (.fixed .s32)) (obs : ScalarResult d (d.observe x) v) :
+    let z : Int := cast (congrArg ScalarDecl.Value signed) x
+    IntegerModel.InRange .s32 z ∧ v = represent z := by
+  subst d
+  exact ⟨obs.1,obs.2.1⟩
+
+def Outcome (h : p.ClosedExpressions b) (i : b.inputs) (start : state)
+    (xs : History) (last : state) : Prop :=
+  final_state last (word (h.result i)) ∧ events xs = E0 ∧ memoryOf last = memoryOf start ∧
+  (∀ x ∈ xs, memoryOf x.2 = memoryOf start) ∧
+  Budget start xs last (b.tests + 5) 0 0 ∧
+  ∀ n (extras : Rules b.context.rs) [SupportsPure extras b.context.store],
+    extras.Holds b.context.store n start xs last
+
+/-- A closed program starts at the registered slot, including a nonzero
+slot in a later module. Its deterministic pure execution includes entry,
+sequencing, the original assignment and the return. -/
+theorem execution (h : p.ClosedExpressions b) (i : b.inputs) (xi : ExternalCalls)
+    {start : state} (begins : initial_state h.linked start) :
+    IntegerModel.InRange .s32 (h.result i) ∧
+    Total xi (globalenv h.linked) start (h.Outcome i start) := by
+  obtain ⟨m,initial⟩ := h.initialized
+  cases Main.initial_unique initial begins
+  obtain ⟨n,bound,v,obs,run⟩ := b.closedReturns i xi (globalenv h.linked) .Kstop m
+  obtain ⟨range,rfl⟩ := signedValue h.signed obs
+  refine ⟨range,?_⟩
+  apply Total.weaken (Total.record (pure_steps run))
+  rintro xs last ⟨actual,pure⟩
+  refine ⟨?_,pure.silent,by rw [pure.result]; rfl,pure.unchanged,
+    pure.budget.relax (Nat.add_le_add_right bound 5) (Nat.le_refl _) (Nat.le_refl _),?_⟩
+  · rw [pure.result]
+    exact .intro _ _
+  · intro size extras support
+    exact support.sound size actual ⟨_,_,pure⟩
+
+open CompCert4Lean.Common.Smallstep (starN)
+
+/-- Program delivery relates all declared positions to their exact function
+bodies, including non-entry functions whose return types need not be I32. -/
+structure Implements (h : p.ClosedExpressions b) (code : program) : Prop where
+  source : ProgramMeetsSpec p
+  exactCode : code = h.linked
+  unique : ((image code).prog_defs.map Prod.fst).Nodup
+  installed : ∀ {slot : Nat} {α : Type} [IsCType α] {params : CVarScope []}
+      {proto : CFunctionType params false α} {term : CExpr DraftCtx α}
+      {body : CFunc.Body.{u} [] term},
+    programFindFunc p slot = some (mkFuncWithBody proto body) →
+    body.decl.type = α ∧
+    Resolves (globalenv code) empty_env (poolId 0 slot) (.Internal body.closedFunction) []
+      (scalarExprType body.decl) ∧
+    ∀ i xi k m, ∃ n, n ≤ body.tests ∧ ∃ v,
+      ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
+      Silent xi (globalenv code) (n + 5) (.Callstate (.Internal body.closedFunction) [] k m)
+        (.Returnstate v (call_cont k) m)
+  entry : ∃ m, initial_state code (.Callstate (.Internal b.closedFunction) [] .Kstop m)
+  runs : ∀ i xi start, initial_state code start →
+    IntegerModel.InRange .s32 (h.result i) ∧ Total xi (globalenv code) start (h.Outcome i start)
+
+/-- Only the source construction is required to obtain the linked image. -/
+def deliver (h : p.ClosedExpressions b) : {code : program // h.Implements code} := by
+  refine ⟨h.linked,h.spec,rfl,h.distinct,?_,h.initialized,fun i xi _ => h.execution i xi⟩
+  intro slot α inst params proto term body found
+  exact ⟨body.decl_type,h.resolves found,fun i xi k m => body.closedReturns i xi _ k m⟩
+
+/-- The actual Clight relation admits exactly the promised observable
+outcome from startup. Existence uses progress, and the reverse direction
+considers every terminating execution regardless of its length. -/
+theorem Implements.returns_iff {h : p.ClosedExpressions b} {code : program}
+    (checked : h.Implements code) (i : b.inputs) (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state code s ∧
+      starN (step1 xi) (globalenv code) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word (h.result i) := by
+  constructor
+  · rintro ⟨s,n,last,start,path,done⟩
+    have all := (checked.runs i xi s start).2
+    obtain ⟨_,_,_,rfl,final,quiet,_⟩ :=
+      all.all_returns (fun _ _ post => ⟨_,post.1⟩) path done
+    refine ⟨quiet,?_⟩
+    cases done
+    cases final
+    rfl
+  · rintro ⟨rfl,rfl⟩
+    obtain ⟨m,start⟩ := checked.entry
+    obtain ⟨xs,last,run,done,quiet,_⟩ := (checked.runs i xi _ start).2.execution
+    rw [quiet] at run
+    exact ⟨_,_,_,start,run,done⟩
+
+
+end CProgram.ClosedExpressions
 
 end LeanC

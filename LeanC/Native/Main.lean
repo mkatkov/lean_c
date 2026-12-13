@@ -14,9 +14,14 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 
 namespace Main
 
+/-- A parameterless function with temporaries and no local blocks. -/
+def returning (ty : CompCert4Lean.Cfrontend.Ctypes.type)
+    (locals : List (ident × CompCert4Lean.Cfrontend.Ctypes.type)) (body : statement) : function :=
+  ⟨ty, cc_default, [], [], locals, body⟩
+
 /-- A parameterless signed-int main with temporaries and no local blocks. -/
 def functionOf (locals : List (ident × CompCert4Lean.Cfrontend.Ctypes.type)) (body : statement) : function :=
-  ⟨intType .s32, cc_default, [], [], locals, body⟩
+  returning (intType .s32) locals body
 
 /-- No user-defined external or assembly responses. CompCert builtins still execute. -/
 def noProviders : ExternalCalls :=
@@ -54,9 +59,9 @@ theorem resume_sequence (xi : ExternalCalls) (ge : genv) f b k e le m tr t :
     | step_skip_call _ _ _ _ _ _ bad _ => cases bad
   · rintro ⟨rfl,rfl⟩; exact .step_skip_seq _ _ _ _ _ _
 
-theorem enter {c : cont} (ge : genv) (locals body) (m : mem) (xi : ExternalCalls) tr t :
-    step1 xi ge (.Callstate (.Internal (functionOf locals body)) [] c m) tr t ↔ tr = E0 ∧
-    t = .State (functionOf locals body) body c empty_env (create_undef_temps locals) m := by
+theorem enterReturning {c : cont} (ge : genv) (ty locals body) (m : mem) (xi : ExternalCalls) tr t :
+    step1 xi ge (.Callstate (.Internal (returning ty locals body)) [] c m) tr t ↔ tr = E0 ∧
+    t = .State (returning ty locals body) body c empty_env (create_undef_temps locals) m := by
   constructor
   · intro h
     cases h with
@@ -69,6 +74,11 @@ theorem enter {c : cont} (ge : genv) (locals body) (m : mem) (xi : ExternalCalls
         exact ⟨rfl,rfl⟩
   · rintro ⟨rfl,rfl⟩
     exact .step_internal_function _ _ _ _ _ _ _ (.intro _ (.nil _) (.nil _ _) (.nil _) rfl)
+
+theorem enter {c : cont} (ge : genv) (locals body) (m : mem) (xi : ExternalCalls) tr t :
+    step1 xi ge (.Callstate (.Internal (functionOf locals body)) [] c m) tr t ↔ tr = E0 ∧
+    t = .State (functionOf locals body) body c empty_env (create_undef_temps locals) m :=
+  enterReturning ge _ _ _ m xi tr t
 
 theorem return_value {c : cont} {ge : genv} {le : temp_env} {m : mem} {v out : val} {a : expr}
     (fn : function) (read : ExactValue ge empty_env le m a v)

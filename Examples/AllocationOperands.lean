@@ -253,13 +253,54 @@ def valid : CProgram :=
   { mods := [{ funcs := [safeFunction], pool := [] }], main := 0,
     pool := [], requiresCost := limits.requiresCost }
 
-theorem program : ProgramMeetsSpec valid :=
-  mkProgramMeetsSpec valid ⟨safeFunction,rfl⟩
-    (by
-      intro f hf
-      obtain rfl := List.mem_singleton.mp (show f ∈ [safeFunction] from hf)
-      exact .defined)
-    (by intro s h; change s ∈ ([] : List CallSite) at h; cases h)
-    (by intro s h; change s ∈ ([] : List Nat) at h; cases h)
+theorem closed : valid.ClosedExpressions safeBody :=
+  valid.prepareExpressions safeBody
+
+theorem program : ProgramMeetsSpec valid := closed.spec
+
+namespace Registry
+
+def answer : CheckedInteger DraftCtx (fun _ : Unit => fun _ => none) (.fixed .s32) (fun _ => 37) :=
+  .literal .s32 37
+
+abbrev scalar := answer.scalar .x86_64
+abbrev entryBody := CFunc.Body.scalar (scalar.prepare limits.forReturn)
+abbrev floating := FloatControl.Computes.scalar (scalar.toFloat .binary64)
+abbrev floatBody := CFunc.Body.floating (floating.prepare limits.forReturn)
+def entryFunction := mkFuncWithBody prototype entryBody
+def floatFunction := mkFuncWithBody (params := .nil) .mk floatBody
+
+/-- Same signature in the first and last slots. The middle slot has a
+different result type. All three functions must fit the source budget. -/
+def bundle (main work : Nat) : CProgram.{0} :=
+  { mods := [⟨[safeFunction],[]⟩,⟨[floatFunction,entryFunction],[]⟩],
+    main, pool := [], requiresCost := fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ 0 }
+
+theorem fits_iff (work : Nat) :
+    (bundle 2 work).ClosedExpressions entryBody ↔ 3 ≤ work := by
+  constructor
+  · exact fun h => (h.cost 0).1
+  · intro fits
+    exact (bundle 2 work).prepareExpressions entryBody (cost := fun _ => ⟨fits,Nat.le_refl _⟩)
+
+theorem admitted : (bundle 2 3).ClosedExpressions entryBody :=
+  (bundle 2 3).prepareExpressions entryBody
+
+theorem first : (bundle 0 3).ClosedExpressions safeBody :=
+  (bundle 0 3).prepareExpressions safeBody
+
+theorem wrong_slot (work : Nat) : ¬ (bundle 0 work).ClosedExpressions entryBody := by
+  intro h
+  have bad : (3 : Nat) = 1 := congrArg (fun f => CFunc.declaredTime f 0)
+    (Option.some.inj (show some safeFunction = some entryFunction from h.entry))
+  contradiction
+
+theorem denied : ¬ ProgramMeetsSpec (bundle 2 2) := by
+  intro h
+  exact (by decide : ¬ (3 : Nat) ≤ 2) (h.cost 0).1
+
+theorem results : first.result () = 0 ∧ admitted.result () = 37 := ⟨rfl,rfl⟩
+
+end Registry
 
 end Examples.BodyAdmission

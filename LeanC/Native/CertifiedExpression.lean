@@ -181,6 +181,16 @@ def scalarPost (d : ScalarDecl) (value : Input → d.Value) (dst : ident)
   fun tr le' m' => tr = E0 ∧ m' = m ∧
     ∃ v, ScalarResult d (d.observe (value i)) v ∧ le' = PTree.set dst v le
 
+/-- Shared assignment for a checked scalar, before choosing additional
+execution-history rules. Its origin retains the exact source and value. -/
+def scalarAssignment (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64)
+    (resources : CExpr.ResourceProof ctx a.term.expr) (dst : ident)
+    (fresh : ∀ i, Control.FreshFor dst (bindings i)) :
+    {code : statement // CExpr.ResourceProof ctx a.term.expr ∧
+      (∀ i, Control.FreshFor dst (bindings i)) ∧ scalarOrigin d bindings value dst a.term.expr code} :=
+  ⟨.Sset dst (lowerScalarExpr a.term),resources,fresh,_,rfl,scalar_expr_lowering a⟩
+
+
 def certifyScalarIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] (size : Input → Nat)
     (a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64) (resources : CExpr.ResourceProof ctx a.term.expr)
@@ -189,10 +199,10 @@ def certifyScalarIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     Certified ctx extras a.term.expr (scalarOrigin d bindings value dst) size
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => scalarPost d value dst i le m tr le' m' ∧ IntegerMatches (bindings i) le') := by
-  have result := scalar_expr_lowering a
-  refine ⟨resources.transfer rfl, .Sset dst (lowerScalarExpr a.term), pureCosts, ⟨_, rfl, result⟩, ?_⟩
+  let assignment := scalarAssignment a resources dst fresh
+  refine ⟨assignment.property.1,assignment.val,pureCosts,assignment.property.2.2,?_⟩
   intro i xi ge fn k e le m init
-  obtain ⟨v, observed, all⟩ := scalar_resources result i
+  obtain ⟨v, observed, all⟩ := scalar_resources (scalar_expr_lowering a) i
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)
     (all init ge e m (size i) xi fn dst k))
   intro xs last h
