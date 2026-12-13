@@ -361,5 +361,88 @@ theorem Prepared.limiting_iff (h : Prepared ctx writer fn obj arg raw x)
   rw [← writer.priced fn base]
   exact law.refl _
 
+namespace Prepared
+variable {view : CExpr (ScopedDraft scope) (IntTy (bitResultKind k w))}
+    {field : FieldAccess obj view path u' tag v ds (.sliceRead k w)}
+    {β : Type} [IsCType β] {next : CExpr (ScopedDraft scope) β} {steps : List Nat}
+    {j : IntKind} {n : Nat} {other : FieldAccess obj next steps u' tag v ds (.sliceRead j n)}
+    {current observed : I → Int}
+variable {h : Prepared ctx writer fn obj arg raw x}
+
+/-- The first view describes the writer's carrier in the caller. The
+following expression has its own declared path into that same object. -/
+structure ThenRead (_h : Prepared ctx writer fn obj arg raw x)
+    (field : FieldAccess obj view path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess obj next steps u' tag v ds (.sliceRead j n))
+    (current observed : I → Int) : Prop where
+  position : field.point = writer.point
+  carrier : field.CarrierAfter other (field.updated raw x) current
+  read : other.PreparedRead ctx current observed
+  both : CExpr.SequenceProof ctx (writer.invoke fn obj arg) none next none
+
+theorem thenRead (h : Prepared ctx writer fn obj arg raw x)
+    (use : field.CarrierAfter other (field.updated raw x) current)
+    (position : field.point = writer.point := by rfl)
+    (both : CExpr.SequenceProof ctx (writer.invoke fn obj arg) none next none :=
+      by exact h.resources.seq sourceResources) :
+    h.ThenRead field other current (fun i => other.result _ (use.ranges h.initialized i)) :=
+  ⟨position,use,use.read h.domain h.initialized both.second,both⟩
+
+theorem thenReadConstant (h : Prepared (CExpr.constantLimits scope) writer fn obj arg raw x)
+    (use : field.CarrierAfter other (field.updated raw x) current)
+    (position : field.point = writer.point := by rfl) :
+    h.ThenRead field other current (fun i => other.result _ (use.ranges h.initialized i)) :=
+  h.thenRead use position (h.resources.seqConstant (CExpr.constantResources other.constant))
+
+namespace ThenRead
+variable (use : h.ThenRead field other current observed)
+
+theorem observed_eq (use : h.ThenRead field other current observed) (i : I) :
+    observed i = other.result _ (use.carrier.ranges h.initialized i) :=
+  Option.some.inj ((use.read.read i).symm.trans (other.result_eq _ _))
+
+theorem costs (use : h.ThenRead field other current observed) (m : Nat) :
+    use.both.time.val m = exprTimeFn (writer.invoke fn obj arg) 0 + exprTimeFn next 0 ∧
+      use.both.cells.val m = 2 := by
+  let a := writer.invoke fn obj arg
+  change (a.resource CExpr.work).val m + (next.resource CExpr.work).val m = _ ∧
+    max ((a.resource CExpr.scratch).val m) ((next.resource CExpr.scratch).val m) = 2
+  rw [(a.standard m).1,(a.standard m).2,(next.standard m).1,(next.standard m).2,
+    (other.constant m).1,(other.constant m).2]
+  exact ⟨congrArg (· + _) ((writer.costs fn obj arg m).1.trans (writer.costs fn obj arg 0).1.symm),
+    by rw [(writer.costs fn obj arg m).2,Nat.max_zero]⟩
+
+include use in
+theorem fits_iff (work cells : Nat) :
+    (∃ prev : Prepared (ctx.requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells))
+      writer fn obj arg raw x, prev.ThenRead field other current observed) ↔
+      exprTimeFn (writer.invoke fn obj arg) 0 + exprTimeFn next 0 ≤ work ∧ 2 ≤ cells := by
+  have caps := use.both.fits_iff work cells
+  constructor
+  · rintro ⟨_,ok⟩
+    have bound := caps.mp ok.both 0
+    rwa [(use.costs 0).1,(use.costs 0).2] at bound
+  · intro fits
+    have both := caps.mpr (fun m => by rwa [(use.costs m).1,(use.costs m).2])
+    exact ⟨⟨h.domain,h.initialized,h.range,both.first,h.accounted⟩,
+      use.position,use.carrier,⟨h.domain,use.read.read,both.second⟩,both⟩
+
+theorem limiting_iff (use : h.ThenRead field other current observed)
+    (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    let prices := writer.prices fn base
+    (∃ prev : Prepared (ctx.limiting prices law limit) writer fn obj arg raw x,
+      prev.ThenRead field other current observed) ↔
+      law.covers ((writer.invoke fn obj arg).operationCharges none prices) limit ∧
+      law.covers (next.operationCharges none prices) limit ∧ law.covers (use.both.charges prices) limit := by
+  intro prices
+  have paid := use.both.limiting_iff prices law limit
+  refine ⟨fun ⟨_,ok⟩ => paid.mp ok.both,fun fits => ?_⟩
+  have both := paid.mpr fits
+  exact ⟨(h.limiting_iff base law limit).mpr fits.1,use.position,use.carrier,
+    ⟨h.domain,use.read.read,both.second⟩,both⟩
+
+end ThenRead
+end Prepared
+
 end Writer
 end LeanC.Native.Aggregate.Packed

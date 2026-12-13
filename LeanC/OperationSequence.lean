@@ -61,6 +61,34 @@ theorem SequenceProof.paths {R : Type} [CResourceType R] [CResource R]
       (operationPaths law prices b right)).Fits limit :=
   ((operationPaths_fits law prices).seq (operationPaths_fits law prices)).weaken h.additional.2
 
+/-- A cap for the whole sequence pays for both operands, including
+any right-hand sides. Keep every obligation of the original context. -/
+theorem SequenceProof.fits_iff (h : SequenceProof ctx a left b right) (workLimit cellLimit : Nat) :
+    SequenceProof (ctx.requiring (fun t m => ∀ n, t.val n ≤ workLimit ∧ m.val n ≤ cellLimit))
+      a left b right ↔ ∀ n, h.time.val n ≤ workLimit ∧ h.cells.val n ≤ cellLimit := by
+  constructor
+  · exact fun use => use.accepted.2
+  · intro fits
+    refine ⟨.derive ⟨h.first.accepted,fun n => ?_⟩ h.first.additional,
+      .derive ⟨h.second.accepted,fun n => ?_⟩ h.second.additional,⟨h.accepted,fits⟩,h.additional⟩
+    · exact ⟨Nat.le_trans (Nat.le_add_right _ _) (fits n).1,
+        Nat.le_trans (Nat.le_max_left _ _) (fits n).2⟩
+    · exact ⟨Nat.le_trans (Nat.le_add_left _ _) (fits n).1,
+        Nat.le_trans (Nat.le_max_right _ _) (fits n).2⟩
+
+/-- An extra model need not order either operand below their composition.
+The constructor checks the two operands and their combined charge. -/
+theorem SequenceProof.limiting_iff (h : SequenceProof ctx a left b right)
+    {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+    (law : SourceLaw R) (limit : R) :
+    SequenceProof (ctx.limiting prices law limit) a left b right ↔
+      law.covers (a.operationCharges left prices) limit ∧
+      law.covers (b.operationCharges right prices) limit ∧ law.covers (h.charges prices) limit := by
+  refine ⟨fun use => ⟨use.first.additional.2,use.second.additional.2,use.additional.2⟩,?_⟩
+  rintro ⟨one,two,both⟩
+  exact ⟨.derive h.first.accepted ⟨h.first.additional,one⟩,
+    .derive h.second.accepted ⟨h.second.additional,two⟩,h.accepted,h.additional,both⟩
+
 /-- A reload repeats the address computation from the original expression. -/
 abbrev ResourceProof.ThenRead (_h : ResourceProof ctx a left) :=
   SequenceProof ctx a left a none

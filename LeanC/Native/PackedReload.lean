@@ -6,7 +6,7 @@ open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend.Ctypes
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
 open CompCert4Lean.Lib.Integers
 open CompCert4Lean.Foundation.Numbers.Rocq.Coq
-open CompCert4Lean.Flocq.IEEE754.Binary
+open CompCert4Lean.Flocq.IEEE754.Binary hiding Z
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 variable {scope : List Type} {S α : Type} [IsCType S] [IsCType α]
@@ -89,6 +89,23 @@ theorem Writable.after {ge e m b le tr mid after} {prior x : Int}
   obtain ⟨store,live⟩ := initialized_after (field := field) init post
   exact ⟨store,_,_,live,Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ perm⟩
 
+/-- Only the caller block needs protection when releasing a callee frame. -/
+theorem preserveCarrierOn {P : block → Z → Prop} {b off bf ge e m changed} {prior : Int}
+    (ready : InitializedAt base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
+      (.sliceRead k w) prior ge e m b off bf)
+    (writable : Mem.valid_access m (readChunk (.sliceRead k w)) b (zOfInt off) .Writable)
+    (same : Mem.unchanged_on P m changed) (protectedBlock : ∀ byte, Mem.valid_block m b → P b byte) :
+    InitializedAt base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
+      (.sliceRead k w) prior ge e changed b off bf ∧
+      Mem.valid_access changed (readChunk (.sliceRead k w)) b (zOfInt off) .Writable := by
+  obtain ⟨layout,range,bound,coord,loaded⟩ := ready
+  refine ⟨⟨layout,range,bound,coord,Mem.load_unchanged_on _ _ _ _ _ _ _ same ?_ loaded⟩,?_,writable.2⟩
+  · exact fun byte within => protectedBlock byte (Mem.perm_valid_block _ _ _ _ _ (writable.1 byte within))
+  · intro byte within
+    have perm := writable.1 byte within
+    have valid := Mem.perm_valid_block _ _ _ _ _ perm
+    exact (same.unchanged_on_perm _ _ _ _ (protectedBlock byte valid) valid).mp perm
+
 /-- A pure integer callee preserves the initialized carrier and the
 permission required by the following read-modify-write. -/
 theorem preserveCarrier {b off bf ge e m changed} {prior : Int}
@@ -99,13 +116,21 @@ theorem preserveCarrier {b off bf ge e m changed} {prior : Int}
     InitializedAt base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
       (.sliceRead k w) prior ge e changed b off bf ∧
       Mem.valid_access changed (readChunk (.sliceRead k w)) b (zOfInt off) .Writable := by
-  obtain ⟨layout,range,bound,coord,loaded⟩ := ready
-  refine ⟨⟨layout,range,bound,coord,Mem.load_unchanged_on _ _ _ _ _ _ _ same ?_ loaded⟩,?_,writable.2⟩
-  · exact fun byte within => Mem.perm_valid_block _ _ _ _ _ (writable.1 byte within)
-  · intro byte within
-    have perm := writable.1 byte within
-    have valid := Mem.perm_valid_block _ _ _ _ _ perm
-    exact (same.unchanged_on_perm _ _ _ _ valid valid).mp perm
+  exact preserveCarrierOn (field := field) ready writable same (fun _ valid => valid)
+
+theorem Writable.valid {ge e m b x} (ready : field.Writable x ge e m b) : Mem.valid_block m b := by
+  obtain ⟨off,_,_,writable⟩ := ready
+  apply Mem.perm_valid_block _ _ _ _ _ (writable.1 (zOfInt off) ?_)
+  change intOfZ _ ≤ intOfZ _ ∧ intOfZ _ < intOfZ (ZArith.BinInt.Z.add _ _)
+  rw [Layout.plus]
+  exact ⟨Int.le_refl _,Int.lt_add_of_pos_right _ (CompCert4Lean.Common.Memdata.size_chunk_pos _)⟩
+
+theorem Writable.unchangedOn {P : block → Z → Prop} {ge e m after b x}
+    (ready : field.Writable x ge e m b) (same : Mem.unchanged_on P m after)
+    (protectedBlock : ∀ byte, P b byte) :
+    field.Writable x ge e after b := by
+  obtain ⟨off,bf,init,perm⟩ := ready
+  exact ⟨off,bf,preserveCarrierOn (field := field) init perm same (fun byte _ => protectedBlock byte)⟩
 
 theorem Writable.unchanged {ge e m after b x}
     (ready : field.Writable x ge e m b)
@@ -113,6 +138,23 @@ theorem Writable.unchanged {ge e m after b x}
     field.Writable x ge e after b := by
   obtain ⟨off,bf,init,perm⟩ := ready
   exact ⟨off,bf,preserveCarrier (field := field) init perm same⟩
+
+/-- A write at the declared position changes the stored word but
+preserves access through the same local field. -/
+theorem Writable.stored {ge e m b x y changed}
+    (ready : field.Writable x ge e m b)
+    (range : rawRange (.sliceRead k w) y)
+    (store : Mem.store (readChunk (.sliceRead k w)) m b (zOfInt field.point.1)
+      (carrier (.sliceRead k w) y) = some changed) :
+    field.Writable y ge e changed b := by
+  obtain ⟨off,_,⟨ce,_,bound,coord,_⟩,perm⟩ := ready
+  have eq := congrArg Prod.fst (Option.some.inj ((field.located coord).symm.trans field.point_eq))
+  change off = field.point.1 at eq
+  subst off
+  obtain ⟨bits,coords,slice,_⟩ := field.atPosition field.point_eq
+  refine ⟨_,bits,⟨ce,range,bound,coords,?_⟩,Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ perm⟩
+  exact (Mem.load_store_same _ _ _ _ _ _ store).trans (congrArg some
+    (carrier_roundtrip (read_layout field.readable_field slice).2 range))
 
 open CompCert4Lean.Common.Memdata (size_chunk)
 
@@ -308,23 +350,26 @@ def Updated (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
       (carrier (.sliceRead k w) (field.updated raw value i)) = some changed) ∧
   field.Writable (field.updated raw value i) ge e changed (blocks i)
 
-/-- The same source case split accounts for both a plain operand
-and a call frame preceding the store. -/
-theorem CarrierAfter.writable (h : field.CarrierAfter other (field.updated raw value) current)
-    {i : I} {ge e m tr mid changed}
-    (prior : field.Prior other (current i) ge e m (blocks i))
-    (out : field.Updated raw value bindings blocks i ge e m tr mid changed) :
-    other.Writable (current i) ge e changed (blocks i) := by
+/-- The carrier relation depends on the store and its surrounding
+memory, independently of the expression that performed the store. -/
+theorem CarrierAfter.afterStore (h : field.CarrierAfter other (field.updated raw value) current)
+    {i : I} {ge e m b changed}
+    (prior : field.Prior other (current i) ge e m b)
+    (preparedStore : ∃ prepared, Mem.unchanged_on (fun p _ => Mem.valid_block m p) m prepared ∧
+      Mem.store (readChunk (.sliceRead k w)) prepared b (zOfInt field.point.1)
+        (carrier (.sliceRead k w) (field.updated raw value i)) = some changed)
+    (live : field.Writable (field.updated raw value i) ge e changed b) :
+    other.Writable (current i) ge e changed b := by
   cases h with
-  | same eq => exact eq.writable out.2.2.2
+  | same eq => exact eq.writable live
   | separate apart _ =>
-    obtain ⟨prepared,unchanged,store⟩ := out.2.2.1
+    obtain ⟨prepared,unchanged,store⟩ := preparedStore
     exact apart.preserved ((prior.1 apart).unchanged unchanged) store
   | overlap mix rest =>
-    obtain ⟨prepared,untouched,store⟩ := out.2.2.1
+    obtain ⟨prepared,untouched,store⟩ := preparedStore
     have old := (prior.2 mix).unchanged untouched
     have access := Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ old.1
-    obtain ⟨_,_,init,_⟩ := out.2.2.2
+    obtain ⟨_,_,init,_⟩ := live
     have range := merge_range (field := field) (other := other) (field.updated raw value i) (rest i)
     obtain ⟨bits,coords,slice,_⟩ := other.atPosition other.point_eq
     refine ⟨_,bits,⟨init.1,range,init.2.2.1,coords,
@@ -339,6 +384,37 @@ theorem CarrierAfter.writable (h : field.CarrierAfter other (field.updated raw v
         unfold ContainsByte at hit; omega] at read
       exact read
     · exact outside_store hit store (old.2 t lt hit)
+
+/-- The same source case split accounts for both a plain operand
+and a call frame preceding the store. -/
+theorem CarrierAfter.writable (h : field.CarrierAfter other (field.updated raw value) current)
+    {i : I} {ge e m tr mid changed}
+    (prior : field.Prior other (current i) ge e m (blocks i))
+    (out : field.Updated raw value bindings blocks i ge e m tr mid changed) :
+    other.Writable (current i) ge e changed (blocks i) := by
+  exact h.afterStore prior out.2.2.1 out.2.2.2
+
+/-- The store may occur inside a callee. Entry and release preserve
+the caller block, so the second view survives either side of the store. -/
+theorem CarrierAfter.afterCall (h : field.CarrierAfter other (field.updated raw value) current)
+    {i : I} {ge e m b entered changed final}
+    (ready : field.Writable (raw i) ge e m b)
+    (prior : field.Prior other (current i) ge e m b)
+    (entry : Mem.unchanged_on (fun p _ => Mem.valid_block m p) m entered)
+    (stored : Mem.store (readChunk (.sliceRead k w)) entered b (zOfInt field.point.1)
+      (carrier (.sliceRead k w) (field.updated raw value i)) = some changed)
+    (release : Mem.unchanged_on (fun p _ => Mem.valid_block m p) changed final) :
+    field.Writable (field.updated raw value i) ge e final b ∧
+      other.Writable (current i) ge e final b := by
+  have init : rawRange (.sliceRead k w) (raw i) := by
+    obtain ⟨_,_,live,_⟩ := ready
+    exact live.2.1
+  have written := Writable.stored (field := field) (Writable.unchanged ready entry)
+    (Packed.range (field.admits init) (value i)) stored
+  have read := h.afterStore prior ⟨_,entry,stored⟩ written
+  have live := Writable.valid ready
+  exact ⟨Writable.unchangedOn written release (fun _ => live),
+    Writable.unchangedOn read release (fun _ => live)⟩
 
 /-- Strengthen only the entry requirement. The first assignment and
 its costs remain those of the original certificate. -/

@@ -587,12 +587,7 @@ theorem calleeReturns {g e m b} {i : I} (ready : h.Ready i g e m b)
   rw [position] at ok
   have stored := written.exactStore ok (by rw [repr]; exact loaded)
   rw [repr,← position] at stored
-  have valid : Mem.valid_block m b := by
-    have load := FieldAccess.Writable.loaded writable
-    apply Mem.perm_valid_block _ _ _ _ _ ((Mem.load_valid_access _ _ _ _ _ load).1 (zOfInt field.point.1) ?_)
-    change intOfZ _ ≤ intOfZ _ ∧ intOfZ _ < intOfZ (ZArith.BinInt.Z.add _ _)
-    rw [Layout.plus]
-    exact ⟨Int.le_refl _,Int.lt_add_of_pos_right _ (CompCert4Lean.Common.Memdata.size_chunk_pos _)⟩
+  have valid := FieldAccess.Writable.valid writable
   have reload := written.read (loc (Static.deref_exact (annotation first)
     (frame.read_after_store valid stored ptrIn le)))
   refine frame.storeReturns (ctx := ctx) (extras := extras) (action := .Sassign h.place.val.2 rhs)
@@ -685,20 +680,34 @@ def assign (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStep
   rintro xs t ⟨done,steps,space,more⟩
   exact ⟨done,steps,space,keeps _ _ _ _ more⟩
 
-/-- Link the writer and realize a caller-owned aggregate with the
-specified initial bytes for every input in the source domain. -/
-theorem covered : (h.assign extras size h.initial.nextblock tick keeps).Covered := by
-  refine ⟨h.domain,fun i => ?_⟩
-  obtain ⟨view,field,same⟩ := writer.view obj
+variable {view : CExpr (ScopedDraft scope) (IntTy (bitResultKind k w))}
+    {field : FieldAccess obj view path u' tag v ds (.sliceRead k w)}
+    {β : Type} [IsCType β] {next : CExpr (ScopedDraft scope) β} {steps : List Nat}
+    {j : IntKind} {n : Nat} {other : FieldAccess obj next steps u' tag v ds (.sliceRead j n)}
+    {current observed : I → Int}
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+/-- Link the actual writer and construct all required initial bytes
+in one caller allocation. Only bytes outside the written unit need
+additional initialization for a later access. -/
+theorem realize (pos : field.point = writer.point)
+    (use : field.CarrierAfter other (field.updated raw x) current) (i : I) (xi : ExternalCalls) :
+    ∃ e le m, h.entry h.initial.nextblock i xi (globalenv h.image) e le m ∧
+      field.Prior other (current i) (globalenv h.image) e m h.initial.nextblock := by
   let g := globalenv h.image
   let vars := [(tempId obj.toNat,annotation (root u' tag v ds))]
   obtain ⟨e,m,alloc⟩ := allocate_frame g empty_env h.initial vars
   have visible := DeclaredPath.visible (base := obj) alloc (i := scope.length+1) (Nat.le_succ _)
-  obtain ⟨off,bf,after,_,_,init,perm⟩ := initialize_writable_field field.lower.property field.small
-    field.readable_field rfl alloc (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl (h.initialized i)
+  obtain ⟨after,ready,prior⟩ := use.initialize i rfl alloc (h.initialized i)
   let le := PTree.set (tempId arg.toNat) (intValue src (x i)) (PTree.empty _)
-  exact ⟨Main.noProviders,g,e,le,after,function_resolves (fn := h.definition) rfl h.layouts visible,
-    ⟨view,field,same,off,bf,init,perm⟩,PTree.gss _ _ _⟩
+  exact ⟨e,le,after,⟨function_resolves (fn := h.definition) rfl h.layouts visible,
+    ⟨view,field,pos,ready⟩,PTree.gss _ _ _⟩,prior⟩
+
+theorem covered : (h.assign extras size h.initial.nextblock tick keeps).Covered := by
+  refine ⟨h.domain,fun i => ?_⟩
+  obtain ⟨view,field,pos⟩ := writer.view obj
+  obtain ⟨e,le,m,ready,_⟩ := h.realize pos (.same (field.sameCarrier field rfl rfl)) i Main.noProviders
+  exact ⟨_,_,e,le,m,ready⟩
 
 def deliver (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
       by exact standard_tick) (keeps : Limits ctx extras := by intro _ _ _ _ ok; exact ok) :=
@@ -721,5 +730,131 @@ theorem implements {i xi g f c e le m}
   unfold Certified.steps Certified.space at budget
   rw [eq] at budget
   exact ⟨post,budget,extra⟩
+
+
+namespace ThenRead
+open LeanC.CExpr.ComputesScalar
+
+variable {h : Prepared ctx writer fn obj arg raw x} (use : h.ThenRead field other current observed)
+
+def entry (_use : h.ThenRead field other current observed) (b : block) : Entry I :=
+  fun i xi g e le m => h.entry b i xi g e le m ∧ field.Prior other (current i) g e m b
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+theorem fromImage (i : I) (xi : ExternalCalls) :
+    ∃ e le m, use.entry h.initial.nextblock i xi (globalenv h.image) e le m :=
+  h.realize use.position use.carrier i xi
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+theorem writable {i xi g e le m b} (start : use.entry b i xi g e le m) :
+    field.Writable (raw i) g e m b := by
+  obtain ⟨_,access,pos,ready⟩ := start.1.2.1
+  exact (access.sameCarrier field (congrArg Prod.fst (pos.trans use.position.symm)) rfl).writable ready
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+/-- A concrete pre-state fixes both observations, including the bytes
+used to complete a wider read. -/
+theorem unique {raw' x' current' observed' : I → Int}
+    {prev : Prepared ctx writer fn obj arg raw' x'}
+    (second : prev.ThenRead field other current' observed')
+    {i xi g e le m b} (one : use.entry b i xi g e le m) (two : second.entry b i xi g e le m) :
+    raw i = raw' i ∧ x i = x' i ∧ current i = current' i ∧ observed i = observed' i := by
+  have prior := FieldAccess.Writable.unique (use.writable one) (second.writable two)
+  have first := congrArg (Option.bind · (observeInt src)) one.1.2.2
+  have next := congrArg (Option.bind · (observeInt src)) two.1.2.2
+  rw [Option.bind_some,observe_int (h.range i)] at first
+  rw [Option.bind_some,observe_int (prev.range i)] at next
+  have input := Option.some.inj (first.symm.trans next)
+  have eq := use.carrier.unique second.carrier
+    (by unfold FieldAccess.updated; rw [prior,input]) one.2 two.2
+  have read := use.read.read i
+  rw [eq] at read
+  exact ⟨prior,input,eq,Option.some.inj (read.symm.trans (second.read.read i))⟩
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+theorem advance {i xi g e le m b final} (start : use.entry b i xi g e le m)
+    (effect : h.Effect i b m final) :
+    field.Writable (field.updated raw x i) g e final b ∧ other.Writable (current i) g e final b := by
+  obtain ⟨⟨entered,changed,prior,put,release⟩,_⟩ := effect
+  apply use.carrier.afterCall (use.writable start) start.2 prior _ release
+  unfold FieldAccess.updated
+  rw [use.position]
+  exact put
+
+def first (_use : h.ThenRead field other current observed) := (h.assign extras size h.initial.nextblock tick keeps).withEntry
+  (fun i _ ge e _ m => field.Prior other (current i) ge e m h.initial.nextblock)
+
+theorem covered : (use.first extras size tick keeps).Covered := by
+  refine ⟨h.domain,fun i => ?_⟩
+  obtain ⟨e,le,m,ready⟩ := use.fromImage i Main.noProviders
+  exact ⟨_,_,e,le,m,ready⟩
+
+variable [SupportsPure extras ctx.store]
+    (seq : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok)
+
+/-- Keep the call result at the first fresh slot. The next identifier
+belongs to the linked writer, so place the read after both. -/
+def deliver (use : h.ThenRead field other current observed)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (keeps : Limits ctx extras := by intro _ _ _ _ ok; exact ok)
+    (seq : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
+  Certified.sequence use.both (use.first extras size tick keeps)
+    (use.read.assignAt (scope.length+2) size extras) (use.covered extras size tick keeps)
+    (by
+      intro i xi ge e le m ready tr mid final post
+      obtain ⟨off,bf,init,_⟩ := (use.advance ready post.2.2.2.1).2
+      exact ⟨_,off,bf,init⟩)
+    tick seq
+
+theorem calls :
+    directCalls (use.deliver extras size tick keeps seq).val = some [h.symbol] ∧
+    directCalls h.definition.fn_body = some [] := ⟨rfl,rfl⟩
+
+/-- Both observations belong to the same call and read. The original
+call effect records frame entry, the caller-visible store and frame release. -/
+theorem implements {i xi g f c e le m}
+    (ready : use.entry h.initial.nextblock i xi g e le m) :
+    let b := h.initial.nextblock
+    let s := state.State f (use.deliver extras size tick keeps seq).val c e le m
+    Total xi g s fun xs last =>
+      (∃ out final, last = .State f .Sskip c e out final ∧
+        h.Effect i b m final ∧ field.Writable (field.updated raw x i) g e final b ∧
+        other.Writable (current i) g e final b ∧ other.observe (current i) = some (observed i) ∧
+        (PTree.get (tempId scope.length) out).bind (observeInt (bitResultKind k w)) =
+          some (windowValue k.signed w (x i)) ∧
+        (PTree.get (tempId (scope.length+2)) out).bind (observeInt (bitResultKind j n)) =
+          some (observed i) ∧
+        ∀ r, r < scope.length → PTree.get (tempId r) out = PTree.get (tempId r) le) ∧
+      events xs = E0 ∧ Budget s xs last 10 (frameSize src) 0 ∧ extras.Holds ctx.store (size i) s xs last := by
+  intro b s
+  let program := use.deliver extras size tick keeps seq
+  apply Total.weaken (program.property.2.2.2.2.2 i xi g f c e le m ready)
+  rintro xs last ⟨⟨out,final,done,_,_,mid,changed,trace,call,quiet,same,read,_,assigned,back⟩,charged⟩
+  obtain ⟨silent,_,held,effect,preserved⟩ := call
+  subst final
+  rw [silent,quiet] at trace
+  obtain ⟨live,after⟩ := use.advance ready effect
+  have saved (r : Nat) (lt : r < scope.length + 2) : PTree.get (tempId r) out = PTree.get (tempId r) mid := by
+    rw [assigned]
+    exact PTree.gso _ _ (fun eq => Nat.ne_of_lt lt (tempId_injective eq))
+  have budget :
+      sequenceCost standard oneStepCosts (withExtras (use.first extras size tick keeps).bounds .nil)
+        (withExtras (use.read.assignAt (scope.length+2) size extras).bounds .nil) =
+      Resource.costs ⟨fun _ => 10⟩ ⟨fun _ => frameSize src⟩ CResource.zero := by
+    change sequenceCost standard oneStepCosts
+      (invocationCost standard oneStepCosts (storeFrameCosts (frameSize src))) oneStepCosts = _
+    erw [invocationReleased 5 (frameSize src)]
+    erw [IntegerCall.released 7 1 (frameSize src) 0]
+    rw [Nat.max_zero]
+  have actual := (congrArg (fun charges =>
+    (required extras).Holds (withExtras charges ctx.store) (size i) s xs last) budget).mp charged
+  obtain ⟨time,space,extra⟩ := actual
+  refine ⟨⟨_,_,done,effect,live,after,read,?_,?_,fun r lt =>
+    (saved r (by omega)).trans (preserved r lt)⟩,trace,⟨time,space.space,space.exit⟩,extra⟩
+  · rw [saved _ (by omega)]
+    exact held
+  · exact back
+
+end ThenRead
 
 end LeanC.Native.Aggregate.Packed.Writer.Prepared

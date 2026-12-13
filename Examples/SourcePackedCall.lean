@@ -469,40 +469,64 @@ open Consume (unsigned sameDefinition)
 
 /-- The nested signed field is in byte one of the same union as the
 unsigned word. Its three bits are at positions 12 through 14. -/
-def part : CExpr (ScopedDraft slots) CInt8Type :=
+def partFrom {σ : List Type} (start : CExpr (ScopedDraft σ) Choice) : CExpr (ScopedDraft σ) CInt8Type :=
   let union : Choice := .ofFields (.cons Examples.NativeComposite.Packed
     (.cons Small (.cons Record (.cons Whole .nil))))
-  CExpr.bitfield (union.field (.var base) 2 (α := Record)) 2
+  CExpr.bitfield (union.field start 2 (α := Record)) 2
     (α := CInt8Type) (n := 3) (valid := by decide) rfl
 
-def full : CExpr (ScopedDraft slots) CUInt16Type :=
-  CExpr.bitfield (.var base) 3 (α := CUInt16Type) (n := 16) (valid := by decide) rfl
+def fullAt {σ : List Type} (obj : CVarRef (ScopedDraft σ) Choice) : CExpr (ScopedDraft σ) CUInt16Type :=
+  CExpr.bitfield (.var obj) 3 (α := CUInt16Type) (n := 16) (valid := by decide) rfl
 
-theorem high : FieldAccess base part [2,2] true 9 false views (.sliceRead .s8 3) := by
+theorem partPath {σ : List Type} (start : CExpr (ScopedDraft σ) Choice) :
+    SelectionFrom start (partFrom start) [2,2] := by
   letI : HasStructField Choice 2 Record := ⟨rfl⟩
   letI : HasStructField Record 2 Last := ⟨rfl⟩
   letI : CFieldResult Last CInt8Type := .bitfield (inferInstance : CBitfieldCarrier CInt8Type) 3 (by decide)
-  exact accessField (base := base) (source := part) true 9 false views
-    (.field (.field .here 2 Record) 2 Last) ⟨⟨rfl,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩ _
+  exact .field (.field .here 2 Record) 2 Last
 
-theorem whole : FieldAccess base full [3] true 9 false views (.sliceRead .u16 16) := by
+theorem highAt {σ : List Type} (obj : CVarRef (ScopedDraft σ) Choice) :
+    FieldAccess obj (partFrom (.var obj)) [2,2] true 9 false views (.sliceRead .s8 3) :=
+  accessField (base := obj) (source := partFrom (.var obj)) true 9 false views
+    (partPath _) ⟨⟨rfl,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem wholeAt {σ : List Type} (obj : CVarRef (ScopedDraft σ) Choice) :
+    FieldAccess obj (fullAt obj) [3] true 9 false views (.sliceRead .u16 16) := by
   letI : HasStructField Choice 3 Whole := ⟨rfl⟩
   letI : CFieldResult Whole CUInt16Type :=
     .bitfield (inferInstance : CBitfieldCarrier CUInt16Type) 16 (by decide)
-  exact accessField (base := base) (source := full) true 9 false views
+  exact accessField (base := obj) (source := fullAt obj) true 9 false views
     (.field .here 3 Whole) ⟨rfl,_,rfl,rfl,rfl,rfl⟩ _
 
-theorem offsets : high.point = (1,4) ∧ whole.point = (0,0) := ⟨rfl,rfl⟩
-
-theorem wider : high.Overlap whole := by
+theorem widerAt {σ : List Type} (obj : CVarRef (ScopedDraft σ) Choice) :
+    (highAt obj).Overlap (wholeAt obj) := by
   constructor
   · intro h
-    have eq := h.offset
-    rw [offsets.1,offsets.2] at eq
+    have eq : (1 : Int) = 0 := h.offset
     contradiction
   · unfold FieldAccess.Separate
-    rw [offsets.1,offsets.2]
+    change ¬ ((1 : Int) + 1 ≤ 0 ∨ 0 + 2 ≤ 1)
     decide
+
+theorem readWhole {σ : List Type} (obj : CVarRef (ScopedDraft σ) Choice) {x}
+    (ok : rawRange (.sliceRead .u16 16) x) : (wholeAt obj).result _ ok = x := by
+  have read := (wholeAt obj).result_eq _ ok
+  rw [FieldAccess.observe,(wholeAt obj).point_eq,Option.bind_some,
+    Packed.read_of_admits ((wholeAt obj).admits ok)] at read
+  have eq := Option.some.inj read
+  change (x.fdiv 1 - 0).fmod 65536 + 0 = (wholeAt obj).result _ ok at eq
+  have range : 0 ≤ x ∧ x < 65536 := ok
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (by decide),Int.ediv_one,Int.sub_zero,
+    Int.fmod_eq_emod_of_nonneg _ (by decide),Int.emod_eq_of_lt range.1 range.2,Int.add_zero] at eq
+  exact eq.symm
+
+def part := partFrom (.var base)
+def full := fullAt base
+theorem high : FieldAccess base part [2,2] true 9 false views (.sliceRead .s8 3) := highAt base
+theorem whole : FieldAccess base full [3] true 9 false views (.sliceRead .u16 16) := wholeAt base
+
+theorem offsets : high.point = (1,4) ∧ whole.point = (0,0) := ⟨rfl,rfl⟩
+theorem wider : high.Overlap whole := widerAt base
 
 theorem smaller : whole.Overlap high :=
   ⟨fun h => wider.1 ⟨h.offset.symm,h.size.symm⟩,fun apart => wider.2 apart.symm⟩
@@ -553,16 +577,8 @@ theorem byte_values (i : Input) :
     (↑(replaced i / 256 % 256).toNat + 256 * 0 : Int) = _
   omega
 
-theorem word_value (i : Input) : wordValue i = joined i := by
-  have read := whole.result_eq _ (mixed.ranges put.initialized i)
-  rw [FieldAccess.observe,whole.point_eq,Option.bind_some,
-    Packed.read_of_admits (whole.admits (mixed.ranges put.initialized i)),offsets.2] at read
-  have eq := Option.some.inj read
-  change ((joined i).fdiv 1 - 0).fmod 65536 + 0 = wordValue i at eq
-  have ok : 0 ≤ joined i ∧ joined i < 65536 := mixed.ranges put.initialized i
-  rw [Int.fdiv_eq_ediv_of_nonneg _ (by decide),Int.ediv_one,Int.sub_zero,
-    Int.fmod_eq_emod_of_nonneg _ (by decide),Int.emod_eq_of_lt ok.1 ok.2,Int.add_zero] at eq
-  exact eq.symm
+theorem word_value (i : Input) : wordValue i = joined i :=
+  readWhole base (mixed.ranges put.initialized i)
 
 theorem signed_value (i : Input) :
     signedValue i = windowValue true 3 (replaced i / 4096) := by
@@ -638,3 +654,75 @@ theorem neighbor (i : Input) (j : Nat) (outside : 5 ≤ j) :
   rw [Packed.bit,ite_eq_right (fun h => Nat.not_lt_of_le outside h.2)]
 
 end Examples.PackedWriter
+
+namespace Examples.PackedWriter.Word
+open LeanC LeanC.Clight LeanC.Clight.ObjectModel LeanC.Native.Aggregate
+open Examples.NativeUpdates (Input)
+open Examples.PackedCall.Overlap (Choice views)
+open Examples.PackedCall.Overlap.Bytes (upper partFrom partPath highAt wholeAt widerAt readWhole)
+open Examples.CopyIndex (countLaw)
+
+abbrev slots := [Choice,CUInt64Type,CFunctionType (Packed.params Choice .u64) false CInt8Type]
+def ref : Packed.FunctionRef slots Choice .u64 .s8 3 := ⟨2,rfl⟩
+def localObject : CVarRef (ScopedDraft slots) Choice := ⟨0,rfl⟩
+def argument : CVarRef (ScopedDraft slots) CUInt64Type := ⟨1,rfl⟩
+
+theorem put : Packed.Writer Choice .u64 .s8 3 (partFrom (Packed.origin Choice .u64)) [2,2] true 9 false views :=
+  ⟨⟨partPath _,⟨⟨⟨rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩,
+    (highAt localObject).unique,(highAt localObject).fits⟩,rfl⟩
+
+abbrev Write (ctx : ScopedDraft slots) := put.Prepared ctx ref localObject argument upper input
+
+theorem prepared : Write (CExpr.constantLimits slots) :=
+  put.prepareConstant ref localObject argument
+    (fun i => Examples.SignedSlice.valid (Packed.byteAt (before i) 1)) (fun i => i.2.property)
+
+abbrev changed := (highAt localObject).updated upper input
+def word (i : Input) := (highAt localObject).merge (wholeAt localObject) (changed i) (Packed.byteAt (before i))
+
+theorem carrier : (highAt localObject).CarrierAfter (wholeAt localObject) changed word :=
+  .overlap (widerAt localObject) (fun i => Packed.byteAt (before i))
+
+def result (i : Input) := (wholeAt localObject).result _ (carrier.ranges prepared.initialized i)
+
+theorem pair : prepared.ThenRead (highAt localObject) (wholeAt localObject) word result :=
+  prepared.thenReadConstant carrier
+
+abbrev Both (ctx : ScopedDraft slots) :=
+  ∃ h : Write ctx, h.ThenRead (highAt localObject) (wholeAt localObject) word result
+
+theorem limits (work cells : Nat) :
+    Both ((CExpr.constantLimits slots).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) ↔ 16 ≤ work ∧ 2 ≤ cells :=
+  pair.fits_iff work cells
+
+theorem counted (limit : Nat) :
+    Both ((CExpr.constantLimits slots).limiting (put.prices ref observations) countLaw ⟨limit⟩) ↔
+      10 ≤ limit := by
+  rw [Both,pair.limiting_iff]
+  change (9 ≤ limit ∧ 1 ≤ limit ∧ 10 ≤ limit) ↔ _
+  omega
+
+/-- The second view gets the upper byte from the new word and the lower
+byte from the original caller. The call result observes three signed bits. -/
+theorem joined (i : Input) : result i = before i % 256 + 256 * changed i := by
+  rw [result,readWhole]
+  have range := Packed.range ((highAt localObject).admits (prepared.initialized i)) (input i)
+  change 0 ≤ changed i ∧ changed i < 256 at range
+  change (↑(before i % 256).toNat + 256 * (↑(changed i % 256).toNat + 256 * 0) : Int) = _
+  omega
+
+theorem different :
+    let i : Input := (37,⟨7,by decide⟩)
+    windowValue true 3 (input i) = -1 ∧ changed i = 112 ∧ result i = 28709 := by
+  decide +kernel
+
+theorem no_stale_read : ¬ ∃ z, prepared.ThenRead (highAt localObject) (wholeAt localObject) before z := by
+  rintro ⟨_,bad⟩
+  rcases FieldAccess.CarrierAfter.admissible_iff.mp bad.carrier with same | separate | mix
+  · exact (widerAt localObject).1 same.1
+  · exact (widerAt localObject).2 separate.1
+  · have eq := (mix.2 (37,⟨7,by decide⟩)).2 1 (by decide) (by decide)
+    exact (by decide : (0 : Fin 256) ≠ 112) eq
+
+end Examples.PackedWriter.Word

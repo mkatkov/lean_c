@@ -87,28 +87,42 @@ theorem initialized (a : FieldAccess base source path u' tag v ds r)
       (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl init
   exact ⟨e,after,off,bf,ready,access⟩
 
-def readPost (a : FieldAccess base source path u' tag v ds r)
-    (x z : Int) (le : temp_env) (m : mem) : Post := fun tr le' m' =>
+def readPostAt (a : FieldAccess base source path u' tag v ds r)
+    (dst : Nat) (x z : Int) (le : temp_env) (m : mem) : Post := fun tr le' m' =>
   tr = E0 ∧ m' = m ∧ a.observe x = some z ∧ scalarRange (resultOfRead r) z ∧
-    le' = PTree.set (tempId scope.length) (scalarDatum (resultOfRead r) z) le ∧
-    (PTree.get (tempId scope.length) le').bind (readBack (resultOfRead r)) = some z
+    le' = PTree.set (tempId dst) (scalarDatum (resultOfRead r) z) le ∧
+    (PTree.get (tempId dst) le').bind (readBack (resultOfRead r)) = some z
 
-theorem PreparedRead.result (h : access.PreparedRead ctx raw value) (i : I)
+theorem PreparedRead.resultAt (h : access.PreparedRead ctx raw value) (dst : Nat) (i : I)
     (le : temp_env) (m : mem) tr after final
     (post : fieldPost access.lower.val.1 access.lower.val.2.2 r (raw i)
-      (tempId scope.length) le m tr after final) :
-    access.readPost (raw i) (value i) le m tr after final := by
+      (tempId dst) le m tr after final) :
+    access.readPostAt dst (raw i) (value i) le m tr after final := by
   obtain ⟨silent,same,off,bf,z,coord,read,range,written,back⟩ := post
   have src := h.read i
   rw [observe,access.located coord,Option.bind_some] at src
   cases Option.some.inj (src.symm.trans read)
   exact ⟨silent,same,h.read i,range,written,back⟩
 
+def PreparedRead.assignAt (h : access.PreparedRead ctx raw value)
+    (dst : Nat) (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
+  (certifyFieldReadIn ctx h.resources extras size raw access.lower.property (tempId dst)
+    access.small access.readable_field).mapPost
+      (fun i => access.readPostAt dst (raw i) (value i)) (h.resultAt dst)
+
+
+abbrev readPost (a : FieldAccess base source path u' tag v ds r) := a.readPostAt scope.length
+
+theorem PreparedRead.result (h : access.PreparedRead ctx raw value) (i : I)
+    (le : temp_env) (m : mem) tr after final
+    (post : fieldPost access.lower.val.1 access.lower.val.2.2 r (raw i)
+      (tempId scope.length) le m tr after final) :
+    access.readPost (raw i) (value i) le m tr after final :=
+  h.resultAt scope.length i le m tr after final post
+
 def PreparedRead.assign (h : access.PreparedRead ctx raw value)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :=
-  (certifyFieldReadIn ctx h.resources extras size raw access.lower.property (tempId scope.length)
-    access.small access.readable_field).mapPost
-      (fun i => access.readPost (raw i) (value i)) h.result
+  h.assignAt scope.length size extras
 
 theorem PreparedRead.covered (h : access.PreparedRead ctx raw value)
     (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
