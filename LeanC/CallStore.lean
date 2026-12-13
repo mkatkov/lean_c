@@ -316,6 +316,19 @@ inductive Actuals (scope : List Type) (d : ScalarDecl) (I : Type u) where
       (path : Pointer d ptr) (first : I → Nat)
       (rhs : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64)
 
+/-- The same two typed argument positions apply when either operand
+itself invokes the writer. -/
+def operands (address : CExpr (ScopedDraft scope) (CPointerType d.type))
+    (scalar : CExpr (ScopedDraft scope) d.type) (i : Fin (slots d).length) :
+    @CExpr (ScopedDraft scope) _ ((slots d).get i) ((params d).witnessAt i) :=
+  match i with
+  | ⟨0,_⟩ => address
+  | ⟨1,_⟩ => scalar
+
+def invokeAt (fn : FunctionRef scope d) (address : CExpr (ScopedDraft scope) (CPointerType d.type))
+    (scalar : CExpr (ScopedDraft scope) d.type) : CExpr (ScopedDraft scope) d.type :=
+  .invoke fn (operands address scalar) (time d) (cells d)
+
 namespace Actuals
 variable (args : Actuals scope d I)
 
@@ -349,12 +362,10 @@ def Valid (args : Actuals scope d I)
 
 def terms (i : Fin (slots d).length) :
     @CExpr (ScopedDraft scope) _ ((slots d).get i) ((params d).witnessAt i) :=
-  match i with
-  | ⟨0,_⟩ => args.address
-  | ⟨1,_⟩ => args.scalar
+  operands args.address args.scalar i
 
 def invoke (fn : FunctionRef scope d) : CExpr (ScopedDraft scope) d.type :=
-  .invoke fn args.terms (time d) (cells d)
+  invokeAt fn args.address args.scalar
 
 def work := exprTimeFn args.address 0 + exprTimeFn args.scalar 0 + 7 + 1
 def readWork := exprTimeFn args.address 0 + 1
@@ -1061,5 +1072,218 @@ theorem selected_call_usage (i : I) :
 end ThenWrite
 
 end Prepared
+
+open IntegerCall
+
+/-- An integer result and an element position have different source
+types. The pointer's generation comes from the common live handle. -/
+inductive Result (κ : IntKind) (I : Type u) : Type → Type (max 1 u) where
+  | number (z : I → Int) : Result κ I (fixedDecl κ).type
+  | address (pos : I → Nat) : Result κ I (CPointerType (fixedDecl κ).type)
+
+/-- Evaluation evidence for the original expression. Each right operand
+starts with the contents established by the left. Addresses may be one
+past the end, but reads and writes require a live interior position. -/
+inductive Evaluation {scope : List Type} {I : Type u} {κ : IntKind}
+    (writer : FunctionRef scope (fixedDecl κ))
+    (root : CVarRef (ScopedDraft scope) (CPointerType (fixedDecl κ).type))
+    (inputs : I → IntegerBindings) {heap : I → CHeap scalarTarget} {len : I → Int}
+    (ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨fixedDecl κ,len i⟩) (start : I → Nat) :
+    {α : Type} → [IsCType α] → CExpr (ScopedDraft scope) α →
+      (I → Contents) → (I → Contents) → Result κ I α → Type (max 2 u) where
+  | integer {z c} (a : CheckedInteger (ScopedDraft scope) inputs (.fixed κ) z) :
+      Evaluation writer root inputs ref start a.term.expr c c (.number z)
+  | base {c} : Evaluation writer root inputs ref start (.var root) c c (.address start)
+  | shift {a b c mid out pos delta target}
+      (ptr : Evaluation writer root inputs ref start a c mid (.address pos))
+      (amount : Evaluation writer root inputs ref start b mid out (.number delta))
+      (step : ∀ i, (pos i : Int) + delta i = (target i : Nat))
+      (inside : ∀ i, target i ≤ (len i).toNat) :
+      Evaluation writer root inputs ref start (.ptrAdd a b rfl) c out (.address target)
+  | read {a c out z} {cell : ∀ i, Fin (len i).toNat}
+      (ptr : Evaluation writer root inputs ref start a c out (.address (fun i => (cell i).val)))
+      (known : ∀ i, out i (ref i).id (cell i).val = some (z i)) :
+      Evaluation writer root inputs ref start (.deref a) c out (.number z)
+  | call {a b c mid out z} {cell : ∀ i, Fin (len i).toNat}
+      (ptr : Evaluation writer root inputs ref start a c mid (.address (fun i => (cell i).val)))
+      (arg : Evaluation writer root inputs ref start b mid out (.number z)) :
+      Evaluation writer root inputs ref start (invokeAt writer a b) c
+        (fun i => write (out i) (ref i) (cell i) (z i)) (.number z)
+
+namespace Evaluation
+variable {κ : IntKind}
+    {writer : FunctionRef scope (fixedDecl κ)}
+    {root : CVarRef (ScopedDraft scope) (CPointerType (fixedDecl κ).type)}
+    {inputs : I → IntegerBindings} {start : I → Nat}
+    {ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨fixedDecl κ,len i⟩}
+    {α : Type} [IsCType α] {term : CExpr (ScopedDraft scope) α}
+    {initial final : I → Contents} {answer : Result κ I α}
+    {run : Evaluation writer root inputs ref start term initial final answer}
+
+def Valid (amount : Nat) (i : I) : {α : Type} → Result κ I α → Prop
+  | _, .number x => InRange κ (x i)
+  | _, .address pos => pos i ≤ amount
+
+theorem sound (run : Evaluation writer root inputs ref start term initial final answer)
+    (i : I) (inside : start i ≤ (len i).toNat) (ok : ValidContents (heap i) (initial i)) :
+    ValidContents (heap i) (final i) ∧ Valid (len i).toNat i answer := by
+  induction run with
+  | integer a => exact ⟨ok,(a.evaluates i).range⟩
+  | base => exact ⟨ok,inside⟩
+  | shift _ _ _ endAt left right => exact ⟨(right (left ok).1).1,endAt i⟩
+  | @read _ _ _ _ cell _ known ih =>
+    exact ⟨(ih ok).1,(ih ok).1 (ref i) (cell i) (known i)⟩
+  | @call _ _ _ _ _ _ cell _ _ left right =>
+    obtain ⟨live,range⟩ := right (left ok).1
+    exact ⟨live.write (ref i) (cell i) range,range⟩
+
+
+/-- All calls reference the same typed definition. Repeated uses,
+including calls inside displacements, are counted separately. -/
+def calls {α : Type} [IsCType α] {term : CExpr (ScopedDraft scope) α}
+    {initial final : I → Contents} {answer : Result κ I α}
+    (run : Evaluation writer root inputs ref start term initial final answer) : Nat :=
+  match run with
+  | .integer _ | .base => 0
+  | .shift a b .. => a.calls + b.calls
+  | .read a _ => a.calls
+  | .call a b => a.calls + b.calls + 1
+
+/-- Source order of stores. The callee runs only after the address
+and value expressions have both finished. -/
+def destinations {α : Type} [IsCType α] {term : CExpr (ScopedDraft scope) α}
+    {initial final : I → Contents} {answer : Result κ I α}
+    (run : Evaluation writer root inputs ref start term initial final answer) (i : I) : List Nat :=
+  match run with
+  | .integer _ | .base => []
+  | .read p _ => p.destinations i
+  | .shift p x .. => p.destinations i ++ x.destinations i
+  | @Evaluation.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ cell p x =>
+    p.destinations i ++ x.destinations i ++ [(cell i).val]
+
+theorem destination_count (run : Evaluation writer root inputs ref start term initial final answer)
+    (i : I) : (run.destinations i).length = run.calls := by
+  induction run with
+  | integer | base => rfl
+  | read _ _ ih => exact ih
+  | shift _ _ _ _ l r | call _ _ l r =>
+    simp only [destinations,calls,List.length_append,List.length_cons,List.length_nil,l,r]
+
+theorem sites (run : Evaluation writer root inputs ref start term initial final answer) :
+    exprCalls term = List.replicate run.calls (site writer) := by
+  induction run with
+  | integer a => exact a.term.no_calls
+  | base => rfl
+  | shift _ _ _ _ left right => erw [exprCalls,calls,left,right,List.replicate_append_replicate]
+  | read _ _ ih => exact ih
+  | @call a b _ _ _ _ _ ptr arg left right =>
+    change site writer :: (exprCalls a ++ (exprCalls b ++ [])) =
+      List.replicate (ptr.calls + arg.calls + 1) _
+    rw [List.append_nil,left,right,List.replicate_succ,List.replicate_append_replicate]
+
+theorem costs (run : Evaluation writer root inputs ref start term initial final answer) (n : Nat) :
+    exprTimeFn term n = exprTimeFn term 0 ∧
+    exprMemFn term n = if run.calls = 0 then 0 else 2 := by
+  induction run with
+  | integer a => exact ⟨(a.term.scalarCost n).1,(a.term.scalarCost n).2.1⟩
+  | base => exact ⟨rfl,rfl⟩
+  | read _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
+  | shift _ _ _ _ l r =>
+    simp only [exprTimeFn,exprMemFn,calls]
+    erw [l.1,r.1,l.2,r.2]
+    refine ⟨rfl,?_⟩
+    split <;> split <;> simp_all only [Nat.add_eq_zero_iff, and_self, false_and, and_false,
+      ↓reduceIte] <;> rfl
+  | @call a b _ _ _ _ _ _ _ l r =>
+    change exprTimeFn a n + (exprTimeFn b n + 0) + 7 + 1 =
+      exprTimeFn a 0 + (exprTimeFn b 0 + 0) + 7 + 1 ∧
+      max (exprMemFn a n) (max (exprMemFn b n) 2) = 2
+    rw [l.1,r.1,l.2,r.2]
+    repeat' first | split | omega
+
+/-- The bounds are attained together in the LeanC usage relation. A
+writer pays for its two parameters until the end of its activation. -/
+theorem attained (run : Evaluation writer root inputs ref start term initial final answer) (n : Nat) :
+    term.usage n (exprTimeFn term n) (exprMemFn term n) := by
+  induction run with
+  | integer a =>
+    obtain ⟨work,cells,eq⟩ := a.term.scalarCost n
+    exact (eq _ _).mpr ⟨work,cells⟩
+  | base => exact ⟨rfl,rfl⟩
+  | read _ _ ih => exact ⟨_,_,1,0,ih,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
+  | shift _ _ _ _ l r => exact ⟨_,_,1,0,⟨_,_,_,_,l,r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
+  | @call a b _ _ _ _ _ _ _ l r =>
+    have price : CExpr.Usage.call (time (fixedDecl κ) n) (cells (fixedDecl κ) n) 8 2 :=
+      ⟨7,2,1,0,⟨Nat.le_refl _,Nat.le_refl _⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    refine ⟨_,_,_,_,l,⟨_,_,_,_,r,price,rfl,rfl⟩,?_,rfl⟩
+    change exprTimeFn a n + (exprTimeFn b n + 0) + 7 + 1 = exprTimeFn a n + (exprTimeFn b n + 8)
+    omega
+
+structure Admitted (ctx : ScopedDraft scope)
+    (_run : Evaluation writer root inputs ref start term initial final answer) : Prop where
+  rootReady : Pointer.Defined (.var root) inputs ref start start
+  valid : ∀ i, ValidContents (heap i) (initial i)
+  resources : CExpr.ResourceProof ctx term
+  accounted : ctx.coversCall scope (site writer) (charges (fixedDecl κ))
+
+theorem prepare (ctx : ScopedDraft scope)
+    (run : Evaluation writer root inputs ref start term initial final answer)
+    (ready : Pointer.Defined (.var root) inputs ref start start)
+    (valid : ∀ i, ValidContents (heap i) (initial i))
+    (resources : CExpr.ResourceProof ctx term := by exact sourceResources)
+    (accounted : ctx.coversCall scope (site writer) (charges (fixedDecl κ)) := by exact sourceCosts) :
+    Admitted ctx run := ⟨ready,valid,resources,accounted⟩
+
+theorem prepareConstant (run : Evaluation writer root inputs ref start term initial final answer)
+    (ready : Pointer.Defined (.var root) inputs ref start start)
+    (valid : ∀ i, ValidContents (heap i) (initial i)) :
+    Admitted (CExpr.constantLimits scope) run :=
+  ⟨ready,valid,CExpr.fixedResources (fun n =>
+    ⟨(run.costs n).1,(run.costs n).2.trans (run.costs 0).2.symm⟩),trivial⟩
+
+theorem Admitted.fits_iff (h : Admitted ctx run) (work cells : Nat) :
+    Admitted ((ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) run ↔
+      exprTimeFn term 0 ≤ work ∧ (if run.calls = 0 then 0 else 2) ≤ cells := by
+  constructor
+  · intro use
+    have bound := ((ScopedDraft.standardAdmits_iff _ _).mp use.resources.accepted).2 0
+    change exprTimeFn _ 0 ≤ work ∧ exprMemFn _ 0 ≤ cells at bound
+    rwa [(run.costs 0).2] at bound
+  · intro fits
+    refine ⟨h.rootReady,h.valid,.derive ((ScopedDraft.standardAdmits_iff _ _).mpr
+      ⟨trivial,fun n => ?_⟩),trivial⟩
+    change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+    rwa [(run.costs n).1,(run.costs n).2]
+
+theorem Admitted.limiting_iff (h : Admitted ctx run)
+    {R : Type} [CResourceType R] [CResource R]
+    (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    Admitted (ctx.limiting (prices writer base) law limit) run ↔
+      law.covers (term.operationCharges none (prices writer base)) limit := by
+  refine ⟨fun use => use.resources.additional.2,fun fits =>
+    ⟨h.rootReady,h.valid,.derive h.resources.accepted ⟨h.resources.additional,fits⟩,
+      h.accounted,?_⟩⟩
+  rw [← priced writer base]
+  exact law.refl _
+
+
+theorem Admitted.inside (h : Admitted ctx run) (i : I) : start i ≤ (len i).toNat := by
+  obtain ⟨_,rootAt⟩ := h.rootReady.run i
+  cases rootAt with
+  | var valid => exact valid
+
+/-- All the premises for the semantic and resource conclusions come
+from admission, including the live generation and initial contents. -/
+theorem Admitted.sound (h : Admitted ctx run) (i : I) (n : Nat) :
+    ValidContents (heap i) (final i) ∧ Valid (len i).toNat i answer ∧
+    term.usage n (exprTimeFn term 0) (if run.calls = 0 then 0 else 2) ∧
+    (term.usage n).Fits (exprTimeFn term 0) (if run.calls = 0 then 0 else 2) := by
+  obtain ⟨live,value⟩ := run.sound i (h.inside i) (h.valid i)
+  refine ⟨live,value,?_⟩
+  rw [← (run.costs n).1,← (run.costs n).2]
+  exact ⟨run.attained n,term.usage_fits n⟩
+
+end Evaluation
 end Heap.WriteThrough
 end LeanC.Native

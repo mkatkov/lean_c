@@ -646,9 +646,7 @@ def result (b : block) (i : I) (le : temp_env) (m : mem) : Post := fun tr last a
     (PTree.get (tempId scope.length) last).bind (observeInt (bitResultKind k w)) = some z ∧
     h.Effect i b m after ∧ ∀ j, j < scope.length → PTree.get (tempId j) last = PTree.get (tempId j) le
 
-def Limits (ctx : ScopedDraft scope) (extras : Rules ctx.rs) :=
-  ∀ n s xs t, extras.Holds (invocationCost extras ctx.store ctx.store) n s xs t →
-    extras.Holds ctx.store n s xs t
+abbrev Limits (ctx : ScopedDraft scope) (extras : Rules ctx.rs) := KeepsCall ctx extras
 
 variable (size : I → Nat)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)

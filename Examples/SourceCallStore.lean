@@ -601,4 +601,114 @@ end Successive
 
 end Computed
 
+
+namespace Effects
+open LeanC.Native.Heap.WriteThrough
+
+/-- The selector is either zero or one. Only cell 1+selector has a
+known initial value. Cell zero is initialized by the first writer. -/
+abbrev Data := Fin 2 × Fin 65536
+abbrev count3 : Input := ⟨3,by decide⟩
+abbrev array (_ : Data) := handle count3
+def zero (_ : Data) : Fin count3.val.toNat := ⟨0,by decide⟩
+def dest (i : Data) : Fin count3.val.toNat := ⟨i.1.val,by change i.1.val < 3; omega⟩
+def source (i : Data) : Fin count3.val.toNat := ⟨i.1.val+1,by change i.1.val + 1 < 3; omega⟩
+abbrev select (i : Data) := (i.1.val : Int)
+abbrev payload (i : Data) := (i.2.val : Int)
+def env (i : Data) : IntegerBindings := fun j => if j = arg.toNat then some (.u16,select i) else none
+
+def flag : CheckedInteger (ScopedDraft scope) env (.fixed .u16) select :=
+  .temp _ arg (fun _ => rfl) (fun i => by change 0 ≤ (i.1.val : Int) ∧ (i.1.val : Int) < 65536; omega)
+
+def one : CheckedInteger (ScopedDraft scope) env (.fixed .u16) (fun _ => 1) := .literal .u16 1
+abbrev before (i : Data) := Heap.write (unknown count3) (array i) (source i) (payload i)
+abbrev marked (i : Data) := Heap.write (before i) (array i) (zero i) (select i)
+abbrev changed (i : Data) := Heap.write (marked i) (array i) (zero i) (payload i)
+abbrev final (i : Data) := Heap.write (changed i) (array i) (dest i) (payload i)
+abbrev Computes {α : Type} [IsCType α] (a : CExpr (ScopedDraft scope) α) :=
+  Evaluation (κ := .u16) fn pointer env array (fun _ => 0) a
+
+def mark : Computes (invokeAt fn (.var pointer) flag.term.expr)
+    before marked (.number select) :=
+  .call (cell := zero) .base (.integer flag)
+
+abbrev address : CExpr (ScopedDraft scope) (CPointerType element.type) :=
+  .ptrAdd (.var pointer) (invokeAt fn (.var pointer) flag.term.expr) rfl
+
+def destination : Computes address before marked (.address (fun i => (dest i).val)) :=
+  .shift .base mark (fun _ => Int.zero_add _) (fun i => Nat.le_of_lt (dest i).isLt)
+
+abbrev current : CExpr (ScopedDraft scope) element.type := .deref (.var pointer)
+
+def observed : Computes current marked marked (.number select) :=
+  .read (cell := zero) .base (fun _ => ite_eq_left ⟨rfl,rfl⟩)
+
+abbrev position : CExpr (ScopedDraft scope) (CPointerType element.type) :=
+  .ptrAdd (.ptrAdd (.var pointer) current rfl) one.term.expr rfl
+
+def lookup : Computes position marked marked (.address (fun i => (source i).val)) :=
+  .shift (target := fun i => (source i).val)
+    (.shift (target := fun i => (dest i).val) .base observed
+      (fun _ => Int.zero_add _) (fun i => Nat.le_of_lt (dest i).isLt))
+    (.integer one) (fun i => (Int.natCast_add i.1.val 1).symm) (fun i => Nat.le_of_lt (source i).isLt)
+
+theorem fresh (i : Data) : marked i (array i).id (source i).val = some (payload i) := by
+  simp [marked,before,Heap.write,source,zero]
+
+def load : Computes (.deref position) marked marked (.number payload) :=
+  .read (cell := source) lookup fresh
+
+abbrev argument := invokeAt fn (.var pointer) (.deref position)
+
+def overwrite : Computes argument marked changed (.number payload) :=
+  .call (cell := zero) .base load
+
+/-- The value operand overwrites the slot used to select the destination.
+The outer call must retain the earlier address. -/
+def tree : Computes (invokeAt fn address argument) before final (.number payload) :=
+  .call (cell := dest) destination overwrite
+
+theorem admitted : tree.Admitted (CExpr.constantLimits scope) := by
+  refine tree.prepareConstant (Heap.Pointer.defineAt _ array (fun _ => ⟨0,.var (Nat.zero_le _)⟩) (fun _ => rfl)) ?_
+  intro i
+  exact Heap.ValidContents.write (Heap.ValidContents.empty _) (array i) (source i) (by
+    change 0 ≤ (i.2.val : Int) ∧ (i.2.val : Int) < 65536
+    omega)
+
+theorem final_reads (i : Data) :
+    final i (array i).id (zero i).val = some (payload i) ∧
+    final i (array i).id (dest i).val = some (payload i) ∧
+    final i (array i).id (source i).val = some (payload i) := by
+  simp [final,changed,Heap.write,zero,dest,source,marked,before]
+
+theorem limits (work cells : Nat) :
+    tree.Admitted (cap work cells) ↔ 35 ≤ work ∧ 2 ≤ cells :=
+  admitted.fits_iff work cells
+
+theorem counted (limit : Nat) :
+    tree.Admitted ((CExpr.constantLimits scope).limiting (prices fn Computed.observations)
+      countLaw ⟨limit⟩) ↔ 12 ≤ limit :=
+  admitted.limiting_iff Computed.observations countLaw ⟨limit⟩
+
+
+theorem no_prior_read (i : Data) : before i (array i).id (zero i).val = none := by
+  simp [before,Heap.write,zero,source,unknown]
+
+theorem cannot_reselect :
+    ¬ ∀ i, changed i (array i).id (zero i).val = some (select i) := by
+  intro same
+  have bad := same (0,3)
+  change some (3 : Int) = some 0 at bad
+  contradiction
+
+theorem missing_price (limit : Nat) :
+    ¬ tree.Admitted ((CExpr.constantLimits scope).limiting Computed.observations countLaw ⟨limit⟩) := by
+  intro use
+  exact (by decide : ¬ 2 ≤ 0) use.accounted.2
+
+
+theorem stores (i : Data) : tree.destinations i = [0,0,i.1.val] := rfl
+
+end Effects
+
 end Examples.WriteThrough

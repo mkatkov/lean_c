@@ -387,4 +387,80 @@ end Successive
 
 end Computed
 
+
+namespace Effects
+open LeanC.CExpr.ComputesScalar
+open Examples.CopyIndex (countLaw)
+
+def measure (_ : Data) := 3
+/-- The first subcall is also admitted by the local writer.
+Both paths share the callee. Only the nested schedule saves the arguments. -/
+theorem overlap :
+    Heap.WriteThrough.call fn pointer arg = Heap.WriteThrough.invokeAt fn (.var pointer) flag.term.expr ∧
+    ∃ (direct : Heap.WriteThrough.Prepared (cap 10 2) fn (.locals pointer arg) array zero before select)
+      (nested : mark.Admitted (cap 10 2)),
+      let a := (direct.covered .nil measure).deliver.val
+      let b := (nested.deliver .nil measure).val
+      direct.image = nested.image ∧ directCalls a = some [direct.symbol] ∧
+        directCalls b = some [direct.symbol] ∧ a ≠ b := by
+  have direct : Heap.WriteThrough.Prepared (cap 10 2) fn (.locals pointer arg) array zero before select :=
+    Heap.WriteThrough.prepare _ fn pointer arg array zero admitted.valid (fun i => by
+      change 0 ≤ (i.1.val : Int) ∧ (i.1.val : Int) < 65536
+      omega)
+  have nested : mark.Admitted (cap 10 2) := mark.prepare _ admitted.rootReady admitted.valid
+  exact ⟨rfl,direct,nested,rfl,rfl,rfl,fun eq => by cases eq⟩
+
+def delivered := admitted.deliver .nil measure
+
+theorem occurrences :
+    exprCalls (Heap.WriteThrough.invokeAt fn address argument) =
+      List.replicate 3 (Heap.WriteThrough.site fn) ∧
+    directCalls delivered.val = some (List.replicate 3 admitted.symbol) ∧
+    directCalls admitted.definition.fn_body = some [] :=
+  admitted.occurrences .nil measure
+
+theorem delivery_iff (work cells : Nat) :
+    (∃ h : tree.Admitted (cap work cells), (h.deliver .nil measure).val = delivered.val) ↔
+      35 ≤ work ∧ 2 ≤ cells := by
+  refine Iff.trans ?_ (limits work cells)
+  exact ⟨fun ⟨h,_⟩ => h,fun h => ⟨h,rfl⟩⟩
+
+theorem counted_iff (limit : Nat) :
+    (∃ h : tree.Admitted ((CExpr.constantLimits scope).limiting
+      (Heap.WriteThrough.prices fn Computed.observations) countLaw ⟨limit⟩),
+        (h.deliver .nil measure).val = delivered.val) ↔ 12 ≤ limit := by
+  refine Iff.trans ?_ (counted limit)
+  exact ⟨fun ⟨h,_⟩ => h,fun h => ⟨h,rfl⟩⟩
+
+/-- The left argument writes the selector. The right reads through
+the resulting heap, then overwrites the selector with the payload.
+The last write uses the saved address for either aliasing case. -/
+theorem run (i : Data) :
+    let ids := admitted.blocks i
+    let g := globalenv admitted.image
+    ∃ le m, Heap.Initialized ids m (array i) (source i) (payload i) ∧
+      ∀ (xi : ExternalCalls) (f : function) (k : cont),
+        let s := state.State f delivered.val k empty_env le m
+        Total xi g s fun xs last =>
+          (∃ out after, last = .State f .Sskip k empty_env out after ∧
+            Heap.Initialized ids after (array i) (zero i) (payload i) ∧
+            Heap.Initialized ids after (array i) (dest i) (payload i) ∧
+            Heap.Initialized ids after (array i) (source i) (payload i) ∧
+            (PTree.get (tempId scope.length) out).bind (observeInt .u16) = some (payload i) ∧
+            ∀ j, j < scope.length → PTree.get (tempId j) out = PTree.get (tempId j) le) ∧
+          events xs = E0 ∧ Budget s xs last 61 10 0 := by
+  intro ids g
+  obtain ⟨le,m,entry⟩ := admitted.fromImage i Main.noProviders
+  refine ⟨le,m,entry.2.2 (array i) (source i) (ite_eq_left ⟨rfl,rfl⟩),?_⟩
+  intro xi f k s
+  have start : tree.entry ids i xi g empty_env le m := entry
+  apply Total.weaken (admitted.implements .nil measure (f := f) (c := k) (ready := start))
+  rintro xs last ⟨⟨out,after,done,res⟩,quiet,budget,_⟩
+  obtain ⟨first,second,third⟩ := final_reads i
+  refine ⟨⟨out,after,done,res.agree _ _ first,res.agree _ _ second,res.agree _ _ third,?_,res.kept⟩,
+    quiet,budget⟩
+  exact res.observe
+
+end Effects
+
 end Examples.WriteThrough

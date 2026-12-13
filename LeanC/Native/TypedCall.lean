@@ -32,6 +32,12 @@ theorem invocation_split {Rs : List Type} (extras : Rules Rs) (tick body : RStor
   cases tail
   rfl
 
+/-- Additional target requirements must hold across dispatch, the
+body and resumption together. Source prices are checked separately. -/
+def KeepsCall (ctx : ScopedDraft scope) (extras : Rules ctx.rs) :=
+  ∀ n s xs t, extras.Holds (invocationCost extras ctx.store ctx.store) n s xs t →
+    extras.Holds ctx.store n s xs t
+
 namespace Arguments
 
 variable {d : ScalarDecl}
