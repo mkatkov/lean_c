@@ -2587,3 +2587,85 @@ end LeanCPortCheck
 #print axioms Examples.BodyAdmission.Registry.Stored.byFloat
 #print axioms Examples.BodyAdmission.Registry.Stored.float_returns
 #print axioms Examples.BodyAdmission.Registry.Stored.preserves
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.ObjectModel LeanC.Native LeanC.Native.Aggregate
+open CompCert4Lean.Cfrontend.Clight
+
+/-- Reusing the checked member builder leaves the field and its
+inherited qualification exactly as in the original path traversal. -/
+theorem field_step (s : Selection) (a : expr) (i : Nat) :
+    fieldCode a s.1 i ⟨s.2.2.spec,s.2.2.valid⟩ = .Efield a (tempId i) (annotation s) := rfl
+
+theorem indexed_field (d : ScalarDecl) (a ix : expr) :
+    indexedField d a ix = Heap.Pointer.loadCode d (Heap.addCode d a ix) ∧
+    indexedField d a ix = .Ederef (Heap.addCode d a ix) (scalarExprType d) := ⟨rfl,rfl⟩
+
+end LeanCPortCheck
+
+#print axioms LeanC.CFunc.Body.Chain.base
+#print axioms LeanC.CFunc.Body.Chain.push
+#print axioms LeanC.CFunc.Body.Chain.visit
+#print axioms LeanC.CFunc.Body.Chain.definition
+#print axioms LeanC.CFunc.Body.Chain.executable
+#print axioms LeanC.CFunc.Body.Chain.contract
+#print axioms LeanC.CFunc.Body.Chain.signature
+#print axioms LeanC.CFunc.Body.Chain.price_step
+#print axioms LeanC.CFunc.Body.Chain.costs
+#print axioms LeanC.CFunc.Body.Chain.usage
+#print axioms LeanC.CFunc.Body.Chain.selectedPath
+#print axioms LeanC.CFunc.Body.Chain.linkedIn
+#print axioms LeanC.CFunc.Body.Chain.binding
+#print axioms LeanC.CFunc.Body.Chain.call
+#print axioms LeanC.CFunc.Body.Chain.constant
+#print axioms LeanC.CFunc.Body.Chain.fn
+#print axioms LeanC.CFunc.Body.Chain.fnSignature
+#print axioms LeanC.CFunc.Body.Chain.Links
+#print axioms LeanC.CFunc.Body.Chain.run
+#print axioms LeanC.CFunc.Body.Chain
+#print axioms LeanC.CFunc.ReturnsScalar
+#print axioms LeanC.CFunc.ClosedExpression.scalar
+#print axioms LeanC.CFunc.ReturnsScalar.function
+#print axioms LeanC.ProgramMeetsSpec.prices
+#print axioms LeanC.ProgramMeetsSpec.lookupPrice
+#print axioms LeanC.CProgram.ScalarRegistry
+#print axioms LeanC.CProgram.addEntry
+#print axioms LeanC.CProgram.ClosedExpressions.registry
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.route
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.Entry.registry
+#print axioms LeanC.CProgram.ScalarRegistry.extended
+#print axioms LeanC.CProgram.ScalarRegistry.preserved
+#print axioms LeanC.CProgram.ScalarRegistry.installed
+#print axioms LeanC.CProgram.ScalarRegistry.append
+#print axioms LeanC.CProgram.ScalarRegistry.definitions
+#print axioms LeanC.CProgram.ScalarRegistry.linked
+#print axioms LeanC.CProgram.ScalarRegistry.distinct
+#print axioms LeanC.CProgram.ScalarRegistry.atSlot
+#print axioms LeanC.CProgram.ScalarRegistry.resolves
+#print axioms LeanC.CProgram.ScalarRegistry.links
+#print axioms LeanC.CProgram.ScalarRegistry.initialized
+#print axioms LeanC.CProgram.ScalarRegistry.append_eq
+#print axioms LeanC.CProgram.ScalarRegistry.result
+#print axioms LeanC.CProgram.ScalarRegistry.execution
+#print axioms LeanC.CProgram.ScalarRegistry.Implements
+#print axioms LeanC.CProgram.ScalarRegistry.deliver
+#print axioms LeanC.CProgram.ScalarRegistry.Implements.returns_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.middle
+#print axioms Examples.BodyAdmission.Registry.Stored.four
+#print axioms Examples.BodyAdmission.Registry.Stored.fourReady
+#print axioms Examples.BodyAdmission.Registry.Stored.outerContext
+#print axioms Examples.BodyAdmission.Registry.Stored.outer
+#print axioms Examples.BodyAdmission.Registry.Stored.five
+#print axioms Examples.BodyAdmission.Registry.Stored.fiveReady
+#print axioms Examples.BodyAdmission.Registry.Stored.nested_cost
+#print axioms Examples.BodyAdmission.Registry.Stored.nested_denied
+#print axioms Examples.BodyAdmission.Registry.Stored.nestedCounting
+#print axioms Examples.BodyAdmission.Registry.Stored.countedOuter
+#print axioms Examples.BodyAdmission.Registry.Stored.nested_price
+#print axioms Examples.BodyAdmission.Registry.Stored.nested_short
+#print axioms Examples.BodyAdmission.Registry.Stored.nested_underpriced
+#print axioms Examples.BodyAdmission.Registry.Stored.byChain
+#print axioms Examples.BodyAdmission.Registry.Stored.chain_exits
+#print axioms Examples.BodyAdmission.Registry.Stored.one_call_at_head
+#print axioms LeanCPortCheck.field_step
+#print axioms LeanCPortCheck.indexed_field

@@ -257,6 +257,21 @@ theorem preserves (xi : ExternalCalls) {s : state} (start : initial_state byGuar
   rintro xs last ⟨done,quiet,same,unchanged,bounds,_⟩
   exact ⟨done,quiet,same,unchanged,bounds⟩
 
+/-- Dispatch from slot 4 to slot 3, then to the guarded expression at
+slot 0. No linkage or execution argument is required from this client. -/
+def byChain := fiveReady.deliver outer
+
+theorem chain_exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state byChain.val s ∧
+      starN (step1 xi) (globalenv byChain.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 0 :=
+  byChain.property.returns_iff () xi tr r
+
+theorem one_call_at_head :
+    outer.fn.fn_body = .Ssequence
+      (callCode (some (tempId 0)) (Static.poolId 0 3) [] (intType .s32) [])
+      (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) := rfl
+
 end Stored
 
 end Registry

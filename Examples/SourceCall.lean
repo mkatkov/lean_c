@@ -637,6 +637,29 @@ theorem undercharged (limit : Nat) :
   rintro ⟨c,_⟩
   exact (by decide : ¬ (1 : Nat) ≤ 0) c.accounted.2
 
+/-- Reprice the earlier caller in a new model. Lookup charges slot 3
+for the dispatch and two returns already present in that definition. -/
+abbrev nestedCounting (limit : Nat) :=
+  (outerContext 7).limiting (fourReady.spec.prices leafCounts) countLaw ⟨limit⟩
+
+def countedOuter := middle.call four (nestedCounting 5) 3
+
+theorem nested_price :
+    (countedOuter.definition.price countedOuter.executable leafCounts).val = 5 ∧
+    (outer.definition.price outer.executable leafCounts).val = 5 := ⟨rfl,rfl⟩
+
+theorem nested_short :
+    ¬ CExpr.ResourceProof ((nestedCounting 4).forActivation 0)
+      (safeBody.callAt (middle.binding (p := four) (slot := 3) rfl).ref
+        middle.definition.declaredTime middle.definition.declaredMem) := by
+  intro h
+  exact (by decide : ¬ (5 : Nat) ≤ 4) h.additional.2.2
+
+theorem nested_underpriced (limit : Nat) :
+    ¬ middle.definition.Accounted ((outerContext 7).limiting leafCounts countLaw ⟨limit⟩) 3 := by
+  intro h
+  exact (by decide : ¬ (3 : Nat) ≤ 0) h.2
+
 end Stored
 
 end Examples.BodyAdmission.Registry

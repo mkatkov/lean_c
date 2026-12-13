@@ -45,7 +45,7 @@ theorem array_add (ce : composite_env) (m : mem) (b : block) (d : ScalarDecl)
     add_offset,intOfZ_zOfInt]
 
 def indexedField (d : ScalarDecl) (a ix : expr) :=
-  expr.Ederef (Heap.addCode d a ix) (scalarExprType d)
+  Heap.Pointer.loadCode d (Heap.addCode d a ix)
 
 theorem PlainArray.address (ok : PlainArray s d n) (ty : typeof a = annotation s)
     (loc : ExactLocation ge e le m a b (Ptrofs.repr (zOfInt off)) .Full)

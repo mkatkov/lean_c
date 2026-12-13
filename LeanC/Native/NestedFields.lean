@@ -25,7 +25,7 @@ def lowerPath (first : Selection) {β : Type} [IsCType β] : CExpr Γ β → Opt
   | @CExpr.field _ _ _ _ _ _ _ e i _ _ _ => do
       let (p, a) ← lowerPath first e
       let s ← child p i
-      return (s, .Efield a (tempId i) (annotation s))
+      return (s, fieldCode a s.1 i ⟨s.2.2.spec,s.2.2.valid⟩)
   | _ => none
 
 theorem lowerPath_ok (p : LocalSelection base source path) (first : Selection)
@@ -38,7 +38,7 @@ theorem lowerPath_ok (p : LocalSelection base source path) (first : Selection)
     obtain ⟨parent, s, found, _, result, _⟩ := ok
     obtain ⟨prev, code, lowered, input, _, _⟩ := ih parent
     rw [input, Option.bind_some] at found
-    exact ⟨s, .Efield code (tempId i) (annotation s), by simp [lowerPath, lowered, found],
+    exact ⟨s, fieldCode code s.1 i ⟨s.2.2.spec,s.2.2.valid⟩, by simp [lowerPath, lowered, found],
       by simp [inspect, input, found], result, rfl⟩
 
 variable {rows : List Row} {ge : genv} {first s : Selection} {code : expr}

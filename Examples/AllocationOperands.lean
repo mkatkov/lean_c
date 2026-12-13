@@ -341,13 +341,7 @@ theorem wrong_callee (work : Nat) : ¬ admitted.PreparedCall (caller work) 0 ent
   intro c
   exact wrong_slot 3 { first with entry := c.found, signed := rfl }
 
-/-- The skipped division costs nothing on the selected path. The caller
-still needs the uniform four-unit bound established by call_fits. -/
-theorem guarded_path (n : Nat) :
-    let call := CProgram.ClosedExpressions.invocation guarded_call.found
-    call.usage n 3 0 ∧ exprTimeFn call n = 4 ∧ exprMemFn call n = 0 := by
-  obtain ⟨_,w,path⟩ := guarded_call.selectedPath ()
-  have skip : safeBody.pathCost (safeBody.bindings ()) n 1 0 := by
+private theorem selected (n : Nat) : safeBody.pathCost (safeBody.bindings ()) n 1 0 := by
     have test : Control.EvalIn (fun _ => none) (Control.ofI32 (.literal 0 rfl : I32 DraftCtx)) 0 0 :=
       .i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ h; cases h)
     change Control.pathCost _ n (Control.land _ _) 1 0
@@ -355,6 +349,14 @@ theorem guarded_path (n : Nat) :
     change (((CExpr.Usage.exactCost 0 0).seq (.exactCost 0 0)).seq .unit) 1 0
     rw [CExpr.Usage.unit,CExpr.Usage.seq_exact,CExpr.Usage.seq_exact]
     exact ⟨rfl,rfl⟩
+
+/-- The skipped division costs nothing on the selected path. The caller
+still needs the uniform four-unit bound established by call_fits. -/
+theorem guarded_path (n : Nat) :
+    let call := CProgram.ClosedExpressions.invocation guarded_call.found
+    call.usage n 3 0 ∧ exprTimeFn call n = 4 ∧ exprMemFn call n = 0 := by
+  obtain ⟨_,w,path⟩ := guarded_call.selectedPath ()
+  have skip := selected n
   rw [(path n).1] at skip
   have one : 1 = w := skip.1
   subst w
@@ -432,6 +434,34 @@ theorem substitution_denied : ¬ ProgramMeetsSpec wrong := by
   have found : programFindFunc wrong 3 = some (scalarCall.store scalarEntry.ready) := rfl
   have eq : some other = some entryFunction := spec.linked _ (List.mem_of_getElem? found)
   cases eq
+
+/-- Reuse the first checked caller, installing it with room for one
+more call. The global slots stay at 0, 1, 2 and 3. -/
+def middle := guardCall.route guardEntry.ready
+def four := (bundle 2 7).addEntry middle.definition
+theorem fourReady : four.ScalarRegistry :=
+  ((bundle 2 7).prepareExpressions entryBody).registry.append middle
+
+abbrev outerContext (limit : Nat) :=
+  (ScopedDraft.empty ((programFuncs four).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ limit ∧ m.val n ≤ 0)
+
+def outer := middle.call four (outerContext 7) 3
+def five := four.addEntry outer.definition
+theorem fiveReady : five.ScalarRegistry := fourReady.append outer
+
+theorem nested_cost (size : Nat) :
+    five.main = 4 ∧ programWorstTime five size = 7 ∧ programWorstMem five size = 0 ∧
+    outer.definition.usage size 6 0 := by
+  refine ⟨rfl,rfl,rfl,?_⟩
+  exact outer.usage (w := 1) (safeBody.pathCost_subset (selected size))
+
+theorem nested_denied :
+    ¬ CExpr.ResourceProof ((outerContext 6).forActivation 0)
+      (safeBody.callAt (middle.binding (p := four) (slot := 3) rfl).ref
+        middle.definition.declaredTime middle.definition.declaredMem) := by
+  intro h
+  exact (by decide : ¬ (7 : Nat) ≤ 6) (h.accepted.2.2 0).1
 
 end Stored
 

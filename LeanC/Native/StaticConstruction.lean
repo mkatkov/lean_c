@@ -588,17 +588,22 @@ private def callerFunction (body : CFunc.Body [] e) (slot : Nat) : function :=
 /-- Dispatch and resume add two steps. The caller enters, begins the
 sequence, resumes it and returns the exact scalar from the temporary. -/
 private theorem callerReturns (body : CFunc.Body [] e) {slot : Nat} {ge : genv}
-    (resolved : Resolves ge empty_env (poolId 0 slot) (.Internal body.closedFunction) []
-      (scalarExprType body.decl)) (i : body.inputs) (xi : ExternalCalls) (k : cont) (m : mem) :
+    {callee : function} {steps : Nat}
+    (resolved : Resolves ge empty_env (poolId 0 slot) (.Internal callee) []
+      (scalarExprType body.decl)) (i : body.inputs) (xi : ExternalCalls) (k : cont) (m : mem)
+    (returns : ∀ saved, ∃ n, n ≤ body.tests ∧ ∃ v : val,
+      ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
+      Silent xi ge (n + steps) (.Callstate (.Internal callee) [] saved m)
+        (.Returnstate v (call_cont saved) m)) :
     ∃ n, n ≤ body.tests ∧ ∃ v : val, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
-      Silent xi ge (n + 8) (.Callstate (.Internal (body.callerFunction slot)) [] k m)
+      Silent xi ge (n + (steps + 6)) (.Callstate (.Internal (body.callerFunction slot)) [] k m)
         (.Returnstate v (call_cont k) m) := by
   let ty := scalarExprType body.decl
   let fn := body.callerFunction slot
   let ret := statement.Sreturn (some (.Etempvar (tempId 0) ty))
   let le := create_undef_temps [(tempId 0,ty)]
   let saved := cont.Kcall (some (tempId 0)) fn empty_env le (.Kseq ret k)
-  obtain ⟨n,cap,v,obs,run⟩ := body.closedReturns i xi ge saved m
+  obtain ⟨n,cap,v,obs,run⟩ := returns saved
   have resume : ∀ tr t, step1 xi ge (.Returnstate v saved m) tr t ↔
       tr = E0 ∧ t = .State fn .Sskip (.Kseq ret k) empty_env (PTree.set (tempId 0) v le) m := by
     intro tr t
@@ -615,21 +620,56 @@ private theorem callerReturns (body : CFunc.Body [] e) {slot : Nat} {ge : genv}
         (some (tempId 0))) rfl ?_))⟩
   have read : ExactValue ge empty_env (PTree.set (tempId 0) v le) m (.Etempvar (tempId 0) ty) v :=
     temp_exact ty (PTree.gss _ _ _)
-  exact Control.join (i := n+2) (j := 3) run (.next resume rfl
+  exact Control.join (i := n+steps) (j := 3) run (.next resume rfl
     (.next (Main.resume_sequence xi ge fn ret k _ _ _) rfl
       (.next (Main.return_value fn read (resultCast obs m) xi) rfl (.done _))))
 
 end CFunc.Body
 
-/-- Store the verified caller together with the exact callee it needs.
-The result law applies to any image satisfying that one resolution. -/
+namespace CFunc.Body.Chain
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
+    {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
+
+/-- Only the head is emitted here. Earlier functions live at their
+own global slots, so calling them never copies their instructions. -/
+def fn (path : body.Chain n dt dm (@cost)) : function := by
+  cases path with
+  | base => exact body.closedFunction
+  | push _ _ ref _ _ => exact body.callerFunction ref.toNat
+
+theorem fnSignature (path : body.Chain n dt dm (@cost)) :
+    Clight.type_of_fundef (.Internal path.fn) =
+      .Tfunction [] (scalarExprType body.decl) cc_default := by
+  cases path <;> rfl
+
+def Links (path : body.Chain n dt dm (@cost)) (ge : genv) : Prop := by
+  induction path with
+  | base => exact True
+  | push prior _ ref _ _ rest =>
+    exact Resolves ge empty_env (poolId 0 ref.toNat) (.Internal prior.fn) []
+      (scalarExprType body.decl) ∧ rest
+
+theorem run (path : body.Chain n dt dm (@cost)) {ge : genv}
+    (links : path.Links ge) (i : body.inputs) (xi : ExternalCalls) (k : cont) (m : mem) :
+    ∃ tests, tests ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
+      Silent xi ge (tests + (2 + 6*n)) (.Callstate (.Internal path.fn) [] k m)
+        (.Returnstate v (call_cont k) m) := by
+  induction path generalizing k with
+  | base => exact body.closedReturns i xi ge k m
+  | @push depth _ _ _ prior _ _ ref _ _ ih =>
+    rw [Nat.mul_succ,← Nat.add_assoc 2]
+    exact body.callerReturns (slot := ref.toNat) (steps := 2 + 6*depth)
+      (callee := prior.fn) links.1 i xi k m (ih links.2)
+
+end CFunc.Body.Chain
+
+/-- Each call names the exact prior definition. A registry with all
+of those implementations satisfies the execution premise. -/
 def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
-  | @CFunc.withCall _ _ _ body _ _ ref _ _ =>
-    programFindFunc p ref.toNat = some (mkFuncWithBody (params := .nil) .mk body) ∧
-    ∀ ge, Resolves ge empty_env (poolId 0 ref.toNat) (.Internal body.closedFunction) []
-      (scalarExprType body.decl) →
-    ∀ i xi k m, ∃ n, n ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
-      Silent xi ge (n + 8) (.Callstate (.Internal (body.callerFunction ref.toNat)) [] k m)
+  | @CFunc.withCall _ _ _ body n _ _ _ path =>
+    path.linkedIn p ∧ ∀ ge, path.Links ge →
+    ∀ i xi k m, ∃ tests, tests ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
+      Silent xi ge (tests + (2 + 6*(n+1))) (.Callstate (.Internal path.fn) [] k m)
         (.Returnstate v (call_cont k) m)
   | _ => False
 
@@ -641,33 +681,36 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
   have link := spec.linked f (List.mem_of_getElem? found)
   cases spec.definition found with
   | defined => exact .inl (CFunc.Body.lowering _ _)
-  | @caller _ _ _ body _ _ ref _ _ =>
-    exact .inr (.inr ⟨link,fun _ resolved => body.callerReturns (slot := ref.toNat) resolved⟩)
+  | caller => exact .inr (.inr ⟨link,fun _ links => CFunc.Body.Chain.run _ links⟩)
   | @steps lit update observe body need ready =>
     exact .inr (.inl ⟨lit,update,observe,body,need,ready,rfl,
       fun n => ⟨CFunc.usage_fits _ n,Copy.body_costs body n⟩,Copy.correct ready⟩)
 
-def CFunc.ClosedExpression.function {f : CFunc} (closed : f.ClosedExpression) : function := by
+def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : function := by
   cases f with
   | @withBody _ _ ts _ _ _ body =>
     change ts = [] at closed
     subst ts
     exact body.closedFunction
-  | withCall | withSteps | measured | leaf => exact False.elim closed
+  | withCall _ path => exact path.fn
+  | withSteps | measured | leaf => exact False.elim closed
 
-namespace CProgram.ClosedExpressions
-variable {p : CProgram.{u}} {e : CExpr DraftCtx CInt32Type} {b : CFunc.Body.{u} [] e}
+def CFunc.ClosedExpression.function {f : CFunc} (closed : f.ClosedExpression) : function :=
+  closed.scalar.function
+
+namespace CProgram.ScalarRegistry
+variable {p : CProgram.{u}}
 
 /-- Reserve temporary zero for callers. Global identifiers use the same
 positional map as literal pools, one per registry position. -/
-def definitions (h : p.ClosedExpressions b) : List (ident × globdef Clight.fundef Ctypes.type) :=
+def definitions (h : p.ScalarRegistry) : List (ident × globdef Clight.fundef Ctypes.type) :=
   List.ofFn fun j : Fin (programFuncs p).length =>
     (poolId 0 j, .Gfun (.Internal (h.bodies _ (List.get_mem (programFuncs p) j)).function))
 
-def linked (h : p.ClosedExpressions b) : program :=
+def linked (h : p.ScalarRegistry) : program :=
   ⟨h.definitions,h.definitions.map Prod.fst,poolId 0 p.main,[],PTree.empty _,rfl⟩
 
-theorem distinct (h : p.ClosedExpressions b) :
+theorem distinct (h : p.ScalarRegistry) :
     ((image h.linked).prog_defs.map Prod.fst).Nodup := by
   change (h.definitions.map Prod.fst).Nodup
   simp only [definitions,List.map_ofFn,Function.comp_def]
@@ -676,12 +719,94 @@ theorem distinct (h : p.ClosedExpressions b) :
   rw [List.getElem_ofFn hi,List.getElem_ofFn hj] at same
   exact poolId_injective same
 
-theorem atSlot (h : p.ClosedExpressions b) {slot : Nat} {f : CFunc.{u}}
+theorem atSlot (h : p.ScalarRegistry) {slot : Nat} {f : CFunc.{u}}
     (found : programFindFunc p slot = some f) :
     (poolId 0 slot,.Gfun (.Internal (h.bodies f (List.mem_of_getElem? found)).function)) ∈
       (image h.linked).prog_defs := by
   obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
   exact List.mem_ofFn.mpr ⟨⟨slot,lt⟩,rfl⟩
+
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
+    {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
+    {slot : Nat}
+
+theorem resolves (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (found : programFindFunc p slot = some path.definition) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 slot) (.Internal path.fn) []
+      (scalarExprType body.decl) := by
+  have here := h.atSlot found
+  apply resolvesFunction h.distinct _ path.fnSignature
+  cases path <;> exact here
+
+/-- Recover every resolution from the registry, including the exact body
+at each intermediate slot. No implementation premises are left for a client. -/
+theorem links (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (found : programFindFunc p slot = some path.definition) :
+    path.Links (globalenv h.linked) := by
+  induction path generalizing slot with
+  | base => exact True.intro
+  | push prior _ ref _ _ ih =>
+    have next : programFindFunc p ref.toNat = some prior.definition :=
+      h.spec.linked _ (List.mem_of_getElem? found)
+    exact ⟨h.resolves prior next,ih next⟩
+
+theorem initialized (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (entry : programFindFunc p p.main = some path.definition)
+    (signed : body.decl = .integer (.fixed .s32)) :
+    ∃ m, initial_state h.linked (.Callstate (.Internal path.fn) [] .Kstop m) := by
+  obtain ⟨m,init⟩ := init_exists h.linked (by
+    intro id v member
+    change (id,.Gvar v) ∈ h.definitions at member
+    obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
+    cases eq)
+  obtain ⟨sig,_,block,symbol,found⟩ := h.resolves path entry
+  rw [Genv.find_funct_find_funct_ptr _ _ _ _] at found
+  rw [signed] at sig
+  exact ⟨m,.intro block _ _ init symbol found sig⟩
+
+private theorem position (h : p.ScalarRegistry) {j : Nat} {g : CFunc.{u}}
+    (found : programFindFunc p j = some g) :
+    h.definitions[j]? = some (poolId 0 j,.Gfun (.Internal
+      (h.bodies _ (List.mem_of_getElem? found)).function)) := by
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
+  exact List.getElem?_eq_some_iff.mpr ⟨by rw [definitions,List.length_ofFn]; exact lt,
+    List.getElem_ofFn _⟩
+
+/-- The shared registry compiler preserves the old definitions literally.
+Extending the registry emits just the new function at the fresh slot. -/
+theorem append_eq (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (next : (p.addEntry path.definition).ScalarRegistry) :
+    next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,.Gfun (.Internal path.fn))] :
+      List (ident × globdef Clight.fundef Ctypes.type)) := by
+  have length : h.definitions.length = (programFuncs p).length := List.length_ofFn
+  have size : next.definitions.length = (programFuncs p).length + 1 := by
+    rw [definitions,List.length_ofFn,extended,List.length_append,List.length_singleton]
+  apply List.ext_getElem?
+  intro j
+  rcases Nat.lt_trichotomy j (programFuncs p).length with old | rfl | after
+  · have found : programFindFunc p j = some _ := List.getElem?_eq_getElem old
+    rw [List.getElem?_append_left (by omega),h.position found,next.position (preserved _ found)]
+  · rw [List.getElem?_append_right (by omega),length,Nat.sub_self]
+    refine (next.position (installed _ _)).trans ?_
+    cases path <;> rfl
+  · rw [List.getElem?_eq_none (by omega),List.getElem?_eq_none (by
+          rw [List.length_append,length,List.length_singleton]; omega)]
+
+end CProgram.ScalarRegistry
+
+namespace CProgram.ClosedExpressions
+variable {p : CProgram.{u}} {e : CExpr DraftCtx CInt32Type} {b : CFunc.Body.{u} [] e}
+
+def definitions (h : p.ClosedExpressions b) := h.registry.definitions
+def linked (h : p.ClosedExpressions b) := h.registry.linked
+
+theorem distinct (h : p.ClosedExpressions b) :
+    ((image h.linked).prog_defs.map Prod.fst).Nodup := h.registry.distinct
+
+theorem atSlot (h : p.ClosedExpressions b) {slot : Nat} {f : CFunc.{u}}
+    (found : programFindFunc p slot = some f) :
+    (poolId 0 slot,.Gfun (.Internal (h.bodies f (List.mem_of_getElem? found)).function)) ∈
+      (image h.linked).prog_defs := h.registry.atSlot found
 
 /-- Every slot resolves to its own definition, also when different
 functions have the same signature or exactly the same body. -/
@@ -695,15 +820,7 @@ theorem resolves (h : p.ClosedExpressions b) {slot : Nat} {α : Type} [IsCType �
 
 theorem initialized (h : p.ClosedExpressions b) :
     ∃ m, initial_state h.linked (.Callstate (.Internal b.closedFunction) [] .Kstop m) := by
-  obtain ⟨m,init⟩ := init_exists h.linked (by
-    intro id v member
-    change (id,.Gvar v) ∈ h.definitions at member
-    obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
-    cases eq)
-  obtain ⟨sig,_,block,symbol,found⟩ := h.resolves h.entry
-  rw [Genv.find_funct_find_funct_ptr _ _ _ _] at found
-  rw [h.signed] at sig
-  exact ⟨m,.intro block _ _ init symbol found sig⟩
+  exact h.registry.initialized (CFunc.Body.Chain.base (body := b)) h.entry h.signed
 
 private theorem signedValue {d : ScalarDecl} {x : d.Value} {v}
     (signed : d = .integer (.fixed .s32)) (obs : ScalarResult d (d.observe x) v) :
@@ -741,6 +858,36 @@ private theorem exit_of_return {globals : List Type} (ctx : ScopedDraft globals)
   · intro size extras support
     exact support.sound size actual ⟨_,_,pure⟩
 
+end CProgram.ClosedExpressions
+
+namespace CProgram.ScalarRegistry
+open ClosedExpressions
+variable {p : CProgram.{u}}
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
+    {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
+
+def result (_path : body.Chain n dt dm (@cost)) (signed : body.decl = .integer (.fixed .s32))
+    (i : body.inputs) : Int :=
+  cast (congrArg ScalarDecl.Value signed) (body.value i)
+
+/-- A pure execution supports every sound additional target rule for
+silent runs. The source requirements are fixed inside the derivation. -/
+theorem execution (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (entry : programFindFunc p p.main = some path.definition)
+    (signed : body.decl = .integer (.fixed .s32))
+    {globals} (ctx : ScopedDraft globals) (i : body.inputs) (xi : ExternalCalls)
+    {start : state} (begins : initial_state h.linked start) :
+    IntegerModel.InRange .s32 (result path signed i) ∧
+    Total xi (globalenv h.linked) start (Exit ctx (result path signed i) (body.tests + (2 + 6*n)) start) := by
+  obtain ⟨m,initial⟩ := h.initialized path entry signed
+  obtain ⟨_,bound,_,obs,run⟩ := path.run (h.links path entry) i xi .Kstop m
+  exact exit_of_return ctx begins initial signed obs run (Nat.add_le_add_right bound _)
+
+end CProgram.ScalarRegistry
+
+namespace CProgram.ClosedExpressions
+variable {p : CProgram.{u}} {e : CExpr DraftCtx CInt32Type} {b : CFunc.Body.{u} [] e}
+
 def Outcome (h : p.ClosedExpressions b) (i : b.inputs) :=
   Exit b.context (h.result i) (b.tests + 2)
 
@@ -751,9 +898,7 @@ theorem execution (h : p.ClosedExpressions b) (i : b.inputs) (xi : ExternalCalls
     {start : state} (begins : initial_state h.linked start) :
     IntegerModel.InRange .s32 (h.result i) ∧
     Total xi (globalenv h.linked) start (h.Outcome i start) := by
-  obtain ⟨m,initial⟩ := h.initialized
-  obtain ⟨n,bound,v,obs,run⟩ := b.closedReturns i xi (globalenv h.linked) .Kstop m
-  exact exit_of_return b.context begins initial h.signed obs run (Nat.add_le_add_right bound 2)
+  exact h.registry.execution (CFunc.Body.Chain.base (body := b)) h.entry h.signed b.context i xi begins
 
 open CompCert4Lean.Common.Smallstep (starN)
 
@@ -924,7 +1069,7 @@ def returning (c : h.PreparedCall ctx slot body) (ready : c.Returning) :
       ∀ i xi k m, ∃ n, n ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
         Silent xi (globalenv h.linked) (n + 8) (.Callstate (.Internal fn) [] k m)
           (.Returnstate v (call_cont k) m)} :=
-  ⟨body.callerFunction slot,.caller,c.found,rfl,body.callerReturns (h.resolves c.found)⟩
+  ⟨body.callerFunction slot,.caller,c.found,rfl,(c.route ready).run ⟨h.resolves c.found,True.intro⟩⟩
 
 theorem returning_eq (c : h.PreparedCall ctx slot body) (ready : c.Returning)
     (size : body.inputs → Nat) (extra : Rules ctx.rs) [SupportsPure extra ctx.store]
@@ -946,23 +1091,10 @@ theorem statement_eq (a : c.Entry) (size : body.inputs → Nat)
       (.Sreturn (some (.Etempvar (tempId 0) (scalarExprType body.decl)))) :=
   c.returning_eq a.ready size extra unit
 
-private def mainDef (a : c.Entry) : ident × globdef Clight.fundef Ctypes.type :=
-  (poolId 0 (c.extend a.ready).main, .Gfun (.Internal a.fn))
-
-def linked (a : c.Entry) : program :=
-  let definitions := h.definitions ++ [a.mainDef]
-  ⟨definitions,definitions.map Prod.fst,a.mainDef.1,[],PTree.empty _,rfl⟩
+def linked (a : c.Entry) : program := a.registry.linked
 
 theorem distinct (a : c.Entry) :
-    ((image a.linked).prog_defs.map Prod.fst).Nodup := by
-  change ((h.definitions ++ [a.mainDef]).map Prod.fst).Nodup
-  rw [List.map_append,List.nodup_append,List.map_singleton]
-  refine ⟨h.distinct,by simp,?_⟩
-  intro x hx y hy eq
-  obtain ⟨pair,belongs,rfl⟩ := List.mem_map.mp hx
-  obtain ⟨j,rfl⟩ := List.mem_ofFn.mp belongs
-  subst y
-  exact (Nat.ne_of_lt j.isLt) (poolId_injective (List.mem_singleton.mp hy))
+    ((image a.linked).prog_defs.map Prod.fst).Nodup := a.registry.distinct
 
 /-- Appending the caller preserves each implementation at its original
 global identifier. This also covers functions of other scalar types. -/
@@ -971,33 +1103,17 @@ theorem resolves (a : c.Entry) {j : Nat} {β : Type} [IsCType β] {params : CVar
     {target : CFunc.Body.{u} [] src} (found : programFindFunc p j = some (mkFuncWithBody proto target)) :
     Resolves (globalenv a.linked) empty_env (poolId 0 j) (.Internal target.closedFunction) []
       (scalarExprType target.decl) :=
-  resolvesFunction a.distinct (List.mem_append_left _ (h.atSlot found)) target.closedSignature
+  resolvesFunction a.distinct (a.registry.atSlot (c.preserved a.ready found)) target.closedSignature
 
 theorem initialized (a : c.Entry) :
-    ∃ m, initial_state a.linked (.Callstate (.Internal a.fn) [] .Kstop m) := by
-  obtain ⟨m,init⟩ := init_exists a.linked (by
-    intro id v member
-    change (id,.Gvar v) ∈ h.definitions ++ [a.mainDef] at member
-    rcases List.mem_append.mp member with old | new
-    · obtain ⟨j,eq⟩ := List.mem_ofFn.mp old
-      cases eq
-    · unfold mainDef at new
-      cases List.mem_singleton.mp new)
-  have here : Resolves (globalenv a.linked) empty_env (poolId 0 (programFuncs p).length)
-      (.Internal a.fn) [] (scalarExprType body.decl) :=
-    resolvesFunction a.distinct (List.mem_append_right _ (.head _)) rfl
-  obtain ⟨sig,_,block,symbol,found⟩ := here
-  rw [Genv.find_funct_find_funct_ptr _ _ _ _] at found
-  rw [a.signed] at sig
-  exact ⟨m,.intro block _ _ init symbol found sig⟩
+    ∃ m, initial_state a.linked (.Callstate (.Internal a.fn) [] .Kstop m) :=
+  a.registry.initialized (c.route a.ready) (c.installed a.ready) a.signed
 
 theorem execution (a : c.Entry) (i : body.inputs) (xi : ExternalCalls)
     {start : state} (begins : initial_state a.linked start) :
     IntegerModel.InRange .s32 (a.result i) ∧
     Total xi (globalenv a.linked) start (Exit ctx (a.result i) (body.tests + 8) start) := by
-  obtain ⟨m,initial⟩ := a.initialized
-  obtain ⟨_,bound,_,obs,run⟩ := body.callerReturns (a.resolves c.found) i xi .Kstop m
-  exact exit_of_return ctx begins initial a.signed obs run (Nat.add_le_add_right bound 8)
+  exact a.registry.execution (c.route a.ready) (c.installed a.ready) a.signed ctx i xi begins
 
 structure Implements (a : c.Entry) (code : program) : Prop where
   source : ProgramMeetsSpec (c.extend a.ready)
@@ -1017,7 +1133,14 @@ def deliver (a : c.Entry) : {code : program // a.Implements code} :=
 both entries exist, the entire linked program remains identical. -/
 theorem same_code (a : c.Entry) {other : ScopedDraft ((programFuncs p).map CFunc.signature)}
     {next : h.PreparedCall other slot body} (d : next.Entry) :
-    a.deliver.val = d.deliver.val := rfl
+    a.deliver.val = d.deliver.val := by
+  have eq : a.registry.definitions = d.registry.definitions :=
+    (h.registry.append_eq (c.route a.ready) a.registry).trans
+      (h.registry.append_eq (next.route d.ready) d.registry).symm
+  change a.registry.linked = d.registry.linked
+  unfold ScalarRegistry.linked
+  rw [eq]
+  rfl
 
 theorem Implements.returns_iff {a : c.Entry} {code : program}
     (checked : a.Implements code) (i : body.inputs) (xi : ExternalCalls) (tr r) :
@@ -1032,5 +1155,44 @@ end Entry
 end PreparedCall
 
 end CProgram.ClosedExpressions
+
+namespace CProgram.ScalarRegistry
+open ClosedExpressions
+open CompCert4Lean.Common.Smallstep (starN)
+variable {p : CProgram.{u}}
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
+    {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
+
+structure Implements (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (signed : body.decl = .integer (.fixed .s32)) (code : program) : Prop where
+  source : ProgramMeetsSpec p
+  main : programFindFunc p p.main = some path.definition
+  exactCode : code = h.linked
+  unique : ((image code).prog_defs.map Prod.fst).Nodup
+  links : path.Links (globalenv code)
+  entry : ∃ m, initial_state code (.Callstate (.Internal path.fn) [] .Kstop m)
+  runs : ∀ {globals} (ctx : ScopedDraft globals) i xi start, initial_state code start →
+    IntegerModel.InRange .s32 (result path signed i) ∧
+    Total xi (globalenv code) start (Exit ctx (result path signed i) (body.tests + (2 + 6*n)) start)
+
+/-- A proof of source admission and the entry selection suffice for
+delivery. The library determines the image and all linked implementations. -/
+def deliver (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
+    (main : programFindFunc p p.main = some path.definition := by rfl)
+    (signed : body.decl = .integer (.fixed .s32) := by rfl) :
+    {code : program // h.Implements path signed code} :=
+  ⟨h.linked,h.spec,main,rfl,h.distinct,h.links path main,h.initialized path main signed,
+    fun ctx i xi _ => h.execution path main signed ctx i xi⟩
+
+theorem Implements.returns_iff {h : p.ScalarRegistry} {path : body.Chain n dt dm (@cost)}
+    {signed : body.decl = .integer (.fixed .s32)} {code : program}
+    (checked : h.Implements path signed code) (i : body.inputs) (xi : ExternalCalls) (tr r) :
+    (∃ s steps last, initial_state code s ∧
+      starN (step1 xi) (globalenv code) steps s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word (result path signed i) := by
+  obtain ⟨_,start⟩ := checked.entry
+  exact exit_iff ⟨_,start⟩ (fun s begins => (checked.runs body.context i xi s begins).2) tr r
+
+end CProgram.ScalarRegistry
 
 end LeanC

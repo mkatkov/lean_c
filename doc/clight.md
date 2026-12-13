@@ -543,7 +543,7 @@ In [LeanC's source model](ideas.md#computational-complexity-belongs-to-leanc), t
 
 #### Additional resource requirements on calls
 
-[Typed calls](../LeanC/Native/TypedCall.lean#L91) consume source admission and [`CFunc.Accounted`](../LeanC/Func.lean#L457). The latter compares each selected model’s call price with the internal body. A leaf still assumes its contract. [A refused operation](../LeanC/Native/Coverage.lean#L30) cannot receive a certificate by changing the target estimates. The [two-sample argument example](../Examples/NativeArguments.lean#L55) excludes any certificate under five events. [The Clight execution proof](../Examples/NativeArguments.lean#L173) bounds the actual trace for the admitted call. [The source rule](complexity_extensibility.md#requesting-an-additional-source-bound) alone bounds modeled charges.
+[Typed calls](../LeanC/Native/TypedCall.lean#L91) consume source admission and [`CFunc.Accounted`](../LeanC/Func.lean#L469). The latter compares each selected model’s call price with the internal body. A leaf still assumes its contract. [A refused operation](../LeanC/Native/Coverage.lean#L30) cannot receive a certificate by changing the target estimates. The [two-sample argument example](../Examples/NativeArguments.lean#L55) excludes any certificate under five events. [The Clight execution proof](../Examples/NativeArguments.lean#L173) bounds the actual trace for the admitted call. [The source rule](complexity_extensibility.md#requesting-an-additional-source-bound) alone bounds modeled charges.
 
 For the table-writing family below, [`Applied.same_code`](../LeanC/Native/CallIndex.lean#L593) proves that any two admitting contexts and supported history rules yield the same statement and linked definitions for the same source inputs, bodies, slots, order and size measure. Both contexts must satisfy their own requirements first.
 
@@ -612,7 +612,7 @@ These proofs fix evaluation order in the returned Clight statements. The C text 
 
 ### From source evaluation to assignment or return
 
-For a stored pure expression, [`CFunc.Body.Evaluates`](../LeanC/Func.lean#L261) uses the source judgment of the chosen integer, floating control or scalar construction. [`activation`](../LeanC/CallUsage.lean#L46) gives the unique result on each admitted input and the selected path's work for every size. Returning adds one unit. The parameters occupy one cell each. The declared bounds cover the path even when another arm costs more.
+For a stored pure expression, [`CFunc.Body.Evaluates`](../LeanC/Func.lean#L261) uses the source judgment of the chosen integer, floating control or scalar construction. [`activation`](../LeanC/CallUsage.lean#L48) gives the unique result on each admitted input and the selected path's work for every size. Returning adds one unit. The parameters occupy one cell each. The declared bounds cover the path even when another arm costs more.
 
 [`consume`](../LeanC/Native/Coverage.lean#L344) passes the selected scalar expression to the statement that uses it. [`Evaluates.selected`](../LeanC/Native/Coverage.lean#L367) proves that the tests lead to that statement with the correct type and value, unchanged temporaries and memory, and an empty trace. This proof is shared by the assignment and return rules.
 
@@ -622,10 +622,10 @@ For an assignment, [`Implements.behavior`](../LeanC/Native/Coverage.lean#L410) s
 
 A source program can contain one or more parameterless pure expression functions across modules. Its signed-I32 entry can occupy any valid position. The [source client](../Examples/AllocationOperands.lean#L301) constructs `(bundle 2 3).prepareExpressions entryBody`. Lean checks the registry and the numeric bound by reduction. The [target client](../Examples/NativeControl.lean#L134) requests `admitted.deliver` and receives the whole Clight program with a proof about that exact image.
 
-1. [`prepareExpressions`](../LeanC/Program.lean#L283) requires empty program and module pools, an exact lookup of the entry body, its signed-I32 result declaration and a program budget covering all definitions. Each function already carries its prepared expression and the proof for the complete return. [`ClosedExpression.facts`](../LeanC/Func.lean#L521) rules out calls even inside unselected operands. A typed callee would require a slot in the empty scope.
+1. [`prepareExpressions`](../LeanC/Program.lean#L449) requires empty program and module pools, an exact lookup of the entry body, its signed-I32 result declaration and a program budget covering all definitions. Each function already carries its prepared expression and the proof for the complete return. [`ClosedExpression.facts`](../LeanC/Func.lean#L590) rules out calls even inside unselected operands. A typed callee would require a slot in the empty scope.
 2. [`closedFunction`](../LeanC/Native/StaticConstruction.lean#L541) returns the selected expression directly in all three cases. [`closedScalar`](../LeanC/Native/StaticConstruction.lean#L546) proves equality with scalar function delivery. The slot conventions agree because an empty scope has no typed references. [`closedReturns`](../LeanC/Native/StaticConstruction.lean#L564) proves the scalar observation for any continuation and memory, including exact floating-point representations under the existing model.
-3. [`definitions`](../LeanC/Native/StaticConstruction.lean#L663) follows the flattened module order. Each slot gets a distinct identifier. [`resolves`](../LeanC/Native/StaticConstruction.lean#L688) connects the source lookup to that definition in the CompCert global environment. [`initialized`](../LeanC/Native/StaticConstruction.lean#L696) constructs an initial state at the chosen slot.
-4. [`Implements`](../LeanC/Native/StaticConstruction.lean#L762) supplies execution from every initial state for any external provider. Every step preserves memory. The trace is empty and additional live bytes are zero. For a path with `k` tests, the function takes exactly `k + 2` transitions, including entry and return. Supported pure history rules hold for the full run. [`returns_iff`](../LeanC/Native/StaticConstruction.lean#L813) characterizes the observable trace and final I32 word in the actual Clight step relation, including existence.
+3. [`definitions`](../LeanC/Native/StaticConstruction.lean#L706) follows the flattened module order. Each slot gets a distinct identifier. [`resolves`](../LeanC/Native/StaticConstruction.lean#L813) connects the source lookup to that definition in the CompCert global environment. [`initialized`](../LeanC/Native/StaticConstruction.lean#L821) constructs an initial state at the chosen slot.
+4. [`Implements`](../LeanC/Native/StaticConstruction.lean#L907) supplies execution from every initial state for any external provider. Every step preserves memory. The trace is empty and additional live bytes are zero. For a path with `k` tests, the function takes exactly `k + 2` transitions, including entry and return. Supported pure history rules hold for the full run. [`returns_iff`](../LeanC/Native/StaticConstruction.lean#L958) characterizes the observable trace and final I32 word in the actual Clight step relation, including existence.
 
 [The example](../Examples/AllocationOperands.lean#L290) has two modules and three slots. [The linked definitions are identical](../Examples/NativeControl.lean#L136) when the entry changes. [The exit theorem](../Examples/NativeControl.lean#L166) distinguishes the results for all executions.
 
@@ -639,9 +639,9 @@ A source program can contain one or more parameterless pure expression functions
 
 ### Calling a registered expression
 
-[The caller](../Examples/AllocationOperands.lean#L325) constructs `admitted.prepareCall (caller 4) 0 safeBody`. The source proof fixes the definition at slot 0 and derives the invocation using its typed declaration. [`PreparedCall.costs`](../LeanC/Program.lean#L378) includes return and dispatch, with no parameter cells. [`selectedPath`](../LeanC/Program.lean#L398) proves that the work on the chosen path, plus these two units, fits the declaration. [`prices`](../LeanC/Program.lean#L359) derives additional resource charges from the registered bodies. [`limiting_iff`](../LeanC/Program.lean#L425) shows precisely when an extra cap preserves an already admitted call.
+[The caller](../Examples/AllocationOperands.lean#L325) constructs `admitted.prepareCall (caller 4) 0 safeBody`. The source proof fixes the definition at slot 0 and derives the invocation using its typed declaration. [`PreparedCall.costs`](../LeanC/Program.lean#L531) includes return and dispatch, with no parameter cells. [`selectedPath`](../LeanC/Program.lean#L551) proves that the work on the chosen path, plus these two units, fits the declaration. [`prices`](../LeanC/Program.lean#L525) derives additional resource charges from the registered bodies. [`limiting_iff`](../LeanC/Program.lean#L578) shows precisely when an extra cap preserves an already admitted call.
 
-[The existing typed call compiler](../LeanC/Native/TypedCall.lean#L91) receives the return proof and signature of the resolved function. [`PreparedCall.execution`](../LeanC/Native/StaticConstruction.lean#L902) covers the delivered statement in the same global environment. It proves the scalar result in temporary zero, preservation of every other temporary and memory, an empty trace and the applicable history bounds. The two extra Clight steps are dispatch and resumption. The bounds below include them.
+[The existing typed call compiler](../LeanC/Native/TypedCall.lean#L91) receives the return proof and signature of the resolved function. [`PreparedCall.execution`](../LeanC/Native/StaticConstruction.lean#L1047) covers the delivered statement in the same global environment. It proves the scalar result in temporary zero, preservation of every other temporary and memory, an empty trace and the applicable history bounds. The two extra Clight steps are dispatch and resumption. The bounds below include them.
 
 | Slot | LeanC work for the call | Clight transition bound | Result |
 |---|---:|---:|---|
@@ -649,11 +649,11 @@ A source program can contain one or more parameterless pure expression functions
 | 1 | 3 | 4 | [The binary64 observation](../Examples/NativeControl.lean#L209) |
 | 2 | 2 | 4 | [Signed 37](../Examples/NativeControl.lean#L192) |
 
-The first row includes a possible test to normalize the right operand. This guard skips that operand. [The selected source path](../Examples/AllocationOperands.lean#L346) costs three units including return and dispatch, while the caller must admit four. Slot 1 uses the floating control constructor on a scalar leaf. Slot 2 uses the direct scalar constructor. For the same scalar leaf, Lean proves equality of the functions produced by the two routes for [floating results](../Clight/CompCert4LeanProbe.lean#L2303) and [integer results](../Clight/CompCert4LeanProbe.lean#L2320). [The audit](program_as_proof_audit.md#does-linking-the-registry-compile-the-expressions-again) identifies the exact embeddings covered.
+The first row includes a possible test to normalize the right operand. This guard skips that operand. [The selected source path](../Examples/AllocationOperands.lean#L355) costs three units including return and dispatch, while the caller must admit four. Slot 1 uses the floating control constructor on a scalar leaf. Slot 2 uses the direct scalar constructor. For the same scalar leaf, Lean proves equality of the functions produced by the two routes for [floating results](../Clight/CompCert4LeanProbe.lean#L2303) and [integer results](../Clight/CompCert4LeanProbe.lean#L2320). [The audit](program_as_proof_audit.md#does-linking-the-registry-compile-the-expressions-again) identifies the exact embeddings covered.
 
 ### A stored caller as the program entry
 
-A parameterless function can return a call to any checked scalar body in a [closed expression registry](#closed-expression-registries). The caller has access to the global declaration slots. It has zero parameter cells. For instance, [the source client](../Examples/AllocationOperands.lean#L367) uses two modules containing three functions. The following two proofs suffice for a new entry that calls the first function.
+A parameterless function can return a call to any checked scalar body in a [closed expression registry](#closed-expression-registries). The caller has access to the global declaration slots. It has zero parameter cells. For instance, [the source client](../Examples/AllocationOperands.lean#L369) uses two modules containing three functions. The following two proofs suffice for a new entry that calls the first function.
 
 ```lean
 theorem guardCall : registry.PreparedCall (caller 5) 0 safeBody :=
@@ -662,18 +662,44 @@ theorem guardCall : registry.PreparedCall (caller 5) 0 safeBody :=
 theorem guardEntry : guardCall.Entry := guardCall.enter
 ```
 
-1. [`PreparedCall`](../LeanC/Program.lean#L339) fixes the callee by typed lookup, derives its result and checks the invocation's resource requirements. The [stored function](../LeanC/Func.lean#L359) uses the same declaration and requires the complete activation to fit. [`stored_price`](../LeanC/Program.lean#L449) derives the body price even under a model that assigns zero to calls by default.
-2. [`Entry`](../LeanC/Program.lean#L503) also requires a signed-I32 result and the original program budget after appending the caller. The [extended source registry](../LeanC/Program.lean#L470) keeps every original slot. Its main is the new slot 3. [`linkedIn`](../LeanC/Program.lean#L86) requires the exact definition. A replacement that returns 42 in place of 37 [matches the signature and both costs](../Examples/AllocationOperands.lean#L423) but [cannot supply a program proof](../Examples/AllocationOperands.lean#L430).
-3. [`guardEntry.deliver`](../Examples/NativeControl.lean#L220) supplies the program and its implementation proof. The [caller function](../LeanC/Native/StaticConstruction.lean#L942) contains the standalone call statement followed by a return of its fresh temporary. [Each previous definition](../LeanC/Native/StaticConstruction.lean#L969) still resolves to its original function in the enlarged image. [Changing admitted resource requirements](../LeanC/Native/StaticConstruction.lean#L1018) preserves the entire image.
+1. [`PreparedCall`](../LeanC/Program.lean#L505) fixes the callee by typed lookup, derives its result and checks the invocation's resource requirements. The [stored function](../LeanC/Func.lean#L382) uses the same declaration and requires the complete activation to fit. [`stored_price`](../LeanC/Program.lean#L605) derives the body price even under a model that assigns zero to calls by default.
+2. [`Entry`](../LeanC/Program.lean#L653) also requires a signed-I32 result and the original program budget after appending the caller. The [extended source registry](../LeanC/Program.lean#L626) keeps every original slot. Its main is the new slot 3. [`linkedIn`](../LeanC/Program.lean#L92) requires the exact definition. A replacement that returns 42 in place of 37 [matches the signature and both costs](../Examples/AllocationOperands.lean#L425) but [cannot supply a program proof](../Examples/AllocationOperands.lean#L432).
+3. [`guardEntry.deliver`](../Examples/NativeControl.lean#L220) supplies the program and its implementation proof. The [caller function](../LeanC/Native/StaticConstruction.lean#L1087) contains the standalone call statement followed by a return of its fresh temporary. [Each previous definition](../LeanC/Native/StaticConstruction.lean#L1101) still resolves to its original function in the enlarged image. [Changing admitted resource requirements](../LeanC/Native/StaticConstruction.lean#L1134) preserves the entire image.
 
 | Callee | Source work bound for caller including return | Live parameter cells | Bound on Clight transitions from startup | Exit result |
 |---|---:|---:|---:|---:|
 | Slot 0, guarded division | 5 | 0 | 10 | 0 |
 | Slot 2, literal | 3 | 0 | 8 | 37 |
 
-[The execution theorem](../LeanC/Native/StaticConstruction.lean#L994) covers every initial state and external provider. Progress, termination, an empty trace, unchanged memory throughout, zero additional live bytes and every supported pure history resource follow. [The observable result theorem](../Examples/NativeControl.lean#L225) characterizes all terminating Clight executions, including existence. There are eight framing and call transitions in addition to the callee's selected guard tests. The source work bound uses the [LeanC cost model](complexity_extensibility.md#resources-at-expression-construction).
+[The execution theorem](../LeanC/Native/StaticConstruction.lean#L1112) covers every initial state and external provider. Progress, termination, an empty trace, unchanged memory throughout, zero additional live bytes and every supported pure history resource follow. [The observable result theorem](../Examples/NativeControl.lean#L225) characterizes all terminating Clight executions, including existence. There are eight framing and call transitions in addition to the callee's selected guard tests. The source work bound uses the [LeanC cost model](complexity_extensibility.md#resources-at-expression-construction).
 
-[A floating result](../Examples/NativeControl.lean#L243) has a checked function return in the original registry environment. [The entry condition](../Examples/AllocationOperands.lean#L406) excludes that result type from main. This family handles one direct call to a parameterless pure expression. Multiple internal call levels, actual arguments in stored callers, data globals, effects and a proof for printed text remain open.
+[A floating result](../Examples/NativeControl.lean#L243) has a checked function return in the original registry environment. [The entry condition](../Examples/AllocationOperands.lean#L408) excludes that result type from main. Several such callers can be linked in succession.
+
+### Finite chains of direct returns
+
+[The source constructor](../LeanC/Program.lean#L313) takes a checked predecessor, its registry, the new context and the selected slot. The proof of lookup fixes the reference. Source admission checks the activation, the price of the selected callee under each required model and the program budget on extension. The caller may select an earlier caller. No client supplies a Clight identifier, a list of instructions or a count of operations.
+
+[In the example](../Examples/AllocationOperands.lean#L440), slot 3 already calls slot 0. Two declarations and a proof extend the registry.
+
+```lean
+def outer := middle.call four (outerContext 7) 3
+def five := four.addEntry outer.definition
+theorem fiveReady : five.ScalarRegistry := fourReady.append outer
+```
+
+The client requests [`fiveReady.deliver outer`](../Examples/NativeControl.lean#L262). The [same registry builder](../LeanC/Native/StaticConstruction.lean#L706) handles all depths. [`append_eq`](../LeanC/Native/StaticConstruction.lean#L777) proves that the list of definitions is the old list followed by the new function. Its [complete body](../Examples/NativeControl.lean#L270) calls slot 3 and returns the temporary. The [proof of resolution](../LeanC/Native/StaticConstruction.lean#L743) follows both links to the original guard in slot 0.
+
+| Quantity | Any fixed depth `d` | Example at depth 2 |
+|---|---|---|
+| [LeanC work](../LeanC/Func.lean#L529) | Leaf expression bound plus `1 + 2*d` | 7 units, with 6 on the selected path |
+| LeanC scratch and parameter cells | Leaf expression bound, with no additional parameters | 0 |
+| [Dispatches and returns](../Examples/SourceCall.lean#L647) under the counting model | One final return, plus two per link | 5 |
+| [Clight transitions](../LeanC/Native/StaticConstruction.lean#L652) | Selected guard tests plus `2 + 6*d` | At most 16 |
+| [Observable result](../LeanC/Native/StaticConstruction.lean#L1187) for signed I32 | Leaf value and empty trace | Exit 0 and empty trace |
+
+Each Clight caller enters, starts its sequence, dispatches, receives the result, resumes the sequence and returns. [The execution theorem](../LeanC/Native/StaticConstruction.lean#L875) also preserves memory throughout and supplies the pure history guarantees. These facts concern the implementation. [The source obligations](complexity_extensibility.md#pricing-a-chain-of-direct-returns) are checked before requesting that implementation.
+
+This covers finite direct returns with empty argument lists and a pure scalar leaf. Stored calls with arguments, operators around the result, mutable globals, recursive calls and preservation by the C printer remain open. [Why the proof recurses and the caller does not inline](program_as_proof_audit.md#does-each-caller-compile-its-callee-again)
 
 ## Build the proofs
 

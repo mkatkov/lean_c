@@ -11,8 +11,8 @@ def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   match f with
   | @CFunc.withBody _ _ ts _ _ body _ => fun t m =>
     ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
-  | @CFunc.withCall _ _ _ body _ _ ref _ _ => fun t m =>
-    ∃ a, (body.callAt ref).usage n a m ∧ t = a + 1
+  | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call t m =>
+    ∃ a, call.usage n a m ∧ t = a + 1)
   | .withSteps body _ => body.usage Native.Static.Write.assignment Native.Static.Observe.expression n
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
@@ -31,11 +31,13 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     refine ⟨⟨t+1,m+ts.length,t,m,path,rfl,rfl⟩,?_⟩
     rintro _ _ ⟨_,_,actual,rfl,rfl⟩
     exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
-  | withCall body _ ref _ _ =>
-    obtain ⟨⟨t,m,path⟩,fits⟩ := (body.callAt ref).usage_fits n
-    refine ⟨⟨t+1,m,t,path,rfl⟩,?_⟩
-    rintro _ _ ⟨_,actual,rfl⟩
-    exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
+  | withCall body chain =>
+    cases chain with
+    | @push _ dt dm _ _ _ _ ref _ _ =>
+      obtain ⟨⟨t,m,path⟩,fits⟩ := (body.callAt ref dt dm).usage_fits n
+      refine ⟨⟨t+1,m,t,path,rfl⟩,?_⟩
+      rintro _ _ ⟨_,actual,rfl⟩
+      exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
   | withSteps body _ => exact body.bounds Native.Static.Write.assignment Native.Static.Observe.expression n
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)
   | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
@@ -96,5 +98,39 @@ theorem CFunc.invoke_usage
     (f.invoke callee agrees args).usage n
       ((List.ofFn times).sum + t + 1) ((List.ofFn cells).foldr Nat.max m) :=
   f.invoke_at_size callee agrees args actual body (Nat.le_refl _) (Nat.le_refl _)
+
+namespace CFunc.Body.Chain
+
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
+    {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
+
+theorem usage (path : body.Chain n dt dm (@cost)) {size w cells : Nat}
+    (run : term.usage size w cells) :
+    path.definition.usage size (w+1+2*n) cells := by
+  induction path with
+  | base => exact ⟨_,_,run,rfl,rfl⟩
+  | @push depth t m _ prior _ _ ref _ _ ih =>
+    have call := prior.definition.invoke_usage ref prior.signature (fun i => Fin.elim0 i)
+      (times := fun _ => 0) (cells := fun _ => 0) (fun i => Fin.elim0 i) ih
+    simp only [List.ofFn_zero,List.sum_nil,List.foldr_nil,Nat.zero_add] at call
+    unfold CFunc.invoke at call
+    rw [prior.contract.1,prior.contract.2.1] at call
+    exact ⟨_,call,by omega⟩
+
+theorem selectedPath (path : body.Chain n dt dm (@cost)) (i : body.inputs) :
+    (∀ x, body.Evaluates (body.bindings i) x ↔ x = body.value i) ∧
+    ∃ work, ∀ size, body.pathCost (body.bindings i) size = Usage.exactCost work 0 ∧
+      path.definition.usage size (work+1+2*n) 0 ∧ work+1+2*n ≤ path.definition.declaredTime size ∧
+      path.definition.declaredMem size = 0 := by
+  obtain ⟨result,w,exactPath⟩ := body.activation (params := .nil) .mk i
+  refine ⟨result,w,fun size => ?_⟩
+  have selected : body.pathCost (body.bindings i) size w 0 := by
+    rw [(exactPath size).1]
+    exact ⟨rfl,rfl⟩
+  have charged := path.usage (body.pathCost_subset selected)
+  exact ⟨(exactPath size).1,charged,((path.definition.usage_fits size).2 charged).1,
+    (path.costs size).2.trans (exactPath size).2.2.2⟩
+
+end CFunc.Body.Chain
 
 end LeanC
