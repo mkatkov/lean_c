@@ -93,7 +93,7 @@ def divisionExpr (op : DivOp) (k : IntKind) (wide : promoteInt k = k)
   | quotient => exact .binop CDivOp.div l r
   | remainder => exact .binop CModOp.mod l r
 
-private def unaryExpr (op : UnaryIntOp) (k : IntKind) (wide : promoteInt k = k) (a : CExpr Γ (IntegerDecl.fixed k).type) :
+def unaryExpr (op : UnaryIntOp) (k : IntKind) (wide : promoteInt k = k) (a : CExpr Γ (IntegerDecl.fixed k).type) :
     CExpr Γ (IntegerDecl.fixed (unaryResultKind op k)).type := by
   cases k <;> try contradiction
   all_goals

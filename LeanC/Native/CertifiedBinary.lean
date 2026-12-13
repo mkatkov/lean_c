@@ -34,7 +34,7 @@ variable (a : Operand ctx extras size k) (b : Operand ctx extras size j)
 def operands := Arguments.cons a (.cons b .nil)
 
 def code (op : BinaryInteger k j d) (dst : ident) :=
-  (operands a b).wrap (.Sset dst (.Ebinop op.target (read a) (read b) (intType d)))
+  (operands a b).wrap (.Sset dst (op.node (read a) (read b)))
 
 /-- Check the operator on jointly reachable values. The second operand
 runs in the memory and temporaries left by the first one. -/

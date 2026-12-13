@@ -463,6 +463,94 @@ theorem nested_denied :
   intro h
   exact (by decide : ¬ (7 : Nat) ≤ 6) (h.accepted.2.2 0).1
 
+namespace Arithmetic
+open CExpr.ComputesInt
+
+/-- Two uses of the same declaration surround a call to a guarded
+function through slot 3. Promote the results before doing arithmetic. -/
+def prior := (bundle 2 18).addEntry middle.definition
+theorem installed : prior.ScalarRegistry :=
+  ((bundle 2 18).prepareExpressions entryBody).registry.append middle
+
+abbrev limits (work : Nat) :=
+  (ScopedDraft.empty ((programFuncs prior).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ 0)
+
+def f (work : Nat) :=
+  invokeAt (.base (body := entryBody)) prior (limits work) 2 .s32 (fun _ : Unit => ())
+def g (work : Nat) :=
+  invokeAt middle prior (limits work) 3 .s32 (fun _ : Unit => ())
+
+def difference {scope} {ctx : ScopedDraft scope} {a b}
+    (first : CExpr.ComputesInt ctx .s32 (fun _ : Unit => 37) a)
+    (second : CExpr.ComputesInt ctx .s32 (fun _ : Unit => 0) b) :=
+  let left := convert .s64 first
+  let neg := unary (z := fun _ => -37) .opposite rfl left (fun _ => by decide +kernel)
+  let right := binary (z := fun _ => -37) (.ring .sumOp rfl) (convert .s64 second) neg
+    (fun _ => by change ringAt .sumOp .s64 (convertInt .s64 0) (-37) = some (-37); decide +kernel)
+  convert .s32 (binary (z := fun _ => 74) (.ring .differenceOp rfl) left right
+    (fun _ => by change ringAt .differenceOp .s64 (convertInt .s64 37) (-37) = some 74; decide +kernel))
+
+def total (work : Nat) := difference (f work) (g work)
+
+theorem affordable (work : Nat) : (total work).Prepared ↔ 18 ≤ work := by
+  refine ⟨fun h => (h.resources.accepted.2.2 0).1,fun ok => ?_⟩
+  exact (total work).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 17 ≤ 18) ok,Nat.le_refl _⟩⟩,
+      trivial,fun _ => ⟨ok,Nat.le_refl _⟩⟩ ⟨trivial,trivial⟩)
+
+theorem ready : (total 18).Prepared := (total 18).prepare
+def entry := CFunc.withInteger (total 18) ready
+def program := prior.addEntry entry
+theorem checked : program.ScalarRegistry := installed.appendInteger (total 18) ready
+
+theorem costs (n : Nat) :
+    (entry.calls.map CallSite.slot = [2,3,2]) ∧ programWorstTime program n = 18 ∧
+      programWorstMem program n = 0 := ⟨rfl,rfl,rfl⟩
+
+theorem selected_work (n : Nat) :
+    (total 18).pathCost () n = CExpr.Usage.exactCost 16 0 ∧ entry.usage n 17 0 := by
+  obtain ⟨_,w,path⟩ := middle.selectedPath ()
+  have actual := selected n
+  rw [(path n).1] at actual
+  have one : 1 = w := actual.1
+  subst w
+  let a := ((entryBody.pathCost (entryBody.bindings ()) n).seq (.exactCost 1 0)).seq .unit
+  let b := ((safeBody.pathCost (safeBody.bindings ()) n).seq (.exactCost 3 0)).seq .unit
+  have chosen : (total 18).pathCost () n = CExpr.Usage.exactCost 16 0 := by
+    change ((((a.seq .unit).seq (((b.seq .unit).seq ((a.seq .unit).seq .unit)).seq .unit)).seq
+      .unit).seq .unit) = _
+    have literal : entryBody.pathCost (entryBody.bindings ()) n = CExpr.Usage.exactCost 0 0 := rfl
+    simp only [a,b,literal,(path n).1,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    rfl
+  obtain ⟨work,run⟩ := ready.activation ()
+  have eq := (run n).1.symm.trans chosen
+  have same : work = 16 := (show CExpr.Usage.exactCost 16 0 work 0 from
+    eq ▸ (show CExpr.Usage.exactCost work 0 work 0 from ⟨rfl,rfl⟩)).1
+  subst work
+  exact ⟨chosen,(run n).2.1⟩
+
+/-- Both signatures and costs still match after changing slot 2. The
+new program fails because its result specification needs the original 37. -/
+theorem replaced :
+    let alternate := {program with mods :=
+      [⟨[safeFunction,floatFunction,other,middle.definition,entry],[]⟩]}
+    ¬ ProgramMeetsSpec alternate := by
+  intro alt spec
+  have found : programFindFunc alt 4 = some entry := rfl
+  have links : (total 18).Linked alt := spec.linked _ (List.mem_of_getElem? found)
+  have wrong : some other = some entryFunction := links.1
+  cases wrong
+
+/-- A well-typed call can return zero. A larger budget cannot establish
+the operator's required division premise. -/
+theorem no_quotient (z : Int) :
+    ¬ (Resource.BinaryInteger.division (k := .s32) .quotient rfl).Apply
+      (entryBody.intAt (k := .s32) rfl ()) (safeBody.intAt (k := .s32) rfl ()) z :=
+  fun h => h.1.1 rfl
+
+end Arithmetic
+
 end Stored
 
 end Registry

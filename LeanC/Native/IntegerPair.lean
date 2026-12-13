@@ -232,9 +232,9 @@ def assign (h : pair.Binary op z)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : pair.KeepsLimits size extras tick := by intro _ _ _ _ ok; exact ok) :=
   pair.thenUse size extras (op.source (invoke f a left) (invoke g b right)) h.resources
-    (fun x y => .Sset (tempId scope.length) (.Ebinop op.target x y (intType d))) oneStepCosts
+    (fun x y => .Sset (tempId scope.length) (op.node x y)) oneStepCosts
     (fun src use => src = op.source (invoke f a left) (invoke g b right) ∧
-      use = fun x y => statement.Sset (tempId scope.length) (.Ebinop op.target x y (intType d)))
+      use = fun x y => statement.Sset (tempId scope.length) (op.node x y))
     ⟨rfl,rfl⟩ (fun _ _ _ _ _ _ => True)
     (fun i le m tr last after => tr = E0 ∧ after = m ∧
       last = PTree.set (tempId scope.length) (intValue d (z i)) le ∧

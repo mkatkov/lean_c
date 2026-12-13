@@ -1,4 +1,4 @@
-import Examples.SourceObjects
+import Examples.SourceCall
 import Examples.NativeAllocation
 import LeanC.Native.Control
 
@@ -271,6 +271,35 @@ theorem one_call_at_head :
     outer.fn.fn_body = .Ssequence
       (callCode (some (tempId 0)) (Static.poolId 0 3) [] (intType .s32) [])
       (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) := rfl
+
+namespace Arithmetic
+
+/-- The library builds the image, resolves all three uses, and proves the
+subtraction over the two widened operands. -/
+def delivered := checked.deliverInteger ready
+
+theorem exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state delivered.val s ∧
+      starN (step1 xi) (globalenv delivered.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 74 :=
+  delivered.property.returns_iff () xi tr r
+
+theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.val s) :
+    Total xi (globalenv delivered.val) s fun xs last =>
+      final_state last (word 74) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
+      (∀ x ∈ xs, memoryOf x.2 = memoryOf s) ∧ Budget s xs last 28 0 0 := by
+  apply Total.weaken (delivered.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,same,unchanged,bounds,_⟩
+  exact ⟨done,quiet,same,unchanged,bounds⟩
+
+/-- Adding the dispatch-and-return limit changes no instruction. -/
+theorem same_code :
+    (installed.appendInteger _ countedReady).linked = delivered.val := rfl
+
+theorem registers : ready.fn.fn_temps =
+    [(tempId 0,intType .s32),(tempId 1,intType .s32),(tempId 2,intType .s32)] := rfl
+
+end Arithmetic
 
 end Stored
 

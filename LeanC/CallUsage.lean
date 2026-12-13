@@ -13,6 +13,8 @@ def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
     ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call t m =>
     ∃ a, call.usage n a m ∧ t = a + 1)
+  | @CFunc.withInteger _ _ _ _ _ source _ _ => fun t m =>
+    ∃ a, source.usage n a m ∧ t = a + 1
   | .withSteps body _ => body.usage Native.Static.Write.assignment Native.Static.Observe.expression n
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
@@ -38,6 +40,11 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
       refine ⟨⟨t+1,m,t,path,rfl⟩,?_⟩
       rintro _ _ ⟨_,actual,rfl⟩
       exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
+  | @withInteger _ _ _ _ _ e _ _ =>
+    obtain ⟨⟨t,m,path⟩,fits⟩ := e.usage_fits n
+    refine ⟨⟨t+1,m,t,path,rfl⟩,?_⟩
+    rintro _ _ ⟨_,actual,rfl⟩
+    exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
   | withSteps body _ => exact body.bounds Native.Static.Write.assignment Native.Static.Observe.expression n
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)
   | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
@@ -132,5 +139,159 @@ theorem selectedPath (path : body.Chain n dt dm (@cost)) (i : body.inputs) :
     (path.costs size).2.trans (exactPath size).2.2.2⟩
 
 end CFunc.Body.Chain
+
+namespace CExpr.ComputesInt
+open Clight Clight.IntegerModel Native.Resource
+
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
+    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+
+set_option maxHeartbeats 1600000 in
+theorem binary_parts {j d : IntKind} (op : BinaryInteger k j d)
+    (a : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type)
+    (b : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type) :
+    exprCalls (op.source a b) = exprCalls a ++ exprCalls b ∧
+    exprNested (op.source a b) = exprNested a ++ exprNested b ∧
+    ∀ {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+      (calls : List Type → CallSite → R),
+    let rates := {prices with invoke := calls}
+    (op.source a b).operationCharges none rates =
+      CResource.seqCombine (CResource.seqCombine (a.operationCharges none rates)
+        (b.operationCharges none rates)) (localCharge prices (op.source a b)) := by
+  cases op with
+  | ring u _ | division u _ | bitwise u _ | shift u _ =>
+    cases k <;> try contradiction
+    all_goals cases u <;> exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  | compare u _ => cases u <;> exact ⟨rfl,rfl,fun _ _ => rfl⟩
+
+theorem unary_parts (op : UnaryIntOp) (wide : promoteInt k = k)
+    (a : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type) :
+    let node := IntegerTerm.unaryExpr op k wide a
+    exprCalls node = exprCalls a ∧ exprNested node = exprNested a ∧
+    (∀ n, exprTimeFn node n = exprTimeFn a n + 1 ∧ exprMemFn node n = exprMemFn a n ∧
+      node.usage n = (a.usage n).seq .unit) ∧
+    ∀ {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+      (calls : List Type → CallSite → R),
+    let rates := {prices with invoke := calls}
+    node.operationCharges none rates =
+      CResource.seqCombine (a.operationCharges none rates) (localCharge prices node) := by
+  cases k <;> try contradiction
+  all_goals cases op <;> exact ⟨rfl,rfl,fun _ => ⟨rfl,rfl,rfl⟩,fun _ _ => rfl⟩
+
+/-- No invocation takes arguments in this family. Both sides of every
+operation still contribute their own occurrences to exprCalls. -/
+theorem noNested (proof : ComputesInt ctx k x e) : exprNested e = [] := by
+  induction proof with
+  | pure a => exact exprNested_empty _ a.term.no_calls
+  | call => rfl
+  | convert _ _ ih => exact ih
+  | unary op wide _ _ ih => exact (unary_parts op wide _).2.1.trans ih
+  | binary op _ _ _ l r => rw [(binary_parts op _ _).2.1,l,r,List.nil_append]
+
+theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
+    exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = 0 := by
+  induction proof with
+  | pure a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1⟩
+  | @call _ _ term body depth t m _ path _ _ _ _ _ =>
+    have costs (s : Nat) : t s = CFunc.returnWork term s + 2 * depth ∧ m s = 0 := by
+      exact ⟨(congrFun path.contract.1 s).symm.trans (path.costs s).1,
+        (congrFun path.contract.2.1 s).symm.trans ((path.costs s).2.trans (body.constant s).2)⟩
+    change 0 + t size + 1 = 0 + t 0 + 1 ∧ m size = 0
+    rw [(costs size).1,(costs 0).1,(body.constant size).1]
+    exact ⟨rfl,(costs size).2⟩
+  | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
+  | unary op wide _ _ ih =>
+    rw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
+      ((unary_parts op wide _).2.2.1 size).2.1,ih.1,ih.2]
+    exact ⟨rfl,rfl⟩
+  | binary op _ _ _ l r =>
+    rw [(op.charges _ _ size).1,(op.charges _ _ 0).1,(op.charges _ _ size).2,l.1,r.1,l.2,r.2]
+    exact ⟨rfl,rfl⟩
+
+private theorem binary_usage {j d : IntKind} (op : BinaryInteger k j d)
+    {a : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+    {b : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type} {n u v}
+    (l : a.usage n u 0) (r : b.usage n v 0) :
+    (op.source a b).usage n (u+v+1) 0 := by
+  cases op with
+  | ring z _ | division z _ | bitwise z _ =>
+    cases k <;> try contradiction
+    all_goals cases z <;>
+      exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+  | compare z _ =>
+    cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+  | shift z _ =>
+    cases k <;> try contradiction
+    all_goals cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+
+/-- Follow the selected branch of each called body. A direct chain adds
+one return per activation and one dispatch per link, plus this invocation. -/
+def pathCost (proof : ComputesInt ctx k x e) (i : I) (size : Nat) : Usage := by
+  induction proof with
+  | pure a => exact a.term.expr.usage size
+  | @call _ _ _ body depth _ _ _ _ _ _ input _ _ =>
+    exact ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
+  | convert _ _ ih | unary _ _ _ _ ih => exact ih.seq .unit
+  | binary _ _ _ _ l r => exact (l.seq r).seq .unit
+
+theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
+    ∃ work, ∀ size, proof.pathCost i size = Usage.exactCost work 0 ∧ e.usage size work 0 := by
+  induction proof with
+  | pure a =>
+    refine ⟨_,fun n => ⟨a.term.scalarCost.exact n,?_⟩⟩
+    rw [a.term.scalarCost.exact n]
+    exact ⟨rfl,rfl⟩
+  | @call _ _ _ body depth t m _ path _ _ input _ _ =>
+    obtain ⟨_,w,selected⟩ := path.selectedPath (input i)
+    refine ⟨w+1+2*depth+1,fun size => ?_⟩
+    obtain ⟨eq,run,bound,mem⟩ := selected size
+    rw [path.contract.1] at bound
+    rw [path.contract.2.1] at mem
+    refine ⟨?_,w+1+2*depth,0,1,0,⟨bound,Nat.zero_le _⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    change ((body.pathCost _ _).seq _).seq _ = _
+    rw [eq,Usage.unit,Usage.seq_exact,Usage.seq_exact,← Nat.add_assoc]
+    rfl
+  | convert _ _ ih | unary _ _ _ _ ih =>
+    obtain ⟨w,selected⟩ := ih
+    refine ⟨w+1,fun size => ?_⟩
+    obtain ⟨eq,run⟩ := selected size
+    refine ⟨?_,?_⟩
+    · change (Usage.seq _ .unit) = _
+      unfold pathCost at *
+      rw [eq,Usage.unit,Usage.seq_exact]
+      rfl
+    · first
+      | exact ⟨w,0,1,0,run,⟨rfl,rfl⟩,rfl,rfl⟩
+      | rw [((unary_parts _ _ _).2.2.1 size).2.2]
+        exact ⟨w,0,1,0,run,⟨rfl,rfl⟩,rfl,rfl⟩
+  | binary op _ _ _ ihL ihR =>
+    obtain ⟨u,left⟩ := ihL
+    obtain ⟨v,right⟩ := ihR
+    refine ⟨u+v+1,fun n => ⟨?_,binary_usage op (left n).2 (right n).2⟩⟩
+    change (Usage.seq (Usage.seq _ _) .unit) = _
+    have l := (left n).1
+    have r := (right n).1
+    unfold pathCost at l r
+    rw [l,r,Usage.unit,Usage.seq_exact,Usage.seq_exact]
+    rfl
+
+theorem Prepared.activation {proof : ComputesInt ctx k x e} (ready : proof.Prepared) (i : I) :
+    let f := CFunc.withInteger proof ready
+    ∃ work, ∀ n, proof.pathCost i n = Usage.exactCost work 0 ∧ f.usage n (work+1) 0 ∧
+      work+1 ≤ f.declaredTime n ∧ f.declaredMem n = 0 := by
+  intro f
+  obtain ⟨w,selected⟩ := proof.selectedPath i
+  refine ⟨w,fun n => ?_⟩
+  have used : f.usage n (w+1) 0 := ⟨w,(selected n).2,rfl⟩
+  exact ⟨(selected n).1,used,((f.usage_fits n).2 used).1,(proof.fixed n).2⟩
+
+theorem Prepared.constant {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
+    let f := CFunc.withInteger proof ready
+    SourceRequirement.time TimeComplexity_O1 ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ ∧
+    SourceRequirement.memory MemoryComplexity_O1 ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ :=
+  ⟨constant_work _ _ (fun n => Nat.le_of_eq (congrArg Nat.succ (proof.fixed n).1)),
+    constant_cells _ _ (fun n => Nat.le_of_eq ((proof.fixed n).2.trans (proof.fixed 0).2.symm))⟩
+
+end CExpr.ComputesInt
 
 end LeanC

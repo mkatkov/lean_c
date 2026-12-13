@@ -3,6 +3,7 @@ import LeanC.Expr
 import LeanC.CostSpec
 import LeanC.FloatControl
 import LeanC.StaticSource
+import LeanC.BinaryInteger
 
 /-!
 A function body has no identifier. Its position in the enclosing context
@@ -373,6 +374,68 @@ inductive CFunc.Body.Chain {α : Type} [IsCType α] {term : CExpr DraftCtx α}
       Chain body (n+1) (CFunc.returnWork (body.callAt ref dt dm)) (exprMemFn (body.callAt ref dt dm))
         (CFunc.Body.callCharges (body.callAt ref dt dm) cost)
 
+open Clight.IntegerModel Native.Resource
+
+/-- Read the integer result of the original construction at its declared kind. -/
+def CFunc.Body.intAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+    (b : CFunc.Body [] term) {k : IntKind} (kind : b.decl = .integer (.fixed k))
+    (i : b.inputs) : Int := cast (congrArg ScalarDecl.Value kind) (b.value i)
+
+/-- Source evidence for a return over global function slots. Each constructor
+determines the original CExpr and its mathematical value on the input family.
+No data slot or parameter is silently assumed to be initialized. -/
+inductive CExpr.ComputesInt {globals : List Type} (ctx : ScopedDraft globals) {I : Type v} :
+    (k : IntKind) → (I → Int) → CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type →
+      Type (max 2 (v+1)) where
+  | pure {k : IntKind} {x : I → Int}
+      (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x) :
+      ComputesInt ctx k x a.term.expr
+  | call {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
+      {n dt dm} {cost : SourceCosts} (path : body.Chain n dt dm (@cost))
+      {k : IntKind} (kind : body.decl = .integer (.fixed k)) (input : I → body.inputs)
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
+        false (IntegerDecl.fixed k).type))
+      (accounted : ctx.coversCall globals
+        ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type,dt,dm⟩ cost) :
+      ComputesInt ctx k (fun i => body.intAt kind (input i)) (.invoke ref (fun i => Fin.elim0 i) dt dm)
+  | convert {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
+      ComputesInt ctx dst (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
+  | unary {k} {x z : I → Int} {a} (op : UnaryIntOp) (wide : promoteInt k = k)
+      (arg : ComputesInt ctx k x a) (defined : ∀ i, unaryAt op k (x i) = some (z i)) :
+      ComputesInt ctx (unaryResultKind op k) z (IntegerTerm.unaryExpr op k wide a)
+  | binary {k j d} {x y z : I → Int} {a b} (op : BinaryInteger k j d)
+      (left : ComputesInt ctx k x a) (right : ComputesInt ctx j y b)
+      (defined : ∀ i, op.Apply (x i) (y i) (z i)) :
+      ComputesInt ctx d z (op.source a b)
+
+namespace CExpr.ComputesInt
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
+    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+
+/-- A fresh model can price even a repeated use of the same callee.
+The agreement with the original expression under registry pricing is
+proved in Program. -/
+def charges {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : SourceCosts := fun prices =>
+  match proof with
+  | .pure a => a.term.expr.operationCharges none prices
+  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ cost _ _ _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
+  | @ComputesInt.convert _ _ _ _ _ a dst arg =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
+  | @ComputesInt.unary _ _ _ _ _ _ a op wide arg _ =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices (IntegerTerm.unaryExpr op _ wide a))
+  | @ComputesInt.binary _ _ _ _ _ _ _ _ _ a b op l r _ =>
+    CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices)) (localCharge prices (op.source a b))
+
+structure Prepared (_proof : ComputesInt ctx k x e) : Prop where
+  domain : Nonempty I
+  resources : ResourceProof (ctx.forActivation 0) e
+
+theorem prepare (proof : ComputesInt ctx k x e) (domain : Nonempty I := by infer_instance)
+    (resources : ResourceProof (ctx.forActivation 0) e := by exact sourceResources) :
+    proof.Prepared := ⟨domain,resources⟩
+
+end CExpr.ComputesInt
+
 /-- Cost analysis can refer to measured expressions and external contracts.
 Only a definition with a prepared source body is executable. -/
 inductive CFunc where
@@ -382,6 +445,9 @@ inductive CFunc where
 | withCall {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     (body : CFunc.Body.{v} [] term) {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
     (path : body.Chain (n+1) dt dm (@cost)) : CFunc
+| withInteger {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
+    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+    (proof : CExpr.ComputesInt ctx k x e) (ready : proof.Prepared) : CFunc
 | withSteps {lit : CheckedStaticLiteral} {update observe}
     (body : Returning lit update observe) {need : SourceRequirement}
     (ready : Admitted body need) : CFunc
@@ -403,13 +469,16 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
   | caller {α : Type} [IsCType α] {term : CExpr DraftCtx α}
       {body : CFunc.Body.{v} [] term} {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
       {path : body.Chain (n+1) dt dm cost} : Executable (.withCall body path)
+  | computed {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
+    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+    {proof : CExpr.ComputesInt ctx k x e} {ready} : Executable (.withInteger proof ready)
   | steps {lit : CheckedStaticLiteral} {update observe} {body : Returning lit update observe}
       {need : SourceRequirement} {ready : Admitted body need} :
       Executable (.withSteps body ready)
 
 def CFunc.parameters : CFunc → List Type
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
-  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | .withSteps _ _ => []
+  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withInteger _ _ _ _ _ _ _ _ | .withSteps _ _ => []
   | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
   | @CFunc.leaf _ _ ts _ _ _ _ => ts
 
@@ -417,6 +486,8 @@ def CFunc.parameters : CFunc → List Type
 def CFunc.signature : CFunc → Type
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
 | @CFunc.withCall α _ _ _ _ _ _ _ _ => CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α
+| @CFunc.withInteger _ _ _ k _ _ _ _ =>
+    CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type
 | .withSteps _ _ => Copy.Signature
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
@@ -424,6 +495,7 @@ def CFunc.signature : CFunc → Type
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
 | @CFunc.withCall _ _ _ _ _ dt _ _ _ => dt
+| @CFunc.withInteger _ _ _ _ _ e _ _ => returnWork e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
@@ -431,6 +503,7 @@ def CFunc.declaredTime : CFunc → Nat → Nat
 def CFunc.declaredMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
 | @CFunc.withCall _ _ _ _ _ _ dm _ _ => dm
+| @CFunc.withInteger _ _ _ _ _ e _ _ => exprMemFn e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
@@ -442,6 +515,8 @@ def CFunc.sourceCharges : CFunc → Option SourceCosts
   | @CFunc.withBody _ _ ts _ _ body _ =>
     some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
   | @CFunc.withCall _ _ _ _ _ _ _ cost _ => some (α := SourceCosts) cost
+  | @CFunc.withInteger _ _ _ _ _ _ proof _ =>
+    some (α := SourceCosts) (SourceCosts.activation proof.charges 0)
   | @CFunc.withSteps lit _ _ body _ _ =>
     some (α := SourceCosts) (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
       (prices.store lit.source.element.type) (prices.returning 0))
@@ -542,6 +617,7 @@ end CFunc.Body.Chain
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprTimeBound call)
+| @CFunc.withInteger _ _ _ _ _ e _ _ => exprTimeBound e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
@@ -549,6 +625,7 @@ def CFunc.bodyTime : CFunc → Nat → Nat
 def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprMemBound call)
+| @CFunc.withInteger _ _ _ _ _ e _ _ => exprMemBound e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
@@ -556,6 +633,7 @@ def CFunc.bodyMem : CFunc → Nat → Nat
 def CFunc.calls : CFunc → List CallSite
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprCalls call)
+| @CFunc.withInteger _ _ _ _ _ e _ _ => exprCalls e
 | .withSteps body _ => Native.Static.collect exprCalls body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprCalls body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
@@ -563,6 +641,7 @@ def CFunc.calls : CFunc → List CallSite
 def CFunc.nested : CFunc → List Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprNested call)
+| @CFunc.withInteger _ _ _ _ _ e _ _ => exprNested e
 | .withSteps body _ => Native.Static.collect exprNested body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
@@ -601,7 +680,7 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withCall | withSteps | measured | leaf => exact False.elim h
+  | withCall | withInteger | withSteps | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
@@ -612,6 +691,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => by
     cases path
     exact ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
+  | @CFunc.withInteger _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩

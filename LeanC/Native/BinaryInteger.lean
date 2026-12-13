@@ -19,6 +19,10 @@ def target (op : BinaryInteger k j d) : Cop.binary_operation :=
   | .compare a _ => compareOp a
   | .shift a _ => shiftOperator a
 
+/-- Assignment and return consumers share the operator and result type. -/
+def node (op : BinaryInteger k j d) (left right : expr) : expr :=
+  .Ebinop op.target left right (intType d)
+
 theorem correct (op : BinaryInteger k j d) (a : InRange k x) (b : InRange j y)
     (ok : op.Apply x y z) (ce : Ctypes.composite_env) (m : mem) :
     InRange d z ∧ Cop.sem_binary_operation ce op.target (intValue k x) (intType k)

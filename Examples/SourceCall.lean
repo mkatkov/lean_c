@@ -660,6 +660,33 @@ theorem nested_underpriced (limit : Nat) :
   intro h
   exact (by decide : ¬ (3 : Nat) ≤ 0) h.2
 
+namespace Arithmetic
+
+open CExpr.ComputesInt
+
+abbrev counted (cap : Nat) :=
+  (limits 18).limiting (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+
+def countedTotal (cap : Nat) :=
+  difference
+    (invokeAt (.base (body := entryBody)) prior (counted cap) 2 .s32 (fun _ : Unit => ()))
+    (invokeAt middle prior (counted cap) 3 .s32 (fun _ : Unit => ()))
+
+/-- Two uses of slot 2 cost four dispatches and returns together. Slot 3
+and its own callee contribute four more. The enclosing return costs one. -/
+theorem count_iff (cap : Nat) : (countedTotal cap).Prepared ↔ 9 ≤ cap := by
+  refine ⟨fun h => h.resources.additional.2.2,fun fits => ?_⟩
+  exact (countedTotal cap).prepare (resources := .derive sourceCosts
+    ⟨⟨trivial,Nat.le_trans (by decide : 8 ≤ 9) fits⟩,trivial,fits⟩)
+
+theorem countedReady : (countedTotal 9).Prepared := (countedTotal 9).prepare
+
+theorem price :
+    (entry.price .computed leafCounts).val = 9 ∧
+    ((CFunc.withInteger _ countedReady).price .computed leafCounts).val = 9 := ⟨rfl,rfl⟩
+
+end Arithmetic
+
 end Stored
 
 end Examples.BodyAdmission.Registry
