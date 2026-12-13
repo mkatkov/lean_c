@@ -243,4 +243,122 @@ theorem bodyReady : fn.scalar.Prepared (CExpr.constantLimits (parameterTypes [p]
 end ThenReadAt
 end PreparedCallStore
 end Heap.Pointer
+
+namespace Heap.WriteThrough
+open Aggregate
+
+/-- The body uses ordinary positional references in its own scope.
+The same dereference occurs on both sides of the memory transition. -/
+abbrev slots (d : ScalarDecl) := [CPointerType d.type,d.type]
+abbrev params (d : ScalarDecl) := CVarScope.cons (CPointerType d.type) (.cons d.type .nil)
+abbrev FunctionRef (scope : List Type) (d : ScalarDecl) :=
+  CVarRef (ScopedDraft scope) (CFunctionType (params d) false d.type)
+
+def location (d : ScalarDecl) : CExpr (ScopedDraft (slots d)) d.type :=
+  .deref (.var ⟨0,rfl⟩)
+
+def value (d : ScalarDecl) : CExpr (ScopedDraft (slots d)) d.type := .var ⟨1,rfl⟩
+
+theorem operations (d : ScalarDecl) :
+    CExpr.SequenceProof (CExpr.constantLimits (slots d))
+      (location d) (storeRhs (value d)) (location d) none :=
+  (CExpr.fixedAssignment (fun _ => ⟨rfl,rfl⟩) (fun _ => ⟨rfl,rfl⟩)).seqConstant
+    (CExpr.fixedResources fun _ => ⟨rfl,rfl⟩)
+
+def time (d : ScalarDecl) := (returnTime (operations d).time).val
+def cells (d : ScalarDecl) (n : Nat) := (operations d).cells.val n + (slots d).length
+def charges (d : ScalarDecl) : SourceCosts := SourceCosts.activation (operations d).charges (slots d).length
+
+/-- The contract of the call is justified by the assignment and the
+second read. Parameter cells stay live through both operations. -/
+theorem activation (d : ScalarDecl) (n : Nat) :
+    CExpr.Usage.Fits (fun t m => ∃ a b,
+      (((location d).assignment (value d) n).seq ((location d).usage n)) a b ∧
+      t = a + 1 ∧ m = b + (slots d).length) (time d n) (cells d n) := by
+  obtain ⟨⟨a,b,run⟩,fits⟩ := (operations d).bounds n
+  refine ⟨⟨_,_,a,b,run,rfl,rfl⟩,?_⟩
+  rintro _ _ ⟨_,_,used,rfl,rfl⟩
+  exact ⟨Nat.add_le_add_right (fits used).1 _,Nat.add_le_add_right (fits used).2 _⟩
+
+variable {d : ScalarDecl}
+    {p : CVarRef (ScopedDraft scope) (CPointerType d.type)}
+    {v : CVarRef (ScopedDraft scope) d.type} {fn : FunctionRef scope d}
+    {heap : I → CHeap scalarTarget} {len : I → Int}
+    {out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩}
+    {cell : ∀ i, Fin (len i).toNat} {contents : I → Contents} {z : I → Int}
+
+def terms (p : CVarRef (ScopedDraft scope) (CPointerType d.type))
+    (v : CVarRef (ScopedDraft scope) d.type) (i : Fin (slots d).length) :
+    @CExpr (ScopedDraft scope) _ ((slots d).get i) ((params d).witnessAt i) :=
+  match i with
+  | ⟨0,_⟩ => (.var p : CExpr (ScopedDraft scope) (CPointerType d.type))
+  | ⟨1,_⟩ => (.var v : CExpr (ScopedDraft scope) d.type)
+
+def call (fn : FunctionRef scope d) (p : CVarRef (ScopedDraft scope) (CPointerType d.type))
+    (v : CVarRef (ScopedDraft scope) d.type) : CExpr (ScopedDraft scope) d.type :=
+  .invoke fn (terms p v) (time d) (cells d)
+
+theorem bounds (fn : FunctionRef scope d) (p : CVarRef (ScopedDraft scope) (CPointerType d.type))
+    (v : CVarRef (ScopedDraft scope) d.type) (n : Nat) :
+    time d n = 7 ∧ cells d n = 2 ∧
+    exprTimeFn (call fn p v) n = 10 ∧ exprMemFn (call fn p v) n = 2 := ⟨rfl,rfl,rfl,rfl⟩
+
+def site (fn : FunctionRef scope d) : CallSite :=
+  ⟨fn.toNat,CFunctionType (params d) false d.type,time d,cells d⟩
+
+/-- Install the derived body price at this slot for any additional source
+resource. Its two operations contain no nested calls. -/
+def prices {R : Type} [CResourceType R] [CResource R] (fn : FunctionRef scope d)
+    (base : SourceCharges R) : SourceCharges R :=
+  {base with invoke := fun slots call =>
+    if call.slot = fn.toNat then charges d base else base.invoke slots call}
+
+theorem priced {R : Type} [CResourceType R] [CResource R] (fn : FunctionRef scope d)
+    (base : SourceCharges R) :
+    charges d (prices fn base) = (prices fn base).invoke scope (site fn) := by
+  change charges d base = if fn.toNat = fn.toNat then charges d base else base.invoke scope (site fn)
+  exact (ite_eq_left rfl).symm
+
+/-- The input selects an existing writable cell. No value is required
+there until the assignment. The source resource model must cover the
+actual body at the selected function slot. -/
+structure Prepared (ctx : ScopedDraft scope) (fn : FunctionRef scope d)
+    (p : CVarRef (ScopedDraft scope) (CPointerType d.type)) (v : CVarRef (ScopedDraft scope) d.type)
+    {heap : I → CHeap scalarTarget} {len : I → Int}
+    (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) (cell : ∀ i, Fin (len i).toNat)
+    (contents : I → Contents) (z : I → Int) : Prop where
+  domain : Nonempty I
+  apart : p.toNat ≠ v.toNat
+  valid : ∀ i, ValidContents (heap i) (contents i)
+  range : ∀ i, scalarRange d.kind (z i)
+  resources : CExpr.ResourceProof ctx (call fn p v)
+  accounted : ctx.coversCall scope (site fn) (charges d)
+
+theorem prepare [Nonempty I] (ctx : ScopedDraft scope) (fn : FunctionRef scope d)
+    (p : CVarRef (ScopedDraft scope) (CPointerType d.type)) (v : CVarRef (ScopedDraft scope) d.type)
+    (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) (cell : ∀ i, Fin (len i).toNat)
+    (valid : ∀ i, ValidContents (heap i) (contents i))
+    (range : ∀ i, scalarRange d.kind (z i)) (apart : p.toNat ≠ v.toNat := by decide)
+    (resources : CExpr.ResourceProof ctx (call fn p v) := by exact sourceResources)
+    (accounted : ctx.coversCall scope (site fn) (charges d) := by exact sourceCosts) :
+    Prepared ctx fn p v out cell contents z :=
+  ⟨inferInstance,apart,valid,range,resources,accounted⟩
+
+theorem prepareConstant [Nonempty I] (fn : FunctionRef scope d)
+    (p : CVarRef (ScopedDraft scope) (CPointerType d.type)) (v : CVarRef (ScopedDraft scope) d.type)
+    (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) (cell : ∀ i, Fin (len i).toNat)
+    (valid : ∀ i, ValidContents (heap i) (contents i))
+    (range : ∀ i, scalarRange d.kind (z i)) (apart : p.toNat ≠ v.toNat := by decide) :
+    Prepared (CExpr.constantLimits scope) fn p v out cell contents z :=
+  ⟨inferInstance,apart,valid,range,CExpr.fixedResources (fun _ => ⟨rfl,rfl⟩),trivial⟩
+
+def Prepared.updated (h : Prepared ctx fn p v out cell contents z) (i : I) : Input d :=
+  ⟨heap i,len i,out i,write (contents i) (out i) (cell i) (z i),(cell i).val,z i,
+    read_write _ _ _ _,h.range i⟩
+
+theorem Prepared.validAfter (h : Prepared ctx fn p v out cell contents z) (i : I) :
+    ValidContents (heap i) (h.updated i).contents :=
+  ValidContents.write (h.valid i) (out i) (cell i) (h.range i)
+
+end Heap.WriteThrough
 end LeanC.Native

@@ -1,4 +1,5 @@
 import Examples.SourcePointers
+import Examples.SourceCall
 import Examples.SourceStore
 import LeanC.CallOffset
 
@@ -284,3 +285,77 @@ theorem stale : ¬ initializedStore.ThenReadAt base handle (fun _ => 0) first le
 end Consume
 
 end Examples.HeapCall
+
+namespace Examples.WriteThrough
+open Examples.NativeHeap Examples.NativeOffset
+
+abbrev scope := [CFunctionType (Heap.WriteThrough.params element) false element.type,
+  CPointerType element.type,element.type]
+
+def fn : Heap.WriteThrough.FunctionRef scope element := ⟨0,rfl⟩
+def pointer : CVarRef (ScopedDraft scope) (CPointerType element.type) := ⟨1,rfl⟩
+def arg : CVarRef (ScopedDraft scope) element.type := ⟨2,rfl⟩
+
+/-- Both the destination position and the U16 input depend on the
+existing array length. The caller supplies the converted value. -/
+def input (n : Input) := convertInt .u16 n.val
+
+abbrev Writes (ctx : ScopedDraft scope) :=
+  Heap.WriteThrough.Prepared ctx fn pointer arg handle index unknown input
+
+abbrev ReadsBack (ctx : ScopedDraft scope) :=
+  CExpr.SequenceProof ctx (Heap.WriteThrough.call fn pointer arg) none (.deref (.var pointer)) none
+
+theorem ready : Writes (CExpr.constantLimits scope) :=
+  Heap.WriteThrough.prepareConstant fn pointer arg handle index
+    (fun _ => Heap.ValidContents.empty _) (fun _ => convert_range _ _)
+
+theorem pair : ReadsBack (CExpr.constantLimits scope) :=
+  ready.resources.seqConstant (CExpr.fixedResources fun _ => ⟨rfl,rfl⟩)
+
+theorem written (i : Input) :
+    Heap.read? (ready.updated i).contents (handle i) (index i).val = some (input i) :=
+  (ready.updated i).read
+
+abbrev cap (work cells : Nat) :=
+  (ScopedDraft.empty scope).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem permitted : Writes (cap 10 2) :=
+  Heap.WriteThrough.prepare _ fn pointer arg handle index ready.valid ready.range
+
+/-- A limit sufficient for the entire call can still reject the caller's
+next operand. These are source judgments, independent of the target. -/
+theorem admitted_iff (work cells : Nat) :
+    (Writes (cap work cells) ∧ ReadsBack (cap work cells)) ↔ 12 ≤ work ∧ 2 ≤ cells := by
+  constructor
+  · exact fun h => h.2.accepted.2 0
+  · rintro ⟨w,c⟩
+    have ok : Writes (cap work cells) := Heap.WriteThrough.prepare _ fn pointer arg handle index
+      ready.valid ready.range ready.apart
+      (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (show 10 ≤ 12 by decide) w,c⟩⟩)
+    exact ⟨ok,ok.resources.seq
+      (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (show 2 ≤ 12 by decide) w,Nat.zero_le _⟩⟩)
+      ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
+
+theorem denied : ¬ ReadsBack (cap 10 2) :=
+  fun h => (by decide : ¬ 12 ≤ 10) ((admitted_iff 10 2).mp ⟨permitted,h⟩).1
+
+open Examples.CopyIndex (countLaw leafCounts)
+
+abbrev counted (limit : Nat) :=
+  (cap 10 2).limiting (Heap.WriteThrough.prices fn leafCounts) countLaw ⟨limit⟩
+
+/-- The extra model counts one assignment, one return and one dispatch.
+The function price and the caller's bound both come from the source. -/
+theorem counted_iff (limit : Nat) : Writes (counted limit) ↔ 3 ≤ limit := by
+  refine ⟨fun h => h.resources.additional.2,fun budget => ?_⟩
+  exact Heap.WriteThrough.prepare _ fn pointer arg handle index ready.valid ready.range ready.apart
+    (.derive permitted.resources.accepted ⟨trivial,budget⟩)
+    ⟨trivial,by rw [← Heap.WriteThrough.priced fn leafCounts]; exact countLaw.refl _⟩
+
+theorem underpriced (limit : Nat) :
+    ¬ Writes ((cap 10 2).limiting leafCounts countLaw ⟨limit⟩) := by
+  intro h
+  exact (by decide : ¬ 2 ≤ 0) h.accounted.2
+
+end Examples.WriteThrough

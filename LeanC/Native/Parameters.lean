@@ -1,11 +1,12 @@
 import LeanC.Native.FrameBudget
-import LeanC.Native.HeapScalar
+import LeanC.Native.StoreResources
+import LeanC.Native.PointerOffset
 
 namespace LeanC.Native.Parameters
 open LeanC.Native.Aggregate LeanC.Native.Resource LeanC.Clight
 open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
-open CompCert4Lean.Common.AST (ident cc_default)
+open CompCert4Lean.Common.AST (ident cc_default Mptr)
 open CompCert4Lean.Common.Events (trace E0)
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Common.Memtype
@@ -15,17 +16,46 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-/-- A scalar actual value paired with its destination in the frame.
-Floating values use IEEE bits, including NaN payloads. -/
-structure Binding where
-  id : ident
-  decl : ScalarDecl
-  value : Int
-  valid : scalarRange decl.kind value
+/-- Actuals keep their typed representation until binding. A pointer
+retains block identity and offset, including when stored in a local. -/
+inductive Binding where
+  | mk (id : ident) (decl : ScalarDecl) (value : Int) (valid : scalarRange decl.kind value)
+  | pointer (id : ident) (decl : ScalarDecl) (b : block) (ofs : ptrofs)
 
-def Binding.type (p : Binding) := scalarExprType p.decl
-def Binding.datum (p : Binding) := scalarDatum p.decl.kind p.value
-def Binding.chunk (p : Binding) := scalarChunk p.decl.kind
+def Binding.id : Binding → ident
+  | .mk i .. | .pointer i .. => i
+
+def Binding.type : Binding → Ctypes.type
+  | .mk _ d .. => scalarExprType d
+  | .pointer _ d .. => Heap.ptrType d
+
+def Binding.datum : Binding → val
+  | .mk _ d z _ => scalarDatum d.kind z
+  | .pointer _ _ b ofs => .Vptr b ofs
+
+def Binding.chunk : Binding → CompCert4Lean.Common.AST.memory_chunk
+  | .mk _ d .. => scalarChunk d.kind
+  | .pointer .. => Mptr
+
+theorem Binding.mode (a : Binding) (g : genv) :
+    Ctypes.access_mode a.type = .By_value a.chunk := by
+  cases a with
+  | mk _ d => exact (Heap.layout_exact g.genv_cenv d).2.2.2.1
+  | pointer => rfl
+
+theorem Binding.size (a : Binding) (g : genv) :
+    intOfZ (Ctypes.sizeof g.genv_cenv a.type) = intOfZ (size_chunk a.chunk) := by
+  cases a with
+  | mk _ d =>
+    have layout := Heap.layout_exact g.genv_cenv d
+    exact layout.1.trans layout.2.2.1.symm
+  | pointer => rfl
+
+theorem Binding.roundtrip (a : Binding) : Val.load_result a.chunk a.datum = a.datum := by
+  cases a with
+  | mk _ _ _ h => exact scalar_roundtrip h
+  | pointer => rfl
+
 def formals (ps : List Binding) := ps.map fun p => (p.id,p.type)
 def actuals (ps : List Binding) := ps.map Binding.datum
 
@@ -49,7 +79,7 @@ def WritableSlots (e : env) (m : mem) (ps : List Binding) :=
 private theorem assign_iff (a : Binding) (g : genv) (b : block) (last : mem) :
     assign_loc g.genv_cenv a.type m b Ptrofs.zero .Full a.datum last ↔
     Mem.store a.chunk m b .Z0 a.datum = some last := by
-  have mode := (Heap.layout_exact g.genv_cenv a.decl).2.2.2.1
+  have mode := (a.mode g)
   constructor
   · intro h
     generalize a.datum = v at h ⊢
@@ -61,7 +91,7 @@ private theorem assign_iff (a : Binding) (g : genv) (b : block) (last : mem) :
   · intro h
     exact .assign_loc_value _ _ _ mode h
 
-/-- Bind scalars in declaration order. Later writes must leave the
+/-- Bind parameters in declaration order. Later writes must leave the
 values of all earlier parameters intact. -/
 theorem bind (unique : (ps.map Binding.id).Nodup) (apart : Separate e)
     (writable : WritableSlots e m ps) (g : genv) : ∃ next, Bound g e ps m next := by
@@ -110,14 +140,14 @@ theorem bind (unique : (ps.map Binding.id).Nodup) (apart : Separate e)
           exact absent (List.mem_map.mpr ⟨p,hp,apart _ _ _ _ _ lookup found⟩)
         refine ⟨_,found,Mem.load_unchanged_on _ _ _ _ _ _ _ unchanged (fun _ _ => rfl) ?_⟩
         rw [Mem.load_store_same _ _ _ _ _ _ store]
-        exact congrArg some (scalar_roundtrip a.valid)
+        exact congrArg some a.roundtrip
 
 
 theorem Bound.read (init : Bound g e ps m next) {a : Binding} (member : a ∈ ps) (le : temp_env) :
     ExactValue g e le next (localPlace a.id a.type) a.datum := by
   obtain ⟨_,lookup,load⟩ := init.reads _ member
   exact read_exact (exact_local _ _ _ _ lookup)
-    (.deref_loc_value _ _ (Heap.layout_exact g.genv_cenv a.decl).2.2.2.1 load)
+    (.deref_loc_value _ _ (a.mode g) load)
 
 theorem Bound.no_growth (init : Bound g e ps m next) : Extra m next 0 := by
   intro bytes unique all
@@ -149,14 +179,12 @@ theorem writable (alloc : alloc_variables g empty_env initial (formals ps) e m)
   refine ⟨_,found,?_,Static.divisible (Int.dvd_zero _)⟩
   intro off inside
   apply (range off _ _).mpr
-  have layout := Heap.layout_exact g.genv_cenv a.decl
-  change 0 ≤ intOfZ off ∧ intOfZ off < intOfZ (ZArith.BinInt.Z.add .Z0 (size_chunk (scalarChunk a.decl.kind))) at inside
+  change 0 ≤ intOfZ off ∧ intOfZ off < intOfZ (ZArith.BinInt.Z.add .Z0 (size_chunk a.chunk)) at inside
   rw [Layout.plus,show intOfZ .Z0 = 0 from rfl,Int.zero_add] at inside
-  unfold Binding.type
-  rw [layout.1,← layout.2.2.1]
+  rw [a.size g]
   exact inside
 
-/-- An initialized scalar parameter frame and its release. The body
+/-- An initialized parameter frame and its release. The body
 may read every parameter directly. The exit here is for a body with
 no intervening memory changes. -/
 structure Frame (g : genv) (ps : List Binding) (initial : mem) (e : env) (m next after : mem) : Prop where
@@ -180,10 +208,9 @@ theorem Frame.space (h : Frame g ps initial e m next after) :
   ⟨(Extra.frame h.alloc).trans h.bound.no_growth,
     Extra.released h.alloc (by rw [names]; exact h.unique) h.bound.no_growth h.free⟩
 
-theorem Frame.preserves (h : Frame g ps initial e m next after) :
-    Mem.unchanged_on (fun b _ => Mem.valid_block initial b) initial after := by
+theorem Frame.entry_preserves (h : Frame g ps initial e m next after) :
+    Mem.unchanged_on (fun b _ => Mem.valid_block initial b) initial next := by
   have unique : ((formals ps).map Prod.fst).Nodup := by rw [names]; exact h.unique
-  apply Mem.unchanged_on_trans _ _ next _ _ (frame_release_unchanged h.alloc unique h.free)
   apply Mem.unchanged_on_trans _ _ m _ (Static.preserves_entry h.alloc _) _
   apply h.bound.preserves
   intro a _ b found _
@@ -191,13 +218,48 @@ theorem Frame.preserves (h : Frame g ps initial e m next after) :
   exact frame_fresh initial n
 
 
+theorem Frame.preserves (h : Frame g ps initial e m next after) :
+    Mem.unchanged_on (fun b _ => Mem.valid_block initial b) initial after :=
+  Mem.unchanged_on_trans _ _ next _ h.entry_preserves
+    (frame_release_unchanged h.alloc (by rw [names]; exact h.unique) h.free)
+
+/-- An update to an object that existed at entry cannot overwrite a
+parameter slot. This includes the local copy of the pointer itself. -/
+theorem Frame.read_after_store (h : Frame g ps initial e m next after)
+    {chunk b off v changed} (old : Mem.valid_block initial b)
+    (store : Mem.store chunk next b off v = some changed)
+    {a : Binding} (member : a ∈ ps) (le : temp_env) :
+    ExactValue g e le changed (localPlace a.id a.type) a.datum := by
+  obtain ⟨loc,lookup,load⟩ := h.bound.reads _ member
+  obtain ⟨n,_,rfl⟩ := allocated_index h.alloc (by rw [names]; exact h.unique) lookup
+  refine read_exact (exact_local _ _ _ _ lookup) (.deref_loc_value _ _ (a.mode g) ?_)
+  change Mem.load a.chunk changed (frameBlock initial.nextblock n) .Z0 = some a.datum
+  erw [Mem.load_store_other _ _ _ _ _ _ store _ _ _ (.inl ?_)]
+  · exact load
+  · rintro rfl
+    exact frame_fresh initial n old
+
+/-- Release the actual modified memory. No temporary byte remains
+live and release preserves every block present at call entry. -/
+theorem Frame.release_store (h : Frame g ps initial e m next after)
+    {chunk b off v changed} (store : Mem.store chunk next b off v = some changed) :
+    ∃ final, Mem.free_list changed (blocks_of_env g e) = some final ∧
+      Extra initial changed (frameBytes g (formals ps)) ∧ Extra initial final 0 ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final := by
+  have unique : ((formals ps).map Prod.fst).Nodup := by rw [names]; exact h.unique
+  obtain ⟨final,free⟩ := initialized_frame_releases (initialized := changed) h.alloc unique
+    (fun _ _ p => Mem.perm_store_1 _ _ _ _ _ _ store _ _ _ _ ((h.bound.permission _ _ _ _).mpr p))
+  have kept : Extra m changed 0 := h.bound.no_growth.trans (Extra.store store)
+  exact ⟨_, free, (Extra.frame h.alloc).trans kept, Extra.released h.alloc unique kept free,
+    frame_release_unchanged h.alloc unique free⟩
+
 /-- A scalar parameter is initialized at its declared type. An integer
 uses the range proof supplied at construction. A float stores its bits
 without any arithmetic conversion. -/
 def Binding.input (id : ident) : (d : ScalarDecl) → d.Input → Binding
-  | .integer k, x => ⟨id,.integer k,x.val,x.property⟩
-  | .floating fmt, bits => ⟨id,.floating fmt,bits.toNat,by
-      cases fmt <;> exact ⟨Int.natCast_nonneg _,Int.ofNat_lt.mpr bits.isLt⟩⟩
+  | .integer k, x => .mk id (.integer k) x.val x.property
+  | .floating fmt, bits => .mk id (.floating fmt) bits.toNat (by
+      cases fmt <;> exact ⟨Int.natCast_nonneg _,Int.ofNat_lt.mpr bits.isLt⟩)
 
 theorem Binding.input_formal (id : ident) (d : ScalarDecl) (v : d.Input) :
     ((input id d v).id,(input id d v).type) = (id,scalarExprType d) := by

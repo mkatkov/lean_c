@@ -46,11 +46,20 @@ theorem released (t u a b : Nat) :
   rw [show 1 + (t + (1 + u)) = t + u + 2 by omega]
   simp only [Nat.zero_add,Nat.zero_max]
 
+/-- Dispatch and resumption cost one transition apiece. The body
+releases all frame storage before resumption. -/
+theorem invocationReleased (steps peak : Nat) :
+    invocationCost standard oneStepCosts
+      (Resource.costs ⟨fun _ => steps⟩ ⟨fun _ => peak⟩ CResource.zero) =
+    Resource.costs ⟨fun _ => steps + 2⟩ ⟨fun _ => peak⟩ CResource.zero := by
+  change Resource.costs ⟨fun _ => 1 + (steps + 1)⟩
+    ⟨fun _ => max 0 (0 + max peak (0 + 0))⟩ CResource.zero = _
+  rw [show 1 + (steps + 1) = steps + 2 by omega]
+  simp only [Nat.zero_add,Nat.zero_max,Nat.max_zero]
+
 theorem invokeBounds (k : IntKind) : invocationCost standard oneStepCosts (costsFor (parameterBytes [k])) =
     Resource.costs ⟨fun _ => 4⟩ ⟨fun _ => bytes k⟩ CResource.zero := by
-  change Resource.costs ⟨fun _ => 4⟩
-    ⟨fun _ => max 0 (0 + max (bytes k + 0) (0 + 0))⟩ CResource.zero = _
-  simp only [Nat.zero_add,Nat.zero_max,Nat.max_zero,Nat.add_zero]
+  exact invocationReleased 2 (bytes k)
 
 theorem formal_types (vals : ParamValues ks) (start : Nat) :
     formals (bindingsFor vals start) = localsFor ks start := by
@@ -513,13 +522,13 @@ This witnesses callee resolution, independently of an enclosing main. -/
 def functionImage (fn : function) (id : ident) (layouts : program) : program :=
   { layouts with prog_defs := [(id,.Gfun (.Internal fn))], prog_public := [id], prog_main := id }
 
-private theorem function_resolves {fn : function} {args : List Ctypes.type} {ret : Ctypes.type}
+theorem function_resolves {fn : function} {args : List Ctypes.type} {ret : Ctypes.type}
     (sig : type_of_fundef (.Internal fn) = .Tfunction args ret cc_default)
     {id : ident} (layouts : program) {e : env} (visible : PTree.get id e = none) :
     Resolves (globalenv (functionImage fn id layouts)) e id (.Internal fn) args ret :=
   ⟨sig,visible,tempId 0,PTree.gss id (tempId 0) (PTree.empty ident),rfl⟩
 
-private theorem function_initialized (fn : function) (id : ident) (layouts : program) :
+theorem function_initialized (fn : function) (id : ident) (layouts : program) :
     ∃ m, Genv.init_mem (Static.image (functionImage fn id layouts)) = some m := by
   apply Static.init_exists
   intro key v here

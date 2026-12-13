@@ -47,6 +47,8 @@ A slot identifies a declaration in its scope. A position in an argument list ide
 
 Memory has its own composition rule. Reusable temporary storage can take a maximum. When an earlier operand keeps storage live, include that storage while evaluating the next operand. Distinguish the peak from the amount still live at exit. A fixed-size access can reach a large allocation.
 
+A call can establish a fact needed by a later operand. [The pointer example](clight.md#a-callee-that-writes-through-a-pointer) permits an initially unknown cell. The callee establishes its value, and the second argument reads it. Requiring the value on entry would exclude first initialization. Allowing the second argument to use the old contents would be unsound. Keep the state change and the source budget for both operands in the construction. The [frame proof](../LeanC/Native/Parameters.lean#L228) then explains why the actual store survives return.
+
 ### What a constant-time requirement means
 
 For a fixed expression built entirely from constant-cost operations, the number of operations is bounded independently of input size. LeanC should prove this automatically. The size of the expression itself can affect the constant. A loop-free function can call a function with a linear contract or make an external call with unknown cost. Neither is sufficient evidence for an `O(1)` time requirement. A loop with a fixed bound can still be constant time. Complexity and data-independent timing for security are different properties.

@@ -38,17 +38,20 @@ theorem norepet {ids : List ident} (h : ids.Nodup) :
 
 /-- The function depends on the declarations alone. Runtime values enter
 only through the frame proof. -/
+def functionBody (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body : statement) : function :=
+  { Main.returning ty [] body with fn_params := params }
+
 def returnExpr (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body : expr) : function :=
-  { Main.returning ty [] (.Sreturn (some body)) with fn_params := params }
+  functionBody params ty (.Sreturn (some body))
 
 def returning (ps : List Binding) (ty : Ctypes.type) (body : expr) : function :=
   returnExpr (formals ps) ty body
 
-theorem Frame.enter (h : Frame g ps initial e m next after)
-    (ty : Ctypes.type) (body : expr) (xi : ExternalCalls) (k : cont) tr last :
-    let f := returning ps ty body
+theorem Frame.enterBody (h : Frame g ps initial e m next after)
+    (ty : Ctypes.type) (body : statement) (xi : ExternalCalls) (k : cont) tr last :
+    let f := functionBody (formals ps) ty body
     step1 xi g (.Callstate (.Internal f) (actuals ps) k initial) tr last ↔
-      tr = E0 ∧ last = .State f (.Sreturn (some body)) k e (create_undef_temps []) next := by
+      tr = E0 ∧ last = .State f body k e (create_undef_temps []) next := by
   intro f
   constructor
   · intro run
@@ -65,17 +68,25 @@ theorem Frame.enter (h : Frame g ps initial e m next after)
   · rintro ⟨rfl,rfl⟩
     refine .step_internal_function _ _ _ _ _ _ _ (.intro m ?_ ?_ ((h.bound.exact _).mpr rfl) rfl)
     · apply norepet
-      simpa [var_names,f,returning,returnExpr,Main.returning,names] using h.unique
+      simpa [var_names,f,functionBody,Main.returning,names] using h.unique
     · change alloc_variables g empty_env initial (formals ps ++ []) e m
       rw [List.append_nil]
       exact h.alloc
 
-theorem Frame.exit {ty : Ctypes.type} {body : expr} {v out : val}
-    (h : Frame g ps initial e m next after)
+theorem Frame.enter (h : Frame g ps initial e m next after)
+    (ty : Ctypes.type) (body : expr) (xi : ExternalCalls) (k : cont) tr last :
+    let f := returning ps ty body
+    step1 xi g (.Callstate (.Internal f) (actuals ps) k initial) tr last ↔
+      tr = E0 ∧ last = .State f (.Sreturn (some body)) k e (create_undef_temps []) next :=
+  h.enterBody ty (.Sreturn (some body)) xi k tr last
+
+theorem exitBody {ty : Ctypes.type} {body : expr} {v out : val}
+    {action : statement} (params : List (ident × Ctypes.type))
+    (release : Mem.free_list next (blocks_of_env g e) = some after)
     (read : ExactValue g e (create_undef_temps []) next body v)
     (converted : Cop.sem_cast v (typeof body) ty next = some out)
     (xi : ExternalCalls) (k : cont) tr last :
-    step1 xi g (.State (returning ps ty body) (.Sreturn (some body)) k e (create_undef_temps []) next) tr last ↔
+    step1 xi g (.State (functionBody params ty action) (.Sreturn (some body)) k e (create_undef_temps []) next) tr last ↔
       tr = E0 ∧ last = .Returnstate out (call_cont k) after := by
   constructor
   · intro run
@@ -84,16 +95,33 @@ theorem Frame.exit {ty : Ctypes.type} {body : expr} {v out : val}
     | step_return_1 _ _ _ _ _ _ _ _ _ eval cast free =>
       cases (read _).mp eval
       cases Option.some.inj (converted.symm.trans cast)
-      cases Option.some.inj (h.free.symm.trans free)
+      cases Option.some.inj (release.symm.trans free)
       exact ⟨rfl,rfl⟩
   · rintro ⟨rfl,rfl⟩
-    exact .step_return_1 _ _ _ _ _ _ _ _ _ ((read _).mpr rfl) converted h.free
+    exact .step_return_1 _ _ _ _ _ _ _ _ _ ((read _).mpr rfl) converted release
+
+theorem Frame.exit {ty : Ctypes.type} {body : expr} {v out : val}
+    (h : Frame g ps initial e m next after)
+    (read : ExactValue g e (create_undef_temps []) next body v)
+    (converted : Cop.sem_cast v (typeof body) ty next = some out)
+    (xi : ExternalCalls) (k : cont) tr last :
+    step1 xi g (.State (returning ps ty body) (.Sreturn (some body)) k e (create_undef_temps []) next) tr last ↔
+      tr = E0 ∧ last = .Returnstate out (call_cont k) after :=
+  exitBody (action := .Sreturn (some body)) (formals ps) h.free read converted xi k tr last
 
 def costsFor (bytes : Nat) := costs ⟨fun _ => 2⟩ ⟨fun _ => bytes⟩ CResource.zero
 
 def frameHistory (bytes : Nat) : Evidence := fun _ s xs last =>
   events xs = E0 ∧ xs.length = 2 ∧ Budget s xs last 2 bytes 0 ∧
     Mem.unchanged_on (fun b _ => Mem.valid_block (memoryOf s) b) (memoryOf s) (memoryOf last)
+
+private theorem advance {xi : ExternalCalls} {s t : state} {P : History → state → Prop}
+    (edge : ∀ tr last, step1 xi g s tr last ↔ tr = E0 ∧ last = t)
+    (rest : Total xi g t (fun xs last => P ((E0,t) :: xs) last)) : Total xi g s P := by
+  refine .step ⟨_,_,(edge _ _).mpr ⟨rfl,rfl⟩⟩ ?_
+  intro tr last step
+  obtain ⟨rfl,rfl⟩ := (edge _ _).mp step
+  exact rest
 
 /-- The actual Clight frame is allocated and initialized on entry,
 then freed by return. A context resource sees both transitions and
@@ -118,12 +146,8 @@ theorem Frame.returns {scope : List Type} {ctx : ScopedDraft scope} {extras : Ru
     have enter := h.enter ty body xi k
     have exit := h.exit read converted xi k
     simp only [contEq] at exit
-    refine .step ⟨_,_,(enter _ _).mpr ⟨rfl,rfl⟩⟩ ?_
-    intro tr middle step
-    obtain ⟨rfl,rfl⟩ := (enter _ _).mp step
-    refine .step ⟨_,_,(exit _ _).mpr ⟨rfl,rfl⟩⟩ ?_
-    intro tr last edge
-    obtain ⟨rfl,rfl⟩ := (exit _ _).mp edge
+    apply advance enter
+    apply advance exit
     have budget : Budget start [(E0,mid),(E0,stop)] stop 2 bytes 0 := by
       obtain ⟨peak,freed⟩ := h.space
       rw [amount] at peak
@@ -138,6 +162,77 @@ theorem Frame.returns {scope : List Type} {ctx : ScopedDraft scope} {extras : Ru
     run (fun _ _ h => h.2))
   exact fun _ _ h => ⟨h.1.1,h.2⟩
 
+
+
+/-- Five silent transitions through a single store and a return.
+The third transition stores into memory, between entry and release. -/
+def storeFrameHistory (bytes : Nat) : Evidence := fun _ s xs last =>
+  Budget s xs last 5 bytes 0 ∧ ∃ a b c d chunk loc off value,
+    xs = [(E0,a),(E0,b),(E0,c),(E0,d),(E0,last)] ∧
+    Mem.unchanged_on (fun p _ => Mem.valid_block (memoryOf s) p) (memoryOf s) (memoryOf b) ∧
+    Mem.store chunk (memoryOf b) loc off value = some (memoryOf c) ∧
+    Mem.unchanged_on (fun p _ => Mem.valid_block (memoryOf s) p) (memoryOf c) (memoryOf last)
+
+def storeFrameCosts (bytes : Nat) := costs ⟨fun _ => 5⟩ ⟨fun _ => bytes⟩ CResource.zero
+
+/-- The return expression sees the actual store. The same frame allocation,
+binding and return rules serve pure and writing callees. -/
+theorem Frame.storeReturns {scope : List Type} {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
+    {ty : Ctypes.type} {action : statement} {body : expr} {v out : val} {bytes : Nat}
+    {post : ReturnPost} {chunk b off x changed}
+    [Supports (storeFrameHistory bytes) extras ctx.store]
+    (h : Frame g ps initial e m next after) (amount : frameBytes g (formals ps) = bytes)
+    (store : Mem.store chunk next b off x = some changed)
+    (read : ExactValue g e (create_undef_temps []) changed body v)
+    (converted : Cop.sem_cast v (typeof body) ty changed = some out)
+    (result : ∀ final, Mem.unchanged_on (fun p _ => Mem.valid_block initial p) changed final →
+      post E0 out final) (size : Nat) (xi : ExternalCalls)
+    (assign : ∀ f k tr t, step1 xi g (.State f action k e (create_undef_temps []) next) tr t ↔
+      tr = E0 ∧ t = .State f .Sskip k e (create_undef_temps []) changed) :
+    Returns (required extras) (withExtras (storeFrameCosts bytes) ctx.store) size xi g
+      (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some body)))))
+      (actuals ps) initial post := by
+  intro k contEq
+  obtain ⟨final,free,updated,freed,preserved⟩ := h.release_store store
+  rw [amount] at updated
+  let ret := statement.Sreturn (some body)
+  let seq := statement.Ssequence action ret
+  let f := functionBody (formals ps) ty seq
+  let le := create_undef_temps []
+  let start := state.Callstate (.Internal f) (actuals ps) k initial
+  let entry := state.State f seq k e le next
+  let before := state.State f action (.Kseq ret k) e le next
+  let written := state.State f .Sskip (.Kseq ret k) e le changed
+  let returning := state.State f ret k e le changed
+  let stop := state.Returnstate out k final
+  let P := fun xs last => (∃ v after, last = state.Returnstate v k after ∧ post (events xs) v after) ∧
+    storeFrameHistory bytes size start xs last
+  have run : standard.Guarantees (storeFrameCosts bytes) size xi g start P := by
+    have exit := exitBody (action := seq) (formals ps) free read converted xi k
+    simp only [contEq] at exit
+    apply advance (h.enterBody ty seq xi k)
+    apply advance (Main.begin_sequence xi g f action ret k e le next)
+    apply advance (assign f (.Kseq ret k))
+    apply advance (Main.resume_sequence xi g f ret k e le changed)
+    apply advance exit
+    have peak := h.space.1
+    rw [amount] at peak
+    have budget : Budget start [(E0,entry),(E0,before),(E0,written),(E0,returning),(E0,stop)]
+        stop 5 bytes 0 := by
+      refine ⟨Nat.le_refl _,?_,freed⟩
+      intro item here
+      simp only [List.mem_cons,List.not_mem_nil,or_false] at here
+      rcases here with rfl|rfl|rfl|rfl|rfl
+      · exact peak
+      · exact peak
+      · exact updated
+      · exact updated
+      · exact fun ys nodup all => Nat.le_trans (freed ys nodup all) (Nat.zero_le _)
+    exact .done ⟨⟨⟨_,_,rfl,result final preserved⟩,budget,entry,before,written,returning,_,_,_,_,rfl,h.entry_preserves,
+      store,preserved⟩,standard_iff.mpr budget⟩
+  apply Total.weaken (include_history (ctx := ctx) (extras := extras) (storeFrameHistory bytes)
+    run (fun _ _ h => h.2))
+  exact fun _ _ h => ⟨h.1.1,h.2⟩
 
 theorem scalar_signature {K : Type} (decl : K → ScalarDecl) (ks : List K)
     (d : ScalarDecl) (code : expr) :

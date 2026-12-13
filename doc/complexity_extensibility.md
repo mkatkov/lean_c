@@ -226,6 +226,22 @@ For [the guarded sum](clight.md#calls-in-guards-and-branches), the [source path 
 
 [A cap of three](../Examples/SourcePackedCall.lean#L191) admits either assignment in the first row on its own and excludes their sequence. For the second row, [construction](../Examples/SourcePackedCall.lean#L210) succeeds at the displayed bounds. [`required`](../Examples/SourcePackedCall.lean#L218) excludes any smaller allowance in this model. The [Clight theorem](clight.md#writing-a-packed-field) separately bounds transitions and live bytes.
 
+### Charging a call that writes through a pointer
+
+The [source constructor](../LeanC/CallStore.lean#L262) uses the existing sequence rule for an assignment and a read. It derives the activation from that sequence. Both parameters stay live until return. The input heap already exists and the assignment creates no new allocation.
+
+| Operation | Additional work | Running total | Peak additional cells so far |
+|---|---:|---:|---:|
+| Read the two caller variables | 2 | 2 | 0 |
+| Dispatch | 1 | 3 | 0 |
+| Evaluate the destination, read the value and store | 4 | 7 | 2 |
+| Read through the pointer again and return | 3 | 10 | 2 |
+| Read again in the caller | 2 | 12 | 2 |
+
+[`activation`](../LeanC/CallStore.lean#L274) bounds source usage and [`bounds`](../LeanC/CallStore.lean#L301) computes the projections for any supported scalar declaration. The [U16 example](../Examples/SourceCallStore.lean#L328) proves an equivalence for arbitrary caps. The combined construction exists exactly when work is at least 12 and storage at least two cells. A cap of ten permits the call alone. The cost of preparing the caller’s inputs belongs to the enclosing computation.
+
+[Additional resources](../LeanC/CallStore.lean#L311) derive the price of the selected slot from the same assignment, read and return. [`counted_iff`](../Examples/SourceCallStore.lean#L350) uses a resource that counts stores, returns and dispatches. Three units suffice and are necessary. Pricing the body at zero fails `coversCall` even with an arbitrarily generous outer limit. [The generated call](../Examples/NativeCallStore.lean#L163) is identical under the additional requirement. [Clight transitions and frame bytes](clight.md#a-callee-that-writes-through-a-pointer) are proved separately.
+
 ### Charging a load inside a call
 
 [`SequenceProof.admission`](../LeanC/OperationSequence.lean#L41) exposes `time`, `cells` and `charges` for the original two operations. A client can inspect these directly. For a store followed by a call on a read, the first charge includes the destination, the right operand and the store. The second charge includes the read as the argument. A separate charge for an intermediate reload would count it twice.
@@ -238,12 +254,12 @@ For [the guarded sum](clight.md#calls-in-guards-and-branches), the [source path 
 | Same write and read with a U64 identity consumer | 16 | 1 | 5 in total |
 | [Store in the nested record and call on the separate field](../Examples/SourcePackedCall.lean#L399) | 21 | 1 | 5 in total |
 | [Store call results in both records](../Examples/SourcePackedCall.lean#L437) | 23 | 1 | 6 in total |
-| [Write through a computed pointer, read the element and return it](../Examples/SourceCallStore.lean#L181) | 29 | 1 | None selected |
+| [Write through a computed pointer, read the element and return it](../Examples/SourceCallStore.lean#L182) | 29 | 1 | None selected |
 | Same heap access with a second negation | 31 | 1 | None selected |
-| [Step back to write, step forward to read and negate again](../Examples/SourceCallStore.lean#L255) | 31 | 1 | None selected |
-| [Use the same write, read the first element and return it](../Examples/SourceCallStore.lean#L265) | 23 | 1 | None selected |
+| [Step back to write, step forward to read and negate again](../Examples/SourceCallStore.lean#L256) | 31 | 1 | None selected |
+| [Use the same write, read the first element and return it](../Examples/SourceCallStore.lean#L266) | 23 | 1 | None selected |
 
-[Smaller caps](../Examples/SourcePackedCall.lean#L317) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L325) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L194) for repeated negation, including both evaluations of the pointer. The first-element variant saves six units relative to the 29-unit identity case because the read needs only the base pointer. [Admission requires at least 23 units and one cell](../Examples/SourceCallStore.lean#L269) even on inputs where the two paths reach the same cell. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
+[Smaller caps](../Examples/SourcePackedCall.lean#L317) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L325) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L195) for repeated negation, including both evaluations of the pointer. The first-element variant saves six units relative to the 29-unit identity case because the read needs only the base pointer. [Admission requires at least 23 units and one cell](../Examples/SourceCallStore.lean#L270) even on inputs where the two paths reach the same cell. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
 
 For [the two nested paths](clight.md#packed-fields-in-separate-storage-units), the first invocation and store cost 12 work units. The second invocation costs nine when it consumes a field read. [Lean rules out every smaller cap](../Examples/SourcePackedCall.lean#L404) for work, cells or the additional count. One store, two dispatches and two returns contribute five to that count. The second store variant has another assignment. The live parameter cell is reused. The existing object belongs to the caller’s entry state. [The Clight statement](../Examples/NativePackedCall.lean#L227) is identical under the finite limits and the constant growth requirements.
 

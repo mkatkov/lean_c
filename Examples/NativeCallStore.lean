@@ -152,3 +152,32 @@ theorem first_result (i : Input) :
 end Consume
 
 end Examples.HeapCall
+
+namespace Examples.WriteThrough
+open Examples.NativeHeap Examples.NativeOffset
+
+def call := (ready.covered .nil size).deliver
+def result := ready.storeReload .nil pair
+
+/-- Adding an observation requirement changes only the admission proof. -/
+theorem identical : (((counted_iff 3).mpr (by decide)).covered .nil size).deliver.val = call.val :=
+  rfl
+
+theorem return_and_reload (i : Input) :
+    ∃ g e le m, ready.entry ready.blocks i Main.noProviders g e le m ∧
+      ∀ (xi : ExternalCalls) (f : function) (k : cont),
+        let start := state.State f result.val k e le m
+        Total xi g start fun xs last =>
+          (∃ output after, last = .State f .Sskip k e output after ∧
+            Heap.Initialized (ready.blocks i) after (handle i) (index i) (input i) ∧
+            (PTree.get (tempId scope.length) output).bind (readBack element.kind) = some (input i) ∧
+            (PTree.get (tempId (scope.length+1)) output).bind (readBack element.kind) = some (input i)) ∧
+          events xs = E0 ∧ Budget start xs last 10 10 0 := by
+  obtain ⟨_,g,e,le,m,entry⟩ := result.property.2.1.initialized i
+  refine ⟨g,e,le,m,entry,?_⟩
+  intro xi f k start
+  apply Total.weaken (ready.run .nil pair i xi g f k e le m entry)
+  rintro xs last ⟨⟨_,_,done,effect,_,held,got⟩,silent,budget,_⟩
+  exact ⟨⟨_,_,done,effect.initialized,held,got⟩,silent,budget⟩
+
+end Examples.WriteThrough
