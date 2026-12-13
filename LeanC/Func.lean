@@ -454,10 +454,10 @@ No data slot or parameter is silently assumed to be initialized. -/
 inductive CExpr.ComputesScalar : {globals : List Type} → (ctx : ScopedDraft globals) → {I : Type v} →
     (d : ScalarDecl) → (I → d.Value) → CExpr (ScopedDraft globals) d.type →
       Type (max 2 (v+1)) where
-  | pure {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
-      {k : IntKind} {x : I → Int}
-      (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x) :
-      ComputesScalar ctx (.integer (.fixed k)) x a.term.expr
+  | scalar {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {d : ScalarDecl} {x : I → d.Value}
+      (a : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) d x) :
+      ComputesScalar ctx d x a.term.expr
   | call {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
       {n dt dm} {cost : SourceCosts} (path : body.Chain n dt dm (@cost))
@@ -495,6 +495,11 @@ inductive CExpr.ComputesScalar : {globals : List Type} → (ctx : ScopedDraft gl
       (arg : ComputesScalar ctx (.floating fmt) x a) {z : I → Int}
       (defined : ∀ i, FloatModel.floatToInt fmt dst (x i) = some (z i)) :
       ComputesScalar ctx (.integer (.fixed dst)) z (.cast a (.floatToInteger fmt dst.size dst.signed))
+  | toFloat {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {k : IntegerDecl} {x : I → Int} {a} (dst : BinaryFloatFormat)
+      (arg : ComputesScalar ctx (.integer k) x a) :
+      ComputesScalar ctx (.floating dst) (fun i => integerObservation dst (x i))
+        (.cast a (FloatTerm.castWitness k dst))
   | floatCast {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {fmt} {x : I → FloatObservation} {a} (dst : BinaryFloatFormat)
       (arg : ComputesScalar ctx (.floating fmt) x a) :
@@ -553,6 +558,17 @@ section
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
     {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
 
+/-- The original integer interface uses the general checked scalar leaf. -/
+abbrev pure (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x) :
+    ComputesInt ctx k x a.term.expr :=
+  scalar a.scalar
+
+/-- Reuse the checked bit-pattern literal at its exact format. -/
+def literal {fmt : BinaryFloatFormat} (v : FloatLiteral fmt) :
+    ComputesScalar ctx (.floating fmt) (fun _ : I => .bitPattern v.bits.toNat)
+      (v.expr (ScopedDraft globals)) :=
+  scalar v.checked.scalar
+
 /-- Apply the usual arithmetic conversions in the arms, so only the
 selected conversion executes. The result has the promoted common kind. -/
 def select {l r} {y : {i // x i ≠ 0} → Int} {z : {i // x i = 0} → Int} {a b}
@@ -589,7 +605,7 @@ The agreement with the original expression under registry pricing is
 proved in Program. -/
 def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e} (proof : ComputesScalar ctx d x e) : SourceCosts := fun prices =>
   match proof with
-  | @ComputesScalar.pure _ _ _ _k _ a => a.term.expr.operationCharges none prices
+  | @ComputesScalar.scalar _ _ _ _d _ a => a.term.expr.operationCharges none prices
   | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ cost _ _kind _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ =>
     CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
@@ -598,6 +614,8 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} 
       (CResource.seqCombine
         (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length prices)
         prices.dispatch)
+  | @ComputesScalar.toFloat _ _ _ k _ a dst arg =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (FloatTerm.castWitness k dst)))
   | @ComputesScalar.fromFloat _ _ _ fmt _ a dst arg _ _ =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.floatToInteger fmt dst.size dst.signed)))
   | @ComputesScalar.floatCast _ _ _ fmt _ a dst arg =>
@@ -644,7 +662,7 @@ caller’s resource models. Recurse in the callee's own context as well.
 Direct calls carry this evidence in their constructor. -/
 def Accounted (proof : ComputesScalar ctx d value term) : Prop := by
   induction proof with
-  | pure | call => exact True
+  | scalar | call => exact True
   | @stored scope caller _ _ _ _ j _ term callee _ _ ref paid =>
     exact paid ∧ caller.coversCall scope
       ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false j.type,
@@ -654,7 +672,7 @@ def Accounted (proof : ComputesScalar ctx d value term) : Prop := by
       ⟨ref.toNat,CFunctionType (parameters ks) false r.type,
         CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩
       (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length)
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
@@ -668,6 +686,13 @@ theorem prepare (proof : ComputesScalar ctx d value term) (domain : Nonempty I :
     (resources : ResourceProof (ctx.forActivation 0) term := by exact sourceResources)
     (accounted : proof.Accounted := by exact sourceCosts) :
     proof.Prepared := ⟨domain,resources,accounted⟩
+
+/-- Storing a pure scalar keeps its entire admission condition. The
+surrounding scope contains globals, so the activation has no parameters. -/
+theorem scalar_prepared_iff (ctx : ScopedDraft globals)
+    (a : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) d value) :
+    (scalar (ctx := ctx) a).Prepared ↔ a.Prepared (ctx.forActivation 0) :=
+  ⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.domain,h.resources,True.intro⟩⟩
 
 end CExpr.ComputesScalar
 

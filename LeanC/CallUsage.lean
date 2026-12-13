@@ -231,7 +231,7 @@ theorem nested_call {Γ : Type u} [CContext Γ] {α : Type} [IsCType α]
 theorem fixed (proof : ComputesScalar ctx d x e) (size : Nat) :
     exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = exprMemFn e 0 := by
   induction proof with
-  | pure a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1.trans (a.term.scalarCost 0).2.1.symm⟩
+  | scalar a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1.trans (a.term.scalarCost 0).2.1.symm⟩
   | @call _ _ _ _ _ term body depth t m _ path _ _ _ _ _ =>
     have costs (s : Nat) : t s = CFunc.returnWork term s + 2 * depth ∧ m s = 0 := by
       exact ⟨(congrFun path.contract.1 s).symm.trans (path.costs s).1,
@@ -255,7 +255,7 @@ theorem fixed (proof : ComputesScalar ctx d x e) (size : Nat) :
       congrArg Nat.succ (b.term.scalarCost size).1
     simp only [time,mem,work,CFunc.returnCells,
       (b.term.scalarCost size).2.1,(b.term.scalarCost 0).2.1,and_self]
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
   | unary op wide _ _ ih =>
     erw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
@@ -307,14 +307,14 @@ one return per activation and one dispatch per link, plus this invocation. -/
 def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e}
     (proof : ComputesScalar ctx d x e) (i : I) (size : Nat) : Usage :=
   match proof with
-  | @ComputesScalar.pure _ _ _ _k _ a => a.term.expr.usage size
+  | @ComputesScalar.scalar _ _ _ _d _ a => a.term.expr.usage size
   | @ComputesScalar.call _ _ _ _ _ _ body depth _ _ _ _ _kind _ input _ _ =>
     ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
   | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args b _ _ _ _ =>
     (List.ofFn fun j => (args j).pathCost i size).foldr Usage.seq
       ((Usage.exactCost (exprTimeFn b.term.expr 0 + 1) ks.length).seq .unit)
-  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => (a.pathCost i size).seq .unit
   | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
   | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ l r => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
@@ -347,7 +347,7 @@ private theorem selectedArgs {n : Nat} (paths uses : Fin n → Nat → Usage)
 theorem selectedPath (proof : ComputesScalar ctx d x e) (i : I) :
     ∃ work cells, ∀ size, proof.pathCost i size = Usage.exactCost work cells ∧ e.usage size work cells := by
   induction proof with
-  | pure a =>
+  | scalar a =>
     refine ⟨_,0,fun n => ⟨a.term.scalarCost.exact n,?_⟩⟩
     erw [a.term.scalarCost.exact n]
     exact ⟨rfl,rfl⟩
@@ -382,7 +382,7 @@ theorem selectedPath (proof : ComputesScalar ctx d x e) (i : I) :
     refine ⟨w,m,fun n => ⟨(selected n).1,?_⟩⟩
     rw [usage,parameterTerms_map a (fun t => t.usage n)]
     exact (selected n).2
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih =>
     obtain ⟨w,cells,selected⟩ := ih i
     refine ⟨w+1,cells,fun size => ?_⟩

@@ -3074,3 +3074,87 @@ theorem mixed_float_operands {globals} {ctx : ScopedDraft globals} {I : Type v}
 
 end LeanCPortCheck
 #print axioms LeanCPortCheck.mixed_float_operands
+
+namespace LeanCPortCheck
+open LeanC LeanC.Native LeanC.Clight LeanC.Clight.FloatModel LeanC.Clight.IntegerModel
+open LeanC.CExpr.ComputesScalar
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- Regrouping two checked leaves and their common-format operation as
+one checked expression preserves admission and the whole Clight function. -/
+theorem direct_float_pair {globals} (ctx : ScopedDraft globals) {I : Type v}
+    {src dst : BinaryFloatFormat} {d : ScalarDecl} {x y : I → FloatObservation}
+    (op : BinaryFloat (commonFloatFormat src dst) d)
+    (a : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) (.floating src) x)
+    (b : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) (.floating dst) y) :
+    let fmt := commonFloatFormat src dst
+    let l := a.floatCast fmt
+    let r := b.floatCast fmt
+    let whole : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) d
+        (fun i => op.value (changeFormat src fmt (x i)) (changeFormat dst fmt (y i))) :=
+      ⟨op.term l.term r.term,fun i => (op.agrees (l.evaluates i) (r.evaluates i)).2⟩
+    let parts := combineFloat op (scalar (ctx := ctx) a) (scalar b)
+    (parts.Prepared ↔ whole.Prepared (ctx.forActivation 0)) ∧
+      ∀ h : parts.Prepared, h.fn = Parameters.returnExpr [] (scalarExprType d) (lowerScalarExpr whole.term) := by
+  cases op <;>
+    exact ⟨⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.domain,h.resources,⟨trivial,trivial⟩⟩⟩,fun _ => rfl⟩
+
+/-- The same comparison covers arbitrary integer declarations, including
+character bytes, for both floating destinations. -/
+theorem direct_integer_cast {globals} (ctx : ScopedDraft globals) {I : Type v}
+    {k : IntegerDecl} {x : I → Int} (dst : BinaryFloatFormat)
+    (a : CheckedScalarExpr (ScopedDraft globals) (fun _ : I => fun _ => none) (.integer k) x) :
+    let parts := toFloat dst (scalar (ctx := ctx) a)
+    let whole := a.toFloat dst
+    (parts.Prepared ↔ whole.Prepared (ctx.forActivation 0)) ∧
+      ∀ h : parts.Prepared, h.fn =
+        Parameters.returnExpr [] (scalarExprType (.floating dst)) (lowerScalarExpr whole.term) :=
+  ⟨⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.domain,h.resources,trivial⟩⟩,fun _ => rfl⟩
+
+/-- The integer interface recovers the old grammar for any original
+integer leaf, without a client proof of the grammar test. -/
+theorem direct_integer_leaf {globals} (ctx : ScopedDraft globals) {I : Type v}
+    {k : IntKind} {x : I → Int}
+    (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x)
+    (h : (CExpr.ComputesScalar.pure (ctx := ctx) a).Prepared) :
+    ∃ b : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x,
+      b.term.expr = a.term.expr ∧
+        h.fn = Parameters.returnExpr [] (intType k) (lowerInteger b.term.tree) :=
+  h.noCalls a.term.no_calls
+
+end LeanCPortCheck
+#print axioms LeanC.CExpr.ComputesScalar.scalar
+#print axioms LeanC.CExpr.ComputesScalar.literal
+#print axioms LeanC.CExpr.ComputesScalar.toFloat
+#print axioms LeanC.CExpr.ComputesScalar.scalar_prepared_iff
+#print axioms LeanC.CExpr.ComputesScalar.Prepared.inlineReturn
+#print axioms LeanC.CExpr.ComputesScalar.Prepared.scalarReturn
+#print axioms LeanC.CExpr.ComputesScalar.scalarReturn_eq
+#print axioms LeanC.CExpr.ComputesScalar.integerTree
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.prior
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.installed
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.limits
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.half
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.compareHalf
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.combine
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.seed
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.calling
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.direct
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.callingReady
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.directReady
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.calling_iff
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.direct_iff
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.callingProgram
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.directProgram
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.callingChecked
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.directChecked
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.callingCode
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.directCode
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.calls
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.callingRuns
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.directRuns
+#print axioms Examples.NativeScalar.Registry.Floating.Direct.delivery_iff
+#print axioms LeanCPortCheck.direct_float_pair
+#print axioms LeanCPortCheck.direct_integer_cast
+#print axioms LeanCPortCheck.direct_integer_leaf

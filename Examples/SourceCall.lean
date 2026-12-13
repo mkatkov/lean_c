@@ -911,11 +911,11 @@ theorem selected (n : Nat) :
     (sum 23 1 11).pathCost () n = CExpr.Usage.exactCost 22 1 := by
   have seed : entryBody.pathCost (entryBody.bindings ()) n = CExpr.Usage.exactCost 0 0 := rfl
   have literal {scope : List Type} (i : Int) (fit : InRange .s32 i) :
-      (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit).expr.usage n =
+      (ScalarTerm.integer (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit)).expr.usage n =
         CExpr.Usage.exactCost 0 0 := rfl
   have nonzero : convertInt .u8 293 ≠ 0 := by decide +kernel
   simp only [sum,applyAt,← Fin.zero_eta,List.ofFn_succ,List.ofFn_zero,List.foldr_cons,List.foldr_nil,
-    invokeAt,pathCost,CExpr.ComputesScalar.result,CheckedInteger.literal,
+    invokeAt,pathCost,CExpr.ComputesScalar.result,CheckedInteger.literal,CheckedInteger.scalar,
     dite_eq_right nonzero,seed,literal,CExpr.Usage.unit,CExpr.Usage.seq_exact]
   rfl
 
@@ -1180,6 +1180,64 @@ def nanProgram := withInfinity.addEntry (.withComputed _ nanReady)
 theorem nanChecked : nanProgram.ScalarRegistry := infinityInstalled.appendComputed _ nanReady
 
 end Pairs
+
+namespace Direct
+
+def prior := base 12 0
+theorem installed : prior.ScalarRegistry := (prior.prepareExpressions entryBody).registry
+abbrev limits (work cap : Nat) := budget prior installed work 0 cap
+
+def half (work cap : Nat) :=
+  CExpr.ComputesScalar.literal (I := Unit) (ctx := limits work cap) (fmt := .binary32) ⟨0x3f000000⟩
+
+def compareHalf (work cap : Nat) :=
+  let one := CExpr.ComputesScalar.literal (I := Unit) (ctx := limits work cap)
+    (fmt := .binary64) ⟨0x3ff0000000000000⟩
+  floatCompare .lessThan (half work cap) one
+
+/-- The right operand multiplies an integer result by one half.
+The left operand is an integer produced by comparing floating literals. -/
+def combine {work cap : Nat} {e}
+    (arg : CExpr.ComputesInt (limits work cap) .s32 (fun _ : Unit => 37) e) :=
+  let product := floatArithmetic .productOp (half work cap) (toFloat .binary64 arg)
+  let whole := product.toIntegerExact .s32 (fun _ => 18) (by intro; rfl) (by intro; decide)
+  binary (z := fun _ => 19) (.ring .sumOp rfl) (compareHalf work cap) whole
+    (fun _ => by change ringAt .sumOp .s32 1 18 = some 19; decide +kernel)
+
+def seed (work cap : Nat) :=
+  invokeAt (.base (body := entryBody)) prior (limits work cap) 0 .s32 (fun _ : Unit => ())
+
+def calling (work cap : Nat) :=
+  combine (work := work) (cap := cap) (seed work cap)
+
+def direct (work cap : Nat) :=
+  combine (work := work) (cap := cap) (.pure (.literal .s32 37))
+
+theorem callingReady : (calling 12 3).Prepared := (calling 12 3).prepare
+theorem directReady : (direct 10 1).Prepared := (direct 10 1).prepare
+
+theorem calling_iff (work cap : Nat) :
+    (calling work cap).Prepared ↔ 12 ≤ work ∧ 3 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,h.resources.additional.2.2⟩,fun ⟨w,c⟩ => ?_⟩
+  exact (calling work cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 11 ≤ 12) w,Nat.le_refl _⟩⟩,
+      trivial,fun _ => ⟨w,Nat.le_refl _⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 2 ≤ 3) c⟩,trivial,c⟩)
+
+theorem direct_iff (work cap : Nat) :
+    (direct work cap).Prepared ↔ 10 ≤ work ∧ 1 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,h.resources.additional.2.2⟩,fun ⟨w,c⟩ => ?_⟩
+  exact (direct work cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 9 ≤ 10) w,Nat.le_refl _⟩⟩,
+      trivial,fun _ => ⟨w,Nat.le_refl _⟩⟩
+    ⟨⟨trivial,Nat.zero_le _⟩,trivial,c⟩)
+
+def callingProgram := prior.addEntry (.withComputed _ callingReady)
+def directProgram := prior.addEntry (.withComputed _ directReady)
+theorem callingChecked : callingProgram.ScalarRegistry := installed.appendComputed _ callingReady
+theorem directChecked : directProgram.ScalarRegistry := installed.appendComputed _ directReady
+
+end Direct
 
 end Floating
 

@@ -92,13 +92,13 @@ variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : Sca
 use of one slot in either operand must therefore refer to the same body. -/
 def Linked (proof : ComputesScalar ctx d x e) (p : CProgram.{v}) : Prop := by
   induction proof with
-  | pure => exact True
+  | scalar => exact True
   | call path _ _ ref _ => exact programFindFunc p ref.toNat = some path.definition
   | stored callee _ _ ref _ =>
     exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withComputed callee ready)
   | apply _ b ready _ _ ref ih =>
     exact allArgs ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
@@ -106,9 +106,9 @@ def Linked (proof : ComputesScalar ctx d x e) (p : CProgram.{v}) : Prop := by
 theorem linked_of_no_calls (proof : ComputesScalar ctx d x e) {p : CProgram.{v}}
     (none : exprCalls e = []) : proof.Linked p := by
   induction proof with
-  | pure => exact True.intro
+  | scalar => exact True.intro
   | call | stored | apply => contradiction
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih none
   | unary op wide _ _ ih => exact ih ((unary_parts op wide _).1.symm.trans none)
   | floatBinary op _ _ l r =>
@@ -129,7 +129,7 @@ theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
     (keep : ∀ {j f}, j < globals.length → programFindFunc p j = some f → programFindFunc q j = some f) :
     proof.Linked q := by
   induction proof with
-  | pure => exact True.intro
+  | scalar => exact True.intro
   | call _ _ _ ref _ => exact keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok
   | stored _ _ _ ref _ =>
     obtain ⟨ready,found⟩ := ok
@@ -137,7 +137,7 @@ theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
   | apply _ _ _ _ _ ref ih =>
     exact ⟨allArgs_iff.mpr (fun j => ih j (allArgs_iff.mp ok.1 j) keep),
       keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
   | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
@@ -160,7 +160,7 @@ theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
     (ok : proof.Linked p) {s : CallSite} (called : s ∈ exprCalls e) :
     callResolves p s.slot s.signature s.declaredTime s.declaredMem := by
   induction proof with
-  | pure a => erw [a.term.no_calls] at called; contradiction
+  | scalar a => erw [a.term.no_calls] at called; contradiction
   | @call _ _ _ _ _ _ _ _ t m _ path j kind _ ref _ =>
     have eq : s = ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
         false (IntegerDecl.fixed j).type,t,m⟩ := List.mem_singleton.mp called
@@ -180,7 +180,7 @@ theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
     · obtain ⟨l,present,here⟩ := List.mem_flatten.mp inner
       obtain ⟨j,rfl⟩ := List.mem_ofFn.mp present
       exact ih j (allArgs_iff.mp ok.1 j) here
-  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih ok called
   | unary op wide _ _ ih => erw [(unary_parts op wide _).1] at called; exact ih ok called
   | floatBinary op _ _ l r =>
@@ -487,7 +487,7 @@ theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p
     (linked : proof.Linked p) {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) :
     proof.charges base = e.operationCharges none (spec.prices base) := by
   induction proof with
-  | pure a =>
+  | scalar a =>
     exact (a.term.expr.resource_no_calls base (spec.prices base).invoke a.term.no_calls).symm
   | @call scope _ _ _ _ _ _ _ t m cost path j kind _ ref _ =>
     have eq := spec.lookupPrice base (f := path.definition) (slot := ref.toNat) linked path.executable scope
@@ -509,6 +509,9 @@ theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p
     rw [charges,left,← Native.IntegerCall.parameterTerms_map a
       (fun e => e.operationCharges none (spec.prices base))]
     exact congrArg (fun c => List.foldr CResource.seqCombine c _) right
+  | @toFloat _ _ _ k _ a dst _ ih =>
+    exact congrArg (fun x => CResource.seqCombine x
+      (localCharge base (.cast a (FloatTerm.castWitness k dst)))) (ih linked)
   | @fromFloat _ _ _ fmt _ a dst _ _ _ ih =>
     exact congrArg (fun x => CResource.seqCombine x
       (localCharge base (.cast a (.floatToInteger fmt dst.size dst.signed)))) (ih linked)

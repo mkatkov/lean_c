@@ -337,6 +337,41 @@ theorem delivery_iff (work cells cap : Nat) :
 
 end Pairs
 
+namespace Direct
+
+def callingCode := callingChecked.deliverInteger callingReady
+def directCode := directChecked.deliverInteger directReady
+
+theorem calls :
+    CExpr.ComputesScalar.directCalls callingReady.fn.fn_body = some [Static.poolId 0 0] ∧
+    CExpr.ComputesScalar.directCalls directReady.fn.fn_body = some [] ∧
+    (direct 10 1).integerTree = false :=
+  ⟨callingReady.call_sites,directReady.call_sites,rfl⟩
+
+theorem callingRuns (xi : ExternalCalls) {s : state} (start : initial_state callingCode.val s) :
+    Total xi (globalenv callingCode.val) s
+      (CProgram.ClosedExpressions.ExitAt (limits 12 3) 19 8 0 s) :=
+  (callingCode.property.runs () xi s start).2
+
+theorem directRuns (xi : ExternalCalls) {s : state} (start : initial_state directCode.val s) :
+    Total xi (globalenv directCode.val) s
+      (CProgram.ClosedExpressions.ExitAt (limits 10 1) 19 2 0 s) :=
+  (directCode.property.runs () xi s start).2
+
+theorem delivery_iff (work cap : Nat) :
+    let proof := calling work cap
+    (∃ (admitted : proof.Prepared)
+      (linked : (prior.addEntry (.withComputed proof admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      linked.ImplementsInteger admitted code ∧
+        ∀ other, linked.ImplementsInteger admitted other → other = code) ↔
+      12 ≤ work ∧ 3 ≤ cap := by
+  intro proof
+  exact (installed.integerDelivery_prepared proof (fun h => installed.appendComputed _ h)).trans
+    (calling_iff work cap)
+
+end Direct
+
 end Floating
 
 end Registry
