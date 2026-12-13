@@ -109,5 +109,132 @@ theorem Written.exactStore {a : expr} {b : block} {off : ptrofs} {bf : bitfield}
     rw [← exactBits]
     exact stored
 
+open CompCert4Lean.Common.Memdata
+
+/-- One observation of a byte in the actual CompCert memory. -/
+def ByteAt (m : mem) (b : block) (off : Int) (x : Fin 256) : Prop :=
+  Mem.loadbytes m b (zOfInt off) (zOfInt 1) =
+    some [memval.Byte (WordCore.Word.ofFin (bits := 8) x)]
+
+theorem ByteAt.unique {m b off} {x y : Fin 256} (a : ByteAt m b off x) (c : ByteAt m b off y) :
+    x = y := by
+  have eq := memval.Byte.inj (List.cons.inj (Option.some.inj (a.symm.trans c))).1
+  have bits := congrArg WordCore.Word.val eq
+  rw [WordCore.Word.ofFin,WordCore.Word.ofFin,WordCore.val_repr_of_nat,WordCore.val_repr_of_nat,
+    Nat.mod_eq_of_lt x.isLt,Nat.mod_eq_of_lt y.isLt] at bits
+  exact Fin.ext bits
+
+private theorem headByte (x : Int) :
+    Byte.repr (zOfInt x) = WordCore.Word.ofFin (bits := 8) (byteAt x 0) := by
+  apply WordCore.ext_of_val_eq
+  change (WordCore.repr 8 (zOfInt x)).val = (WordCore.Word.ofFin (bits := 8) (byteAt x 0)).val
+  rw [WordCore.Word.ofFin,WordCore.val_repr_of_nat,Nat.mod_eq_of_lt (byteAt x 0).isLt]
+  exact WordCore.val_repr_of_int 8 x
+
+/-- An integer byte string in x86-64 order is equivalent to observing
+each of its bytes. Neither direction assumes an integer load. -/
+theorem byte_reads (m : mem) (b : block) (off : Int) (n : Nat) (x : Int) :
+    Mem.loadbytes m b (zOfInt off) (zOfInt n) =
+        some (inj_bytes (encode_int n (zOfInt x))) ↔
+      ∀ t : Nat, t < n → ByteAt m b (off + t) (byteAt x t) := by
+  induction n generalizing off x with
+  | zero =>
+    exact ⟨fun _ _ h => (Nat.not_lt_zero _ h).elim,
+      fun _ => Mem.loadbytes_empty _ _ _ _ (Int.le_refl _)⟩
+  | succ n ih =>
+    have len : zOfInt (↑(n+1 : Nat)) = ZArith.BinInt.Z.add (zOfInt 1) (zOfInt n) := by
+      apply intOfZ_injective
+      rw [Layout.plus,intOfZ_zOfInt,intOfZ_zOfInt,intOfZ_zOfInt]
+      omega
+    have addr : ZArith.BinInt.Z.add (zOfInt off) (zOfInt 1) = zOfInt (off+1) := by
+      apply intOfZ_injective
+      rw [Layout.plus,intOfZ_zOfInt,intOfZ_zOfInt,intOfZ_zOfInt]
+    have step : inj_bytes (encode_int (n+1) (zOfInt x)) =
+        memval.Byte (WordCore.Word.ofFin (bits := 8) (byteAt x 0)) ::
+          inj_bytes (encode_int n (zOfInt (x / 256))) := by
+      have div : ZArith.BinInt.Z.div (zOfInt x) (zOfInt 256) = zOfInt (x / 256) := by
+        unfold ZArith.BinInt.Z.div
+        rw [intOfZ_zOfInt,intOfZ_zOfInt]
+        rfl
+      rw [← headByte,← div]
+      rfl
+    have nonneg : ZArith.BinInt.Z.le (zOfInt 0) (zOfInt n) := by
+      change 0 ≤ intOfZ (zOfInt n)
+      rw [intOfZ_zOfInt]
+      omega
+    rw [len,step]
+    constructor
+    · intro read
+      obtain ⟨l,r,left,right,cat⟩ := Mem.loadbytes_split _ _ _ _ _ _ read (by change (0 : Int) ≤ 1; decide) nonneg
+      have one : l.length = 1 := Mem.loadbytes_length _ _ _ _ _ left
+      obtain ⟨z,rfl⟩ := List.length_eq_one_iff.mp one
+      rw [List.singleton_append] at cat
+      obtain ⟨rfl,rfl⟩ := List.cons.inj cat
+      change Mem.loadbytes m b (ZArith.BinInt.Z.add (zOfInt off) (zOfInt 1)) _ = _ at right
+      rw [addr] at right
+      rintro (_|i) hi
+      · simpa only [Int.natCast_zero,Int.add_zero,ByteAt] using left
+      · rw [byteAt, Int.natCast_succ,show off + (↑i + 1) = off + 1 + ↑i by omega]
+        exact (ih _ _).mp right _ (Nat.lt_of_succ_lt_succ hi)
+    · intro each
+      have first := each 0 (Nat.zero_lt_succ _)
+      rw [Int.natCast_zero,Int.add_zero] at first
+      refine Mem.loadbytes_concat _ _ _ _ _ [_] _ first ?_ (by change (0 : Int) ≤ 1; decide) nonneg
+      change Mem.loadbytes m b (ZArith.BinInt.Z.add (zOfInt off) (zOfInt 1)) _ = _
+      rw [addr]
+      apply (ih _ _).mpr
+      intro t ht
+      have next := each (t+1) (Nat.succ_lt_succ ht)
+      rw [byteAt,Int.natCast_succ,show off + (↑t + 1) = off + 1 + ↑t by omega] at next
+      exact next
+
+/-- The carrier uses an unsigned integer chunk, independently of
+the sign of the bit-field selected within it. -/
+theorem carrier_bytes (m : mem) (b : block) (off : Int)
+    (size : width k ≤ 32) (ok : rawRange (.sliceRead k w) raw) :
+    Mem.loadbytes m b (zOfInt off) (size_chunk (readChunk (.sliceRead k w))) =
+        some (encode_val (readChunk (.sliceRead k w)) (carrier (.sliceRead k w) raw)) ↔
+      ∀ t : Nat, (t : Int) < scalarObjectBytes (.scalarInt k) →
+        ByteAt m b (off + t) (byteAt raw t) := by
+  have lim : span k ≤ 4294967296 := by cases k <;> first | decide | contradiction
+  have repr : Int.unsigned (word raw) = zOfInt raw := by
+    apply Int.unsigned_repr_proof_api
+    change 0 ≤ intOfZ (zOfInt raw) ∧ intOfZ (zOfInt raw) ≤ 4294967295
+    rw [intOfZ_zOfInt]
+    exact ⟨ok.1,by have := ok.2; omega⟩
+  let n := (scalarObjectBytes (.scalarInt k)).toNat
+  have eq : encode_val (readChunk (.sliceRead k w)) (carrier (.sliceRead k w) raw) =
+      inj_bytes (encode_int n (Int.unsigned (word raw))) := by
+    cases k <;> first | rfl | contradiction
+  have len : size_chunk (readChunk (.sliceRead k w)) = zOfInt n := by cases k <;> rfl
+  rw [eq,len,repr,byte_reads]
+  simp only [n,Int.lt_toNat]
+
+theorem store_bytes {m after b off}
+    (size : width k ≤ 32) (ok : rawRange (.sliceRead k w) raw)
+    (put : Mem.store (readChunk (.sliceRead k w)) m b (zOfInt off)
+      (carrier (.sliceRead k w) raw) = some after) :
+    ∀ t : Nat, (t : Int) < scalarObjectBytes (.scalarInt k) →
+      ByteAt after b (off + t) (byteAt raw t) :=
+  (carrier_bytes _ _ _ size ok).mp (Mem.loadbytes_store_same _ _ _ _ _ _ put)
+
+/-- Identical bytes and alignment imply the same typed load as the
+round trip of a carrier store. The comparison store is only a proof
+witness. The load is in the original memory. -/
+theorem load_bytes {m b off bf}
+    (size : width k ≤ 32) (ok : rawRange (.sliceRead k w) raw)
+    (desc : Describes (.sliceRead k w) bf)
+    (access : Mem.valid_access m (readChunk (.sliceRead k w)) b (zOfInt off) .Writable)
+    (bytes : ∀ t : Nat, (t : Int) < scalarObjectBytes (.scalarInt k) →
+      ByteAt m b (off + t) (byteAt raw t)) :
+    Mem.load (readChunk (.sliceRead k w)) m b (zOfInt off) =
+      some (carrier (.sliceRead k w) raw) := by
+  have got := (carrier_bytes _ _ _ size ok).mpr bytes
+  obtain ⟨after,put⟩ := Mem.valid_access_store _ _ _ _ (carrier (.sliceRead k w) raw) access
+  have also := Mem.loadbytes_store_same _ _ _ _ _ _ put
+  refine (Mem.loadbytes_load _ _ _ _ _ got access.2).trans
+    ((Mem.loadbytes_load _ _ _ _ _ also access.2).symm.trans ?_)
+  rw [Mem.load_store_same _ _ _ _ _ _ put,carrier_roundtrip desc ok]
+
 end Packed
 end LeanC.Native.Aggregate

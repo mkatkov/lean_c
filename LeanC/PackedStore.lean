@@ -82,7 +82,7 @@ private theorem low (h : 0 ≤ raw) (pos : Int) (w : Nat) :
   rw [Int.toNat_natCast]
   rfl
 
-private theorem read_of_admits (valid : (FieldRead.sliceRead k w).Admits pos raw) :
+theorem read_of_admits (valid : (FieldRead.sliceRead k w).Admits pos raw) :
     readFieldValue (.sliceRead k w) pos raw =
       some (windowValue k.signed w (raw.fdiv (shiftScale pos))) := by
   obtain ⟨_,eq⟩ := (readFieldValue_domain _ _ _).mpr valid
@@ -150,6 +150,73 @@ theorem neighbor {j : IntKind} {q : Int} {n : Nat}
   by_cases inside : i < n
   · rw [ite_eq_right (by omega)]
   · simp [inside]
+
+/-- Little-endian byte observations of the unsigned storage unit. -/
+def byteAt (x : Int) : Nat → Fin 256
+  | 0 => ⟨(x % 256).toNat,by omega⟩
+  | i+1 => byteAt (x / 256) i
+
+def assemble : Nat → (Nat → Fin 256) → Int
+  | 0, _ => 0
+  | n+1, f => (f 0).val + 256 * assemble n (fun i => f (i+1))
+
+theorem assemble_range (n : Nat) (f : Nat → Fin 256) :
+    0 ≤ assemble n f ∧ assemble n f < 256 ^ n := by
+  induction n generalizing f with
+  | zero => rw [assemble]; decide
+  | succ n ih =>
+    specialize ih (fun i => f (i+1))
+    rw [assemble,Int.pow_succ]
+    have := (f 0).isLt
+    omega
+
+theorem byteAt_assemble (f : Nat → Fin 256) {i n : Nat} (inside : i < n) :
+    byteAt (assemble n f) i = f i := by
+  induction n generalizing f i with
+  | zero => omega
+  | succ n ih =>
+    have := (f 0).isLt
+    cases i with
+    | zero =>
+      rw [assemble,byteAt]
+      apply Fin.ext
+      dsimp
+      omega
+    | succ i =>
+      rw [assemble,byteAt]
+      rw [show ((f 0).val + 256 * assemble n (fun i => f (i+1))) / 256 =
+        assemble n (fun i => f (i+1)) by omega]
+      exact ih _ (Nat.lt_of_succ_lt_succ inside)
+
+theorem assemble_byteAt (n : Nat) (x : Int) (lo : 0 ≤ x) (hi : x < 256 ^ n) :
+    assemble n (byteAt x) = x := by
+  induction n generalizing x with
+  | zero => simp only [assemble,Int.pow_zero] at *; omega
+  | succ n ih =>
+    rw [Int.pow_succ] at hi
+    rw [assemble]
+    change ↑(x % 256).toNat + 256 * assemble n (byteAt (x / 256)) = _
+    rw [ih _ (by omega) (by omega)]
+    omega
+
+theorem byte_span (k : IntKind) : span k = 256 ^ (scalarObjectBytes (.scalarInt k)).toNat := by
+  cases k <;> rfl
+
+theorem bytes_ext {x y : Int} (l : rawRange (.sliceRead k w) x) (r : rawRange (.sliceRead k w) y)
+    (same : ∀ i : Nat, i < scalarObjectBytes (.scalarInt k) → byteAt x i = byteAt y i) : x = y := by
+  have a := l.2
+  have b := r.2
+  rw [byte_span] at a b
+  have eq : ∀ n (f g : Nat → Fin 256), (∀ i, i < n → f i = g i) → assemble n f = assemble n g := by
+    intro n
+    induction n with
+    | zero => exact fun _ _ _ => rfl
+    | succ n ih =>
+      intro f g h
+      rw [assemble,assemble,h 0 (Nat.zero_lt_succ _),ih _ (fun i => g (i+1))
+        (fun i lt => h _ (Nat.succ_lt_succ lt))]
+  exact (assemble_byteAt _ x l.1 a).symm.trans
+    ((eq _ _ _ (fun i lt => same i (by omega))).trans (assemble_byteAt _ y r.1 b))
 
 end Packed
 
@@ -259,15 +326,48 @@ theorem SameCarrier.not_separate (same : field.SameCarrier other) : ¬field.Sepa
   unfold Separate
   omega
 
+/-- The carrier occupies exactly this half-open byte range. -/
+def ContainsByte (field : FieldAccess base source path u' tag v ds (.sliceRead k w)) (addr : Int) :=
+  field.point.1 ≤ addr ∧ addr < field.point.1 + scalarObjectBytes (.scalarInt k)
+
+instance (a : Int) : Decidable (field.ContainsByte a) := by unfold ContainsByte; infer_instance
+
+def Overlap (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n)) : Prop :=
+  ¬field.SameCarrier other ∧ ¬field.Separate other
+
+/-- Read the new bytes at the intersection and use the original bytes
+elsewhere. The outside input is indexed relative to the second unit.
+Values at overwritten positions are never requested. -/
+def merge (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (word : Int) (outside : Nat → Fin 256) : Int :=
+  Packed.assemble (scalarObjectBytes (.scalarInt j)).toNat fun t =>
+    let addr := other.point.1 + t
+    if field.ContainsByte addr then Packed.byteAt word (addr - field.point.1).toNat else outside t
+
+theorem merge_range (x : Int) (rest : Nat → Fin 256) :
+    rawRange (.sliceRead j n) (field.merge other x rest) := by
+  rw [rawRange,Packed.byte_span,merge]
+  exact Packed.assemble_range _ _
+
+theorem merge_byte (x : Int) (rest : Nat → Fin 256) (t : Nat)
+    (lt : (t : Int) < scalarObjectBytes (.scalarInt j)) :
+    Packed.byteAt (field.merge other x rest) t =
+      if field.ContainsByte (other.point.1 + t) then
+        Packed.byteAt x (other.point.1 + t - field.point.1).toNat else rest t := by
+  rw [merge,Packed.byteAt_assemble _ (by omega)]
+
 /-- Select the word seen by a later access to the same aggregate.
-A shared unit uses the computed store. An independent unit needs its
-own initialized word, with non-overlap derived from the two paths. -/
+The layout determines which input bytes it uses. -/
 inductive CarrierAfter (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
     (written : I → Int) : (I → Int) → Prop
   | same (h : field.SameCarrier other) : CarrierAfter field other written written
   | separate (apart : field.Separate other) {old : I → Int}
       (init : ∀ i, rawRange (.sliceRead j n) (old i)) : CarrierAfter field other written old
+  | overlap (h : field.Overlap other) (outside : I → Nat → Fin 256) :
+      CarrierAfter field other written (fun i => field.merge other (written i) (outside i))
 
 namespace CarrierAfter
 variable {current : I → Int}
@@ -277,20 +377,38 @@ theorem shared (h : field.CarrierAfter other raw current)
   cases h with
   | same => rfl
   | separate apart _ => exact (same.not_separate apart).elim
+  | overlap mix _ => exact (mix.1 same).elim
 
-/-- These two layout cases exhaust this constructor's domain.
-A partial overlap of distinct units cannot use either case. -/
+/-- Exactly the bytes supplied by the previous write are fixed on an
+overlap. Every in-range observation respecting them is representable. -/
 theorem admissible_iff :
     field.CarrierAfter other raw current ↔
       (field.SameCarrier other ∧ current = raw) ∨
-      (field.Separate other ∧ ∀ i, rawRange (.sliceRead j n) (current i)) := by
+      (field.Separate other ∧ ∀ i, rawRange (.sliceRead j n) (current i)) ∨
+      (field.Overlap other ∧ ∀ i, rawRange (.sliceRead j n) (current i) ∧
+        ∀ t : Nat, (t : Int) < scalarObjectBytes (.scalarInt j) →
+          field.ContainsByte (other.point.1 + t) →
+            Packed.byteAt (current i) t = Packed.byteAt (raw i) (other.point.1 + t - field.point.1).toNat) := by
   constructor
-  · rintro (same | ⟨apart,init⟩)
-    · exact .inl ⟨same,rfl⟩
-    · exact .inr ⟨apart,init⟩
-  · rintro (⟨same,rfl⟩ | ⟨apart,init⟩)
+  · intro h
+    cases h with
+    | same eq => exact .inl ⟨eq,rfl⟩
+    | separate apart init => exact .inr (.inl ⟨apart,init⟩)
+    | overlap mix rest =>
+      refine .inr (.inr ⟨mix,fun i => ⟨merge_range _ _,fun t lt inside => ?_⟩⟩)
+      rw [merge_byte _ _ _ lt,ite_eq_left inside]
+  · rintro (⟨same,rfl⟩ | ⟨apart,init⟩ | ⟨mix,bytes⟩)
     · exact .same same
     · exact .separate apart init
+    · have eq : current = fun i => field.merge other (raw i) (Packed.byteAt (current i)) := by
+        funext i
+        apply Packed.bytes_ext (bytes i).1 (merge_range _ _)
+        intro t lt
+        rw [merge_byte _ _ _ lt]
+        split
+        · exact (bytes i).2 _ lt ‹_›
+        · rfl
+      exact eq.symm ▸ (CarrierAfter.overlap (written := raw) mix (fun i => Packed.byteAt (current i)))
 
 theorem ranges (h : field.CarrierAfter other (field.updated raw value) current)
     (init : ∀ i, rawRange (.sliceRead k w) (raw i)) (i : I) :
@@ -298,6 +416,7 @@ theorem ranges (h : field.CarrierAfter other (field.updated raw value) current)
   cases h with
   | same eq => exact eq.updated_range value init i
   | separate _ ready => exact ready i
+  | overlap _ _ => exact merge_range _ _
 
 theorem read (h : field.CarrierAfter other (field.updated raw value) current)
     (domain : Nonempty I) (init : ∀ i, rawRange (.sliceRead k w) (raw i))

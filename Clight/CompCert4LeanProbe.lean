@@ -2429,3 +2429,93 @@ end LeanCPortCheck
 #print axioms Examples.PackedCall.Separate.same_code
 #print axioms Examples.PackedCall.Separate.all_inputs
 #print axioms Examples.PackedCall.Separate.both_words
+
+#print axioms LeanC.Native.Aggregate.Packed.read_of_admits
+#print axioms LeanC.Native.Aggregate.Packed.byteAt
+#print axioms LeanC.Native.Aggregate.Packed.assemble
+#print axioms LeanC.Native.Aggregate.Packed.assemble_range
+#print axioms LeanC.Native.Aggregate.Packed.byteAt_assemble
+#print axioms LeanC.Native.Aggregate.Packed.assemble_byteAt
+#print axioms LeanC.Native.Aggregate.Packed.byte_span
+#print axioms LeanC.Native.Aggregate.Packed.bytes_ext
+#print axioms LeanC.Native.Aggregate.Packed.ByteAt
+#print axioms LeanC.Native.Aggregate.Packed.ByteAt.unique
+#print axioms LeanC.Native.Aggregate.Packed.byte_reads
+#print axioms LeanC.Native.Aggregate.Packed.carrier_bytes
+#print axioms LeanC.Native.Aggregate.Packed.store_bytes
+#print axioms LeanC.Native.Aggregate.Packed.load_bytes
+#print axioms LeanC.Native.Aggregate.FieldAccess.ContainsByte
+#print axioms LeanC.Native.Aggregate.FieldAccess.Overlap
+#print axioms LeanC.Native.Aggregate.FieldAccess.merge
+#print axioms LeanC.Native.Aggregate.FieldAccess.merge_range
+#print axioms LeanC.Native.Aggregate.FieldAccess.merge_byte
+#print axioms LeanC.Native.Aggregate.FieldAccess.CarrierAfter.overlap
+#print axioms LeanC.Native.Aggregate.FieldAccess.Outside
+#print axioms LeanC.Native.Aggregate.FieldAccess.Outside.unchanged
+#print axioms LeanC.Native.Aggregate.FieldAccess.outside_store
+#print axioms Examples.PackedCall.Overlap.Bytes.part
+#print axioms Examples.PackedCall.Overlap.Bytes.full
+#print axioms Examples.PackedCall.Overlap.Bytes.high
+#print axioms Examples.PackedCall.Overlap.Bytes.whole
+#print axioms Examples.PackedCall.Overlap.Bytes.offsets
+#print axioms Examples.PackedCall.Overlap.Bytes.wider
+#print axioms Examples.PackedCall.Overlap.Bytes.smaller
+#print axioms Examples.PackedCall.Overlap.Bytes.upper
+#print axioms Examples.PackedCall.Overlap.Bytes.put
+#print axioms Examples.PackedCall.Overlap.Bytes.changed
+#print axioms Examples.PackedCall.Overlap.Bytes.joined
+#print axioms Examples.PackedCall.Overlap.Bytes.mixed
+#print axioms Examples.PackedCall.Overlap.Bytes.wordValue
+#print axioms Examples.PackedCall.Overlap.Bytes.readWord
+#print axioms Examples.PackedCall.Overlap.Bytes.replaceAll
+#print axioms Examples.PackedCall.Overlap.Bytes.replaced
+#print axioms Examples.PackedCall.Overlap.Bytes.extracted
+#print axioms Examples.PackedCall.Overlap.Bytes.covered
+#print axioms Examples.PackedCall.Overlap.Bytes.signedValue
+#print axioms Examples.PackedCall.Overlap.Bytes.readPart
+#print axioms Examples.PackedCall.Overlap.Bytes.byte_values
+#print axioms Examples.PackedCall.Overlap.Bytes.word_value
+#print axioms Examples.PackedCall.Overlap.Bytes.signed_value
+#print axioms Examples.PackedCall.Overlap.Bytes.changed_argument
+#print axioms Examples.PackedCall.Overlap.Bytes.no_stale_word
+#print axioms Examples.PackedCall.Overlap.Bytes.widerRead
+#print axioms Examples.PackedCall.Overlap.Bytes.smallerRead
+#print axioms Examples.PackedCall.Overlap.Bytes.all_inputs
+
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+open LeanC.Native LeanC.Native.Aggregate LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- Strengthening the initial state for another packed view introduces
+no additional code. In particular there is no emitted byte merge. -/
+theorem packed_sequence {scope : List Type} {S α β : Type} [IsCType S] [IsCType α] [IsCType β]
+    {base : CVarRef (ScopedDraft scope) S} {a : CExpr (ScopedDraft scope) α}
+    {b : CExpr (ScopedDraft scope) β} {path steps : List Nat} {fs : List Type}
+    {u' v : Bool} {tag : Nat} {ds : MemberEncodings fs} {k j : IntKind} {w n : Nat}
+    {field : FieldAccess base a path u' tag v ds (.sliceRead k w)}
+    {other : FieldAccess base b steps u' tag v ds (.sliceRead j n)}
+    {ctx : ScopedDraft scope} {extras : Rules ctx.rs} [SupportsPure extras ctx.store]
+    {I : Type u} {size : I → Nat} {raw value current result : I → Int}
+    {bindings : I → IntegerBindings} {blocks : I → block} {left : Option (StoreRhs scope)}
+    {origin : CExpr (ScopedDraft scope) α → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    {first : Certified ctx extras a origin size pre post left}
+    (h : field.Updates raw value bindings blocks first)
+    (use : field.CarrierAfter other (field.updated raw value) current)
+    (both : CExpr.SequenceProof ctx a left b none)
+    (read : other.PreparedRead ctx current result)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (keeps : Certified.KeepsLimits extras ctx.store) :
+    (use.start first blocks).code = first.code ∧
+    (use.start first blocks).bounds = first.bounds ∧
+    (h.readAs use both read tick keeps).val =
+      .Ssequence first.code (read.assign size extras).code :=
+  ⟨rfl,rfl,rfl⟩
+
+end LeanCPortCheck
+
+#print axioms LeanCPortCheck.packed_sequence

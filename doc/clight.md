@@ -335,7 +335,7 @@ These examples have an empty trace and retain zero additional bytes. The caller'
 
 In [the source example](../Examples/SourcePackedCall.lean) a U64 argument is converted to a byte and negated in a signed I32 callee. Writing the result into a five-bit field and reading it back requires 16 source work units and one scratch cell. The [execution theorem](../Examples/NativePackedCall.lean) starts from a linked expression entry state for every input. It proves the exact two-byte store at byte offset ten, the resulting load, the returned temporary, an empty trace, at most 13 Clight transitions, one extra live byte and zero retained bytes. The original aggregate is already live at entry.
 
-A later access may change the field selector. [`SameCarrier`](../LeanC/PackedStore.lean#L206) requires a common declared root, layout, byte offset and storage width. The two slices may overlap. [`Updates`](../LeanC/Native/PackedReload.lean#L258) proves that the exact word is writable after the first assignment. The second access uses its own declared position, width and signedness. A [read or direct write](../Examples/NativePackedCall.lean#L67) and [two call assignments](../Examples/NativePackedCall.lean#L108) exercise these rules.
+A later access may change the field selector. [`SameCarrier`](../LeanC/PackedStore.lean#L273) requires a common declared root, layout, byte offset and storage width. The two slices may overlap. [`Updates`](../LeanC/Native/PackedReload.lean#L352) proves that the exact word is writable after the first assignment. The second access uses its own declared position, width and signedness. A [read or direct write](../Examples/NativePackedCall.lean#L67) and [two call assignments](../Examples/NativePackedCall.lean#L108) exercise these rules.
 
 In the two-call case, [the source constructor](../LeanC/PackedCall.lean#L71) requires compatible function definitions and a proof for the combined charges. [The library](../LeanC/Native/PackedCall.lean#L191) supplies an entry state for each input, then proves the result from every matching entry. The first call writes its result through the unsigned five-bit view. The second produces the value for a signed three-bit assignment. Both callees preserve caller memory. Each store acts on the word present when that call returns. The concrete example has an empty trace, at most 22 Clight transitions, at most eight additional live bytes and zero retained bytes. [LeanC charges](complexity_extensibility.md#consecutive-packed-assignments) are computed before this proof.
 
@@ -347,27 +347,41 @@ The [nested example](../Examples/NativeUpdates.lean) sequences the exact stateme
 
 #### Packed fields in separate storage units
 
-[`CarrierAfter`](../LeanC/PackedStore.lean#L265) uses the existing typed paths with one common root and layout. [Its domain](../LeanC/PackedStore.lean#L283) has two cases.
+[`CarrierAfter`](../LeanC/PackedStore.lean#L363) uses the existing typed paths with one common root and layout. [Its domain](../LeanC/PackedStore.lean#L384) has three cases.
 
 | Byte ranges of the two units | What the caller establishes in LeanC | Word used by the second access |
 |---|---|---|
-| Equal offset and size | [`SameCarrier`](../LeanC/PackedStore.lean#L206) | The result of the first bit insertion, even when the two bit windows overlap |
-| Disjoint in either order | [`Separate`](../LeanC/PackedStore.lean#L248) and an in-range initial word for every input | That initial word, preserved through the first store |
+| Equal offset and size | [`SameCarrier`](../LeanC/PackedStore.lean#L273) | The result of the first bit insertion, even when the two bit windows overlap |
+| Disjoint in either order | [`Separate`](../LeanC/PackedStore.lean#L315) and an in-range initial word for every input | That initial word, preserved through the first store |
+| Intersecting ranges of different extents | [`Overlap`](../LeanC/PackedStore.lean#L335) and initial bytes outside the first unit | [`merge`](../LeanC/PackedStore.lean#L342) uses the stored bytes inside the intersection and preserves the others |
 
-At a call site, pass [`.same shared`](../Examples/SourcePackedCall.lean#L250) where the read previously took a bare `SameCarrier` proof. For [the separate case](../Examples/SourcePackedCall.lean#L387), pass `.separate apart init` and index the second operation by its independent input word. Both choices use the same assignment and call builders.
+At a call site, pass [`.same shared`](../Examples/SourcePackedCall.lean#L251) where the read previously took a bare `SameCarrier` proof. For [the separate case](../Examples/SourcePackedCall.lean#L388), pass `.separate apart init` and index the second operation by its independent input word. For [unequal intersecting ranges](../Examples/SourcePackedCall.lean#L519), use `.overlap wider outside` where `outside` supplies the unchanged bytes by position in the second unit. All three use the same assignment and call builders.
 
-Partial overlap between carriers of different sizes needs a byte-level relation and remains outside this rule. Different bit positions alone cannot justify treating the two carriers as independent.
+The position and width of the bit window determine the bits replaced within a word. The **byte range of the whole word** determines what another load observes. The source relation fixes every byte in the intersection. The [initial memory](../LeanC/Native/PackedReload.lean#L145) must give writable access to the second unit and supply its bytes outside that intersection. When the first store covers the second unit, the second view requires no independent initial value.
 
-[`CarrierAfter.initialize`](../LeanC/Native/PackedReload.lean#L154) establishes simultaneous access to both units in one allocated frame. [`Separate.preserved`](../LeanC/Native/PackedReload.lean#L125) relates source byte sizes to CompCert memory chunks and applies preservation of a load across a disjoint store. [`Updates`](../LeanC/Native/PackedReload.lean#L258) requires a matching initial state for each admitted next access. The additional condition on the initial memory changes no code or charge. Every matching state must support the second operation.
+[`CarrierAfter.initialize`](../LeanC/Native/PackedReload.lean#L193) establishes simultaneous access to both units in one allocated frame. [`Separate.preserved`](../LeanC/Native/PackedReload.lean#L125) relates source byte sizes to CompCert memory chunks and applies preservation of a load across a disjoint store. [`Updates`](../LeanC/Native/PackedReload.lean#L352) requires a matching initial state for each admitted next access. The additional condition on the initial memory changes no code or charge. Every matching state must support the second operation.
 
-[The example](../Examples/SourcePackedCall.lean#L354) uses the same five-bit field of a record twice. The record occurs directly in the outer struct and inside its union. The two 16-bit words start at bytes 2 and 10 of the same block. A unary call supplies a value to store at byte 10. The word at byte 2 is an independent input.
+[The example](../Examples/SourcePackedCall.lean#L355) uses the same five-bit field of a record twice. The record occurs directly in the outer struct and inside its union. The two 16-bit words start at bytes 2 and 10 of the same block. A unary call supplies a value to store at byte 10. The word at byte 2 is an independent input.
 
 | Next operation | Clight result | Transition bound | Peak additional live bytes |
 |---|---|---:|---:|
-| [Call on the earlier field](../Examples/NativePackedCall.lean#L185) | Negate the low five bits of the word at byte 2 after conversion to U8. Preserve both words as they were after the first store. | 19 | 1 |
-| [Store a second call result](../Examples/NativePackedCall.lean#L212) | Replace only the low five bits at byte 2. Preserve the result at byte 10 and all other bits of both words. | 22 | 1 |
+| [Call on the earlier field](../Examples/NativePackedCall.lean#L231) | Negate the low five bits of the word at byte 2 after conversion to U8. Preserve both words as they were after the first store. | 19 | 1 |
+| [Store a second call result](../Examples/NativePackedCall.lean#L258) | Replace only the low five bits at byte 2. Preserve the result at byte 10 and all other bits of both words. | 22 | 1 |
 
 Both examples have an empty trace and zero additional live bytes on exit. The [source limits](complexity_extensibility.md#charging-a-load-inside-a-call) apply before requesting either statement. The calls preserve the caller’s blocks. The two assignments belong to the caller.
+
+#### Overlapping storage units of different sizes
+
+[The union example](../Examples/SourcePackedCall.lean#L472) reuses [the signed record](../Examples/SourceFields.lean#L100). The three-bit signed member begins at bit four of byte one. A second union member covers the whole 16-bit word starting at byte zero. Each source construction requires constant work and storage for the combined operations, including both calls.
+
+| Order | What LeanC establishes before lowering |
+|---|---|
+| [Write the signed member, pass the full word to a call](../Examples/SourcePackedCall.lean#L524) | For every input the word is the original low byte plus 256 times the updated high byte. For an initial word of 37 and a call returning −1 the new high byte is 112. The argument is [28709](../Examples/SourcePackedCall.lean#L578). Lean [excludes reusing the old word](../Examples/SourcePackedCall.lean#L584). |
+| [Write the word, pass the signed member to a call](../Examples/SourcePackedCall.lean#L539) | The second carrier is the upper byte of the stored word. [The argument](../Examples/SourcePackedCall.lean#L567) is the signed three-bit window starting at bit 12, before conversion to the parameter type. |
+
+On x86-64, [the encoded bytes](../LeanC/Native/PackedStore.lean#L193) follow little-endian order. [The first store](../LeanC/Native/PackedStore.lean#L213) fixes its own bytes. [The remaining bytes](../LeanC/Native/PackedReload.lean#L169) survive the store. [The reload theorem](../LeanC/Native/PackedReload.lean#L313) recovers the actual typed load and permission for another write. [Uniqueness](../LeanC/Native/PackedReload.lean#L281) rules out choosing another word for the same entry memory and first store.
+
+[Both clients](../Examples/NativePackedCall.lean#L169) request the existing delivery theorem. [The first corollary](../Examples/NativePackedCall.lean#L174) recovers both final loads and the exact U64 return for every input. The trace is empty. The Clight execution takes at most 19 transitions, with a peak of eight additional live bytes and zero on exit. [The sequence equality](../Clight/CompCert4LeanProbe.lean#L2495) shows why the mathematical byte merge adds no instructions. It explains which value the existing load retrieves.
 
 ### Earlier Rocq proof on AArch64
 

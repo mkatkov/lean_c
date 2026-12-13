@@ -70,7 +70,8 @@ open Examples.CopyIndex (countLaw counts leafCounts)
 /-- Two views of the same 16-bit unit. Reuse the five-bit unsigned
 declaration and the checked unary callee from the nested example. -/
 abbrev Small := CBitfield CInt16Type 3
-abbrev Members := [Examples.NativeComposite.Packed, Small]
+abbrev Whole := CBitfield CUInt16Type 16
+abbrev Members := [Examples.NativeComposite.Packed, Small, Examples.SignedSlice.Record, Whole]
 abbrev Choice := CUnionType Members (some 9)
 abbrev views := (inferInstance : MemberEncodings Members)
 abbrev slots := [Choice, CUInt64Type, CFunctionType (params .u8) false CInt32Type,
@@ -456,3 +457,136 @@ theorem afterDirect : selectedField.ReadCall (limited 21 1 5)
     (current := prior old)
 
 end Examples.PackedCall.Separate
+
+
+namespace Examples.PackedCall.Overlap.Bytes
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+open LeanC.Native LeanC.Native.Aggregate LeanC.Native.IntegerCall
+open Examples.NativeUpdates (Input bindings)
+open Examples.MemberCall (low negate negateOn)
+open Examples.SignedSlice (Record Last)
+open Consume (unsigned sameDefinition)
+
+/-- The nested signed field is in byte one of the same union as the
+unsigned word. Its three bits are at positions 12 through 14. -/
+def part : CExpr (ScopedDraft slots) CInt8Type :=
+  let union : Choice := .ofFields (.cons Examples.NativeComposite.Packed
+    (.cons Small (.cons Record (.cons Whole .nil))))
+  CExpr.bitfield (union.field (.var base) 2 (α := Record)) 2
+    (α := CInt8Type) (n := 3) (valid := by decide) rfl
+
+def full : CExpr (ScopedDraft slots) CUInt16Type :=
+  CExpr.bitfield (.var base) 3 (α := CUInt16Type) (n := 16) (valid := by decide) rfl
+
+theorem high : FieldAccess base part [2,2] true 9 false views (.sliceRead .s8 3) := by
+  letI : HasStructField Choice 2 Record := ⟨rfl⟩
+  letI : HasStructField Record 2 Last := ⟨rfl⟩
+  letI : CFieldResult Last CInt8Type := .bitfield (inferInstance : CBitfieldCarrier CInt8Type) 3 (by decide)
+  exact accessField (base := base) (source := part) true 9 false views
+    (.field (.field .here 2 Record) 2 Last) ⟨⟨rfl,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem whole : FieldAccess base full [3] true 9 false views (.sliceRead .u16 16) := by
+  letI : HasStructField Choice 3 Whole := ⟨rfl⟩
+  letI : CFieldResult Whole CUInt16Type :=
+    .bitfield (inferInstance : CBitfieldCarrier CUInt16Type) 16 (by decide)
+  exact accessField (base := base) (source := full) true 9 false views
+    (.field .here 3 Whole) ⟨rfl,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem offsets : high.point = (1,4) ∧ whole.point = (0,0) := ⟨rfl,rfl⟩
+
+theorem wider : high.Overlap whole := by
+  constructor
+  · intro h
+    have eq := h.offset
+    rw [offsets.1,offsets.2] at eq
+    contradiction
+  · unfold FieldAccess.Separate
+    rw [offsets.1,offsets.2]
+    decide
+
+theorem smaller : whole.Overlap high :=
+  ⟨fun h => wider.1 ⟨h.offset.symm,h.size.symm⟩,fun apart => wider.2 apart.symm⟩
+
+abbrev upper (i : Input) := Examples.SignedSlice.raw (Packed.byteAt (carrierBefore i) 1)
+
+theorem put : high.PreparedCallUpdate (CExpr.constantLimits slots) upper (.integer arg.term)
+    bindings (fun i => i.2.val) ref negate :=
+  high.prepareCallUpdateConstant upper (fun i => Examples.SignedSlice.valid (Packed.byteAt (carrierBefore i) 1)) call
+
+abbrev changed := high.updated upper (fun i => -low i)
+def joined (i : Input) := high.merge whole (changed i) (Packed.byteAt (carrierBefore i))
+
+theorem mixed : high.CarrierAfter whole changed joined :=
+  .overlap wider (fun i => Packed.byteAt (carrierBefore i))
+
+def wordValue (i : Input) := whole.result _ (mixed.ranges put.initialized i)
+
+theorem readWord : put.ThenReadCall whole identityRef (unsigned wordValue) joined :=
+  put.thenReadCallConstant whole identityRef mixed (unsigned wordValue)
+
+theorem replaceAll : whole.PreparedCallUpdate (CExpr.constantLimits slots) carrierBefore
+    (.integer arg.term) bindings (fun i => i.2.val) ref negate :=
+  whole.prepareCallUpdateConstant carrierBefore store.initialized call
+
+abbrev replaced := whole.updated carrierBefore (fun i => -low i)
+def extracted (i : Input) := whole.merge high (replaced i) (fun _ => 0)
+
+theorem covered : whole.CarrierAfter high replaced extracted :=
+  .overlap smaller (fun _ _ => 0)
+
+def signedValue (i : Input) := high.result _ (covered.ranges replaceAll.initialized i)
+
+theorem readPart : replaceAll.ThenReadCall high ref (negateOn signedValue) extracted :=
+  replaceAll.thenReadCallConstant high ref covered (negateOn signedValue)
+    (linked := sameDefinition ref (fun i => i.2.val) signedValue)
+
+/-- A one-byte write preserves the low byte of the two-byte read.
+Conversely the full-width write supplies every bit of the later byte. -/
+theorem byte_values (i : Input) :
+    joined i = carrierBefore i % 256 + 256 * changed i ∧
+    extracted i = replaced i / 256 := by
+  have a := Packed.range (high.admits (put.initialized i)) (-low i)
+  change 0 ≤ changed i ∧ changed i < 256 at a
+  have b := Packed.range (whole.admits (replaceAll.initialized i)) (-low i)
+  change 0 ≤ replaced i ∧ replaced i < 65536 at b
+  change (↑(carrierBefore i % 256).toNat + 256 * (↑(changed i % 256).toNat + 256 * 0) : Int) = _ ∧
+    (↑(replaced i / 256 % 256).toNat + 256 * 0 : Int) = _
+  omega
+
+theorem word_value (i : Input) : wordValue i = joined i := by
+  have read := whole.result_eq _ (mixed.ranges put.initialized i)
+  rw [FieldAccess.observe,whole.point_eq,Option.bind_some,
+    Packed.read_of_admits (whole.admits (mixed.ranges put.initialized i)),offsets.2] at read
+  have eq := Option.some.inj read
+  change ((joined i).fdiv 1 - 0).fmod 65536 + 0 = wordValue i at eq
+  have ok : 0 ≤ joined i ∧ joined i < 65536 := mixed.ranges put.initialized i
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (by decide),Int.ediv_one,Int.sub_zero,
+    Int.fmod_eq_emod_of_nonneg _ (by decide),Int.emod_eq_of_lt ok.1 ok.2,Int.add_zero] at eq
+  exact eq.symm
+
+theorem signed_value (i : Input) :
+    signedValue i = windowValue true 3 (replaced i / 4096) := by
+  have read := high.result_eq _ (covered.ranges replaceAll.initialized i)
+  rw [FieldAccess.observe,high.point_eq,Option.bind_some,
+    Packed.read_of_admits (high.admits (covered.ranges replaceAll.initialized i)),offsets.1] at read
+  have eq := Option.some.inj read
+  change windowValue true 3 ((extracted i).fdiv 16) = signedValue i at eq
+  rw [Int.fdiv_eq_ediv_of_nonneg _ (by decide),(byte_values i).2,
+    Int.ediv_ediv_of_nonneg (by decide)] at eq
+  exact eq.symm
+
+theorem changed_argument :
+    let i : Input := (37,⟨1,by decide⟩)
+    changed i = 112 ∧ wordValue i = 28709 ∧ extracted i = 255 ∧ signedValue i = -1 := by
+  decide +kernel
+
+/-- An independent initial value cannot replace the stored byte. -/
+theorem no_stale_word : ¬ high.CarrierAfter whole changed carrierBefore := by
+  intro h
+  rcases FieldAccess.CarrierAfter.admissible_iff.mp h with same | separate | mixed
+  · exact wider.1 same.1
+  · exact wider.2 separate.1
+  · have agree := (mixed.2 (37,⟨1,by decide⟩)).2 1 (by decide) (by decide)
+    exact (by decide : (0 : Fin 256) ≠ 112) agree
+
+end Examples.PackedCall.Overlap.Bytes

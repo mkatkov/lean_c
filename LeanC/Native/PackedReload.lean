@@ -140,12 +140,51 @@ theorem Separate.preserved (apart : field.Separate other) {ge e m after b old v'
   rw [Layout.plus,Layout.plus,intOfZ_zOfInt,intOfZ_zOfInt,carrierBytes,carrierBytes]
   exact apart.symm
 
-/-- The caller supplies an independent initial carrier only for
-a separate unit. A shared one is initialized by the first operation. -/
+/-- The second operation needs access to its full carrier, but only
+bytes outside the first store need values on entry. -/
+def Outside (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (z : Int) (m : mem) (b : block) : Prop :=
+  Mem.valid_access m (readChunk (.sliceRead j n)) b (zOfInt other.point.1) .Writable ∧
+  ∀ t : Nat, (t : Int) < scalarObjectBytes (.scalarInt j) →
+    ¬field.ContainsByte (other.point.1 + t) →
+    Packed.ByteAt m b (other.point.1 + t) (Packed.byteAt z t)
+
+theorem Outside.unchanged {z m after b} (ready : field.Outside other z m b)
+    (same : Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after) :
+    field.Outside other z after b := by
+  have valid : Mem.valid_block m b := by
+    apply Mem.perm_valid_block _ _ _ _ _ (ready.1.1 (zOfInt other.point.1) ?_)
+    have pos : 0 < scalarObjectBytes (.scalarInt j) := by cases j <;> decide
+    refine ⟨Int.le_refl _,?_⟩
+    change intOfZ (zOfInt other.point.1) < intOfZ
+      (ZArith.BinInt.Z.add (zOfInt other.point.1) (size_chunk (readChunk (.sliceRead j n))))
+    rw [Layout.plus,carrierBytes]
+    omega
+  refine ⟨⟨?_,ready.1.2⟩,fun t lt outside =>
+    Mem.loadbytes_unchanged_on _ _ _ _ _ _ _ same (fun _ _ => valid) (ready.2 t lt outside)⟩
+  intro byte within
+  exact (same.unchanged_on_perm _ _ _ _ valid valid).mp (ready.1.1 byte within)
+
+theorem outside_store {addr : Int} (out : ¬field.ContainsByte addr) {m after b v' x}
+    (put : Mem.store (readChunk (.sliceRead k w)) m b (zOfInt field.point.1) v' = some after)
+    (before : Packed.ByteAt m b addr x) : Packed.ByteAt after b addr x := by
+  refine (Mem.loadbytes_store_other _ _ _ _ _ _ put _ _ _ ?_).trans before
+  apply Or.inr
+  apply Or.inr
+  change intOfZ (ZArith.BinInt.Z.add (zOfInt addr) (zOfInt 1)) ≤ intOfZ (zOfInt field.point.1) ∨
+    intOfZ (ZArith.BinInt.Z.add (zOfInt field.point.1) (size_chunk (readChunk (.sliceRead k w)))) ≤
+      intOfZ (zOfInt addr)
+  rw [Layout.plus,Layout.plus,intOfZ_zOfInt,intOfZ_zOfInt,intOfZ_zOfInt,carrierBytes]
+  unfold ContainsByte at out
+  omega
+
+/-- No additional value is required for an identical unit. -/
 def Prior (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
     (z : Int) (ge : genv) (e : env) (m : mem) (b : block) : Prop :=
-  field.Separate other → other.Writable z ge e m b
+  (field.Separate other → other.Writable z ge e m b) ∧
+  (field.Overlap other → field.Outside other z m b)
 
 variable {current : I → Int}
 
@@ -164,7 +203,8 @@ theorem CarrierAfter.initialize (h : field.CarrierAfter other value current)
       (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl ok
   have first : field.Writable old ge e mid initial.nextblock := ⟨off,bf,init,perm⟩
   cases h with
-  | same eq => exact ⟨mid,first,fun apart => (eq.not_separate apart).elim⟩
+  | same eq =>
+    exact ⟨mid,first,fun apart => (eq.not_separate apart).elim,fun mix => (mix.1 eq).elim⟩
   | separate apart known =>
     obtain ⟨_,_,pos,bits,live⟩ := other.lower.property.live envEq other.small alloc
       (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl
@@ -176,7 +216,32 @@ theorem CarrierAfter.initialize (h : field.CarrierAfter other value current)
     change pos = other.point.1 at loc
     subst pos
     exact ⟨after,apart.symm.preserved first put,
-      fun _ => ⟨_,bits,⟨envEq,known i,init.2.2.1,atOther,loaded⟩,next.access other.readable_field .Writable⟩⟩
+      fun _ => ⟨_,bits,⟨envEq,known i,init.2.2.1,atOther,loaded⟩,next.access other.readable_field .Writable⟩,
+      fun mix => (mix.2 apart).elim⟩
+  | overlap mix rest =>
+    -- Initialize the second unit first. Putting back the first unit
+    -- leaves exactly the outside bytes required by the specification.
+    have range := merge_range (field := field) (other := other) (value i) (rest i)
+    obtain ⟨pos,_,prepared,measured,put,_,access⟩ :=
+      initialize_writable_field other.lower.property other.small other.readable_field envEq alloc
+        (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl range
+    have loc := congrArg Prod.fst (Option.some.inj ((other.located measured).symm.trans other.point_eq))
+    change pos = other.point.1 at loc
+    subst pos
+    have atFirst := congrArg Prod.fst (Option.some.inj
+      ((field.located init.2.2.2.1).symm.trans field.point_eq))
+    change off = field.point.1 at atFirst
+    subst off
+    have valid := Mem.store_valid_access_1 _ _ _ _ _ _ put _ _ _ _
+      (Mem.store_valid_access_3 _ _ _ _ _ _ write)
+    obtain ⟨after,wrote⟩ := Mem.valid_access_store _ _ _ _ (carrier (.sliceRead k w) old) valid
+    obtain ⟨bits,coord,slice,_⟩ := field.atPosition field.point_eq
+    refine ⟨after,⟨_,bits,⟨envEq,ok,init.2.2.1,coord,?_⟩,
+      Mem.store_valid_access_1 _ _ _ _ _ _ wrote _ _ _ _ valid⟩,
+      fun apart => (mix.2 apart).elim, fun _ => ⟨Mem.store_valid_access_1 _ _ _ _ _ _ wrote _ _ _ _ access,
+        fun t lt outside => outside_store outside wrote (Packed.store_bytes (other.admits range).1 range put t lt)⟩⟩
+    exact (Mem.load_store_same _ _ _ _ _ _ wrote).trans
+      (congrArg some (carrier_roundtrip (read_layout field.readable_field slice).2 ok))
 
 open CompCert4Lean.Common.Events (E0)
 
@@ -222,7 +287,17 @@ theorem CarrierAfter.unique {written candidate : I → Int} {ge e m b} {i : I}
     current i = candidate i := by
   cases a with
   | same same => rw [c.shared same]; exact eq
-  | separate apart _ => exact (left apart).unique (right apart)
+  | separate apart _ => exact (left.1 apart).unique (right.1 apart)
+  | overlap mix rest =>
+    cases c with
+    | same h => exact (mix.1 h).elim
+    | separate apart _ => exact (mix.2 apart).elim
+    | overlap _ rest' =>
+      apply Packed.bytes_ext (merge_range _ _) (merge_range _ _)
+      intro t lt
+      by_cases inside : field.ContainsByte (other.point.1 + t)
+      · rw [merge_byte _ _ _ lt,merge_byte _ _ _ lt,ite_eq_left inside,ite_eq_left inside,eq]
+      · exact ((left.2 mix).2 t lt inside).unique ((right.2 mix).2 t lt inside)
 
 def Updated (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (raw value : I → Int) (bindings : I → IntegerBindings) (blocks : I → block)
@@ -244,7 +319,26 @@ theorem CarrierAfter.writable (h : field.CarrierAfter other (field.updated raw v
   | same eq => exact eq.writable out.2.2.2
   | separate apart _ =>
     obtain ⟨prepared,unchanged,store⟩ := out.2.2.1
-    exact apart.preserved ((prior apart).unchanged unchanged) store
+    exact apart.preserved ((prior.1 apart).unchanged unchanged) store
+  | overlap mix rest =>
+    obtain ⟨prepared,untouched,store⟩ := out.2.2.1
+    have old := (prior.2 mix).unchanged untouched
+    have access := Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ old.1
+    obtain ⟨_,_,init,_⟩ := out.2.2.2
+    have range := merge_range (field := field) (other := other) (field.updated raw value i) (rest i)
+    obtain ⟨bits,coords,slice,_⟩ := other.atPosition other.point_eq
+    refine ⟨_,bits,⟨init.1,range,init.2.2.1,coords,
+      Packed.load_bytes (other.admits range).1 range (read_layout other.readable_field slice).2 access ?_⟩,access⟩
+    intro t lt
+    by_cases hit : field.ContainsByte (other.point.1 + t)
+    · rw [merge_byte _ _ _ lt,ite_eq_left hit]
+      have known := init.2.1
+      have read := Packed.store_bytes (field.admits known).1 known store
+        (other.point.1 + t - field.point.1).toNat (by unfold ContainsByte at hit; omega)
+      rw [show field.point.1 + ((other.point.1 + t - field.point.1).toNat : Int) = other.point.1 + t by
+        unfold ContainsByte at hit; omega] at read
+      exact read
+    · exact outside_store hit store (old.2 t lt hit)
 
 /-- Strengthen only the entry requirement. The first assignment and
 its costs remain those of the original certificate. -/

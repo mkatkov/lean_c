@@ -164,6 +164,52 @@ theorem all_inputs (i : Input) :
 
 end Consume
 
+namespace Bytes
+
+def widerRead := readWord.deliver size .nil
+def smallerRead := readPart.deliver size .nil
+
+/-- Both preexisting bytes are determined by the input. Only the
+untouched byte is required by the second view on entry. -/
+theorem all_inputs (i : Input) :
+    let partView := FieldRead.sliceRead .s8 3
+    let wideView := FieldRead.sliceRead .u16 16
+    let b := readWord.blocks i
+    ∃ ge e le m,
+      Mem.load (readChunk partView) m b (zOfInt 1) = some (carrier partView (upper i)) ∧
+      Packed.ByteAt m b 0 (Packed.byteAt (carrierBefore i) 0) ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let s := state.State fn widerRead.val k e le m
+        Total xi ge s fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Mem.load (readChunk partView) after b (zOfInt 1) = some (carrier partView (changed i)) ∧
+            Mem.load (readChunk wideView) after b (zOfInt 0) =
+              some (carrier wideView (carrierBefore i % 256 + 256 * changed i)) ∧
+            HoldsInt out (tempId slots.length) .u64 (carrierBefore i % 256 + 256 * changed i) ∧
+            IntegerMatches ((bindings i).inScope slots) out) ∧
+          Budget s xs last 19 8 0 ∧ events xs = E0 := by
+  intro partView wideView b
+  obtain ⟨_,ge,e,le,m,entry⟩ := widerRead.property.1.initialized i
+  have first : high.Writable (upper i) ge e m b := entry.1.1.2
+  have outside := (entry.2.2 wider).2 0 (by decide) (by decide)
+  unfold joined at outside
+  rw [FieldAccess.merge_byte _ _ _ (by decide),ite_eq_right (by decide)] at outside
+  refine ⟨ge,e,le,m,first.loaded,outside,?_⟩
+  intro xi fn k s
+  apply Total.weaken (widerRead.property.2.2.2 i xi ge fn k e le m entry)
+  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,_,left,right,kept,held⟩,quiet,budget,_⟩
+  have ok : 0 ≤ joined i ∧ joined i < 65536 := mixed.ranges put.initialized i
+  have fits : InRange .u64 (joined i) := by
+    change 0 ≤ joined i ∧ joined i < 18446744073709551616
+    omega
+  change HoldsInt _ _ .u64 (convertInt .u64 (wordValue i)) at held
+  rw [word_value,convert_preserves fits] at held
+  rw [← (byte_values i).1]
+  exact ⟨⟨_,_,done,left.loaded,right.loaded,held,kept⟩,budget,quiet⟩
+
+end Bytes
+
+
 end Overlap
 
 namespace Separate
@@ -200,7 +246,7 @@ theorem all_inputs (i : Input) :
   intro view b
   obtain ⟨_,ge,e,le,m,entry⟩ := (delivered old).property.1.initialized i
   have first : selectedField.Writable (carrierBefore i) ge e m b := entry.1.1.2
-  refine ⟨ge,e,le,m,first.loaded,(entry.2 apart).loaded,?_⟩
+  refine ⟨ge,e,le,m,first.loaded,(entry.2.1 apart).loaded,?_⟩
   intro xi fn k s
   apply Total.weaken ((delivered old).property.2.2.2 i xi ge fn k e le m entry)
   rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,_,left,right,kept,held⟩,quiet,budget,_⟩
@@ -227,7 +273,7 @@ theorem both_words (i : Input) :
   intro view b
   obtain ⟨_,ge,e,le,m,entry⟩ := (twoStores old).property.2.1.initialized i
   have first : selectedField.Writable (carrierBefore i) ge e m b := entry.1.1.2
-  refine ⟨ge,e,le,m,first.loaded,(entry.2 apart).loaded,?_⟩
+  refine ⟨ge,e,le,m,first.loaded,(entry.2.1 apart).loaded,?_⟩
   intro xi fn k s
   have run := (both old).implements size .nil
   apply Total.weaken (run i xi ge fn k e le m entry)
