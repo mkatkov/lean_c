@@ -185,4 +185,20 @@ theorem actual_ready : Native.Control.Prepared (callerLimits 15 1) (.integer act
   .mk (.derive ⟨trivial,fun _ => ⟨(by decide : 1 ≤ 15),Nat.zero_le _⟩⟩) inferInstance
     (fun i => ⟨0,.checked actual i⟩)
 
+/-- Every way of storing this expression in this context has the same
+threshold. The exclusion direction covers all body constructors. -/
+theorem body_fits_iff (work cells : Nat) :
+    (∃ b : CFunc.Body.{0} [CUInt64Type] returning.term.expr,
+      b.context = limits work cells) ↔ 12 ≤ work ∧ 1 ≤ cells := by
+  rw [← return_fits]
+  constructor
+  · rintro ⟨body,same⟩
+    rw [← same]
+    exact ⟨(CExpr.ResourceProof.return_iff _ _).mpr body.admitted.2,inferInstance⟩
+  exact fun h => ⟨.scalar h,rfl⟩
+
+/-- Storing a guarded expression retains its evaluation proof. -/
+abbrev guardBody := CFunc.Body.floating (guardedFloat.prepare
+  (CExpr.constantLimits _).forReturn guardReady.defined guardReady.resources.constantReturn)
+
 end Examples.NativeScalar

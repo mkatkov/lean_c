@@ -48,10 +48,9 @@ def demoBody : CExpr DraftCtx (CIntType .I32 true) :=
 
 /-- The expression proof fixes the value and both bounds before printing. -/
 theorem demoReady : demoBody.DefinedI32
-    (((ScopedDraft.empty []).requiring (.time TimeComplexity_O1)).requiring
-      (.memory MemoryComplexity_O1))
+    (CExpr.constantLimits []).forReturn
     (fun _ : Unit => I32Bindings.empty) (fun _ => 3) :=
-  demoBody.constructConstantI32 fun _ =>
+  demoBody.constructI32 (CExpr.constantLimits []).forReturn fun _ =>
     .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl
 
 def demoFunc : CFunc :=

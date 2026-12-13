@@ -131,7 +131,8 @@ theorem divisionReady :
   guarded.prepareConstant fun n => ⟨tests n,guarded_source n⟩
 
 /-- Keep the one-parameter scope and the same domain and result proof. -/
-abbrev guardedBody := CFunc.Body.integer divisionReady
+abbrev guardedBody := CFunc.Body.integer (guarded.prepare
+  (CExpr.constantLimits [CInt32Type]).forReturn divisionReady.defined divisionReady.resources.constantReturn)
 def guardedFunction := mkFuncWithBody
   (CFunctionType.mk : CFunctionType (CVarScope.cons CInt32Type .nil) false CInt32Type) guardedBody
 
@@ -266,7 +267,8 @@ theorem ready : Control.Prepared limits skipped (fun _ : Unit => fun _ => none) 
   skipped.prepareConstant fun _ =>
     ⟨1,.andSkip (.i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ h; cases h))⟩
 
-abbrev safeBody := CFunc.Body.integer ready
+abbrev safeBody := CFunc.Body.integer (skipped.prepare
+  limits.forReturn ready.defined ready.resources.constantReturn)
 def safeFunction := mkFuncWithBody prototype safeBody
 def valid : CProgram :=
   { mods := [{ funcs := [safeFunction], pool := [] }], main := 0,

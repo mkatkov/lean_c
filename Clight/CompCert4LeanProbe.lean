@@ -1692,3 +1692,36 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.mixedCall
 #print axioms Examples.NativeScalar.mixed_call
 #print axioms Examples.IntegerSum.activation_fits
+#print axioms LeanC.CExpr.ResourceProof.constantReturn
+#print axioms Examples.NativeScalar.body_fits_iff
+#print axioms Examples.NativeScalar.guardBody
+
+namespace LeanCPortCheck
+open LeanC LeanC.Native LeanC.Native.Resource
+open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory (mem)
+
+/-- Same source charges, ordered statements and target bounds for any
+certified pair, even when an operand is a call. Entry conditions and
+postconditions of the two interfaces are separate obligations. -/
+theorem wide_sum_routes {scope : List Type} {I : Type u}
+    {l r : CExpr (ScopedDraft scope) CInt32Type}
+    {lProof rProof : CExpr (ScopedDraft scope) CInt32Type → statement → Prop}
+    {size : I → Nat} {lp rp : Entry I} {lq rq : I → temp_env → mem → Post}
+    {ctx : ScopedDraft scope} {extras : Rules ctx.rs} {lc rc : RStore ctx.rs}
+    (left right dst : ident)
+    (a : Certified (estimates ctx lc) extras l lProof size lp lq)
+    (b : Certified (estimates ctx rc) extras r rProof size rp rq)
+    (lhs : Delivers lq left .s32) (rhs : Delivers rq right .s32) :
+    let x := Argument.integer (ctx := ctx) (extra := lc) .s64 left a lhs
+    let y := Argument.integer (ctx := ctx) (extra := rc) .s64 right b rhs
+    let add : BinaryInteger .s64 .s64 .s64 := .ring .sumOp rfl
+    WideSum.source l r = add.source x.source y.source ∧
+    WideSum.code a.code b.code left right dst = add.code x y dst ∧
+    WideSum.bounds a.bounds b.bounds = BinaryInteger.bounds x y ∧
+    WideSum.context ctx extras lc rc = BinaryInteger.context x y :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+#print axioms wide_sum_routes
+end LeanCPortCheck

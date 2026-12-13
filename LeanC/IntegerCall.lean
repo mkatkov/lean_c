@@ -71,20 +71,13 @@ theorem scalar_admitted (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limi
     (scalarDefinition b ready).Executable ∧ Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
     limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
       ⟨(scalarDefinition b ready).declaredMem⟩ :=
-  ⟨.defined,ready.domain,(CExpr.ResourceProof.return_iff _ _).mp ready.resources⟩
+  ⟨.defined,(CFunc.Body.scalar ready).admitted⟩
 
 /-- A single return of a fixed scalar tree has constant work and storage
 for any fixed parameter list. Neither witness needs a target program. -/
 theorem prepareScalarConstant [Nonempty I] (b : ScalarBodyFor ks d vs out) :
-    b.Prepared (((ScopedDraft.empty (parameterTypes ks)).requiring (.time TimeComplexity_O1)).requiring
-      (.memory MemoryComplexity_O1)).forReturn := by
-  refine ⟨(CExpr.ResourceProof.return_iff _ _).mpr ⟨b.prepareConstant.resources,⟨trivial,?_⟩,?_⟩,
-    inferInstance⟩
-  · apply constant_work
-    exact fun n => Nat.succ_le_succ (Nat.le_of_eq (b.term.scalarCost n).1)
-  · apply constant_cells
-    exact fun n => Nat.add_le_add_right
-      (Nat.le_of_eq ((b.term.scalarCost n).2.1.trans (b.term.scalarCost 0).2.1.symm)) _
+    b.Prepared (CExpr.constantLimits (parameterTypes ks)).forReturn :=
+  ⟨b.prepareConstant.resources.constantReturn,inferInstance⟩
 
 /-- Exact thresholds for constructing the return, including the work of
 returning and the live slots, even if the expression alone is cheaper. -/

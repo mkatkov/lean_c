@@ -78,6 +78,46 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
 
 open Clight
 
+/-- A returning function charges the expression and the return. Parameter
+slots stay live while evaluating the body. Caller dispatch is charged by
+the invocation. These are source cells, independent of the frame byte count. -/
+def CFunc.returnWork {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) := (returnTime (exprTimeCost body)).val
+
+def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) (n : Nat) := exprMemFn body n + ts.length
+
+/-- Check the expression in the original context and the complete return
+in that same context. The parameters stay live until the return. -/
+@[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) :=
+  ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + ts.length⟩)
+
+theorem CExpr.ResourceProof.return_iff {ts : List Type} {α : Type} [IsCType α]
+    (ctx : ScopedDraft ts) (body : CExpr (ScopedDraft ts) α) :
+    ResourceProof ctx.forReturn body ↔ ResourceProof ctx body ∧
+      ctx.requiresCost ⟨CFunc.returnWork body⟩ ⟨CFunc.returnCells body⟩ := by
+  constructor
+  · intro h
+    obtain ⟨base,full⟩ := (ScopedDraft.admits_iff _ _).mp h.accepted
+    exact ⟨.derive ((ScopedDraft.admits_iff _ _).mpr base),full⟩
+  · rintro ⟨h,full⟩
+    exact .derive ((ScopedDraft.admits_iff _ _).mpr ⟨(ScopedDraft.admits_iff _ _).mp h.accepted,full⟩)
+
+/-- A constant work and memory bound already covers the expression.
+The return adds one unit and a fixed number of live parameters.
+This rule applies only to the standard constant limits. -/
+theorem CExpr.ResourceProof.constantReturn {ts : List Type} {α : Type} [IsCType α]
+    {e : CExpr (ScopedDraft ts) α} (h : ResourceProof (constantLimits ts) e) :
+    ResourceProof (constantLimits ts).forReturn e := by
+  have base := (ScopedDraft.admits_iff _ _).mp h.accepted
+  apply (return_iff _ _).mpr
+  refine ⟨h,⟨trivial,returnTime_in_o1 (e := exprTimeCost e) base.1.2⟩,?_⟩
+  obtain ⟨c,n,bound⟩ : BigO (exprMemFn e) g1 := base.2
+  refine ⟨c + ts.length,n,fun x large => ?_⟩
+  change exprMemFn e x + ts.length ≤ (c + ts.length) * Nat.max (g1 x) 1
+  simpa only [g1,Nat.max_self,Nat.mul_one] using
+    Nat.add_le_add_right (bound x large) ts.length
+
 /-- The original expression is the index. The prototype's parameter list
 determines its scope. Store the source construction so that the target
 library can lower exactly that term without reconstructing it from a proof. -/
@@ -86,21 +126,21 @@ inductive CFunc.Body (scope : List Type) :
   | integer {I : Type v} {ctx : ScopedDraft scope} {sz sg}
       {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
       {env : I → IntegerBindings} {result : I → Int} {tree : Native.Control a}
-      (ready : Native.Control.Prepared ctx tree env result) : Body scope a
+      (ready : Native.Control.Prepared ctx.forReturn tree env result) : Body scope a
   | floating {I : Type v} {ctx : ScopedDraft scope} {fmt : BinaryFloatFormat}
       {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
       {env : I → IntegerBindings} {result : I → FloatModel.FloatObservation}
-      {tree : FloatControl fmt a} (ready : FloatControl.Prepared ctx tree env result) : Body scope a
+      {tree : FloatControl fmt a} (ready : FloatControl.Prepared ctx.forReturn tree env result) : Body scope a
   | scalar {I : Type v} {ctx : ScopedDraft scope} {d : ScalarDecl}
       {env : I → IntegerBindings} {result : I → d.Value}
       {a : CheckedScalarExpr (ScopedDraft scope) env d result .x86_64}
-      (ready : a.Prepared ctx) : Body scope a.term.expr
+      (ready : a.Prepared ctx.forReturn) : Body scope a.term.expr
 
 /-- Signed arithmetic uses the same control leaf as its standalone assignment. -/
 def CFunc.Body.signed {I : Type v} {scope : List Type} {ctx : ScopedDraft scope}
     {a : CExpr (ScopedDraft scope) CInt32Type}
     {env : I → I32Bindings (ScopedDraft scope)} {f : I → Int}
-    (h : a.DefinedI32 ctx env f) : CFunc.Body.{v} scope a := .integer h.control
+    (h : a.DefinedI32 ctx.forReturn env f) : CFunc.Body.{v} scope a := .integer h.control
 
 namespace CFunc.Body
 variable {scope : List Type} {α : Type} [IsCType α] {e : CExpr (ScopedDraft scope) α}
@@ -118,10 +158,14 @@ def inputs (b : CFunc.Body.{v} scope e) : Type v :=
   | .floating (ctx := ctx) _ => ctx
   | .scalar (ctx := ctx) _ => ctx
 
+/-- The original context pays for the expression and for the whole
+activation, regardless of which constructor introduced the body. -/
 theorem admitted (b : CFunc.Body scope e) :
-    Nonempty b.inputs ∧ CExpr.ResourceProof b.context e := by
+    Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
+      b.context.requiresCost ⟨CFunc.returnWork e⟩ ⟨CFunc.returnCells e⟩ := by
   cases b with
-  | integer h | floating h | scalar h => exact ⟨h.domain,h.resources⟩
+  | integer h | floating h | scalar h =>
+    exact ⟨h.domain,(CExpr.ResourceProof.return_iff _ _).mp h.resources⟩
 
 end CFunc.Body
 
@@ -181,15 +225,6 @@ def CFunc.signature : CFunc → Type
 | .withSteps _ _ => Copy.Signature
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
-
-/-- A returning function charges the expression and the return. Parameter
-slots stay live while evaluating the body. Caller dispatch is charged by
-the invocation. These are source cells, independent of the frame byte count. -/
-def CFunc.returnWork {ts : List Type} {α : Type} [IsCType α]
-    (body : CExpr (ScopedDraft ts) α) := (returnTime (exprTimeCost body)).val
-
-def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
-    (body : CExpr (ScopedDraft ts) α) (n : Nat) := exprMemFn body n + ts.length
 
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body

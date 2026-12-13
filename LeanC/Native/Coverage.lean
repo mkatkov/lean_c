@@ -233,6 +233,7 @@ def CFunc.ExpressionLowering (f : CFunc.{v}) : Prop :=
       (prototype : CFunctionType params false α) (e : CExpr (ScopedDraft ts) α)
       (b : CFunc.Body.{v} ts e),
       f = mkFuncWithBody prototype b ∧ Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
+      b.context.requiresCost ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ ∧
       (∀ n, f.bodyTime n = exprTimeFn e n ∧ f.bodyMem n = exprMemFn e n ∧
         f.declaredTime n = exprTimeFn e n + 1 ∧ f.declaredMem n = exprMemFn e n + ts.length) ∧
       ∀ (size : b.inputs → Nat) (extras : Rules b.context.rs) [sup : SupportsPure extras b.context.store],
@@ -242,7 +243,7 @@ theorem CFunc.Body.lowering {α : Type} [IsCType α] {ts : List Type} {params : 
     (proto : CFunctionType params false α) {e : CExpr (ScopedDraft ts) α}
     (b : CFunc.Body.{v} ts e) :
     (mkFuncWithBody proto b).ExpressionLowering :=
-  ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2,
+  ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2.1,b.admitted.2.2,
     fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
 end LeanC

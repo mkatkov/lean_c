@@ -49,14 +49,14 @@ theorem guarded_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindin
 
 /-- Delivery needs only the source construction. Its result is the
 expression whose bits are specified by `mixed_exact`. -/
-def mixedDelivery := (CFunc.Body.scalar checked.prepareConstant).deliver (fun _ => 64) .nil
+def mixedDelivery := (CFunc.Body.scalar return_ready).deliver (fun _ => 64) .nil
 
 theorem mixed_delivered :
     mixedDelivery.val = .Sset (tempId 1) (certifyScalarExpr checked checked.prepareConstant).val :=
   rfl
 
 theorem guarded_stored :
-    ((CFunc.Body.floating guardReady).deliver (fun _ => 64) .nil).val = guardedAssignment.code :=
+    (guardBody.deliver (fun _ => 64) .nil).val = guardedAssignment.code :=
   rfl
 
 open LeanC.Native.IntegerCall LeanC.Native.Parameters

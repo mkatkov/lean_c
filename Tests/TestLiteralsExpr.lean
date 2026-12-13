@@ -305,7 +305,7 @@ def add2Expr : CExpr DraftCtx (CIntType .I32 true) :=
 /-- Compute both charges from the same expression that proves the result. -/
 def add2Func : CFunc :=
   mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type)
-    (.signed (add2Expr.constructConstantI32 (bindings := fun _ : Unit => I32Bindings.empty)
+    (.signed (add2Expr.constructI32 (CExpr.constantLimits []).forReturn (bindings := fun _ : Unit => I32Bindings.empty)
       (result := fun _ => 3) fun _ => .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl))
 
 example : add2Func.Executable := .defined

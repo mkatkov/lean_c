@@ -4,22 +4,6 @@ import LeanC.Func
 namespace LeanC
 open CExpr
 
-/-- Check the expression in the original context and the complete return
-in that same context. The parameters stay live until the return. -/
-def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) :=
-  ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + ts.length⟩)
-
-theorem CExpr.ResourceProof.return_iff {ts : List Type} {α : Type} [IsCType α]
-    (ctx : ScopedDraft ts) (body : CExpr (ScopedDraft ts) α) :
-    ResourceProof ctx.forReturn body ↔ ResourceProof ctx body ∧
-      ctx.requiresCost ⟨CFunc.returnWork body⟩ ⟨CFunc.returnCells body⟩ := by
-  constructor
-  · intro h
-    obtain ⟨base,full⟩ := (ScopedDraft.admits_iff _ _).mp h.accepted
-    exact ⟨.derive ((ScopedDraft.admits_iff _ _).mpr base),full⟩
-  · rintro ⟨h,full⟩
-    exact .derive ((ScopedDraft.admits_iff _ _).mpr ⟨(ScopedDraft.admits_iff _ _).mp h.accepted,full⟩)
-
 /-- During an executable return the parameter cells remain live for the
 whole expression. A measured entry describes only the paths of its expression.
 An external entry permits any cost within its explicit contract. -/
