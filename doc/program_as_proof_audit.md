@@ -1,6 +1,6 @@
 # Is a LeanC program a proof of its specification?
 
-**Only for parts of the construction today.** A variable reference proves its slot and type. Checked integer operations can prove a result for every permitted input. The general expression type and the program certificate still allow an unconditional division by zero. The first priority is to close that gap at construction. There is no reason to discard the existing Clight arithmetic or memory proofs to do that.
+**A stored executable expression now carries a proof. A whole program still needs a separate specification.** The earlier cost-only route accepted `1 / 0`. The [source proof](../Examples/AllocationOperands.lean#L243) now excludes that body, even though its resource bounds hold. The [positive example](../Examples/NativeControl.lean#L113) executes `0 && (1 / 0)` correctly. The library proves the Clight assignment for each supported body. Linking functions, implementing the entry contract and preserving behavior through printing remain open.
 
 This audit covers all **369 tracked files** on the `expressions` branch, including this document. The first audit at `1f7d36f` found two overlapping integer compilers. The two compilers were consolidated in `6237c5f`. The signed I32 and mixed I32/U8 admission rules were strengthened in `b1c2c95`. The general integer and floating-point entry points share the prepared scalar certificate as of `cbcce19`. The latest comparisons cover conversions and the reuse of same-format floating operations. The [file inventory](#file-inventory) excludes Git internals, ignored build products and dependency checkouts. See the [lowering comparisons](#which-files-duplicate-lowering), [review order](#review-order) and [Lean counterexamples](#reproducing-the-counterexamples).
 
@@ -23,11 +23,12 @@ A separate theorem is useful when it proves one library rule for **all** operand
 | Can the proof determine the expression? | [`increment`](../Examples/SourceComplexity.lean#L165) asks for an expression satisfying `DefinedI32 context bindings output`. The variable, literal and addition proof constructors determine the expression itself. | Yes. Lean infers the same tree for every input. The author supplies the range fact for the sum. The example uses a dependent pair locally. Raw `CExpr` is still available. |
 | Do we already compose value proofs? | [`CheckedInteger.ring`](../LeanC/Clight/Integer.lean#L302) and [`division`](../LeanC/Clight/Integer.lean#L318) use the operand evaluations and operation-specific safety conditions. | Yes, in this family. The resource obligation for the actual context is still handled separately. |
 | Does a tighter budget matter? | [`ResourceProof`](../LeanC/ExprUsage.lean#L207) refers to the actual [`ScopedDraft`](../LeanC/Context.lean#L127) value. [`increment_rejected`](../Examples/SourceComplexity.lean#L173) proves this same expression cannot meet a one-unit work limit. | The expression meets constant time and memory bounds. Reading the variable and adding cost two units. A bare `CExpr (ScopedDraft slots) α` cannot distinguish budgets on the same slots. |
-| Can a signed certificate exist for an undefined expression? | [`i32_certifiable_iff`](../LeanC/Native/Construction.lean#L72) proves that some `I32Correct` code exists exactly when the input domain is inhabited, the context admits the charges and every input has the requested source value. | No. [`certifyI32`](../LeanC/Native/Certificate.lean#L60) now consumes [`DefinedI32`](../LeanC/Construction.lean#L53). [`unguarded_no_code`](../Examples/NativeControl.lean#L19) excludes `n / n` on a domain containing zero. [`guardedDelivery`](../Examples/NativeControl.lean#L17) implements `n && (n / n)` on the same domain. |
-| Can a vacuous input domain hide a bad byte calculation? | [`scalar_certifiable_iff`](../LeanC/Native/Coverage.lean#L127) requires an inhabited domain, accepted charges and one tree satisfying the source judgment for every input. [`ScalarCorrect.implements`](../LeanC/Native/Construction.lean#L94) gives a finite matching environment for each input. | No. [`ScalarCorrect.covered`](../LeanC/Native/Coverage.lean#L162) delivers the statement under the context’s target laws. [`byte_delivered`](../Examples/NativeAllocation.lean#L55) identifies the delivered byte assignment. |
-| Do the general integer and floating paths enforce the same obligation? | [`scalar_expr_coverage`](../LeanC/Native/Coverage.lean#L173) ties an inhabited domain, context acceptance and a single source term computing the required function to the exact delivered assignment. [`mixed_cost`](../Examples/SourceScalar.lean#L118) proves 11 units of work and zero scratch cells. | Yes for the [prepared certificate](../LeanC/Native/ScalarExpr.lean#L180). [`mixed_rejected`](../Examples/SourceScalar.lean#L122) excludes a cap of 10. [`mixed_delivered`](../Examples/NativeScalar.lean#L53) identifies the expression in the delivered statement under the constant bounds. |
+| Can a signed certificate exist for an undefined expression? | [`i32_certifiable_iff`](../LeanC/Native/Construction.lean#L72) proves that some `I32Correct` code exists exactly when the input domain is inhabited, the context admits the charges and every input has the requested source value. | No. [`certifyI32`](../LeanC/Native/Certificate.lean#L60) now consumes [`DefinedI32`](../LeanC/Construction.lean#L53). [`unguarded_no_code`](../Examples/NativeControl.lean#L22) excludes `n / n` on a domain containing zero. [`guardedDelivery`](../Examples/NativeControl.lean#L17) implements `n && (n / n)` on the same domain. |
+| Can a vacuous input domain hide a bad byte calculation? | [`scalar_certifiable_iff`](../LeanC/Native/Coverage.lean#L128) requires an inhabited domain, accepted charges and one tree satisfying the source judgment for every input. [`ScalarCorrect.implements`](../LeanC/Native/Construction.lean#L94) gives a finite matching environment for each input. | No. [`ScalarCorrect.covered`](../LeanC/Native/Coverage.lean#L163) delivers the statement under the context’s target laws. [`byte_delivered`](../Examples/NativeAllocation.lean#L55) identifies the delivered byte assignment. |
+| Do the general integer and floating paths enforce the same obligation? | [`scalar_expr_coverage`](../LeanC/Native/Coverage.lean#L174) ties an inhabited domain, context acceptance and a single source term computing the required function to the exact delivered assignment. [`mixed_cost`](../Examples/SourceScalar.lean#L118) proves 11 units of work and zero scratch cells. | Yes for the [prepared certificate](../LeanC/Native/ScalarExpr.lean#L180). [`mixed_rejected`](../Examples/SourceScalar.lean#L122) excludes a cap of 10. [`mixed_delivered`](../Examples/NativeScalar.lean#L53) identifies the expression in the delivered statement under the constant bounds. |
 | Must a client prove generated instructions correct? | [`DefinedI32.implements`](../LeanC/Native/Construction.lean#L39) proves the family rule. [`Examples.PackedCall.delivered`](../Examples/NativePackedCall.lean#L19) obtains a statement with evidence before the later `run` corollary. | These routes demonstrate proof reuse. [The two-argument client](../Examples/NativeArguments.lean#L58) constructs a callee return and linking argument. |
-| Can the whole program still escape those obligations? | [`mkFuncWithBody`](../LeanC/Func.lean#L130) needs cost inequalities. [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) checks the registry and bounds. [`emitProgram`](../LeanC/Emit.lean#L25) accepts that evidence. | Yes. Lean accepted a constant-time, constant-memory program with body `1 / 0`. Its prototype printer produced the division. This is a weakness of the stated certificate. Lean proved exactly that weaker claim. |
+| Can cost evidence alone authorize a function? | [`mkFuncWithBody`](../LeanC/Func.lean#L198) takes a [`CFunc.Body`](../LeanC/Func.lean#L83) indexed by the exact expression in the prototype's parameter scope. [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) requires every slot to be executable. | No. [`measureFunc`](../LeanC/Func.lean#L205) still permits cost analysis. [`measured_no_program`](../LeanC/Program.lean#L186) rules out a program certificate for any registry containing that entry. |
+| What does the program proof buy? | [`ProgramMeetsSpec.body_lowering`](../LeanC/Native/Coverage.lean#L232) recovers the stored input family, resource proof, exact cost functions and covered assignment at every defined slot, conditional on support for the chosen target resource rules. | The author supplies no instruction proof. The theorem concerns individual expressions. It leaves the relation between the input family and actual calls, the entry result and the printed text open. |
 
 ## Which files duplicate lowering?
 
@@ -58,16 +59,37 @@ Lowering means constructing the actual Clight expression or statement. Compare t
 
 Inside a larger operation, [`integer_lowering`](../LeanC/Native/Integer.lean#L93) and [`scalar_expr_lowering`](../LeanC/Native/ScalarExpr.lean#L174) prove facts about the operands. For example, [a pointer store](../LeanC/Native/PointerConstruction.lean) has to cover the entire write including the address and right operand. A separate standalone value certificate could only justify the value. [`CheckedInteger.inScope`](../LeanC/ScalarConstruction.lean#L199) also replaces three local copies of the restriction to declared inputs in allocation, pointer stores and field updates.
 
-**Where the guarantee stops.** The lower-level functions that return syntax remain callable, as do the incremental floating builders. A proof about all matching states can be vacuous when none exists. The prepared route constructs a matching state for each input and the [delivery theorem](../LeanC/Native/Coverage.lean#L173) retains that coverage. This result concerns the existing scalar language. It leaves the unrestricted program path below open.
+**Where the guarantee stops.** The lower-level functions that return syntax remain callable, as do the incremental floating builders. A proof about all matching states can be vacuous when none exists. The prepared route constructs a matching state for each input and the [delivery theorem](../LeanC/Native/Coverage.lean#L174) retains that coverage. This result concerns the existing scalar language. It supplies the expression part of the stored-body guarantee below.
+
+### Does storing a body compile it again?
+
+**No.** [`CFunc.Body`](../LeanC/Func.lean#L83) stores the existing integer control, floating control or scalar construction. It has no recursive expression constructors. [`CFunc.Body.deliver`](../LeanC/Native/Coverage.lean#L218) selects that construction’s existing delivery theorem. Lean checks these three equalities by definition.
+
+| Stored term | Same Clight code | What remains to prove elsewhere |
+|---|---|---|
+| [Integer guard](../Examples/NativeControl.lean#L19) | Storing `n && (n / n)` preserves the direct assignment for every input. | [Execution](../Examples/NativeControl.lean#L36) uses the matching input temporary and counts the selected tests. |
+| [Mixed scalar](../Examples/NativeScalar.lean#L53) | The assignment uses the expression returned by `certifyScalarExpr` at the first fresh temporary. | The input relation fixes the initial bits. |
+| [Floating guard](../Examples/NativeScalar.lean#L57) | The assignment equals the original floating branch code. | Its value theorem still depends on the floating observation model. |
+
+[`emitProgram`](../LeanC/Emit.lean#L24) **does** traverse the source again to produce text through [`emitExpr`](../LeanC/Printer.lean#L93). It accepts only a proved registry of parameterless bodies and discards their results. No preservation theorem ties this printer to the assignment. Calling the raw expression printer also remains possible.
 
 ### When several functions are called `lower`
 
-These are calls between definitions in the current implementation. Each row follows the arguments to the function that constructs the relevant Clight node.
+There are **17 definitions** in `LeanC/Native/` whose names start with `lower` or `emit`. Reading their bodies gives the following breakdown. This count concerns these names only. Other builders such as [`callCode`](../LeanC/Native/ExternalCall.lean#L62) also construct code.
+
+| Count | What the definitions do | Where to inspect |
+|---|---|---|
+| 6 | Recursively compile a tree or path. The domains are integer operations, mixed scalar operations, integer control, floating control, nested fields and pointer offsets. Several invoke one another. | [`lowerIntegerWith`](../LeanC/Native/Scalar.lean#L28), [`lowerScalarExpr`](../LeanC/Native/ScalarExpr.lean#L20), [`Control.emit`](../LeanC/Native/Control.lean#L25), [`FloatControl.emit`](../LeanC/Native/FloatControl.lean#L19), [`lowerPath`](../LeanC/Native/NestedFields.lean#L23), [`Pointer.emit`](../LeanC/Native/PointerOffset.lean#L68) |
+| 1 | Handle two floating forms. A literal becomes a constant. An integer conversion casts the result of the shared integer compiler. | [`lowerFloat`](../LeanC/Native/FloatFromInteger.lean#L58) |
+| 3 | Construct composite declarations needed to interpret field accesses. | [`lowerMember`](../LeanC/Native/CompositeMembers.lean#L37), [`lowerMembers`](../LeanC/Native/CompositeMembers.lean#L95), [`lowerRow`](../LeanC/Native/CompositeRegistration.lean#L12) |
+| 7 | Choose a slot convention, convert the small source tree, or expose the code of an existing construction. None adds another recursive Clight translation. | [`lowerInteger`](../LeanC/Native/Scalar.lean#L51), [small tree](../LeanC/Native/Scalar.lean#L58), [signed I32](../LeanC/Native/Construction.lean#L22), [scalar](../LeanC/Native/ScalarConstruction.lean#L75), [integer control](../LeanC/Native/ControlConstruction.lean#L28), [floating control](../LeanC/Native/FloatControl.lean#L76), [field selection](../LeanC/Native/FieldConstruction.lean#L25) |
+
+The following rows trace the calls to the definition that constructs each Clight node.
 
 | Starting point | Where code is constructed | What the other files do |
 |---|---|---|
 | [Prepared scalars](../LeanC/Native/ScalarConstruction.lean#L75) | [`lowerScalarExpr`](../LeanC/Native/ScalarExpr.lean#L20) delegates integer terms to `lowerInteger` and floating leaves to `lowerFloat`. It constructs mixed arithmetic, comparisons and conversions. | The preparation theorem adds input coverage and selects a destination. There is no second recursive scalar compiler in that file. |
-| [Prepared integer control](../LeanC/Native/ControlConstruction.lean#L19) | [`Control.certify`](../LeanC/Native/Control.lean#L203) uses [`Control.emit`](../LeanC/Native/Control.lean#L25) for conditionals, short-circuit operations and casts. | The prepared form chooses a fresh temporary. The emitter delegates its leaves to the existing arithmetic compilers. |
+| [Prepared integer control](../LeanC/Native/ControlConstruction.lean#L28) | [`Control.certify`](../LeanC/Native/ControlConstruction.lean#L20) uses [`Control.emit`](../LeanC/Native/Control.lean#L25) for conditionals, short-circuit operations and casts. | The prepared form chooses a fresh temporary. The emitter delegates its leaves to the existing arithmetic compilers. |
 | [Floating control](../LeanC/Native/FloatControl.lean#L76) | Its [recursive emitter](../LeanC/Native/FloatControl.lean#L19) assigns a floating scalar or calls [`branchCode`](../LeanC/Native/BranchResources.lean#L22), which uses `Control.emit` for the guard. | There are separate traversals of integer and floating result arms. They share guard lowering. The integer emitter also handles logical normalization. |
 | [Nested fields](../LeanC/Native/FieldConstruction.lean#L25) | [`certifyPath`](../LeanC/Native/NestedFields.lean#L122) calls [`lowerPath`](../LeanC/Native/NestedFields.lean#L23) to build the local and field expressions. | [`lowerRow`](../LeanC/Native/CompositeRegistration.lean#L12) and [`lowerMembers`](../LeanC/Native/CompositeMembers.lean#L95) build the composite **declarations** used to interpret the path. One declaration can serve many accesses. |
 | [Computed addresses](../LeanC/Native/ComputedPointer.lean#L83) | [`Pointer.emit`](../LeanC/Native/PointerOffset.lean#L68) walks a pointer and passes each displacement through integer control. | `addressCode` supplies the destination. The pointer proof must additionally justify the block and the offset. |
@@ -103,15 +125,15 @@ These are recommendations for the next design review. The local subtype used by 
 
 | Priority | Files marked Gap | Why these belong together |
 |---|---|---|
-| First, follow the path that prints the division | [Expr](../LeanC/Expr.lean), [Func](../LeanC/Func.lean), [Program](../LeanC/Program.lean), [Emit](../LeanC/Emit.lean) | The tree, function and program can all be constructed with insufficient semantic evidence. Strengthening the printer alone would leave the earlier stages unchanged. |
+| Follow the stored proof to observable behavior | [Expr](../LeanC/Expr.lean), [Func](../LeanC/Func.lean), [Program](../LeanC/Program.lean), [Emit](../LeanC/Emit.lean) | Raw syntax is still public. The supported bodies carry evidence. Their individual domains and results still need to be tied to the author’s entry and call contracts. The printer has no general correctness theorem. |
 | Correct the foundational sketches before building on them | [Values](../LeanC/Values.lean), [Processes](../LeanC/Processes.lean), [Stmt](../LeanC/Stmt.lean), [Prod](../LeanC/Prod.lean) | These permit a predicate without its evidence or a trivial statement claim. They illustrate the same design risk. They are not all required to reproduce the division example. |
 
 ### Proposed sequence
 
-1. **Fix the meaning of a successful construction first.** Start with the eight files marked **Gap**. Require a defined result, effects and bounds in the author’s actual context for the unconditional division case below. Check the positive case too. A guard proving a divisor nonzero on the selected path must still allow the operation. Preserve internal syntax for compiler proofs where useful. Identify precisely which functions can release code under a claimed guarantee.
+1. **Preserve the construction guarantee when adding executable families.** Keep [the rejected division](../Examples/AllocationOperands.lean#L243), [the admitted short circuit](../Examples/AllocationOperands.lean#L275) and [the input-dependent guard](../Examples/NativeControl.lean#L19) as proof obligations. Connect the stored domain to actual arguments and the required result to actual returns. Include every required extension in source admission. Extend the proof to linked calls and effects before admitting them through the same interface.
 2. **Use the increment as an acceptance criterion.** The [source example](../Examples/SourceComplexity.lean#L165) now combines operand proofs once and checks resources before lowering. Extend this property to every admitted expression. Check that a client can give the input contract and the required mathematical facts without restating an expression or recounting its charges. Test the design against the same expression in a stricter context.
 3. **Generalize composition where the cases proliferate.** Start from [Argument](../LeanC/Native/Argument.lean), [Arguments](../LeanC/Native/Arguments.lean), [CertifiedBinary](../LeanC/Native/CertifiedBinary.lean), [source sequences](../LeanC/OperationSequence.lean) and [target sequences](../LeanC/Native/OperationSequence.lean). The 15 **Case** files are a review list. For each, prove the general rule recovers its domain, evaluation order, conversions, memory and trace behavior, freshness, callee identity and costs. Include a call that changes a later operand’s input. No specialization should disappear merely because a general rule has a similar name.
-4. **Keep implementation proofs behind the source contract.** Reuse [Coverage](../LeanC/Native/Coverage.lean#L65) for entry-state existence. Review the actual origin and postcondition chosen for [Certified](../LeanC/Native/CertifiedExpression.lean#L34). A generic parameter of type `Prop` can be instantiated with a weak claim. Separate a program-specific mathematical result, such as a sorting permutation theorem, from the library’s obligation to implement the verified algorithm.
+4. **Keep implementation proofs behind the source contract.** Reuse [Coverage](../LeanC/Native/Coverage.lean#L66) for entry-state existence. Review the actual origin and postcondition chosen for [Certified](../LeanC/Native/CertifiedExpression.lean#L34). A generic parameter of type `Prop` can be instantiated with a weak claim. Separate a program-specific mathematical result, such as a sorting permutation theorem, from the library’s obligation to implement the verified algorithm.
 5. **Clean up after checking dependencies.** Review import shims, the unused producer sketch and duplicate build logs first. Move source-only definitions out of misleading directories when changing module boundaries. Retire the two-kernel path only after matching its required claims, replacing the exporter and test dependencies and checking a clean Lean build without Rocq inputs. See [the migration record](expression_hardening.md#retiring-the-rocq-build).
 
 ## Import findings
@@ -176,7 +198,7 @@ Each row gives a file’s primary role, a representative declaration where appli
 | [LeanC/CostSpec.lean](../LeanC/CostSpec.lean) | Law | [`CostSpec`](../LeanC/CostSpec.lean#L80) · Relates size-dependent costs to growth classes and device limits. Also computes literal, expression and statement charges. Keep its agreement with the generic fold explicit. |
 | [LeanC/ExprResource.lean](../LeanC/ExprResource.lean) | Law | [`resource`](../LeanC/ExprResource.lean#L17) · Folds over operands, arguments and alternatives with `CResource`. Proves the standard projections agree with CostSpec. `ScopedDraft.admits` checks the time and cell projections. |
 | [LeanC/ExprUsage.lean](../LeanC/ExprUsage.lean) | Law | [`ResourceProof`](../LeanC/ExprUsage.lean#L207) · Gives possible work and cell usages and proves upper bounds for reads and assignments. Pairs those bounds with admission for the exact operation. No value or definedness follows. |
-| [LeanC/CallUsage.lean](../LeanC/CallUsage.lean) | Law | [`CFunc.invoke_at_size`](../LeanC/CallUsage.lean#L45) · Composes argument and call usage and transfers the callee bound at an actual size under a comparison premise. External costs remain assumptions. |
+| [LeanC/CallUsage.lean](../LeanC/CallUsage.lean) | Law | [`CFunc.invoke_at_size`](../LeanC/CallUsage.lean#L47) · Composes argument and call usage and transfers the callee bound at an actual size under a comparison premise. External costs remain assumptions. |
 | [LeanC/OperationSequence.lean](../LeanC/OperationSequence.lean) | Law | [`SequenceProof`](../LeanC/OperationSequence.lean#L20) · Combines both operations before accepting their joint limit. Carries cost evidence for the pair. A separate state relation connects a write to the following read. |
 | [LeanC/ScalarConstruction.lean](../LeanC/ScalarConstruction.lean) | Check | [`Prepared`](../LeanC/ScalarConstruction.lean#L215) · Proves constant work and scratch properties of pure scalar terms and restricts environments to scope. A second preparation step attaches domain and context to an already checked value. |
 | [LeanC/Control.lean](../LeanC/Control.lean) | Witness | [`Control`](../LeanC/Control.lean#L14) · Indexes conditionals, logical operations and conversions by the original expression. Evaluation tracks the selected path and tests. Reuse its branch premises. |
@@ -224,11 +246,11 @@ Each row gives a file’s primary role, a representative declaration where appli
 | [LeanC/Processes.lean](../LeanC/Processes.lean) | Gap | [`CStatement`](../LeanC/Processes.lean#L22) · Defines statement classes and type-indexed sequencing and branching. `isStatementSound : Prop` describes a goal. The constructors never demand an inhabitant of it. |
 | [LeanC/Stmt.lean](../LeanC/Stmt.lean) | Gap | [`CAssign`](../LeanC/Stmt.lean#L22) · Assignment, declaration and return are markers with soundness set to `True`. They have no operands or transition evidence. Do not use as a program correctness argument. |
 | [LeanC/Loop.lean](../LeanC/Loop.lean) | Law | [`forNTime`](../LeanC/Loop.lean#L54) · Sums repeated work and takes peak memory for counted loops. Includes fuelled recursion and unbounded markers. The formulas alone give no semantics of an executing loop. |
-| [LeanC/Func.lean](../LeanC/Func.lean) | Gap | [`CFunc`](../LeanC/Func.lean#L79) · Stores prototypes and either an external contract or a body bounded by declared costs. Traversal proves call slots are declared. The stored body need not have a defined result. |
+| [LeanC/Func.lean](../LeanC/Func.lean) | Gap | [`CFunc`](../LeanC/Func.lean#L129) · Stores the original prepared expression indexed by parameter types. Separates measured costs and external contracts from executable bodies. The supported families still exclude effectful bodies. |
 | [LeanC/Modules.lean](../LeanC/Modules.lean) | Type | [`CModule`](../LeanC/Modules.lean#L16) · Collects functions and pooled data with positional lookup and maxima. The body cost theorem forwards a supplied premise. Module composition still needs linking semantics. |
-| [LeanC/Program.lean](../LeanC/Program.lean) | Gap | [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) · Checks entry, call signatures, declared costs and program limits. The certificate omits evaluation of each stored body and its relationship to the specified result. |
+| [LeanC/Program.lean](../LeanC/Program.lean) | Gap | [`ProgramMeetsSpec`](../LeanC/Program.lean#L86) · Requires executable definitions in all slots and checks entry, call resolution and cost bounds. Leaves whole-program input and output behavior unspecified. |
 | [LeanC/Printer.lean](../LeanC/Printer.lean) | Support | [`emitExpr`](../LeanC/Printer.lean#L93) · Assigns spellings to typed operators, references and literals. Accepts raw trees. Keep rendering at the boundary and distinguish it from authorized export. |
-| [LeanC/Emit.lean](../LeanC/Emit.lean) | Gap | [`emitProgram`](../LeanC/Emit.lean#L25) · Prints the prototype using only `ProgramMeetsSpec`. The separate `emitCertifiedMain` expects a proof about rendered text in the local interpreter. |
+| [LeanC/Emit.lean](../LeanC/Emit.lean) | Gap | [`emitProgram`](../LeanC/Emit.lean#L24) · Requires a proved registry of parameterless functions. Prints void wrappers and discards values. The separate `emitCertifiedMain` addresses a restricted text model. |
 | [LeanC/C99.lean](../LeanC/C99.lean) | Legacy | [`Meets`](../LeanC/C99.lean#L189) · Parses and executes a restricted hosted allocation example and specifies text observations. Isolate this experiment from verified Clight execution. |
 | [LeanC/Prod.lean](../LeanC/Prod.lean) | Gap | [`CProduction`](../LeanC/Prod.lean#L10) · Defines an IO producer with a predicate named `correctness_proof` and an unrelated capacity example. No witness connects its actual output to the predicate. No local importers. |
 
@@ -287,7 +309,7 @@ Each row gives a file’s primary role, a representative declaration where appli
 | [LeanC/Native/CertifiedExpression.lean](../LeanC/Native/CertifiedExpression.lean) | Target | [`Certified`](../LeanC/Native/CertifiedExpression.lean#L34) · Pairs the exact statement with source cost evidence, an origin predicate and execution for all matching entries. Inspect the chosen predicates and demand coverage before relying on the result. |
 | [LeanC/Native/CertifiedLimits.lean](../LeanC/Native/CertifiedLimits.lean) | Target | [`deliverBy`](../LeanC/Native/CertifiedLimits.lean#L147) · Derives consequences of resource evidence and delivers code under domain and limit premises. Useful for consumption. A late budget check cannot establish constructor admission retroactively. |
 | [LeanC/Native/CertifiedComplexity.lean](../LeanC/Native/CertifiedComplexity.lean) | Target | [`lowering_complexity`](../LeanC/Native/CertifiedComplexity.lean#L75) · Transfers growth bounds to observed executions and storage through resource laws. This theorem concerns the lowering model. Source complexity belongs to LeanC. |
-| [LeanC/Native/Coverage.lean](../LeanC/Native/Coverage.lean) | Target | [`Covered`](../LeanC/Native/Coverage.lean#L65) · Requires an inhabited domain and a matching entry state for every input. Prevents impossible target preconditions from making execution claims trivial. Characterizes admission and delivery for mixed I32/U8 and general scalar expressions. |
+| [LeanC/Native/Coverage.lean](../LeanC/Native/Coverage.lean) | Target | [`Covered`](../LeanC/Native/Coverage.lean#L66) · Requires matching initial states. Delivers covered operations and uses their existing proofs to give every registered executable body a Clight assignment. |
 | [LeanC/Native/OperationSequence.lean](../LeanC/Native/OperationSequence.lean) | Target | [`sequence`](../LeanC/Native/OperationSequence.lean#L35) · Composes two certified statements with their actual intermediate state, traces, source sequence proof and coverage. The second precondition must follow from the first postcondition. |
 | [LeanC/Native/Main.lean](../LeanC/Native/Main.lean) | Target | [`Total.all_returns`](../LeanC/Native/Main.lean#L124) · Proves entry, prefix execution, return and stopping facts for the supported main function form. A client must supply the body execution proof. |
 
@@ -339,8 +361,8 @@ Each row gives a file’s primary role, a representative declaration where appli
 
 | File | Role | Purpose and contribution to the guarantee |
 |---|---|---|
-| [LeanC/Native/Control.lean](../LeanC/Native/Control.lean) | Target | [`certifyFor`](../LeanC/Native/Control.lean#L220) · Compiles integer control with temporaries, branching and continuation execution. Tracks freshness and the actual selected result. |
-| [LeanC/Native/ControlConstruction.lean](../LeanC/Native/ControlConstruction.lean) | Target | [`implements`](../LeanC/Native/ControlConstruction.lean#L26) · Derives fixed control code and assignment correctness from the prepared source family. The input determines the taken path at execution. |
+| [LeanC/Native/Control.lean](../LeanC/Native/Control.lean) | Target | [`emit_correct`](../LeanC/Native/Control.lean#L203) · Compiles integer control once and proves its behavior given a selected source evaluation. This internal rule can be used for an arm that is never taken. |
+| [LeanC/Native/ControlConstruction.lean](../LeanC/Native/ControlConstruction.lean) | Target | [`implements`](../LeanC/Native/ControlConstruction.lean#L37) · Requires preparation in the actual context, selects the first fresh slot and packages the one control emitter with its proof. |
 | [LeanC/Native/ControlUsage.lean](../LeanC/Native/ControlUsage.lean) | Support | Original import path re-exporting source usage and native control. No local importers. Check external users before removal. |
 | [LeanC/Native/FloatControl.lean](../LeanC/Native/FloatControl.lean) | Target | [`implements`](../LeanC/Native/FloatControl.lean#L82) · Compiles prepared floating-result control with a transition bound and proves the selected assignment. The source arms determine common precision. |
 | [LeanC/Native/BranchResources.lean](../LeanC/Native/BranchResources.lean) | Target | [`Executes.branch`](../LeanC/Native/BranchResources.lean#L100) · Composes a pure guard with the executed branch, including the skip alternative and bounds. Avoids requiring execution of both arms. |
@@ -496,10 +518,10 @@ Each row gives a file’s primary role, a representative declaration where appli
 |---|---|---|
 | [Examples/Resources.lean](../Examples/Resources.lean) | Client | [`ExactCount`](../Examples/Resources.lean#L73) · Demonstrates custom resources, numeric projections and combination laws, including counters. Instance extensibility alone does not enforce every extension on expression construction. |
 | [Examples/ComplexityLinear.lean](../Examples/ComplexityLinear.lean) | Client | [`TimeComplexity_linear`](../Examples/ComplexityLinear.lean#L56) · Adds a linear representative and proves graph insertion and growth comparisons. Demonstrates extending the classification without redefining expressions. |
-| [Examples/AllocationOperands.lean](../Examples/AllocationOperands.lean) | Client | [`payload`](../Examples/AllocationOperands.lean#L24) · Constructs the count and byte payload with resource proofs. Proves that division by the input needs a guard, then derives the guarded value and costs without CompCert. |
+| [Examples/AllocationOperands.lean](../Examples/AllocationOperands.lean) | Client | [`payload`](../Examples/AllocationOperands.lean#L25) · Builds the count and byte payload, stores a guarded quotient and proves that a literal zero divisor at the root cannot be admitted. Contrasts an unreachable division with a measured expression. |
 | [Examples/SourceComplexity.lean](../Examples/SourceComplexity.lean) | Client | [`increment`](../Examples/SourceComplexity.lean#L165) · Constructs an increment directly from operand proofs. Proves rejection under a one-unit limit and excludes nested linear calls under a constant requirement. |
 | [Examples/SourceScalar.lean](../Examples/SourceScalar.lean) | Client | [`guardReady`](../Examples/SourceScalar.lean#L111) · Constructs mixed-precision scalar operations and guarded values. Proves the exact source charges and excludes an insufficient work budget. |
-| [Examples/SourceObjects.lean](../Examples/SourceObjects.lean) | Client | [`insufficient`](../Examples/SourceObjects.lean#L109) · Derives object and static table charges, guarded reads and rejection under insufficient storage. Tests the source limit without a target proof. |
+| [Examples/SourceObjects.lean](../Examples/SourceObjects.lean) | Client | [`insufficient`](../Examples/SourceObjects.lean#L114) · Derives object and static table charges, guarded reads and rejection under insufficient storage. Tests the source limit without a target proof. |
 | [Examples/SourceFields.lean](../Examples/SourceFields.lean) | Client | [`selectedField`](../Examples/SourceFields.lean#L36) · Reuses nested tagged structs, unions, padding and bit-fields for layout, initialized selection and updates. Demonstrates declaration reuse before lowering. |
 | [Examples/SourceArrayField.lean](../Examples/SourceArrayField.lean) | Client | [`missing_zero`](../Examples/SourceArrayField.lean#L91) · Uses an input-dependent array member index and shows that missing initialization on a reachable branch defeats the read contract. |
 | [Examples/SourcePointers.lean](../Examples/SourcePointers.lean) | Client | [`invalidOther_rejected`](../Examples/SourcePointers.lean#L162) · Forms one-past and returns in bounds for a store and read. Rejects a heap with an unrepresentable known value even elsewhere. |
@@ -515,7 +537,7 @@ Each row gives a file’s primary role, a representative declaration where appli
 | File | Role | Purpose and contribution to the guarantee |
 |---|---|---|
 | [Examples/NativeAllocation.lean](../Examples/NativeAllocation.lean) | Client | [`operands_exact`](../Examples/NativeAllocation.lean#L29) · Verifies the count and payload code on matching inputs. Covers the operand computation separately from allocation and program execution. |
-| [Examples/NativeControl.lean](../Examples/NativeControl.lean) | Client | [`guarded_exact`](../Examples/NativeControl.lean#L33) · Proves the exact behavior of the delivered guarded division. Shows why the skipped path needs no unconditional guarantee. Also exercises promoted byte results. |
+| [Examples/NativeControl.lean](../Examples/NativeControl.lean) | Client | [`guarded_exact`](../Examples/NativeControl.lean#L36) · Proves storing a guarded quotient preserves the assignment. Checks exact execution, including the skipped division and wide conditions. |
 | [Examples/NativeScalar.lean](../Examples/NativeScalar.lean) | Client | [`guardedAssignment`](../Examples/NativeScalar.lean#L25) · Delivers a prepared mixed expression, identifies its exact AST and derives scalar and floating control result bits. The numeric observation is a client corollary. |
 | [Examples/NativeComposite.lean](../Examples/NativeComposite.lean) | Client | [`delivered`](../Examples/NativeComposite.lean#L44) · Connects the nested declaration to concrete layout and read code, checking offsets, size and path agreement on this instance. |
 | [Examples/NativeResources.lean](../Examples/NativeResources.lean) | Client | [`no_nested_code`](../Examples/NativeResources.lean#L87) · Demonstrates mandatory bounds, an event extension and the inability to deliver the nested linear call under a constant requirement. Also compares identical target statements. |
@@ -566,10 +588,10 @@ Each row gives a file’s primary role, a representative declaration where appli
 |---|---|---|
 | [Tests/TestMain.lean](../Tests/TestMain.lean) | Support | [`test`](../Tests/TestMain.lean#L13) · Compares a fixed string with itself to exercise the runner. No LeanC property depends on this check. |
 | [Tests/TestComplexity.lean](../Tests/TestComplexity.lean) | Support | [`test`](../Tests/TestComplexity.lean#L316) · Exercises complexity relations, insertion and typed resource stores. Separate the Lean lemmas from the runtime assertions when assessing coverage. |
-| [Tests/TestCostSpec.lean](../Tests/TestCostSpec.lean) | Support | [`add2Measured`](../Tests/TestCostSpec.lean#L223) · Exercises syntax costs, device predicates, loops and class proofs. Examples illustrate the resource rules and their limitations. |
+| [Tests/TestCostSpec.lean](../Tests/TestCostSpec.lean) | Support | [`add2Measured`](../Tests/TestCostSpec.lean#L236) · Exercises budgets and growth classes. A measured call has a unique registry binding and valid costs, yet cannot supply a program proof. |
 | [Tests/TestAllocation.lean](../Tests/TestAllocation.lean) | Support | [`no_value_when_rejected`](../Tests/TestAllocation.lean#L90) · Exercises request validation, handle transitions and rejected arithmetic. Specific failures illustrate source domain requirements. |
-| [Tests/TestLiteralsExpr.lean](../Tests/TestLiteralsExpr.lean) | Support | [`test`](../Tests/TestLiteralsExpr.lean#L655) · Combines many literal, conversion, layout and expression examples with legacy shared-model checks. Isolate the latter before removing Rocq dependencies. |
-| [Tests/TestEmit.lean](../Tests/TestEmit.lean) | Support | [`demoProof`](../Tests/TestEmit.lean#L69) · Shows the narrow program certificate, rejected budget and host compilation checks. Running one emitted example cannot prove preservation for all programs. |
+| [Tests/TestLiteralsExpr.lean](../Tests/TestLiteralsExpr.lean) | Support | [`test`](../Tests/TestLiteralsExpr.lean#L656) · Combines many literal, conversion, layout and expression examples with legacy shared-model checks. Isolate the latter before removing Rocq dependencies. |
+| [Tests/TestEmit.lean](../Tests/TestEmit.lean) | Support | [`demoProof`](../Tests/TestEmit.lean#L75) · Shows the narrow program certificate, rejected budget and host compilation checks. Running one emitted example cannot prove preservation for all programs. |
 
 ### Rocq program and integers
 
@@ -671,6 +693,8 @@ The following is one Lean file checked with the project toolchain. Save the bloc
 ```lean
 import LeanC.Emit
 import LeanC.Native.Certificate
+import Examples.AllocationOperands
+import Examples.NativeControl
 
 open LeanC LeanC.Clight LeanC.Native
 open CompCert4Lean.Flocq.IEEE754.Binary
@@ -707,22 +731,19 @@ theorem rejected {I : Type u} (env : I → I32Bindings DraftCtx) (f : I → Int)
   obtain ⟨i⟩ := h.domain
   exact undefinedAt _ _ (h.value i)
 
--- Both the cost and the program checks still succeed.
+-- Resource bounds alone hold for this expression.
 example : CExpr.ResourceProof limits bad := sourceResources
 
-def fn : CFunc :=
-  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type)
-    bad (fun _ => 1) (fun _ => 0) ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
-def prog : CProgram :=
-  { mods := [{ funcs := [fn], pool := [] }], main := 0, pool := [],
-    requiresCost := limits.requiresCost }
+theorem noBody : ¬ Nonempty (CFunc.Body.{u} [] bad) :=
+  Examples.BodyAdmission.bad_rejected
 
-theorem accepted : ProgramMeetsSpec prog :=
-  mkProgramMeetsSpec prog ⟨fn, rfl⟩ (fun f _ => f.bodyLeDeclared)
-    (by intro s hs; change s ∈ ([] : List CallSite) at hs; cases hs)
-    (by intro s hs; change s ∈ ([] : List Nat) at hs; cases hs)
+theorem refused : ¬ ProgramMeetsSpec Examples.BodyAdmission.invalid :=
+  Examples.BodyAdmission.no_program
 
-#eval emitProgram prog accepted
+#eval emitProgram Examples.BodyAdmission.valid Examples.BodyAdmission.program (by
+  intro f hf
+  obtain rfl := List.mem_singleton.mp (show f ∈ [Examples.BodyAdmission.safeFunction] from hf)
+  rfl)
 
 -- Membership still holds, but no Clight expression can carry this certificate.
 theorem member : I32.Admitted bad := ⟨.div (.literal 1 rfl) (.literal 0 rfl), rfl⟩
@@ -734,12 +755,14 @@ theorem noCode {I : Type u} (ctx : DraftCtx) (env : I → I32Bindings DraftCtx) 
   exact undefinedAt _ _ (h.defined.value i)
 
 #print axioms rejected
-#print axioms accepted
+#print axioms noBody
+#print axioms refused
+#print axioms Examples.BodyAdmission.skipped_exact
 #print axioms noCode
 
 end Audit
 ```
 
-Lean checked `rejected`, `noCode` and `accepted`. The first two exclude a source contract and a signed Clight certificate for this division. The third establishes the current registry and cost checks. The prototype printer still prints `(1 / 0);` under that weaker claim. The three axiom reports listed only `propext`, `Classical.choice` and `Quot.sound`.
+Lean proves `rejected` and `noCode` for the signed family. [`no_zero_divisor`](../Examples/AllocationOperands.lean#L225) covers every current body constructor for division or remainder with a literal integer zero at the root. The proof inspects the existing evaluation evidence. It adds no syntactic filter to construction. `noBody` specializes that result and `refused` rules out using the cost-only registry to obtain a program proof.
 
-A successful correction should preserve the negative definedness result and make it impossible to request **verified program output** on the evidence in `accepted`. An internal compiler may still represent the expression when translating unreachable code. Keep that capability separate from the guarantee given to a program author.
+The printed expression contains the division inside the skipped operand of `0 && (1 / 0)`. [`skipped_exact`](../Examples/NativeControl.lean#L113) establishes the actual Clight result zero, one test, the final assignment, unchanged memory and an empty trace. The text output alone proves none of those properties.

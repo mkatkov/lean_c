@@ -81,7 +81,7 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Silent.exact
 #print axioms Examples.NativeControl.guarded_exact
 #print axioms LeanC.Native.integer_truth
-#print axioms LeanC.Native.Control.certifyFor
+#print axioms LeanC.Native.Control.emit_correct
 #print axioms LeanC.Native.Control.EvalIn.logicalAndRight
 #print axioms LeanC.Native.Control.EvalIn.logicalOrRight
 #print axioms Examples.NativeControl.Wide.selected_exact
@@ -1548,3 +1548,27 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.mixed_rejected
 #print axioms Examples.NativeScalar.mixedDelivery
 #print axioms Examples.NativeScalar.mixed_delivered
+
+#print axioms LeanC.Native.Control.Prepared.correct
+#print axioms Examples.NativeControl.Wide.wideDivisionReady
+#print axioms Examples.NativeControl.Wide.promotedReady
+
+#print axioms LeanC.CFunc.Body.admitted
+#print axioms LeanC.CFunc.Body.deliver
+#print axioms LeanC.ProgramMeetsSpec.definition
+#print axioms LeanC.measured_no_program
+#print axioms LeanC.ProgramMeetsSpec.body_lowering
+
+#print axioms Examples.NativeControl.guarded_executable
+#print axioms Examples.NativeControl.guarded_stored
+#print axioms Examples.NativeScalar.guarded_stored
+#print axioms Examples.BodyAdmission.no_zero_divisor
+#print axioms Examples.BodyAdmission.bad_rejected
+#print axioms Examples.BodyAdmission.cost_only
+#print axioms Examples.BodyAdmission.no_program
+#print axioms Examples.BodyAdmission.program
+#print axioms Examples.BodyAdmission.delivered
+#print axioms Examples.BodyAdmission.skipped_exact
+
+#print axioms LeanC.ProgramCallsResolve.call_binding
+#print axioms LeanC.ProgramCallsResolve.same_slot

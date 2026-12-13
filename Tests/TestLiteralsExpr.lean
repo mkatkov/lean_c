@@ -302,13 +302,14 @@ def add2Expr : CExpr DraftCtx (CIntType .I32 true) :=
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 2 rfl) rfl)
 
-/-- `add2` as a func-proof: declared `(1, 0)` covers body `(1, 0)`
-(N1 parametric `fun _ => K`; program-as-proof: the `bodyLeDeclared`
-proof IS the spec certificate). P1-A2: built via `mkFuncWithBody`
-(`calls/nested/bodySrc` computed, not listed). -/
+/-- Compute both charges from the same expression that proves the result. -/
 def add2Func : CFunc :=
-  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type) add2Expr (fun _ => 1) (fun _ => 0)
-    ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type)
+    (.signed (add2Expr.constructConstantI32 (bindings := fun _ : Unit => I32Bindings.empty)
+      (result := fun _ => 3) fun _ => .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl))
+
+example : add2Func.Executable := .defined
+example : add2Func.declaredTime 0 = 1 ∧ add2Func.declaredMem 0 = 0 := ⟨rfl,rfl⟩
 
 /-! ## Per-op typing: U32 `add` preserves, `lt` returns signed `I32` -/
 

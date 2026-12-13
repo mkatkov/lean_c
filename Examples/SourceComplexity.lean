@@ -112,7 +112,7 @@ theorem no_constant_budget (k : Nat) :
 
 /-- A wrapper with a stored body invokes the external function once.
 Its argument size k may be smaller than the enclosing size n. -/
-def wrapper := mkFuncWithBody prototype (applyOne linearRef linear rfl x)
+def wrapper := measureFunc prototype (applyOne linearRef linear rfl x)
   (fun n => n + 2) (fun _ => 2) ⟨by
     intro n
     change 1 + n + 1 ≤ n + 2

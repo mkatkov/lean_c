@@ -1,7 +1,7 @@
 import LeanC.ControlConstruction
 import LeanC.Native.ScalarConstruction
 
-namespace LeanC.Native.Control.Prepared
+namespace LeanC.Native.Control
 open LeanC.Clight LeanC.Native.Resource IntegerModel
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
@@ -15,11 +15,22 @@ variable {I : Type u} {scope : List Type} {ctx : ScopedDraft scope}
     {sz : CIntSize} {sg : Bool} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {tree : Control a} {bindings : I → IntegerBindings} {result : I → Int}
 
+/-- A standalone control expression requires the original source contract.
+The first temporary beyond the input scope is always available. -/
+def certify (p : Control a) (h : Prepared ctx p bindings result) :
+    { code : statement // Prepared ctx p bindings result ∧
+      code = p.emit (.Sset (tempId scope.length) ·) ∧ Correct p (tempId scope.length) code } :=
+  ⟨_,h,rfl,p.emit_correct _⟩
+
+namespace Prepared
+
 /-- Compilation uses no input value, chosen path or runtime test count. -/
-def lower (_ : Prepared ctx tree bindings result) :=
-  (tree.certify (tempId scope.length)).val
+def lower (h : Prepared ctx tree bindings result) := (tree.certify h).val
 
 variable (h : Prepared ctx tree bindings result)
+
+theorem correct : Correct tree (tempId scope.length) h.lower :=
+  (tree.certify h).property.2.2
 
 /-- The selected path is covered by the source bound. The target step
 bound is independent and counts the final assignment as well. -/
@@ -44,7 +55,7 @@ theorem implements (i : I) (size : Nat) :
   refine ⟨IntegerBindings.initialized _ _,tests,path,path.path_bounds size,
     observe_int path.range,?_⟩
   intro le init xi ge fn k e m
-  exact ⟨((tree.certify _).property.executeIn path unused init).2.1,
+  exact ⟨(h.correct.executeIn path unused init).2.1,
     control_resources path unused init size xi ge fn k e m⟩
 
 /-- Recover a test witness only in the execution proof. The code and the
@@ -58,7 +69,7 @@ def assign (h : Prepared ctx tree bindings result) (size : I → Nat)
       (fun i le m tr last after => tr = E0 ∧ after = m ∧
         IntegerMatches ((bindings i).inScope scope) last ∧
         last = PTree.set (tempId scope.length) (intValue (.ofCType sz sg) (result i)) le) := by
-  refine ⟨h.resources,h.lower,controlCosts tree,⟨tree,(tree.certify _).property,h.defined⟩,?_⟩
+  refine ⟨h.resources,h.lower,controlCosts tree,⟨tree,h.correct,h.defined⟩,?_⟩
   intro i xi ge fn k e le m init
   obtain ⟨_,_,_,_,_,proof⟩ := h.implements i (size i)
   obtain ⟨kept,run⟩ := proof init xi ge fn k e m
@@ -68,4 +79,5 @@ def assign (h : Prepared ctx tree bindings result) (size : I → Nat)
 theorem assign_exact (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
     (h.assign size extras).code = h.lower := rfl
 
-end LeanC.Native.Control.Prepared
+end Prepared
+end LeanC.Native.Control

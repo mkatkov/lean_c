@@ -1,3 +1,4 @@
+import LeanC.Program
 import LeanC.ControlConstruction
 import LeanC.OperationSequence
 import LeanC.Clight.Scalar
@@ -129,4 +130,155 @@ theorem divisionReady :
       (fun n => Control.signedBindings (bindings n)) result :=
   guarded.prepareConstant fun n => ⟨tests n,guarded_source n⟩
 
+/-- Keep the one-parameter scope and the same domain and result proof. -/
+abbrev guardedBody := CFunc.Body.integer divisionReady
+def guardedFunction := mkFuncWithBody
+  (CFunctionType.mk : CFunctionType (CVarScope.cons CInt32Type .nil) false CInt32Type) guardedBody
+
+theorem guarded_executable : guardedFunction.Executable := .defined
+
 end Examples.NativeControl
+
+namespace Examples.BodyAdmission
+open LeanC LeanC.Clight LeanC.Native LeanC.Clight.IntegerModel
+variable {scope : List Type} {α : Type} [IsCType α] {env : IntegerBindings} {x : Int}
+
+/-- Observe a literal divisor only at the root. An unselected arm is allowed
+to contain an undefined expression. This projection is used only in the proof. -/
+private def integerLiteral {α : Type} [IsCType α] : CExpr (ScopedDraft scope) α → Option Int
+  | .lit (.intLit _ _ z _) _ => some z
+  | _ => none
+
+def divisor {α : Type} [IsCType α] : CExpr (ScopedDraft scope) α → Option Int
+  | @CExpr.binop _ _ _ _ _ _ _ _ _ op _ r =>
+    match binaryOperation op with
+    | .div | .mod => integerLiteral r
+    | _ => none
+  | _ => none
+
+private theorem signed {a : CExpr (ScopedDraft scope) CInt32Type} {b}
+    (h : I32EvaluatesIn b a x) : divisor a ≠ some 0 := by
+  cases h with
+  | div _ r ok | rem _ r ok _ =>
+    intro eq
+    apply ok.1
+    cases r <;> first | exact Option.some.inj eq | contradiction
+  | _ => exact nofun
+
+private theorem literal {d} {a : IntegerTerm (ScopedDraft scope) d}
+    (h : a.Evaluates env x) (eq : integerLiteral a.expr = some 0) : x = 0 := by
+  cases h with
+  | literal => exact Option.some.inj eq
+  | @cast src _ _ _ _ => cases src <;> contradiction
+  | @ring _ _ _ op k | @division _ _ op k | @bitwise _ _ op k | @unary _ _ op k =>
+    cases k <;> cases op <;> contradiction
+  | compare op => cases op <;> contradiction
+  | @shift _ _ _ op k => cases k <;> cases op <;> contradiction
+  | _ => contradiction
+
+private theorem integer {d} {a : IntegerTerm (ScopedDraft scope) d}
+    (h : a.Evaluates env x) : divisor a.expr ≠ some 0 := by
+  intro eq
+  cases h with
+  | @division _ _ op k wide _ _ _ r ok =>
+    apply ok.1
+    apply literal r
+    cases k <;> try contradiction
+    all_goals cases op <;> exact eq
+  | @cast src _ _ _ _ => cases src <;> contradiction
+  | @ring _ _ _ op k | @bitwise _ _ op k | @unary _ _ op k =>
+    cases k <;> cases op <;> contradiction
+  | compare op => cases op <;> contradiction
+  | @shift _ _ _ op k => cases k <;> cases op <;> contradiction
+  | _ => contradiction
+
+private theorem float_literal {fmt} (a : ScalarTerm (ScopedDraft scope) (.floating fmt)) :
+    integerLiteral a.expr ≠ some 0 := by
+  cases a with
+  | floating t => cases t <;> exact nofun
+  | floatRing op => cases op <;> exact nofun
+  | _ => exact nofun
+
+private theorem scalar {d obs} {a : ScalarTerm (ScopedDraft scope) d}
+    (h : a.Evaluates .x86_64 env obs) : divisor a.expr ≠ some 0 := by
+  cases h with
+  | integer h => exact integer h
+  | @floating _ _ t _ => cases t <;> exact nofun
+  | @floatDivide _ _ _ _ r => exact float_literal r
+  | floatRing op | floatCompare op => cases op <;> exact nofun
+  | _ => exact nofun
+
+private theorem control {sz sg} {e : CExpr (ScopedDraft scope) (CIntType sz sg)}
+    {p : Control e} {n} (h : Control.EvalIn env p x n) : divisor e ≠ some 0 := by
+  cases h with
+  | i32 h _ => exact signed h
+  | integer h => exact integer h
+  | scalar h => exact scalar h
+  | _ => exact nofun
+
+private theorem floating {fmt : BinaryFloatFormat} {e : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+    {tree : FloatControl fmt e} {v} (h : tree.Evaluates env v) : divisor e ≠ some 0 := by
+  cases h with
+  | scalar h => exact scalar h
+  | _ => exact nofun
+
+theorem no_zero_divisor {e : CExpr (ScopedDraft scope) α} (b : CFunc.Body scope e) :
+    divisor e ≠ some 0 := by
+  cases b with
+  | integer h =>
+    obtain ⟨i⟩ := h.domain
+    obtain ⟨_,run⟩ := h.defined i
+    exact control run
+  | floating h =>
+    obtain ⟨i⟩ := h.domain
+    exact floating (h.defined i)
+  | @scalar _ _ _ _ _ a h =>
+    obtain ⟨i⟩ := h.domain
+    exact scalar (a.evaluates i)
+
+def bad : CExpr DraftCtx CInt32Type :=
+  .binop CDivOp.div (.lit (.intLit .I32 true 1 rfl) rfl)
+                    (.lit (.intLit .I32 true 0 rfl) rfl)
+
+theorem bad_rejected : ¬ Nonempty (CFunc.Body.{u} [] bad) :=
+  fun ⟨b⟩ => no_zero_divisor b rfl
+
+abbrev prototype := (CFunctionType.mk : CFunctionType .nil false CInt32Type)
+abbrev limits := CExpr.constantLimits []
+
+theorem cost_only : CExpr.ResourceProof limits bad := sourceResources
+
+def measured := measureFunc prototype bad (fun _ => 1) (fun _ => 0)
+  ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
+
+def invalid : CProgram :=
+  { mods := [{ funcs := [measured], pool := [] }], main := 0,
+    pool := [], requiresCost := limits.requiresCost }
+
+theorem no_program : ¬ ProgramMeetsSpec invalid :=
+  measured_no_program (slot := 0) (show programFindFunc invalid 0 = some measured from rfl)
+
+/-- The same expression is legal on an unreachable path. -/
+def skipped := Control.land (Control.ofI32 (.literal 0 rfl : I32 DraftCtx))
+  (.ofI32 (.div (.literal 1 rfl) (.literal 0 rfl)))
+
+theorem ready : Control.Prepared limits skipped (fun _ : Unit => fun _ => none) (fun _ => 0) :=
+  skipped.prepareConstant fun _ =>
+    ⟨1,.andSkip (.i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ h; cases h))⟩
+
+abbrev safeBody := CFunc.Body.integer ready
+def safeFunction := mkFuncWithBody prototype safeBody
+def valid : CProgram :=
+  { mods := [{ funcs := [safeFunction], pool := [] }], main := 0,
+    pool := [], requiresCost := limits.requiresCost }
+
+theorem program : ProgramMeetsSpec valid :=
+  mkProgramMeetsSpec valid ⟨safeFunction,rfl⟩
+    (by
+      intro f hf
+      obtain rfl := List.mem_singleton.mp (show f ∈ [safeFunction] from hf)
+      exact .defined)
+    (by intro s h; change s ∈ ([] : List CallSite) at h; cases h)
+    (by intro s h; change s ∈ ([] : List Nat) at h; cases h)
+
+end Examples.BodyAdmission

@@ -25,7 +25,7 @@ abbrev Callee (scope : List Type) (k r : IntKind) :=
 def prototype (k r : IntKind) : CFunctionType (params k) false (IntegerDecl.fixed r).type := .mk
 
 def contract (body : Body k r x y) : CFunc :=
-  mkFuncWithBody (prototype k r) body.term.expr (returnTime (exprTimeCost body.term.expr)).val
+  measureFunc (prototype k r) body.term.expr (returnTime (exprTimeCost body.term.expr)).val
     (fun n => exprMemFn body.term.expr n + 1) ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_succ _⟩
 
 def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))

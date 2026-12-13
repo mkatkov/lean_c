@@ -7,7 +7,7 @@ import LeanC.CallUsage
 /-!
 The flat function list is a positional registry. Traversal follows typed
 arguments and reads the reference slot from every call. The program checks
-entry, modeled body and callee bounds, and its resource requirements.
+entry, executable definitions, body and callee bounds and source requirements.
 -/
 
 namespace LeanC
@@ -81,9 +81,10 @@ def ProgramCallsResolve (p : CProgram) : Prop :=
 def ProgramNestedResolve (p : CProgram) : Prop :=
   ∀ slot ∈ programNestedComputed p, ∃ f, programFindFunc p slot = some f
 
-/-- These obligations cover positional lookup and modeled bounds.
-The certified expression proofs additionally establish typed Clight execution. -/
+/-- Every position carries a source definition. A registry used only for
+cost analysis cannot become an executable program by resolving its calls. -/
 structure ProgramMeetsSpec (p : CProgram) : Prop where
+  defined : ∀ f ∈ programFuncs p, f.Executable
   cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩
   mainExists : ∃ f, programFindFunc p p.main = some f
   allBodiesFit : ∀ f ∈ programFuncs p,
@@ -163,49 +164,58 @@ theorem programFitsDevice_true {p : CProgram} {d : DeviceSpec} {n sc : Nat}
   simp only [programFitsDevice] at h
   exact fitsBudget_true h
 
-/-- Build the full certificate from its parts: worst-cover + bodies +
-calls + nested + main. The `worstCovers` field is always
-`programWorstCovers p`, so a program proof includes its cost requirement,
-entry, bodies, call sites and nested calls. Unresolved call ⇒ no
-`callsResolve` proof ⇒ no `ProgramMeetsSpec` (see bogus-in-body
-negative test). -/
+/-- Charges are derived once from the stored body. -/
 theorem mkProgramMeetsSpec (p : CProgram)
     (hmain : ∃ f, programFindFunc p p.main = some f)
-    (hbodies : ∀ f ∈ programFuncs p,
-      (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n))
+    (definitions : ∀ f ∈ programFuncs p, f.Executable)
     (hcalls : ProgramCallsResolve p)
     (hnested : ProgramNestedResolve p)
     (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts) :
     ProgramMeetsSpec p :=
-  { cost := cost, mainExists := hmain, allBodiesFit := hbodies, callsResolve := hcalls,
+  { defined := definitions, cost := cost, mainExists := hmain,
+    allBodiesFit := fun f _ => f.bodyLeDeclared, callsResolve := hcalls,
     nestedResolve := hnested, worstCovers := programWorstCovers p }
 
-/-- Both source bounds cover every modeled evaluation of each registered
-function. For external functions this is conditional on their contracts. -/
+/-- This holds for any registered position, including unreachable functions. -/
+theorem ProgramMeetsSpec.definition {p : CProgram} (h : ProgramMeetsSpec p)
+    {slot : Nat} {f : CFunc} (found : programFindFunc p slot = some f) : f.Executable :=
+  h.defined _ (List.mem_of_getElem? found)
+
+/-- A cost-only entry rules out a program proof even if its declared costs
+cover the expression and all its calls resolve. -/
+theorem measured_no_program {p : CProgram} {slot : Nat}
+    {Γ : Type u} [CContext Γ] {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
+    {prototype : CFunctionType params false α} {body : CExpr Γ α} {dt dm hle}
+    (found : programFindFunc p slot = some (measureFunc prototype body dt dm hle)) :
+    ¬ ProgramMeetsSpec p := by
+  intro h
+  cases h.definition found
+
+/-- Both source bounds cover each registered body. -/
 theorem ProgramMeetsSpec.usage {p : CProgram} (h : ProgramMeetsSpec p)
     {f : CFunc} (member : f ∈ programFuncs p) (n : Nat) :
     (f.usage n).Fits (programWorstTime p n) (programWorstMem p n) :=
   (f.declared_fits n).relax (h.worstCovers f member n).1 (h.worstCovers f member n).2
 
-/-- A program certificate gives a unique global definition for every
+/-- Resolution gives a unique registry entry for every
 represented call, with the original slot type and both resource obligations. -/
-theorem ProgramMeetsSpec.call_binding {p : CProgram} (valid : ProgramMeetsSpec p)
+theorem ProgramCallsResolve.call_binding {p : CProgram} (valid : ProgramCallsResolve p)
     {caller : CFunc} (member : caller ∈ programFuncs p) {site : CallSite}
     (used : site ∈ caller.calls) :
     ∃ f, programFindFunc p site.slot = some f ∧
       funcMatchesCall f site.signature site.declaredTime site.declaredMem ∧
       ∀ g, programFindFunc p site.slot = some g → g = f := by
-  obtain ⟨f,found,agrees⟩ := valid.callsResolve site
+  obtain ⟨f,found,agrees⟩ := valid site
     (List.mem_flatMap.mpr ⟨caller,member,used⟩)
   exact ⟨f,found,agrees,fun _ lookup => programFindFunc_unique lookup found⟩
 
 /-- Two calls at the same position must carry the same prototype and
 declared bounds, even when they occur in different bodies or arguments. -/
-theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
+theorem ProgramCallsResolve.same_slot {p : CProgram} (valid : ProgramCallsResolve p)
     {a b : CallSite} (ha : a ∈ programCallsComputed p) (hb : b ∈ programCallsComputed p)
     (same : a.slot = b.slot) : a = b := by
-  obtain ⟨f,fa,sa,ta,ma⟩ := valid.callsResolve a ha
-  obtain ⟨g,gb,sb,tb,mb⟩ := valid.callsResolve b hb
+  obtain ⟨f,fa,sa,ta,ma⟩ := valid a ha
+  obtain ⟨g,gb,sb,tb,mb⟩ := valid b hb
   rw [same] at fa
   obtain rfl := programFindFunc_unique fa gb
   cases a
@@ -214,5 +224,18 @@ theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
   · exact sa.symm.trans sb
   · exact ta.symm.trans tb
   · exact ma.symm.trans mb
+
+theorem ProgramMeetsSpec.call_binding {p : CProgram} (valid : ProgramMeetsSpec p)
+    {caller : CFunc} (member : caller ∈ programFuncs p) {site : CallSite}
+    (used : site ∈ caller.calls) :
+    ∃ f, programFindFunc p site.slot = some f ∧
+      funcMatchesCall f site.signature site.declaredTime site.declaredMem ∧
+      ∀ g, programFindFunc p site.slot = some g → g = f :=
+  valid.callsResolve.call_binding member used
+
+theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
+    {a b : CallSite} (ha : a ∈ programCallsComputed p) (hb : b ∈ programCallsComputed p)
+    (same : a.slot = b.slot) : a = b :=
+  valid.callsResolve.same_slot ha hb same
 
 end LeanC

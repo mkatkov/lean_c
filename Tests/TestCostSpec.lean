@@ -121,7 +121,7 @@ def callerBody : CExpr (ScopedDraft [Nullary]) CInt32Type :=
   leaf.invoke (⟨0,rfl⟩ : CVarRef _ Nullary) rfl (fun i => Fin.elim0 i)
 
 def caller : CFunc :=
-  mkFuncWithBody noArgs callerBody (fun _ => 11) (fun _ => 0)
+  measureFunc noArgs callerBody (fun _ => 11) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 def prog : CProgram :=
@@ -143,9 +143,22 @@ theorem callsResolve : ProgramCallsResolve prog := by
   obtain rfl := List.mem_singleton.mp member
   exact resolved
 
-example : ProgramMeetsSpec prog :=
-  mkProgramMeetsSpec prog ⟨caller,rfl⟩ (fun f _ => f.bodyLeDeclared) callsResolve
-    (by intro _ h; change _ ∈ ([] : List Nat) at h; cases h)
+/-- Binding is usable on the measured registry before any body can be emitted. -/
+example : ∃ f, programFindFunc prog 0 = some f ∧
+    funcMatchesCall f Nullary (fun _ => 10) (fun _ => 0) ∧
+    ∀ g, programFindFunc prog 0 = some g → g = f :=
+  callsResolve.call_binding (caller := caller) (site := ⟨0, Nullary, fun _ => 10, fun _ => 0⟩)
+    (List.mem_cons_of_mem _ (List.mem_singleton.mpr rfl)) (List.mem_singleton.mpr rfl)
+
+example : ProgramNestedResolve prog := by
+  intro _ h
+  change _ ∈ ([] : List Nat) at h
+  cases h
+
+/-- The calls resolve and fit their bounds. The external implementation
+and the measured caller still cannot supply an executable program. -/
+example : ¬ ProgramMeetsSpec prog :=
+  measured_no_program (slot := 1) (show programFindFunc prog 1 = some caller from rfl)
 
 /-- Even with equal costs, a conflicting type cannot resolve at this slot. -/
 example {α : Type} (different : leaf.signature ≠ α) :
@@ -203,7 +216,7 @@ def bogusBody : CExpr (ScopedDraft [Nullary, Nullary, Nullary]) CInt32Type :=
   leaf.invoke (⟨2,rfl⟩ : CVarRef _ Nullary) rfl (fun i => Fin.elim0 i)
 
 def bogusCaller : CFunc :=
-  mkFuncWithBody noArgs bogusBody (fun _ => 11) (fun _ => 0)
+  measureFunc noArgs bogusBody (fun _ => 11) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 def progBogus : CProgram :=
@@ -219,9 +232,9 @@ theorem missingSlot : ¬ ProgramCallsResolve progBogus := by
 
 example : ¬ ProgramMeetsSpec progBogus := fun h => missingSlot h.callsResolve
 
-/-- N2 measured body: `add2` func built via `mkFuncWithBody` (not free `Nat`s). -/
+/-- N2 measured body: `add2` func built via `measureFunc` (not free `Nat`s). -/
 def add2Measured : CFunc :=
-  mkFuncWithBody noArgs add2 (fun _ => 1) (fun _ => 0)
+  measureFunc noArgs add2 (fun _ => 1) (fun _ => 0)
     ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
 example : add2Measured.bodyTime = exprTimeBound add2 := rfl

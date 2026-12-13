@@ -216,9 +216,9 @@ def certifyControlIn (ctx : ScopedDraft scope) (resources : CExpr.ResourceProof 
       (fun i _ _ _ le _ => IntegerMatches (bindings i) le)
       (fun i le m tr le' m' => tr = E0 ∧ m' = m ∧ IntegerMatches (bindings i) le' ∧
         le' = PTree.set dst (intValue (.ofCType sz sg) (answer i)) le) := by
-  refine ⟨resources.transfer rfl, (p.certify dst).val, controlCosts p, ⟨p, (p.certify dst).property, run⟩, ?_⟩
+  refine ⟨resources.transfer rfl, (p.emit (.Sset dst ·)), controlCosts p, ⟨p, (p.emit_correct dst), run⟩, ?_⟩
   intro i xi ge fn k e le m init
-  have kept := ((p.certify dst).property.executeIn (run i) (fresh i) init).2.1
+  have kept := ((p.emit_correct dst).executeIn (run i) (fresh i) init).2.1
   apply Total.weaken (include_context (extras := extras) (ctx := ctx)
     (control_resources (run i) (fresh i) init (size i) xi ge fn k e m))
   exact fun _ _ h => ⟨⟨_, m, h.1.result, h.1.silent, rfl, kept, rfl⟩, h.2⟩

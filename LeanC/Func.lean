@@ -1,6 +1,7 @@
 import LeanC.Context
 import LeanC.Expr
 import LeanC.CostSpec
+import LeanC.FloatControl
 
 /-!
 A function body has no identifier. Its position in the enclosing context
@@ -74,10 +75,62 @@ def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.invoke _ _ _ _ ts params _ args _ _ =>
     (List.ofFn fun i => @exprCalls Γ _ (ts.get i) (params.witnessAt i) (args i)).flatten.map CallSite.slot
 
-/-- The body determines its calls and measured costs. A leaf is an
-external contract. Neither constructor assigns a declaration position. -/
+open Clight
+
+/-- The original expression is the index. The prototype's parameter list
+determines its scope. Store the source construction so that the target
+library can lower exactly that term without reconstructing it from a proof. -/
+inductive CFunc.Body (scope : List Type) :
+    {α : Type} → [IsCType α] → CExpr (ScopedDraft scope) α → Type (max 2 (v+1)) where
+  | integer {I : Type v} {ctx : ScopedDraft scope} {sz sg}
+      {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
+      {env : I → IntegerBindings} {result : I → Int} {tree : Native.Control a}
+      (ready : Native.Control.Prepared ctx tree env result) : Body scope a
+  | floating {I : Type v} {ctx : ScopedDraft scope} {fmt : BinaryFloatFormat}
+      {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+      {env : I → IntegerBindings} {result : I → FloatModel.FloatObservation}
+      {tree : FloatControl fmt a} (ready : FloatControl.Prepared ctx tree env result) : Body scope a
+  | scalar {I : Type v} {ctx : ScopedDraft scope} {d : ScalarDecl}
+      {env : I → IntegerBindings} {result : I → d.Value}
+      {a : CheckedScalarExpr (ScopedDraft scope) env d result .x86_64}
+      (ready : a.Prepared ctx) : Body scope a.term.expr
+
+/-- Signed arithmetic uses the same control leaf as its standalone assignment. -/
+def CFunc.Body.signed {I : Type v} {scope : List Type} {ctx : ScopedDraft scope}
+    {a : CExpr (ScopedDraft scope) CInt32Type}
+    {env : I → I32Bindings (ScopedDraft scope)} {f : I → Int}
+    (h : a.DefinedI32 ctx env f) : CFunc.Body.{v} scope a := .integer h.control
+
+namespace CFunc.Body
+variable {scope : List Type} {α : Type} [IsCType α] {e : CExpr (ScopedDraft scope) α}
+
+/-- Keep the input family and the actual context available after packaging. -/
+def inputs (b : CFunc.Body.{v} scope e) : Type v :=
+  match b with
+  | .integer (I := I) _ => I
+  | .floating (I := I) _ => I
+  | .scalar (I := I) _ => I
+
+@[instance_reducible] def context (b : CFunc.Body scope e) : ScopedDraft scope :=
+  match b with
+  | .integer (ctx := ctx) _ => ctx
+  | .floating (ctx := ctx) _ => ctx
+  | .scalar (ctx := ctx) _ => ctx
+
+theorem admitted (b : CFunc.Body scope e) :
+    Nonempty b.inputs ∧ CExpr.ResourceProof b.context e := by
+  cases b with
+  | integer h | floating h | scalar h => exact ⟨h.domain,h.resources⟩
+
+end CFunc.Body
+
+/-- Cost analysis can refer to measured expressions and external contracts.
+Only a definition with a prepared source body is executable. -/
 inductive CFunc where
-| withBody {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
+| withBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
+    (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
+    (definition : CFunc.Body.{v} ts body) : CFunc
+| measured {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     {ts : List Type} {params : CVarScope ts} (prototype : CFunctionType params false α)
     (body : CExpr Γ α)
     (declaredTime declaredMem : Nat → Nat)
@@ -86,54 +139,76 @@ inductive CFunc where
 | leaf {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) (declaredTime declaredMem : Nat → Nat) : CFunc
 
+/-- A measured contract cannot supply this witness. -/
+inductive CFunc.Executable : CFunc.{v} → Prop where
+  | defined {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
+      {prototype : CFunctionType params false α} {body : CExpr (ScopedDraft ts) α}
+      {definition : CFunc.Body.{v} ts body} : Executable (.withBody prototype definition)
+
+def CFunc.parameters : CFunc → List Type
+  | @CFunc.withBody _ _ ts _ _ _ _ => ts
+  | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
+  | @CFunc.leaf _ _ ts _ _ _ _ => ts
+
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
-| @CFunc.withBody _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
+| @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
+| @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
 def CFunc.declaredTime : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ _ _ _ dt _ _ => dt
+| @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ _ _ _ _ dm _ => dm
+| @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.bodyTime : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
+| @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.bodyMem : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
+| @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.calls : CFunc → List CallSite
-| @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => exprCalls body
+| @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
+| @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprCalls body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 def CFunc.nested : CFunc → List Nat
-| @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => exprNested body
+| @CFunc.withBody _ _ _ _ _ body _ => exprNested body
+| @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧
     (∀ n, f.bodyMem n ≤ f.declaredMem n) :=
   match f with
-  | @CFunc.withBody _ _ _ _ _ _ _ _ _ _ hle => hle
+  | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
+  | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
-/-- N2 measured constructor (+ P1-A2 computed calls, P2 E1 thin wrapper):
-`bodyTime/Mem` by computation from `body` (`exprTimeBound`/`exprMemBound`),
-`calls` and `nested` by traversal of the original syntax. Only `declaredTime/Mem` +
-the `body ≤ declared` proof remain as obligations (discharged by
-`Program.allBodiesFit`). -/
-def mkFuncWithBody {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
+/-- The body supplies both its exact charges and its semantic evidence. -/
+def mkFuncWithBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
+    (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
+    (definition : CFunc.Body.{v} ts body) : CFunc.{v} :=
+  .withBody prototype definition
+
+/-- The registry can analyze an expression before a callee has an implementation.
+There is no executable body in this case, even if the cost inequalities hold. -/
+def measureFunc {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     {ts : List Type} {params : CVarScope ts} (prototype : CFunctionType params false α)
     (body : CExpr Γ α)
     (declaredTime declaredMem : Nat → Nat)
     (hle : (∀ n, exprTimeBound body n ≤ declaredTime n) ∧
            (∀ n, exprMemBound body n ≤ declaredMem n)) : CFunc :=
-  .withBody prototype body declaredTime declaredMem hle
+  .measured prototype body declaredTime declaredMem hle
 
 /-- External bounds are explicit assumptions. -/
 def mkLeafFunc {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}

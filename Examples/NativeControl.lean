@@ -14,7 +14,10 @@ open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 /-- Reuse the source proof for the entire input domain. -/
-def guardedDelivery := (divisionReady.covered (fun _ => 32) .nil).deliver
+def guardedDelivery := guardedBody.deliver (fun _ => 32) .nil
+
+theorem guarded_stored :
+    guardedDelivery.val = (divisionReady.covered (fun _ => 32) .nil).deliver.val := rfl
 
 theorem unguarded_no_code (ctx : Scope) (f : Input → Int) :
     ¬ ∃ code, I32Correct ctx quotient.toExpr bindings f code := by
@@ -36,7 +39,7 @@ theorem guarded_exact (n : Input) {le : temp_env}
     starN (step1 xi) ge (tests n + 1)
       (.State fn guardedDelivery.val k e le m) tr last ↔
       tr = E0 ∧ last = .State fn .Sskip k e (PTree.set (tempId 1) (represent (result n)) le) m := by
-  have cert := (guarded.certify (tempId 1)).property
+  have cert := divisionReady.correct
   have run := cert.execute (guarded_source n) (fresh n) (inputs_match n init)
   exact (run.2.2.2 xi ge fn k e m).exact tr last
 
@@ -59,8 +62,7 @@ theorem fresh (n : Input) : Control.FreshFor (tempId 1) (bindings n) := by
   · subst i; decide
   · contradiction
 
-def exported := selectWide.certifyFor (tempId 1) (bindings := bindings)
-  (value := result) (tests := fun _ => 1) selected fresh
+def exported := (prepared.covered (fun _ => 64) .nil).deliver
 
 /-- Every nonzero U64, including 2^32, keeps its high bits in the result.
 Zero selects the conversion of signed -1. Both paths take two transitions. -/
@@ -68,11 +70,9 @@ theorem selected_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindi
     (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) m tr last :
     starN (step1 xi) ge 2 (.State fn exported.val k e le m) tr last ↔
       tr = E0 ∧ last = .State fn .Sskip k e (PTree.set (tempId 1) (intValue .u64 (result n)) le) m :=
-  ((exported.property n).2.2 init).2.2.2 xi ge fn k e m |>.exact tr last
+  (prepared.correct.executeIn (selected n) (fresh n) init).2.2.2 xi ge fn k e m |>.exact tr last
 
-def guardedCode := guarded.certifyFor (tempId 1) (bindings := bindings)
-  (value := fun n => if n.val = 0 then 0 else 1)
-  (tests := fun n => if n.val = 0 then 1 else 2) guarded_source fresh
+def guardedCode := (wideDivisionReady.covered (fun _ => 64) .nil).deliver
 
 /-- The high word alone controls the branch. The short-circuited operand
 is a signed 64-bit division with a zero denominator. -/
@@ -92,8 +92,28 @@ theorem byte_result (n : Input) : Control.EvalIn (bindings n) promoted 255 1 := 
     exact .selectNo arg (.checked byte n)
   · exact .selectYes arg zero (.checked byte n)
 
+theorem promotedReady : Control.Prepared (CExpr.constantLimits [CUInt64Type])
+    promoted bindings (fun _ => 255) :=
+  promoted.prepareConstant fun i => ⟨1,byte_result i⟩
+
 theorem promoted_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindings n) le) :
-    Control.Result (bindings n) .s32 255 1 (tempId 1) (promoted.certify (tempId 1)).val le :=
-  (promoted.certify (tempId 1)).property.executeIn (byte_result n) (fresh n) init
+    Control.Result (bindings n) .s32 255 1 (tempId 1) promotedReady.lower le :=
+  promotedReady.correct.executeIn (byte_result n) (fresh n) init
 
 end Examples.NativeControl.Wide
+
+namespace Examples.BodyAdmission
+open LeanC LeanC.Native
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def delivered := safeBody.deliver (fun _ => 0) .nil
+
+theorem skipped_exact {le : temp_env} :
+    Control.Result (fun _ => none) .s32 0 1 (tempId 0) delivered.val le := by
+  have h : Control.EvalIn (fun _ => none) skipped 0 1 :=
+    .andSkip (.i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ e; cases e))
+  exact ready.correct.executeIn h (by intro _ _ _ e; cases e) (by intro _ _ _ e; cases e)
+
+end Examples.BodyAdmission

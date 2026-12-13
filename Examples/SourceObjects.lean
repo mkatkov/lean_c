@@ -30,6 +30,11 @@ theorem guarded_source (n : Input) : Control.EvalIn (bindings n) guarded
     rw [Int.tdiv_self zero] at div
     exact .andRight arg zero (.integer div)
 
+theorem wideDivisionReady : Control.Prepared
+    (((ScopedDraft.empty [CUInt64Type]).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) guarded bindings (fun n => if n.val = 0 then 0 else 1) :=
+  guarded.prepareConstant fun n => ⟨_,guarded_source n⟩
+
 end Examples.NativeControl.Wide
 
 namespace Examples.NativeStatic

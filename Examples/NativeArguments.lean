@@ -140,7 +140,7 @@ def combineExpression : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CInt32Type
 /-- Two parameter cells. The expression reads and promotes both inputs,
 adds them and returns the result. -/
 def combineContract :=
-  mkFuncWithBody prototype combineExpression (returnTime (exprTimeCost combineExpression)).val
+  measureFunc prototype combineExpression (returnTime (exprTimeCost combineExpression)).val
     (fun _ => 2) ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
 
 def src := args.source (d := signed) combineContract ⟨6,rfl⟩ rfl

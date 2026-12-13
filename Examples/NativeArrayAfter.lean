@@ -69,7 +69,7 @@ def args : Arguments ctx rules size params := .cons actual .nil
 def prototype : CFunctionType params false CInt32Type := .mk
 def identityContract :=
   let value : CExpr (ScopedDraft [CInt32Type]) CInt32Type := .var ⟨0,rfl⟩
-  mkFuncWithBody prototype value (returnTime (exprTimeCost value)).val (fun _ => 1)
+  measureFunc prototype value (returnTime (exprTimeCost value)).val (fun _ => 1)
     ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
 
 def call := certifyCallIn (resources := sourceResources) (d := signed) ctx rules size symbols identityContract (tempId 9) (tempId 4)

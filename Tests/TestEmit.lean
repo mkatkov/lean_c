@@ -46,10 +46,16 @@ def demoBody : CExpr DraftCtx (CIntType .I32 true) :=
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 2 rfl) rfl)
 
-/-- Demo func via `mkFuncWithBody` (calls/nested/bodySrc computed). -/
+/-- The expression proof fixes the value and both bounds before printing. -/
+theorem demoReady : demoBody.DefinedI32
+    (((ScopedDraft.empty []).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1))
+    (fun _ : Unit => I32Bindings.empty) (fun _ => 3) :=
+  demoBody.constructConstantI32 fun _ =>
+    .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl
+
 def demoFunc : CFunc :=
-  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type) demoBody (fun _ => 1) (fun _ => 0)
-    ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
+  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type) (.signed demoReady)
 
 def demoProg : CProgram :=
   { mods := [{ funcs := [demoFunc], pool := [] }],
@@ -72,7 +78,7 @@ theorem demoProof : ProgramMeetsSpec demoProg :=
     (by intro f hf
         simp only [programFuncs, demoProg] at hf
         cases hf with
-        | head _ => exact demoFunc.bodyLeDeclared
+        | head _ => exact .defined
         | tail _ h => cases h)
     (by intro s hs
         have hempty : programCallsComputed demoProg = [] := by
@@ -96,7 +102,11 @@ theorem no_zero_work_output :
   contradiction
 
 /-- Emitted source (from the proof, D11). -/
-def demoC : String := emitProgram demoProg demoProof
+def demoC : String := emitProgram demoProg demoProof (by
+  intro f hf
+  change f ∈ [demoFunc] at hf
+  obtain rfl := List.mem_singleton.mp hf
+  rfl)
 
 /-- Evaluate the emitted expressions in C and observe their values. -/
 private def expressionChecks : String :=

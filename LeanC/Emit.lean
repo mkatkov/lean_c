@@ -5,7 +5,7 @@ import LeanC.C99
 /-!
 # Single-file prototype emitter
 
-`emitProgram` requires the modeled `ProgramMeetsSpec` certificate. It emits
+`emitProgram` requires the source definitions in `ProgramMeetsSpec`. It emits
 a stdio include, a pool-size comment, void functions with expression bodies,
 and a main wrapper. `Tests/TestEmit.lean` compiles and runs the arithmetic
 example. General C typing and semantic preservation are roadmap milestones.
@@ -13,19 +13,20 @@ example. General C typing and semantic preservation are roadmap milestones.
 
 namespace LeanC
 
-/-- Give each definition its registry position at the printer boundary. -/
-def emitFuncDef (slot : Nat) (f : CFunc) : String :=
-  match f with
-  | @CFunc.leaf _ _ _ _ _ _ _ => "// external: " ++ emitFunctionId slot ++ "\n"
-  | @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ =>
-    "void " ++ emitFunctionId slot ++ "(void) {\n  " ++ emitExpr body ++ ";\n}\n"
+/-- This prototype prints parameterless functions and discards their values.
+It cannot supply arguments or link external implementations. -/
+private def emitFuncDef (slot : Nat) (f : CFunc) (proof : f.Executable)
+    (_closed : f.parameters = []) : String :=
+  "void " ++ emitFunctionId slot ++ "(void) {\n  " ++ f.bodySrc proof ++ "\n}\n"
 
-/-- Emit the selected entry call and return zero from the main wrapper.
-The caller supplies the program's modeled certificate. -/
-def emitProgram (p : CProgram) (_ : ProgramMeetsSpec p) : String :=
+/-- Emit only the definitions in the proved registry. Preservation through
+the C text printer is still a separate obligation. -/
+def emitProgram (p : CProgram) (proof : ProgramMeetsSpec p)
+    (closed : ∀ f ∈ programFuncs p, f.parameters = []) : String :=
   let header := "#include <stdint.h>\n#include <stdio.h>\n"
   let poolComment := "// pool cells: " ++ toString (programPoolCells p) ++ "\n"
-  let funcs := String.intercalate "\n" ((programFuncs p).zipIdx.map (fun (f,i) => emitFuncDef i f))
+  let funcs := String.intercalate "\n" ((programFuncs p).attach.zipIdx.map fun (f,i) =>
+    emitFuncDef i f.val (proof.defined f.val f.property) (closed f.val f.property))
   let mainFn := "int main(void) {\n  " ++ emitFunctionId p.main ++ "();\n  return 0;\n}\n"
   header ++ poolComment ++ funcs ++ "\n" ++ mainFn
 

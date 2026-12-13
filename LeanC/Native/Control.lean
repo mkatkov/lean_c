@@ -198,10 +198,10 @@ structure Correct (p : Control a) (dst : ident) (code : statement) : Prop where
   executeIn : ∀ {b x n}, EvalIn b p x n → FreshFor dst b →
     ∀ {le}, IntegerMatches b le → Result b (.ofCType sz sg) x n dst code le
 
-/-- Any admitted source run takes its counted tests and one final assignment.
-The certificate fixes the actual statement independently of the input. -/
-def certify (p : Control a) (dst : ident) : { code : statement // Correct p dst code } := by
-  refine ⟨p.emit (.Sset dst ·), ?_⟩
+/-- Operand law for a surrounding construction. The enclosing operation
+supplies the proof of definedness on the path where this expression runs. -/
+theorem emit_correct (p : Control a) (dst : ident) :
+    Correct p dst (p.emit (.Sset dst ·)) := by
   constructor
   intro b x n run fresh le matching
   refine ⟨run.range, ?_, PTree.gss _ _ _, ?_⟩
@@ -211,22 +211,6 @@ def certify (p : Control a) (dst : ident) : { code : statement // Correct p dst 
     apply emitted run matching
     intro v _ _ value
     exact .next (value.step_set xi fn dst k) rfl (.done _)
-
-variable {Input : Type v} {bindings : Input → IntegerBindings}
-  {value : Input → Int} {tests : Input → Nat}
-
-/-- Export requires definedness on the entire input domain and one destination
-fresh for that domain. The generated code is independent of the runtime input. -/
-def certifyFor (p : Control a) (dst : ident)
-    (run : ∀ i, EvalIn (bindings i) p (value i) (tests i))
-    (fresh : ∀ i, FreshFor dst (bindings i)) :
-    { code : statement // ∀ i,
-      EvalIn (bindings i) p (value i) (tests i) ∧
-      observeInt (.ofCType sz sg) (intValue (.ofCType sz sg) (value i)) = some (value i) ∧
-      ∀ {le}, IntegerMatches (bindings i) le →
-        Result (bindings i) (.ofCType sz sg) (value i) (tests i) dst code le } :=
-  ⟨(p.certify dst).val, fun i =>
-    ⟨run i, observe_int (run i).range, (p.certify dst).property.executeIn (run i) (fresh i)⟩⟩
 
 /- The original I32 API is a specialization of the same execution theorem. -/
 section Signed

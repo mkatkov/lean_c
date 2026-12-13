@@ -112,9 +112,11 @@ def emitExpr {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     let actuals := List.ofFn fun i => @emitExpr Γ _ (ts.get i) (params.witnessAt i) (args i)
     s!"{emitFunctionId callee.toNat}({String.intercalate ", " actuals})"
 
-def CFunc.bodySrc : CFunc → String
-| @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => emitExpr body ++ ";"
-| @CFunc.leaf _ _ _ _ _ _ _ => ""
+/-- A registry measurement never supplies source text for a definition. -/
+def CFunc.bodySrc (f : CFunc) (proof : f.Executable) : String := by
+  cases f with
+  | @withBody _ _ _ _ _ body _ => exact emitExpr body ++ ";"
+  | measured | leaf => exact False.elim (by cases proof)
 
 /-- C sketch: `x{idx} = <rhs>;`. -/
 def emitAssign {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]

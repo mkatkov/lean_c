@@ -1,3 +1,4 @@
+import LeanC.Program
 import LeanC.Native.Construction
 import LeanC.Native.FloatControl
 import LeanC.Native.Main
@@ -192,5 +193,54 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
     exact ⟨a,ready,rfl,(certifyScalarExpr a ready).property.2.2,
       fun i => (env i).initialized scope,
       fun size extras _ => ⟨ready.covered size extras,ready.assign_exact size extras⟩⟩
+
+namespace CFunc.Body
+variable {scope : List Type} {α : Type} [IsCType α] {e : CExpr (ScopedDraft scope) α}
+
+/-- The result is the exact covered assignment for the stored computation.
+Its indexed certificate fixes the input relation, postcondition and costs. -/
+def Implements (b : CFunc.Body scope e) :
+    (b.inputs → Nat) → (extras : Rules b.context.rs) → SupportsPure extras b.context.store →
+    statement → Prop :=
+  match b with
+  | .integer h => fun size extras support code =>
+    letI := support
+    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+  | .floating h => fun size extras support code =>
+    letI := support
+    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+  | .scalar h => fun size extras support code =>
+    letI := support
+    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+
+/-- Reuse each family's compiler and proof. No client-supplied target
+expression, destination or proof of generated instructions is involved. -/
+def deliver (b : CFunc.Body scope e) (size : b.inputs → Nat)
+    (extras : Rules b.context.rs) [support : SupportsPure extras b.context.store] :
+    {code : statement // b.Implements size extras support code} := by
+  cases b with
+  | integer h | floating h | scalar h =>
+    letI := support
+    let w := h.covered size extras
+    exact ⟨w.deliver.val,w,rfl⟩
+
+end CFunc.Body
+
+/-- Every named definition comes with the exact source admission proof and
+the corresponding covered Clight assignment. Linking whole functions and
+proving the behavior of a printed translation unit are separate tasks. -/
+theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSpec p)
+    {slot : Nat} {f : CFunc.{v}} (found : programFindFunc p slot = some f) :
+    ∃ (α : Type) (_ : IsCType α) (ts : List Type) (params : CVarScope ts)
+      (prototype : CFunctionType params false α) (e : CExpr (ScopedDraft ts) α)
+      (b : CFunc.Body.{v} ts e),
+      f = mkFuncWithBody prototype b ∧ Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
+      (∀ n, f.declaredTime n = exprTimeFn e n ∧ f.declaredMem n = exprMemFn e n) ∧
+      ∀ (size : b.inputs → Nat) (extras : Rules b.context.rs) [sup : SupportsPure extras b.context.store],
+        b.Implements size extras sup (b.deliver size extras).val := by
+  cases spec.definition found with
+  | @defined α inst ts params proto e b =>
+    exact ⟨α,inst,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2,
+      fun _ => ⟨rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
 end LeanC

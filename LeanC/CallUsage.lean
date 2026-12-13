@@ -8,13 +8,15 @@ open CExpr
 An external function remains an explicit contract assumption. -/
 def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   match f with
-  | @CFunc.withBody _ _ _ _ _ _ _ body _ _ _ => body.usage n
+  | @CFunc.withBody _ _ _ _ _ body _ => body.usage n
+  | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
 
 theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     (f.usage n).Fits (f.bodyTime n) (f.bodyMem n) := by
   cases f with
-  | withBody _ body => exact body.usage_fits n
+  | @withBody _ _ _ _ _ body _ => exact body.usage_fits n
+  | measured _ body => exact body.usage_fits n
   | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
 
 theorem CFunc.declared_fits (f : CFunc) (n : Nat) :

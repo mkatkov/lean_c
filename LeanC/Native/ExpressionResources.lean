@@ -107,10 +107,10 @@ theorem consume_resources (run : Control.EvalIn b ctrl x n) {start finish : stat
 theorem control_resources (run : Control.EvalIn b ctrl x n) {dst : ident}
     (fresh : Control.FreshFor dst b) {le : temp_env} (init : IntegerMatches b le)
     (size : Nat) (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) (m : mem) :
-    let start := state.State fn (ctrl.certify dst).val k e le m
+    let start := state.State fn (ctrl.emit (.Sset dst ·)) k e le m
     let finish := state.State fn .Sskip k e (PTree.set dst (intValue (.ofCType sz sg) x) le) m
     standard.Guarantees (controlCosts ctrl) size xi ge start (Pure start (n+1) finish) := by
-  have result := (ctrl.certify dst).property.executeIn run fresh init
+  have result := (ctrl.emit_correct dst).executeIn run fresh init
   exact consume_resources run (result.2.2.2 xi ge fn k e m) size
 
 theorem value_resources {le : temp_env} {e : env} {m : mem} {code : expr} {v : val}
