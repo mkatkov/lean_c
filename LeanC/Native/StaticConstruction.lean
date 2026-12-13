@@ -1203,13 +1203,26 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
 
 def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : function := by
   cases f with
-  | @withBody _ _ ts _ _ _ body =>
-    change ts = [] at closed
-    subst ts
-    exact body.closedFunction
+  | @withBody _ _ ts _ proto _ body =>
+    cases ts with
+    | nil => exact body.closedFunction
+    | cons _ _ =>
+      have frame : (CFunc.withBody proto body).ParameterBody := closed
+      exact IntegerCall.storedFunction frame
   | withCall _ path => exact path.fn
   | withInteger _ ready => exact ready.fn
   | withSteps | measured | leaf => exact False.elim closed
+
+open IntegerCall in
+theorem CFunc.ReturnsScalar.scalar_eq {I : Type u} {ks} {vs : I → ParamValues ks}
+    {d : ScalarDecl} {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+    (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    (CFunc.scalarParameters b ready).function = (deliverScalar b ready).val := by
+  cases ks with
+  | nil => exact CFunc.Body.closedScalar b ready
+  | cons k ks =>
+    have present : (scalarDefinition b ready).ParameterBody := CFunc.scalarParameters b ready
+    exact stored_eq b ready present
 
 def CFunc.ClosedExpression.function {f : CFunc} (closed : f.ClosedExpression) : function :=
   closed.scalar.function
@@ -1266,15 +1279,110 @@ theorem links (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
       h.spec.linked _ (List.mem_of_getElem? found)
     exact ⟨h.resolves prior next,ih next⟩
 
+/-- A registry of functions has an initial memory independently of the
+choice of entry. The exact slot and signed entry type still govern startup. -/
+theorem memory (h : p.ScalarRegistry) :
+    ∃ m, Genv.init_mem (image h.linked) = some m := by
+  apply init_exists
+  intro id v member
+  change (id,.Gvar v) ∈ h.definitions at member
+  obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
+  cases eq
+
+section
+open IntegerCall Parameters
+variable {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
+    {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+
+/-- Execute the parameterized function in the actual registry. The
+arguments, result and size of the released frame come from its source
+construction. Each input may start with any caller memory. -/
+theorem scalarAt (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
+    (ready : b.Prepared limits.forReturn) (pos : Nat)
+    (found : programFindFunc p pos = some (scalarDefinition b ready) := by rfl) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 pos) (.Internal (deliverScalar b ready).val)
+      (ks.map intType) (scalarExprType d) ∧
+    ∀ i xi m size, Returns standard (costsFor (parameterBytes ks)) size xi (globalenv h.linked)
+      (.Internal (deliverScalar b ready).val) (actuals (bindingsFor (vs i) 0)) m
+      (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+        v = scalarDatum d.kind (d.stored (out i)) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
+  have cert := (deliverScalar b ready).property
+  refine ⟨resolvesFunction h.distinct ?_ ?_,fun i xi m n => cert.returns i xi _ m n⟩
+  · rw [← CFunc.ReturnsScalar.scalar_eq b ready]
+    exact h.atSlot found
+  · exact delivered_signature b ready
+
+/-- Deliver a call to this exact registry slot. Slot lookup supplies the
+link, and the registry supplies an initialized caller state for every
+input. A client provides no target identifier or resolution hypothesis. -/
+def deliverScalarCall (h : p.ScalarRegistry) {scope} {ctx : ScopedDraft scope}
+    {sz sg} {a : CExpr (ScopedDraft scope) (CIntType sz sg)} {tree : Control a}
+    {k : IntegerModel.IntKind} {bindings : I → IntegerBindings} {x : I → Int}
+    {budget : ScopedDraft (parameterTypes [k])}
+    (size : I → Nat) (extras : Rules ctx.rs)
+    (arg : Control.Prepared ctx tree bindings x)
+    (b : ScalarBodyFor [k] d (fun i => singleton k (x i)) out)
+    (ready : b.Prepared budget.forReturn)
+    (ref : CVarRef (ScopedDraft scope) (CFunctionType (params k) false d.type))
+    (resources : CExpr.ResourceProof ctx ((scalarDefinition b ready).invoke ref rfl (terms k a)) :=
+      by exact sourceResources)
+    (accounted : (scalarDefinition b ready).Accounted ctx ref.toNat := by exact sourceCosts)
+    (found : programFindFunc p ref.toNat = some (scalarDefinition b ready) := by rfl)
+    [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
+    let id := poolId 0 ref.toNat
+    let call := assignScalar size extras arg b ready ref resources accounted id tick
+    {code : statement // code = call.code ∧
+      (∃ m, Genv.init_mem (image h.linked) = some m ∧
+        ∀ i, ∃ le, IntegerMatches ((bindings i).inScope scope) le ∧
+          call.entry i Main.noProviders (globalenv h.linked) empty_env le m) ∧
+      ∀ i le, IntegerMatches ((bindings i).inScope scope) le →
+        ∀ xi fn c m, ScalarExecution size extras arg b ready ref resources accounted id tick
+          code i (globalenv h.linked) empty_env le xi fn c m} := by
+  intro id call
+  have link := (h.scalarAt b ready ref.toNat found).1
+  refine ⟨call.code,rfl,?_,fun i le matched xi fn c m =>
+    scalar_implements size extras arg b ready ref resources accounted id tick i xi fn c m link matched⟩
+  obtain ⟨m,init⟩ := h.memory
+  refine ⟨m,init,fun i => ⟨_,(bindings i).initialized scope,?_⟩⟩
+  exact scalar_entry size extras arg b ready ref resources accounted id tick link ((bindings i).initialized scope)
+
+/-- An admitted helper extends the linked image with the very same
+function proved by the standalone parameter compiler. -/
+theorem scalarDelivery_iff (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
+    (limits : ScopedDraft (parameterTypes ks)) :
+    (∃ (ready : b.Prepared limits.forReturn)
+       (next : (p.addFunction (scalarDefinition b ready)).ScalarRegistry) (fn : function),
+       ScalarImplementation b ready fn ∧ (∃ m, Genv.init_mem (image next.linked) = some m) ∧
+       Resolves (globalenv next.linked) empty_env (poolId 0 (programFuncs p).length) (.Internal fn)
+         (ks.map intType) (scalarExprType d) ∧
+       ∀ other, Resolves (globalenv next.linked) empty_env (poolId 0 (programFuncs p).length)
+         (.Internal other) (ks.map intType) (scalarExprType d) → other = fn) ↔
+    Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
+      limits.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ ∧
+      limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+        (parameterTypes ks).length) ∧
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork b.term.expr n)⟩
+        ⟨fun n => max (programWorstMem p n) (CFunc.returnCells b.term.expr n)⟩ := by
+  refine Iff.trans ?_ (h.scalarAdmission b limits)
+  constructor
+  · rintro ⟨ready,next,_⟩
+    exact ⟨ready,next⟩
+  · rintro ⟨ready,next⟩
+    have link := (next.scalarAt b ready (programFuncs p).length
+      (installed p (scalarDefinition b ready))).1
+    refine ⟨ready,next,_,(deliverScalar b ready).property,next.memory,link,?_⟩
+    intro other also
+    exact Ctypes.fundef.Internal.inj (also.unique link).1
+
+end
+
 private theorem startup (h : p.ScalarRegistry) {fn : function}
     (resolved : Resolves (globalenv h.linked) empty_env (poolId 0 p.main) (.Internal fn) []
       (intType .s32)) :
     ∃ m, initial_state h.linked (.Callstate (.Internal fn) [] .Kstop m) := by
-  obtain ⟨m,init⟩ := init_exists h.linked (by
-    intro id v member
-    change (id,.Gvar v) ∈ h.definitions at member
-    obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
-    cases eq)
+  obtain ⟨m,init⟩ := h.memory
   obtain ⟨sig,_,block,symbol,found⟩ := resolved
   rw [Genv.find_funct_find_funct_ptr _ _ _ _] at found
   exact ⟨m,.intro block _ _ init symbol found sig⟩
@@ -1327,23 +1435,51 @@ private theorem position (h : p.ScalarRegistry) {j : Nat} {g : CFunc.{u}}
 
 /-- The shared registry compiler preserves the old definitions literally.
 Extending the registry emits just the new function at the fresh slot. -/
-theorem append_function (h : p.ScalarRegistry) {f : CFunc.{u}} (scalar : f.ReturnsScalar)
-    (next : (p.addEntry f).ScalarRegistry) :
+private theorem append_image (h : p.ScalarRegistry) {f : CFunc.{u}} (scalar : f.ReturnsScalar)
+    {q : CProgram.{u}} (next : q.ScalarRegistry)
+    (extension : programFuncs q = programFuncs p ++ [f]) :
     next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,.Gfun (.Internal scalar.function))] :
       List (ident × globdef Clight.fundef Ctypes.type)) := by
   have length : h.definitions.length = (programFuncs p).length := List.length_ofFn
   have size : next.definitions.length = (programFuncs p).length + 1 := by
-    rw [definitions,List.length_ofFn,extended,List.length_append,List.length_singleton]
+    rw [definitions,List.length_ofFn,extension,List.length_append,List.length_singleton]
   apply List.ext_getElem?
   intro j
   rcases Nat.lt_trichotomy j (programFuncs p).length with old | rfl | after
   · have found : programFindFunc p j = some _ := List.getElem?_eq_getElem old
-    rw [List.getElem?_append_left (by omega),h.position found,next.position (preserved _ found)]
+    have same : programFindFunc q j = some ((programFuncs p)[j]) := by
+      unfold programFindFunc
+      rw [extension,List.getElem?_append_left old]
+      exact found
+    rw [List.getElem?_append_left (by omega),h.position found,next.position same]
   · rw [List.getElem?_append_right (by omega),length,Nat.sub_self]
-    refine (next.position (installed _ _)).trans ?_
+    have here : programFindFunc q (programFuncs p).length = some f := by
+      unfold programFindFunc
+      rw [extension,List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
+      rfl
+    refine (next.position here).trans ?_
     rfl
   · rw [List.getElem?_eq_none (by omega),List.getElem?_eq_none (by
           rw [List.length_append,length,List.length_singleton]; omega)]
+
+theorem append_function (h : p.ScalarRegistry) {f : CFunc.{u}} (scalar : f.ReturnsScalar)
+    (next : (p.addEntry f).ScalarRegistry) :
+    next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,.Gfun (.Internal scalar.function))] :
+      List (ident × globdef Clight.fundef Ctypes.type)) :=
+  h.append_image scalar next (extended _ _)
+
+open IntegerCall in
+/-- Appending a helper preserves the old entry and every earlier body.
+The new code is identical to the standalone verified function. -/
+theorem appendScalar_eq (h : p.ScalarRegistry) {I : Type u} {ks} {vs : I → ParamValues ks}
+    {d : ScalarDecl} {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+    (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (next : (p.addFunction (scalarDefinition b ready)).ScalarRegistry) :
+    (p.addFunction (scalarDefinition b ready)).main = p.main ∧
+    next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,
+      .Gfun (.Internal (deliverScalar b ready).val))] : List (ident × globdef Clight.fundef Ctypes.type)) := by
+  rw [← CFunc.ReturnsScalar.scalar_eq b ready]
+  exact ⟨rfl,h.append_image _ next (extended _ _)⟩
 
 theorem append_eq (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
     (next : (p.addEntry path.definition).ScalarRegistry) :

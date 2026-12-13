@@ -773,3 +773,81 @@ end Arithmetic
 end Stored
 
 end Examples.BodyAdmission.Registry
+
+namespace Examples.NativeScalar.Registry
+open LeanC LeanC.Clight LeanC.Native.IntegerCall
+open Examples.BodyAdmission.Registry (entryBody entryFunction)
+open Examples.IntegerSum (Kinds Inputs)
+
+/-- Keep the two declared parameters even though only slot zero is read.
+The signature is identical to the sum's signature. -/
+def first : BodyFor Kinds .s32 id (fun v => (v 0).val) :=
+  (argument (ks := Kinds) id 0).promote
+
+theorem firstReady : first.scalar.Prepared (CExpr.constantLimits (parameterTypes Kinds)).forReturn := by
+  letI := IntegerSum.ready.domain
+  exact prepareScalarConstant first.scalar
+
+def base (work cells : Nat) : CProgram.{0} :=
+  { mods := [⟨[entryFunction],[]⟩], main := 0, pool := [],
+    requiresCost := fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells }
+
+def helpers (work cells : Nat) :=
+  (((base work cells).addFunction (scalarDefinition returning return_ready)).addFunction
+    IntegerSum.callee).addFunction (definition first firstReady)
+
+/-- Slot 1 determines the work threshold. Slots 2 and 3 determine the
+space threshold, including the unused U16 in the last function. -/
+theorem helper_iff (work cells : Nat) :
+    (helpers work cells).ScalarRegistry ↔ 12 ≤ work ∧ 2 ≤ cells := by
+  refine ⟨fun h => h.spec.cost 0,fun ⟨w,m⟩ => ?_⟩
+  have root := ((base work cells).prepareExpressions entryBody
+    (cost := fun _ => ⟨Nat.le_trans (by decide : 1 ≤ 12) w,Nat.zero_le _⟩)).registry
+  have one := root.appendScalar returning return_ready
+    (fun _ => ⟨w,Nat.le_trans (by decide : 1 ≤ 2) m⟩)
+  have two := one.appendScalar IntegerSum.body.scalar IntegerSum.ready (fun _ => ⟨w,m⟩)
+  exact two.appendScalar first.scalar firstReady (fun _ => ⟨w,m⟩)
+
+theorem installed : (helpers 12 2).ScalarRegistry :=
+  (helper_iff _ _).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
+
+theorem slots_preserved (n : Nat) :
+    (helpers 12 2).main = 0 ∧
+    programFindFunc (helpers 12 2) ref.toNat = some (scalarDefinition returning return_ready) ∧
+    (definition first firstReady).declaredMem n = 2 ∧
+    (definition first firstReady).signature = IntegerSum.callee.signature ∧
+    programFindFunc (helpers 12 2) 3 ≠ some IntegerSum.callee := by
+  refine ⟨rfl,rfl,rfl,rfl,?_⟩
+  intro eq
+  have mismatch := congrArg (fun f => CFunc.declaredTime f n)
+    (programFindFunc_unique (p := helpers 12 2) (slot := 3) (f := definition first firstReady) rfl eq)
+  exact (by decide : (3 : Nat) ≠ 6) mismatch
+
+open Examples.CopyIndex (leafCounts countLaw)
+
+abbrev counted (work cells cap : Nat) :=
+  (callerLimits work cells).limiting (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+
+theorem covered_price (work cells cap : Nat) :
+    (scalarDefinition returning return_ready).Accounted (counted work cells cap) ref.toNat :=
+  (installed.spec.scalarAccounted returning return_ready (slots_preserved 0).2.1
+    (callerLimits work cells) leafCounts countLaw ⟨cap⟩).mpr True.intro
+
+/-- The caller pays one dispatch and the callee's return, in addition
+to meeting the original work and space requirements. -/
+theorem counted_iff (work cells cap : Nat) :
+    CExpr.ResourceProof (counted work cells cap) invocation ↔
+      (15 ≤ work ∧ 1 ≤ cells) ∧ 2 ≤ cap := by
+  exact (CExpr.ResourceProof.limiting_iff countLaw (installed.spec.prices leafCounts)).trans
+    (and_congr_left' (call_fits _ _))
+
+theorem counted_argument : Native.Control.Prepared (counted 15 1 2) (.integer actual.term)
+    NativeControl.Wide.bindings Subtype.val :=
+  ⟨sourceResources,actual_ready.domain,actual_ready.defined⟩
+
+theorem underpriced (cap : Nat) :
+    ¬ (scalarDefinition returning return_ready).Accounted
+      ((callerLimits 15 1).limiting leafCounts countLaw ⟨cap⟩) ref.toNat :=
+  fun paid => (by decide : ¬ (1 : Nat) ≤ 0) paid.2
+
+end Examples.NativeScalar.Registry

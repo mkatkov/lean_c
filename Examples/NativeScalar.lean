@@ -105,4 +105,55 @@ theorem mixed_call (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.External
     (v := floatValue .binary64 (expected n)) ⟨expected n,rfl,observe_float.mpr rfl⟩
   exact ⟨⟨_,_,done,held.trans (congrArg some bits.symm),other,kept⟩,silent,cost⟩
 
+namespace Registry
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Smallstep (starN)
+open CompCert4Lean.Common.Globalenvs
+
+/-- Link the old caller to the actual stored function at its typed slot. -/
+def call := installed.deliverScalarCall (fun _ => 64) .nil actual_ready returning return_ready ref
+
+def countedCall :=
+  installed.deliverScalarCall (fun _ => 64) .nil counted_argument returning return_ready ref
+    (accounted := covered_price 15 1 2)
+
+theorem same_statement : call.val = mixedCall.val ∧ countedCall.val = call.val := ⟨rfl,rfl⟩
+
+/-- Each input has a matching state in the same initialized image.
+The library discharges the linkage premise of the original caller. -/
+theorem run (n : Input) :
+    ∃ m le, Genv.init_mem (Static.image installed.linked) = some m ∧
+      IntegerMatches ((bindings n).inScope slots) le ∧
+      ∀ (xi : ExternalCalls) (f : function) (c : cont),
+      let start := state.State f call.val c empty_env le m
+      Total xi (globalenv installed.linked) start fun xs last =>
+        (∃ final after, last = .State f .Sskip c empty_env final after ∧
+          PTree.get (tempId 2) final = some (floatValue .binary64 (expected n)) ∧
+          (∀ j, j ≠ tempId 2 → PTree.get j final = PTree.get j le) ∧
+          Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) ∧
+        events xs = E0 ∧ Budget start xs last 7 8 0 := by
+  obtain ⟨m,init,all⟩ := call.property.2.1
+  obtain ⟨le,matched,entry⟩ := all n
+  exact ⟨m,le,init,matched,fun xi f c => mixed_call n xi f c m entry.1 matched⟩
+
+/-- The compiler keeps both parameters even when the second is unused. -/
+theorem both_formals :
+    Resolves (globalenv installed.linked) empty_env (Static.poolId 0 2)
+      (.Internal (functionFor IntegerSum.body)) [intType .u8,intType .u16] (intType .s32) ∧
+    Resolves (globalenv installed.linked) empty_env (Static.poolId 0 3)
+      (.Internal (functionFor first)) [intType .u8,intType .u16] (intType .s32) ∧
+    parameterBytes IntegerSum.Kinds = 3 :=
+  ⟨(installed.scalarAt IntegerSum.body.scalar IntegerSum.ready 2).1,
+    (installed.scalarAt first.scalar firstReady 3).1,rfl⟩
+
+def original := installed.deliver (.base (body := BodyAdmission.Registry.entryBody))
+
+theorem entry_preserved (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state original.val s ∧
+      starN (step1 xi) (globalenv original.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 37 :=
+  original.property.returns_iff () xi tr r
+
+end Registry
+
 end Examples.NativeScalar

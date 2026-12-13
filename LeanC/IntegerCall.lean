@@ -20,6 +20,37 @@ def parameters : (ks : List IntKind) → CVarScope (parameterTypes ks)
   | [] => .nil
   | k :: ks => .cons (IntegerDecl.fixed k).type (parameters ks)
 
+/-- Recover the fixed-width representations from the existing parameter
+witnesses, including parameters never read in the body. A missing witness
+cannot be silently dropped from the signature. -/
+def declaredKinds {ts : List Type} (params : CVarScope ts) : Option (List IntKind) :=
+  CVarScope.inductionOnMembers (motive := fun {_} _ => Option (List IntKind))
+    (some []) (fun _ w _ tail => do
+      let kind ← w.integer
+      let rest ← tail
+      return IntKind.ofCType kind.val.1 kind.val.2 :: rest) params
+
+theorem declared_parameters (ks : List IntKind) :
+    declaredKinds (parameters ks) = some ks := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih =>
+    change (do
+      let rest ← declaredKinds (parameters ks)
+      pure (IntKind.ofCType k.size k.signed :: rest)) = _
+    rw [ih]
+    cases k <;> rfl
+
+theorem parameters_injective {ks js : List IntKind} (same : HEq (parameters ks) (parameters js))
+    (scope : parameterTypes ks = parameterTypes js) : ks = js := by
+  have agree : ∀ {s t : List Type} {a : CVarScope s} {b : CVarScope t},
+      s = t → HEq a b → declaredKinds a = declaredKinds b := by
+    intro s t a b eq heq
+    subst t
+    rw [eq_of_heq heq]
+  exact Option.some.inj ((declared_parameters ks).symm.trans
+    ((agree scope same).trans (declared_parameters js)))
+
 def lookup : {ks : List IntKind} → ParamValues ks → Nat → IntegerBindings
   | [], _, _ => fun _ => none
   | k :: ks, vs, start => fun j =>

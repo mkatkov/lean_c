@@ -12,10 +12,23 @@ for different components of the project.
 namespace LeanC
 universe u
 
+inductive CIntSize where
+| I8
+| I16
+| I32
+| I64
+
+inductive CIntType (sz : CIntSize) (sgn : Bool)where
+| mk : CIntType sz sgn
+
 /-- IsCType is a type class for distinguishing C types from other types. -/
 class IsCType (α : Type u) where
   /-- Proof that the type α is a C type -/
   isCType : Prop
+  /-- Preserve the integer representation through a heterogeneous scope.
+  The equality ties it to this type, even for a user-supplied instance.
+  The lifts put both sides in the same universe. -/
+  integer : Option {p : CIntSize × Bool // ULift.{u} α = ULift.{u} (CIntType p.1 p.2)} := none
 
 /-- We have void* which is valid c type, but void is not exactly valid c type
 to distinguish between them we are definig the class what types can be pointed to.

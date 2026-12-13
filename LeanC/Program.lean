@@ -3,6 +3,7 @@ import LeanC.Func
 import LeanC.Modules
 import LeanC.Construction
 import LeanC.CallUsage
+import LeanC.IntegerCall
 
 /-!
 The flat function list is a positional registry. Traversal follows typed
@@ -364,14 +365,39 @@ theorem ProgramMeetsSpec.same_slot {p : CProgram} (valid : ProgramMeetsSpec p)
     (same : a.slot = b.slot) : a = b :=
   valid.callsResolve.same_slot ha hb same
 
-/-- No data globals or parameters are needed for these functions. -/
-def CFunc.ReturnsScalar : CFunc → Prop
+/-- A nonempty parameter scope needs an actual function construction
+whose bindings are the declared parameters. The equality fixes the
+prototype, source expression, input family and result together. -/
+def CFunc.ParameterBody (f : CFunc.{u}) : Prop :=
+  ∃ (ks : List IntKind) (I : Type u) (vs : I → Native.IntegerCall.ParamValues ks)
+    (d : ScalarDecl) (out : I → d.Value) (limits : ScopedDraft (Native.IntegerCall.parameterTypes ks))
+    (b : Native.IntegerCall.ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn),
+    f = Native.IntegerCall.scalarDefinition b ready
+
+/-- Scalar returns with no data globals. Closed bodies can also use
+conditional control. A nonempty frame requires the parameter proof. -/
+def CFunc.ReturnsScalar : CFunc.{u} → Prop
   | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withInteger _ _ _ _ _ _ _ _ => True
+  | f@(@CFunc.withBody _ _ (_ :: _) _ _ _ _) => f.ParameterBody
   | f => f.ClosedExpression
 
 theorem CFunc.ClosedExpression.scalar {f : CFunc} (h : f.ClosedExpression) :
     f.ReturnsScalar := by
-  cases f <;> first | exact h | trivial
+  cases f with
+  | @withBody _ _ ts _ _ _ _ =>
+    change ts = [] at h
+    subst ts
+    rfl
+  | _ => contradiction
+
+open Native.IntegerCall in
+theorem CFunc.scalarParameters {I : Type u} {ks} {vs : I → ParamValues ks}
+    {d : ScalarDecl} {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+    (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    (scalarDefinition b ready).ReturnsScalar := by
+  cases ks with
+  | nil => rfl
+  | cons k ks => exact ⟨_,_,vs,d,out,limits,b,ready,rfl⟩
 
 /-- A certified registry can provide prices for another caller, even if
 some of its functions call other registered functions. -/
@@ -392,6 +418,41 @@ theorem ProgramMeetsSpec.lookupPrice {p : CProgram.{u}} (h : ProgramMeetsSpec p)
   split
   · next eq => cases programFindFunc_unique found eq; rfl
   · next eq => rw [found] at eq; contradiction
+
+/-- A call-free definition has the same activation charge before and
+after the registry supplies the prices of other functions. This includes
+the model's cost for returning with its entire parameter frame. -/
+theorem ProgramMeetsSpec.bodyPrice {p : CProgram.{u}} (h : ProgramMeetsSpec p)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+    {ts} {ps : CVarScope ts} {α : Type} [IsCType α] {term : CExpr (ScopedDraft ts) α}
+    {proto : CFunctionType ps false α} {body : CFunc.Body.{u} ts term} {slot : Nat}
+    (found : programFindFunc p slot = some (mkFuncWithBody proto body))
+    (none : exprCalls term = []) (scope : List Type) :
+    let f := mkFuncWithBody proto body
+    (h.prices base).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ =
+      f.price .defined (h.prices base) := by
+  intro f
+  rw [h.lookupPrice base found .defined]
+  exact congrArg (fun x => CResource.seqCombine x (base.returning ts.length))
+    (term.resource_no_calls base (h.prices base).invoke none).symm
+
+open Native.IntegerCall in
+/-- Registry pricing discharges coverage of the callee for every added
+model. The caller still has to meet the new bound on the whole invocation. -/
+theorem ProgramMeetsSpec.scalarAccounted {p : CProgram.{u}} (h : ProgramMeetsSpec p)
+    {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
+    {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+    (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    {slot : Nat} (found : programFindFunc p slot = some (scalarDefinition b ready))
+    {scope} (ctx : ScopedDraft scope)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    let f := scalarDefinition b ready
+    f.Accounted (ctx.limiting (h.prices base) law limit) slot ↔ f.Accounted ctx slot := by
+  intro f
+  refine ⟨fun paid => paid.1,fun old => ⟨old,?_⟩⟩
+  have eq := h.bodyPrice base (proto := (CFunctionType.mk : CFunctionType (parameters ks) false d.type))
+    (body := .scalar ready) found b.term.no_calls scope
+  exact eq.symm ▸ law.refl _
 
 namespace CExpr.ComputesInt
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
@@ -540,6 +601,10 @@ structure ScalarRegistry (p : CProgram.{u}) : Prop where
 def addEntry (p : CProgram.{u}) (f : CFunc.{u}) : CProgram.{u} :=
   { p with mods := p.mods ++ [⟨[f],[]⟩], main := (programFuncs p).length }
 
+/-- Add a definition without changing the program entry. -/
+def addFunction (p : CProgram.{u}) (f : CFunc.{u}) : CProgram.{u} :=
+  {p.addEntry f with main := p.main}
+
 namespace ScalarRegistry
 variable {p : CProgram.{u}} {f : CFunc.{u}}
 
@@ -562,14 +627,25 @@ theorem installed (p : CProgram.{u}) (f : CFunc.{u}) :
   rw [List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
   rfl
 
-private theorem keepLink (f : CFunc.{u}) {g : CFunc.{u}} (link : g.linkedIn p) :
-    g.linkedIn (p.addEntry f) := by
+private theorem linked_mono {q : CProgram.{u}} {g : CFunc.{u}} (link : g.linkedIn p)
+    (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
+    g.linkedIn q := by
   cases g with
-  | withCall _ path => cases path; exact preserved f link
+  | withCall _ path => cases path; exact keep link
   | withInteger proof _ =>
-    exact CExpr.ComputesInt.Linked.mono (proof := proof) (p := p)
-      (q := p.addEntry f) link (preserved f)
+    exact CExpr.ComputesInt.Linked.mono (proof := proof) (p := p) (q := q) link keep
   | _ => trivial
+
+private theorem keepLink (f : CFunc.{u}) {g : CFunc.{u}} (link : g.linkedIn p) :
+    g.linkedIn (p.addEntry f) :=
+  linked_mono link (preserved f)
+
+theorem append_cost (p : CProgram.{u}) (f : CFunc.{u}) :
+    p.requiresCost ⟨programWorstTime (p.addEntry f)⟩ ⟨programWorstMem (p.addEntry f)⟩ ↔
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (f.declaredTime n)⟩
+        ⟨fun n => max (programWorstMem p n) (f.declaredMem n)⟩ := by
+  unfold programWorstTime programWorstMem
+  simp only [extended,List.foldl_append,List.foldl_cons,List.foldl_nil]
 
 private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
     (implemented : f.Executable) (scalar : f.ReturnsScalar) (link : f.linkedIn p)
@@ -611,6 +687,50 @@ private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
     rcases List.mem_append.mp member with old | new
     · exact h.modules _ old
     · cases List.mem_singleton.mp new; rfl
+
+section
+open Native.IntegerCall
+variable {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
+    {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
+
+/-- Adding a helper leaves the previous entry in charge of startup.
+All earlier links and the new body's price are checked in this registry. -/
+theorem appendScalar (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
+    (ready : b.Prepared limits.forReturn)
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (scalarDefinition b ready))⟩
+      ⟨programWorstMem (p.addFunction (scalarDefinition b ready))⟩ := by exact sourceCosts) :
+    (p.addFunction (scalarDefinition b ready)).ScalarRegistry := by
+  let f := scalarDefinition b ready
+  have empty : f.calls = [] := b.term.no_calls
+  have ext := h.appendDefinition f .defined (CFunc.scalarParameters b ready) True.intro
+    (by rw [empty]; simp) (exprNested_empty b.term.expr b.term.no_calls) fits
+  obtain ⟨entry,found⟩ := h.spec.mainExists
+  refine ⟨mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.spec.defined ext.spec.callsResolve
+    ext.spec.nestedResolve fits ?_,ext.bodies,ext.pool,ext.modules⟩
+  intro g member
+  exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
+
+/-- A parameterized function must fit its own context and the original
+program budget, including every live formal even if it is unused. -/
+theorem scalarAdmission (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
+    (limits : ScopedDraft (parameterTypes ks)) :
+    (∃ ready : b.Prepared limits.forReturn, (p.addFunction (scalarDefinition b ready)).ScalarRegistry) ↔
+    Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
+      limits.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ ∧
+      limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+        (parameterTypes ks).length) ∧
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork b.term.expr n)⟩
+        ⟨fun n => max (programWorstMem p n) (CFunc.returnCells b.term.expr n)⟩ := by
+  constructor
+  · rintro ⟨ready,reg⟩
+    obtain ⟨_,dom,res,work,more⟩ := scalar_admitted b ready
+    exact ⟨dom,res,work,more,(append_cost p (scalarDefinition b ready)).mp reg.spec.cost⟩
+  · rintro ⟨dom,res,work,more,fits⟩
+    have ready : b.Prepared limits.forReturn :=
+      ⟨(CExpr.ResourceProof.return_iff _ _).mpr ⟨res,work,more⟩,dom⟩
+    exact ⟨ready,h.appendScalar b ready ((append_cost p (scalarDefinition b ready)).mpr fits)⟩
+
+end
 
 /-- Install a checked caller. Its immediate lookup is enough since the
 old registry has already checked all earlier lookups. Recheck the original
@@ -662,9 +782,7 @@ theorem integerAdmission (h : p.ScalarRegistry)
         ⟨programWorstMem (p.addEntry (.withInteger proof ready))⟩ ↔
       p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork e n)⟩
         ⟨fun n => max (programWorstMem p n) (exprMemFn e n)⟩ := by
-    unfold programWorstTime programWorstMem
-    simp only [extended,List.foldl_append,List.foldl_cons,List.foldl_nil]
-    rfl
+    exact append_cost p (.withInteger proof ready)
   constructor
   · rintro ⟨ready,checked⟩
     have linked : proof.Linked (p.addEntry (.withInteger proof ready)) :=
@@ -816,11 +934,7 @@ theorem price (c : h.PreparedCall ctx slot body) (base : SourceCharges R) :
     let f := mkFuncWithBody (params := .nil) .mk body
     (h.prices base).invoke ((programFuncs p).map CFunc.signature)
       ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price .defined (h.prices base) := by
-  intro f
-  rw [prices,h.spec.lookupPrice base c.found .defined]
-  have none : exprCalls term = [] := (h.bodies _ (List.mem_of_getElem? c.found)).facts.2.1
-  exact congrArg (fun x => CResource.seqCombine x (base.returning 0))
-    (term.resource_no_calls base (h.prices base).invoke none).symm
+  exact h.spec.bodyPrice base c.found (h.bodies _ (List.mem_of_getElem? c.found)).facts.2.1 _
 
 theorem limiting_iff (c : h.PreparedCall ctx slot body) (base : SourceCharges R)
     (law : SourceLaw R) (limit : R) :

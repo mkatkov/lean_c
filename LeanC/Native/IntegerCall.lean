@@ -125,8 +125,13 @@ the caller's expression compiler is how it reads a declared parameter. -/
 private def returningScalar (ks : List IntKind) (d : ScalarDecl) (code : expr) : function :=
   Parameters.returnExpr (localsFor ks 0) (scalarExprType d) code
 
+/-- The same return builder is used when reading a stored prototype.
+The registry proves that its recovered kinds are the original ones. -/
+private def scalarCode {Γ : Type w} [CContext Γ] (ks : List IntKind) (term : ScalarTerm Γ d) :=
+  returningScalar ks d (lowerScalarExprWith slot term)
+
 private def scalarFunction (b : ScalarBodyFor ks d vs out) :=
-  returningScalar ks d (lowerScalarExprWith slot b.term)
+  scalarCode ks b.term
 
 private theorem scalarSignature (b : ScalarBodyFor ks d vs out) :
     type_of_fundef (.Internal (scalarFunction b)) =
@@ -611,6 +616,36 @@ def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.for
     exact scalarReturns (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi g m _
       (fun _ _ rep kept => ⟨rfl,rep,scalar_stored (x := out i) rep,kept⟩)
 
+/-- Recover a parameterized function from the stored type witnesses.
+The proof of the exact source definition rules out a missing witness
+or a body whose bindings do not describe those parameters. -/
+private def storedCode : CFunc → Option function
+  | @CFunc.withBody _ _ _ ps _ _ (.scalar (a := a) _) =>
+    (declaredKinds ps).map (fun kinds => scalarCode kinds a.term)
+  | _ => none
+
+private theorem storedCode_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    storedCode (scalarDefinition b ready) = some (deliverScalar b ready).val := by
+  change (declaredKinds (parameters ks)).map (fun kinds => scalarCode kinds b.term) = _
+  rw [declared_parameters]
+  rfl
+
+def storedFunction {f : CFunc} (proof : f.ParameterBody) : function :=
+  (storedCode f).get (by
+    obtain ⟨_,_,_,_,_,_,b,ready,rfl⟩ := proof
+    rw [storedCode_eq b ready]
+    rfl)
+
+theorem stored_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (proof : (scalarDefinition b ready).ParameterBody) :
+    storedFunction proof = (deliverScalar b ready).val :=
+  Option.get_of_eq_some _ (storedCode_eq b ready)
+
+theorem delivered_signature (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    type_of_fundef (.Internal (deliverScalar b ready).val) =
+      .Tfunction (ks.map intType) (scalarExprType d) cc_default :=
+  scalarSignature b
+
 /-- Exact admission for a complete generated function, for any source
 requirement. An inhabited domain and both cost checks suffice. -/
 theorem scalar_delivery_iff (b : ScalarBodyFor ks d vs out) (ctx : ScopedDraft (parameterTypes ks)) :
@@ -663,14 +698,13 @@ theorem scalar_covered (tick : ∀ n, Tick (required extras) (withExtras oneStep
   exact ⟨arg.domain,fun i => ⟨Main.noProviders,_,empty_env,_,m,
     scalar_entry size extras arg b ready ref admitCall accounted id tick resolved ((bindings i).initialized scope)⟩⟩
 
-/-- Execution of exactly the delivered caller code, for every matching
-state. Only the first fresh temporary can change. -/
-theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
-    (i : I) {ge e le} (xi : ExternalCalls) (f : function) (c : cont) (m : mem)
-    (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
-    (matched : IntegerMatches ((bindings i).inScope scope) le) :
+/-- Observable result, preserved caller slots and released argument frame
+for the actual assignment supplied by either linkage theorem. -/
+def ScalarExecution (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (code : statement) (i : I) (ge : genv) (e : env) (le : temp_env)
+    (xi : ExternalCalls) (f : function) (c : cont) (m : mem) : Prop :=
     let call := assignScalar size extras arg b ready ref admitCall accounted id tick
-    let start := state.State f call.code c e le m
+    let start := state.State f code c e le m
     Total xi ge start fun xs last =>
       (∃ final after, last = .State f .Sskip c e final after ∧
         PTree.get (tempId scope.length) final = some (scalarDatum d.kind (d.stored (out i))) ∧
@@ -679,7 +713,17 @@ theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneS
       events xs = E0 ∧
       Budget start xs last (call.steps.val (size i)) (call.space.peak.val (size i))
         (call.space.retained.val (size i)) ∧
-      extras.Holds ((unaryArgs size extras arg k).context ctx.store).store (size i) start xs last := by
+      extras.Holds ((unaryArgs size extras arg k).context ctx.store).store (size i) start xs last
+
+/-- Execution of exactly the delivered caller code, for every matching
+state. Only the first fresh temporary can change. -/
+theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (i : I) {ge e le} (xi : ExternalCalls) (f : function) (c : cont) (m : mem)
+    (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
+    (matched : IntegerMatches ((bindings i).inScope scope) le) :
+    ScalarExecution size extras arg b ready ref admitCall accounted id tick
+      (assignScalar size extras arg b ready ref admitCall accounted id tick).code i ge e le xi f c m := by
+  unfold ScalarExecution
   intro call start
   apply Total.weaken (call.guarantees i xi ge f c e le m
     (scalar_entry size extras arg b ready ref admitCall accounted id tick link matched))

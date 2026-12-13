@@ -46,12 +46,6 @@ universe u
 class CProgramContext where
   is_context := True
 
-inductive CIntSize where
-| I8
-| I16
-| I32
-| I64
-
 instance : CTypeSize CIntSize where
   size_of
     | CIntSize.I8 => 1
@@ -120,10 +114,9 @@ inductive CTypedef (α:Type u) [IsCType α]   where
   | mk : CTypedef α
 
 
-inductive CIntType (sz : CIntSize) (sgn : Bool)where
-| mk : CIntType sz sgn
 instance (sz : CIntSize) (sgn : Bool) :  IsCType (CIntType sz sgn) where
   isCType := True
+  integer := some ⟨(sz,sgn),rfl⟩
 instance (sz : CIntSize) (sgn : Bool) : CTypeSize (CIntType sz sgn) where
   size_of (_x: CIntType sz sgn ):= CTypeSize.size_of sz
 instance {sz:CIntSize} {sgn:Bool} : IsIntegerType (CIntType sz sgn) where
