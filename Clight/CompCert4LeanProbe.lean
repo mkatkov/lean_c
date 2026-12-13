@@ -2249,3 +2249,67 @@ end LeanCPortCheck
 #print axioms Examples.BodyAdmission.Registry.float_installed
 #print axioms Examples.BodyAdmission.Registry.exits
 #print axioms Examples.BodyAdmission.Registry.all_starts
+
+#print axioms LeanC.Native.Parameters.returnExpr
+#print axioms LeanC.Native.Parameters.returning
+#print axioms LeanC.Native.IntegerCall.scalarReturnAt
+#print axioms LeanC.CFunc.Body.closedScalar
+#print axioms LeanC.CFunc.Body.closedSignature
+#print axioms LeanC.CFunc.Body.returnSteps
+#print axioms LeanC.CProgram.ClosedExpressions.binding
+#print axioms LeanC.CProgram.ClosedExpressions.invocation
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall
+#print axioms LeanC.CProgram.ClosedExpressions.prepareCall
+#print axioms LeanC.CProgram.ClosedExpressions.prices
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.costs
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.usage
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.price
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.limiting_iff
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.assign
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.covered
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.same_code
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.execution
+#print axioms Examples.BodyAdmission.Registry.scalar_installed
+#print axioms Examples.BodyAdmission.Registry.caller
+#print axioms Examples.BodyAdmission.Registry.guarded_call
+#print axioms Examples.BodyAdmission.Registry.float_call
+#print axioms Examples.BodyAdmission.Registry.scalar_call
+#print axioms Examples.BodyAdmission.Registry.call_fits
+#print axioms Examples.BodyAdmission.Registry.wrong_callee
+#print axioms Examples.BodyAdmission.Registry.countedCaller
+#print axioms Examples.BodyAdmission.Registry.counted_iff
+#print axioms Examples.BodyAdmission.Registry.counted
+#print axioms Examples.BodyAdmission.Registry.underpriced
+#print axioms Examples.BodyAdmission.Registry.guardedStatement
+#print axioms Examples.BodyAdmission.Registry.scalarStatement
+#print axioms Examples.BodyAdmission.Registry.floatStatement
+#print axioms Examples.BodyAdmission.Registry.calls
+#print axioms Examples.BodyAdmission.Registry.float_result
+
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.FloatModel
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- The very same floating expression can be stored directly or as a
+control leaf. Both retain its context and result. Their frames differ. -/
+theorem floating_body_routes {I : Type u} {ctx : DraftCtx} {fmt : BinaryFloatFormat}
+    {env : I → IntegerBindings} {result : I → FloatObservation}
+    (a : CheckedScalarExpr DraftCtx env (.floating fmt) result .x86_64)
+    (ready : a.Prepared ctx.forReturn) :
+    let direct : CFunc.Body [] a.term.expr := .scalar ready
+    let leaf : CFunc.Body [] a.term.expr :=
+      .floating (tree := FloatControl.scalar a.term)
+        ⟨ready.resources,ready.domain,FloatControl.Computes.scalar a⟩
+    direct.context = leaf.context ∧ (∀ i : I, direct.value i = leaf.value i) ∧
+      direct.returnSteps = 2 ∧ leaf.returnSteps = 5 ∧
+      direct.closedFunction ≠ leaf.closedFunction := by
+  intro direct leaf
+  refine ⟨rfl,fun _ => rfl,rfl,rfl,fun eq => ?_⟩
+  have impossible : (0 : Nat) = 1 := congrArg (fun f => f.fn_temps.length) eq
+  contradiction
+
+end LeanCPortCheck
+
+#print axioms LeanCPortCheck.floating_body_routes

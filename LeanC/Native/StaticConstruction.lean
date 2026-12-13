@@ -4,7 +4,7 @@ import LeanC.Native.CallResources
 import LeanC.Native.ArrayElement
 import LeanC.Native.Coverage
 import LeanC.Native.StaticPool
-import LeanC.Native.ParameterReturn
+import LeanC.Native.IntegerCall
 import LeanC.Native.ScalarStorage
 
 /-!
@@ -547,17 +547,16 @@ theorem Native.Static.resolvesFunction {p : program} {id : ident} {f : Clight.fu
 namespace CFunc.Body
 variable {α : Type} [IsCType α] {e : CExpr DraftCtx α}
 
-/-- Run the assignment already proved for the registered body, then
-return its fresh temporary using the body's own scalar declaration. -/
-def closedFunction (b : CFunc.Body [] e) : function :=
+/-- Control flow needs a destination in the current frame. -/
+private def assignedFunction (b : CFunc.Body [] e) : function :=
   let ty := scalarExprType b.decl
   Main.returning ty [(tempId 0,ty)]
     (.Ssequence b.assignment (.Sreturn (some (.Etempvar (tempId 0) ty))))
 
-theorem closedReturns (b : CFunc.Body [] e) (i : b.inputs)
+private theorem assignedReturns (b : CFunc.Body [] e) (i : b.inputs)
     (xi : ExternalCalls) (ge : genv) (k : cont) (m : mem) :
     ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
-      Silent xi ge (n + 5) (.Callstate (.Internal b.closedFunction) [] k m)
+      Silent xi ge (n + 5) (.Callstate (.Internal b.assignedFunction) [] k m)
         (.Returnstate v (call_cont k) m) := by
   obtain ⟨n,bound,v,observed,steps⟩ := b.execution i
   let ty := scalarExprType b.decl
@@ -566,7 +565,7 @@ theorem closedReturns (b : CFunc.Body [] e) (i : b.inputs)
   have init : IntegerMatches ((b.bindings i).inScope []) le := by
     intro j kind x found
     exact (Nat.not_lt_zero _ (IntegerBindings.inScope_slot found).1).elim
-  have run := steps init xi ge b.closedFunction (.Kseq ret k) empty_env m
+  have run := steps init xi ge b.assignedFunction (.Kseq ret k) empty_env m
   have cast : Cop.sem_cast v ty ty m = some v := by
     obtain ⟨_,range,rfl⟩ := scalar_result observed
     have eq := scalar_cast b.decl range m
@@ -575,7 +574,53 @@ theorem closedReturns (b : CFunc.Body [] e) (i : b.inputs)
   refine ⟨n,bound,v,observed,.next (Main.enterReturning ge _ _ _ m xi) rfl
     (.next (Main.begin_sequence xi ge _ _ _ _ _ _ _) rfl (Control.join (i := n+1) (j := 2) run ?_))⟩
   exact .next (Main.resume_sequence xi ge _ _ _ _ _ _) rfl
-    (.next (Main.return_value b.closedFunction (temp_exact ty (PTree.gss _ _ _)) cast xi) rfl (.done _))
+    (.next (Main.return_value b.assignedFunction (temp_exact ty (PTree.gss _ _ _)) cast xi) rfl (.done _))
+
+private abbrev noArgs {I : Type u} : I → IntegerCall.ParamValues [] :=
+  fun _ j => Fin.elim0 j
+
+/-- A checked scalar uses the same certified return as an ordinary call
+with no arguments. Control bodies retain their proved assignment. -/
+def closedFunction (b : CFunc.Body [] e) : function :=
+  match b with
+  | .scalar (ctx := ctx) (a := a) h =>
+    (IntegerCall.deliverScalar (limits := ctx) (vs := noArgs) a.inScope ⟨h.resources,h.domain⟩).val
+  | _ => b.assignedFunction
+
+/-- Equality of the entire Clight function, including its frame. -/
+theorem closedScalar {I : Type u} {d : ScalarDecl} {vs : I → IntegerCall.ParamValues []}
+    {out : I → d.Value} {ctx : DraftCtx} (a : IntegerCall.ScalarBodyFor [] d vs out)
+    (h : a.Prepared ctx.forReturn) :
+    (CFunc.Body.scalar h).closedFunction = (IntegerCall.deliverScalar a h).val := rfl
+
+theorem closedSignature (b : CFunc.Body [] e) :
+    Clight.type_of_fundef (.Internal b.closedFunction) =
+      .Tfunction [] (scalarExprType b.decl) cc_default := by
+  cases b <;> rfl
+
+/-- Entry and return take two steps. Control adds the sequence and
+assignment, in addition to the tests actually executed. -/
+def returnSteps (b : CFunc.Body [] e) : Nat :=
+  match b with
+  | .scalar _ => 2
+  | _ => 5
+
+theorem closedReturns (b : CFunc.Body [] e) (i : b.inputs)
+    (xi : ExternalCalls) (ge : genv) (k : cont) (m : mem) :
+    ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
+      Silent xi ge (n + b.returnSteps) (.Callstate (.Internal b.closedFunction) [] k m)
+        (.Returnstate v (call_cont k) m) := by
+  cases b with
+  | integer h => exact (CFunc.Body.integer h).assignedReturns i xi ge k m
+  | floating h => exact (CFunc.Body.floating h).assignedReturns i xi ge k m
+  | @scalar _ _ d _ _ a h =>
+    obtain ⟨v,observed,read,cast⟩ := IntegerCall.scalarReturnAt (vs := noArgs) (g := ge)
+      (e := empty_env) (le := create_undef_temps []) (m := m) a.inScope i (by
+        intro _ _ _ found
+        cases found)
+    exact ⟨0,Nat.le_refl _,v,observed,
+      .next (Main.enterReturning ge _ _ _ m xi) rfl
+        (.next (Main.return_value (CFunc.Body.scalar h).closedFunction read cast xi) rfl (.done _))⟩
 
 end CFunc.Body
 
@@ -623,7 +668,7 @@ theorem resolves (h : p.ClosedExpressions b) {slot : Nat} {α : Type} [IsCType �
     (found : programFindFunc p slot = some (mkFuncWithBody proto body)) :
     Resolves (globalenv h.linked) empty_env (poolId 0 slot) (.Internal body.closedFunction) []
       (scalarExprType body.decl) :=
-  resolvesFunction h.distinct (h.atSlot found) rfl
+  resolvesFunction h.distinct (h.atSlot found) body.closedSignature
 
 theorem initialized (h : p.ClosedExpressions b) :
     ∃ m, initial_state h.linked (.Callstate (.Internal b.closedFunction) [] .Kstop m) := by
@@ -648,13 +693,13 @@ def Outcome (h : p.ClosedExpressions b) (i : b.inputs) (start : state)
     (xs : History) (last : state) : Prop :=
   final_state last (word (h.result i)) ∧ events xs = E0 ∧ memoryOf last = memoryOf start ∧
   (∀ x ∈ xs, memoryOf x.2 = memoryOf start) ∧
-  Budget start xs last (b.tests + 5) 0 0 ∧
+  Budget start xs last (b.tests + b.returnSteps) 0 0 ∧
   ∀ n (extras : Rules b.context.rs) [SupportsPure extras b.context.store],
     extras.Holds b.context.store n start xs last
 
 /-- A closed program starts at the registered slot, including a nonzero
-slot in a later module. Its deterministic pure execution includes entry,
-sequencing, the original assignment and the return. -/
+slot in a later module. It returns the checked result directly
+or through the temporary that holds the selected control result. -/
 theorem execution (h : p.ClosedExpressions b) (i : b.inputs) (xi : ExternalCalls)
     {start : state} (begins : initial_state h.linked start) :
     IntegerModel.InRange .s32 (h.result i) ∧
@@ -667,7 +712,7 @@ theorem execution (h : p.ClosedExpressions b) (i : b.inputs) (xi : ExternalCalls
   apply Total.weaken (Total.record (pure_steps run))
   rintro xs last ⟨actual,pure⟩
   refine ⟨?_,pure.silent,by rw [pure.result]; rfl,pure.unchanged,
-    pure.budget.relax (Nat.add_le_add_right bound 5) (Nat.le_refl _) (Nat.le_refl _),?_⟩
+    pure.budget.relax (Nat.add_le_add_right bound b.returnSteps) (Nat.le_refl _) (Nat.le_refl _),?_⟩
   · rw [pure.result]
     exact .intro _ _
   · intro size extras support
@@ -690,7 +735,7 @@ structure Implements (h : p.ClosedExpressions b) (code : program) : Prop where
       (scalarExprType body.decl) ∧
     ∀ i xi k m, ∃ n, n ≤ body.tests ∧ ∃ v,
       ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
-      Silent xi (globalenv code) (n + 5) (.Callstate (.Internal body.closedFunction) [] k m)
+      Silent xi (globalenv code) (n + body.returnSteps) (.Callstate (.Internal body.closedFunction) [] k m)
         (.Returnstate v (call_cont k) m)
   entry : ∃ m, initial_state code (.Callstate (.Internal b.closedFunction) [] .Kstop m)
   runs : ∀ i xi start, initial_state code start →
@@ -725,6 +770,104 @@ theorem Implements.returns_iff {h : p.ClosedExpressions b} {code : program}
     rw [quiet] at run
     exact ⟨_,_,_,start,run,done⟩
 
+namespace PreparedCall
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+    {ctx : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {slot : Nat} {body : CFunc.Body.{u} [] term} {h : p.ClosedExpressions b}
+    (c : h.PreparedCall ctx slot body) (size : body.inputs → Nat) (extras : Rules ctx.rs)
+    [SupportsPure extras ctx.store]
+
+private def bound (body : CFunc.Body [] term) :=
+  Resource.costs ⟨fun _ => body.tests + body.returnSteps⟩ CResource.zero CResource.zero
+
+/-- Supply the registered implementation's execution to the general
+call theorem. A client need not postulate the result of the callee. -/
+private theorem returns (i : body.inputs) (xi : ExternalCalls) (g : genv) (m : mem) :
+    Returns (required extras) (withExtras (bound body) ctx.store) (size i) xi g
+      (.Internal body.closedFunction) [] m
+      (fun tr v after => tr = E0 ∧ after = m ∧
+        ScalarResult body.decl (body.decl.observe (body.value i)) v) := by
+  intro k same
+  obtain ⟨n,cap,v,obs,run⟩ := body.closedReturns i xi g k m
+  rw [same] at run
+  have base : standard.Guarantees (bound body) (size i) xi g _ (Resource.Pure _ _ _) :=
+    (pure_steps run).weaken fun _ _ proof => ⟨proof,standard_iff.mpr
+      (proof.budget.relax (Nat.add_le_add_right cap body.returnSteps) (Nat.le_refl _) (Nat.le_refl _))⟩
+  apply Total.weaken (include_context (ctx := ctx) (extras := extras) base)
+  exact fun _ _ proof => ⟨⟨_,m,proof.1.result,proof.1.silent,rfl,obs⟩,proof.2⟩
+
+variable (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by
+  exact standard_tick)
+
+/-- Dispatch through the registry's positional identifier. Slot zero is
+free for the result since all its declarations are globals. -/
+def assign :
+    Certified (invocationContext ctx extras ctx.store) extras (invocation c.found)
+      (fun src code => src = invocation c.found ∧
+        code = callCode (some (tempId 0)) (poolId 0 slot) [] (scalarExprType body.decl) [])
+      size (fun _ _ ge e _ _ => Resolves ge e (poolId 0 slot) (.Internal body.closedFunction)
+        [] (scalarExprType body.decl))
+      (scalarPost body.decl body.value (tempId 0)) := by
+  let args : Arguments ctx extras size .nil := .nil
+  let f := mkFuncWithBody (params := .nil) .mk body
+  let ref := (binding c.found).ref
+  have sig := (binding c.found).signature_eq c.found
+  have source : args.source (d := body.decl) f ref sig = invocation c.found := by
+    unfold Arguments.source invocation
+    congr 1
+    funext j
+    exact Fin.elim0 j
+  have named : MapsSlot (fun j => some (poolId 0 j)) ref.toNat (poolId 0 slot) :=
+    ⟨rfl,fun _ same => poolId_injective (Option.some.inj same)⟩
+  let compiled := certifyCallIn (d := body.decl) ctx extras size _ f _ (tempId 0) ref sig args
+    (by rw [source]; exact c.resources) c.accounted (.Internal body.closedFunction)
+    named body.closedSignature (bound body) ctx.store (fun _ _ _ vs _ => vs = [])
+    (fun i _ m tr v after => tr = E0 ∧ after = m ∧
+      ScalarResult body.decl (body.decl.observe (body.value i)) v)
+    (fun _ => tick _) (by rintro i xi ge _ m rfl; exact returns size extras i xi ge m)
+    (fun _ _ _ _ _ _ out => scalar_result out.2.2)
+  refine ⟨c.resources.transfer rfl,compiled.code,compiled.bounds,⟨rfl,rfl⟩,?_⟩
+  intro i xi ge fn k e le m linked
+  apply Total.weaken (compiled.execute i xi ge fn k e le m
+    ⟨linked,trivial,fun _ _ _ _ ev => ev.2.2.2⟩)
+  rintro xs last ⟨⟨le',after,done,_,_,_,_,tr,x,⟨rfl,rfl,rfl,rfl⟩,_,⟨rfl,rfl,obs⟩,quiet,rfl⟩,limits⟩
+  exact ⟨⟨_,_,done,quiet,rfl,_,obs,rfl⟩,limits⟩
+
+/-- Linkage and a real initial memory are obtained from the existing
+registry. The result holds for every input and matching caller state. -/
+theorem covered : (c.assign size extras tick).Covered := by
+  refine ⟨body.admitted.1,fun _ => ?_⟩
+  obtain ⟨m,_⟩ := h.initialized
+  exact ⟨Main.noProviders,globalenv h.linked,empty_env,create_undef_temps [],m,h.resolves c.found⟩
+
+/-- Stronger accepted source bounds and additional target resources
+leave the entire delivered statement unchanged. -/
+theorem same_code {other : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    (next : h.PreparedCall other slot body) (more : Rules other.rs)
+    [SupportsPure more other.store]
+    (unit : ∀ n, Tick (required more) (withExtras oneStepCosts other.store) n := by
+      exact standard_tick) :
+    (c.covered size extras tick).deliver.val = (next.covered size more unit).deliver.val := rfl
+
+/-- The delivered statement calls the function in this very image.
+Dispatch and resumption add two Clight steps to the callee's bound. -/
+theorem execution (i : body.inputs) (xi : ExternalCalls) (fn : function) (k : cont)
+    (le : temp_env) (m : mem) :
+    let start := state.State fn (c.covered size extras tick).deliver.val k empty_env le m
+    Total xi (globalenv h.linked) start fun xs last =>
+      (∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
+        last = .State fn .Sskip k empty_env (PTree.set (tempId 0) v le) m) ∧
+      events xs = E0 ∧ Budget start xs last (body.tests + body.returnSteps + 2) 0 0 ∧
+      extras.Holds (invocationContext ctx extras ctx.store).store (size i) start xs last := by
+  intro start
+  have run := (c.assign size extras tick).guarantees i xi _ fn k empty_env le m (h.resolves c.found)
+  apply Total.weaken run
+  rintro xs last ⟨⟨_,_,done,quiet,rfl,v,obs,rfl⟩,budget,extra⟩
+  refine ⟨⟨_,obs,done⟩,quiet,budget.relax ?_ (Nat.le_refl _) (Nat.le_refl _),extra⟩
+  change 1 + (body.tests + body.returnSteps + 1) ≤ _
+  omega
+
+end PreparedCall
 
 end CProgram.ClosedExpressions
 

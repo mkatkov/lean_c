@@ -288,6 +288,109 @@ theorem ClosedExpressions.spec (h : p.ClosedExpressions b) : ProgramMeetsSpec p 
 def ClosedExpressions.result (h : p.ClosedExpressions b) (i : b.inputs) : Int :=
   cast (congrArg ScalarDecl.Value h.signed) (b.value i)
 
+namespace ClosedExpressions
+variable {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+    {ctx : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {slot : Nat} {body : CFunc.Body.{u} [] term}
+
+/-- Lookup fixes the implementation, even when two bodies have the
+same prototype. Reuse the registry's typed reference for the invocation. -/
+theorem binding (found : programFindFunc p slot = some (mkFuncWithBody (params := .nil) .mk body)) :
+    callResolves p slot (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type)
+      (CFunc.returnWork term) (CFunc.returnCells term) := by
+  refine ⟨_,found,?_,rfl,rfl⟩
+  cases body with
+  | @integer _ _ sz sg => cases sz <;> cases sg <;> rfl
+  | floating | scalar => rfl
+
+def invocation (found : programFindFunc p slot = some (mkFuncWithBody (params := .nil) .mk body)) :
+    CExpr (ScopedDraft ((programFuncs p).map CFunc.signature)) body.decl.type :=
+  (mkFuncWithBody (params := .nil) .mk body).invoke (binding found).ref
+    ((binding found).signature_eq found) (fun i => Fin.elim0 i)
+
+/-- The caller supplies its own context. The program budget alone cannot
+authorize dispatch or justify the caller's prices for a registered body. -/
+structure PreparedCall (_h : p.ClosedExpressions b)
+    (ctx : ScopedDraft ((programFuncs p).map CFunc.signature)) (slot : Nat)
+    (body : CFunc.Body.{u} [] term) : Prop where
+  found : programFindFunc p slot = some (mkFuncWithBody (params := .nil) .mk body)
+  resources : CExpr.ResourceProof ctx (invocation found)
+  accounted : (mkFuncWithBody (params := .nil) .mk body).Accounted ctx slot
+
+theorem prepareCall (h : p.ClosedExpressions b)
+    (ctx : ScopedDraft ((programFuncs p).map CFunc.signature)) (slot : Nat)
+    (body : CFunc.Body.{u} [] term)
+    (found : programFindFunc p slot = some (mkFuncWithBody (params := .nil) .mk body) := by rfl)
+    (resources : CExpr.ResourceProof ctx (invocation found) := by exact sourceResources)
+    (accounted : (mkFuncWithBody (params := .nil) .mk body).Accounted ctx slot := by exact sourceCosts) :
+    h.PreparedCall ctx slot body :=
+  ⟨found,resources,accounted⟩
+
+variable {R : Type} [CResourceType R] [CResource R]
+
+/-- Derive prices from every installed body. A registered call is priced
+from the body even when the base model assigns no cost to callees. -/
+def prices (h : p.ClosedExpressions b) (base : SourceCharges R) : SourceCharges R :=
+  {base with invoke := fun scope site =>
+    match found : programFindFunc p site.slot with
+    | some f => f.price (h.spec.defined _ (List.mem_of_getElem? found)) base
+    | none => base.invoke scope site}
+
+private theorem lookupPrice (h : p.ClosedExpressions b) (base : SourceCharges R)
+    {f : CFunc.{u}} (found : programFindFunc p slot = some f) (ok : f.Executable)
+    (scope : List Type) :
+    (h.prices base).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price ok base := by
+  unfold prices
+  dsimp only
+  split
+  · next eq => cases programFindFunc_unique found eq; rfl
+  · next eq => rw [found] at eq; contradiction
+
+namespace PreparedCall
+variable {h : p.ClosedExpressions b}
+
+theorem costs (c : h.PreparedCall ctx slot body) (n : Nat) :
+    exprTimeFn (invocation c.found) n = exprTimeFn term n + 2 ∧
+    exprMemFn (invocation c.found) n = exprMemFn term n := by
+  change 0 + (exprTimeFn term n + 1) + 1 = _ ∧ exprMemFn term n + 0 = _
+  rw [Nat.zero_add]
+  exact ⟨rfl,rfl⟩
+
+/-- Each path through the selected body incurs one return and one
+dispatch. No parameter cells are added to a nullary call. -/
+theorem usage (c : h.PreparedCall ctx slot body) {n t m : Nat} (path : term.usage n t m) :
+    (invocation c.found).usage n (t+2) m := by
+  have run := (mkFuncWithBody (params := .nil) .mk body).invoke_usage
+    (binding c.found).ref ((binding c.found).signature_eq c.found) (fun i => Fin.elim0 i)
+    (times := fun _ => 0) (cells := fun _ => 0)
+    (fun i => Fin.elim0 i) (n := n) (t := t+1) (m := m) ⟨t,m,path,rfl,rfl⟩
+  simp only [List.ofFn_zero,List.sum_nil,List.foldr_nil,Nat.zero_add] at run
+  exact run
+
+/-- Repricing the registry is exact since each registered expression is
+call-free. The original caller obligations are preserved by limiting. -/
+theorem price (c : h.PreparedCall ctx slot body) (base : SourceCharges R) :
+    let f := mkFuncWithBody (params := .nil) .mk body
+    (h.prices base).invoke ((programFuncs p).map CFunc.signature)
+      ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price .defined (h.prices base) := by
+  intro f
+  rw [lookupPrice h base c.found .defined]
+  have none : exprCalls term = [] := (h.bodies _ (List.mem_of_getElem? c.found)).facts.2.1
+  exact congrArg (fun x => CResource.seqCombine x (base.returning 0))
+    (term.resource_no_calls base (h.prices base).invoke none).symm
+
+theorem limiting_iff (c : h.PreparedCall ctx slot body) (base : SourceCharges R)
+    (law : SourceLaw R) (limit : R) :
+    h.PreparedCall (ctx.limiting (h.prices base) law limit) slot body ↔
+      law.covers ((invocation c.found).operationCharges none (h.prices base)) limit := by
+  refine ⟨fun next => next.resources.additional.2,fun fits => ⟨c.found,
+    .derive c.resources.accepted ⟨c.resources.additional,fits⟩,c.accounted,?_⟩⟩
+  rw [c.price base]
+  exact law.refl _
+
+end PreparedCall
+end ClosedExpressions
+
 end CProgram
 
 

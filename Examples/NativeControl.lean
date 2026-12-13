@@ -128,6 +128,15 @@ theorem same_assignment :
     safeBody.closedFunction.fn_body = .Ssequence delivered.val
       (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) := rfl
 
+/-- The installed scalar is the complete function delivered to a caller.
+No assignment or temporary is added by the linker. -/
+theorem scalar_installed :
+    Resolves (globalenv lastImage.val) empty_env (Static.poolId 0 2)
+      (.Internal (IntegerCall.deliverScalar (ks := []) (vs := fun _ j => Fin.elim0 j) scalar
+        (scalar.prepare limits.forReturn)).val) [] (intType .s32) :=
+  (lastImage.property.installed (slot := 2) (params := .nil) (proto := .mk)
+    (body := entryBody) rfl).2.1
+
 theorem float_installed :
     Resolves (globalenv lastImage.val) empty_env (Static.poolId 0 1) (.Internal floatBody.closedFunction)
       [] (floatType .binary64) :=
@@ -148,10 +157,45 @@ theorem exits (xi : ExternalCalls) (tr r) :
 theorem all_starts (xi : ExternalCalls) {s : state} (start : initial_state lastImage.val s) :
     Total xi (globalenv lastImage.val) s fun xs last =>
       final_state last (word 37) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
-      Budget s xs last 5 0 0 := by
+      Budget s xs last 2 0 0 := by
   apply Total.weaken (lastImage.property.runs () xi s start).2
   rintro xs last ⟨done,quiet,same,_,bounds,_⟩
   exact ⟨done,quiet,same,bounds⟩
+
+open CompCert4Lean.Common.Memory (mem)
+open CompCert4Lean.Lib.Maps
+
+def guardedStatement := (guarded_call.covered (fun _ => 0) .nil).deliver
+def scalarStatement := (scalar_call.covered (fun _ => 0) .nil).deliver
+def floatStatement := (float_call.covered (fun _ => 0) .nil).deliver
+
+/-- Same prototype, different slots. The library supplies linkage and the
+callee theorem even for the non-entry functions. -/
+theorem calls (xi : ExternalCalls) (fn : function) (k : cont) (le : temp_env) (m : mem) :
+    let runs := fun (code : statement) (z : Int) (steps : Nat) =>
+      let start := state.State fn code k empty_env le m
+      Total xi (globalenv lastImage.val) start fun xs last =>
+        last = .State fn .Sskip k empty_env (PTree.set (tempId 0) (represent z) le) m ∧
+        events xs = E0 ∧ Budget start xs last steps 0 0
+    runs guardedStatement.val 0 9 ∧ runs scalarStatement.val 37 4 := by
+  constructor
+  · apply Total.weaken (guarded_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
+    rintro xs last ⟨⟨_,obs,done⟩,quiet,bounds,_⟩
+    rw [obs.2.1] at done
+    exact ⟨done,quiet,bounds⟩
+  · apply Total.weaken (scalar_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
+    rintro xs last ⟨⟨_,obs,done⟩,quiet,bounds,_⟩
+    rw [obs.2.1] at done
+    exact ⟨done,quiet,bounds⟩
+
+theorem float_result (xi : ExternalCalls) (fn : function) (k : cont) (le : temp_env) (m : mem) :
+    let start := state.State fn floatStatement.val k empty_env le m
+    Total xi (globalenv lastImage.val) start fun xs last =>
+      (∃ v, ScalarResult floatBody.decl (floatBody.decl.observe (floatBody.value ())) v ∧
+        last = .State fn .Sskip k empty_env (PTree.set (tempId 0) v le) m) ∧
+      events xs = E0 ∧ Budget start xs last 7 0 0 := by
+  apply Total.weaken (float_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
+  exact fun _ _ run => ⟨run.1,run.2.1,run.2.2.1⟩
 
 end Registry
 

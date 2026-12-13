@@ -35,8 +35,13 @@ theorem norepet {ids : List ident} (h : ids.Nodup) :
     obtain ⟨absent,distinct⟩ := List.nodup_cons.mp h
     exact .cons _ absent (ih distinct)
 
+/-- The function depends on the declarations alone. Runtime values enter
+only through the frame proof. -/
+def returnExpr (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body : expr) : function :=
+  ⟨ty,cc_default,params,[],[],.Sreturn (some body)⟩
+
 def returning (ps : List Binding) (ty : Ctypes.type) (body : expr) : function :=
-  ⟨ty,cc_default,formals ps,[],[],.Sreturn (some body)⟩
+  returnExpr (formals ps) ty body
 
 theorem Frame.enter (h : Frame g ps initial e m next after)
     (ty : Ctypes.type) (body : expr) (xi : ExternalCalls) (k : cont) tr last :
@@ -59,7 +64,7 @@ theorem Frame.enter (h : Frame g ps initial e m next after)
   · rintro ⟨rfl,rfl⟩
     refine .step_internal_function _ _ _ _ _ _ _ (.intro m ?_ ?_ ((h.bound.exact _).mpr rfl) rfl)
     · apply norepet
-      simpa [var_names,f,returning,names] using h.unique
+      simpa [var_names,f,returning,returnExpr,names] using h.unique
     · change alloc_variables g empty_env initial (formals ps ++ []) e m
       rw [List.append_nil]
       exact h.alloc

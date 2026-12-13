@@ -123,7 +123,7 @@ variable {d : ScalarDecl} {out : I → d.Value}
 /-- All scalar bodies use the same function layout. The only change from
 the caller's expression compiler is how it reads a declared parameter. -/
 private def returningScalar (ks : List IntKind) (d : ScalarDecl) (code : expr) : function :=
-  ⟨scalarExprType d,cc_default,localsFor ks 0,[],[],.Sreturn (some code)⟩
+  Parameters.returnExpr (localsFor ks 0) (scalarExprType d) code
 
 private def scalarFunction (b : ScalarBodyFor ks d vs out) :=
   returningScalar ks d (lowerScalarExprWith slot b.term)
@@ -134,6 +134,21 @@ private theorem scalarSignature (b : ScalarBodyFor ks d vs out) :
   change Ctypes.type.Tfunction ((localsFor ks 0).map Prod.snd) _ _ = _
   rw [local_types]
   rfl
+
+/-- The same result and return conversion hold in an arbitrary parameter
+frame, including the empty frame used by a registered nullary function. -/
+theorem scalarReturnAt {g e le m} (b : ScalarBodyFor ks d vs out) (i : I)
+    (read : ∀ j k x, lookup (vs i) 0 j = some (k,x) →
+      ExactValue g e le m (slot j k) (intValue k x)) :
+    ∃ v, ScalarResult d (d.observe (out i)) v ∧
+      ExactValue g e le m (lowerScalarExprWith slot b.term) v ∧
+      Cop.sem_cast v (typeof (lowerScalarExprWith slot b.term)) (scalarExprType d) m = some v := by
+  obtain ⟨v,rep,eval⟩ := scalar_expr_at (slot := slot) (b.evaluates i) (by intros; rfl) read
+  refine ⟨v,rep,eval,?_⟩
+  rw [lowerScalarExprWith_type (by intros; rfl),scalar_stored (x := out i) rep]
+  have h := scalar_cast d (d.stored_range (out i)) m
+  rw [scalar_unqualified] at h
+  exact h
 
 /-- Entry binds the converted arguments. Exit returns the exact scalar
 observation and releases the entire frame, preserving old blocks. -/
@@ -149,14 +164,8 @@ private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extra
     rw [← names,formal_types]
     exact (local_names _ _).1
   obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m distinct
-  obtain ⟨v,rep,read⟩ := scalar_expr_at (slot := slot) (b.evaluates i) (by intros; rfl)
+  obtain ⟨v,rep,read,cast⟩ := scalarReturnAt b i
     (fun _ _ _ found => local_read frame.bound (fun _ h => h) found)
-  have cast : Cop.sem_cast v (typeof (lowerScalarExprWith slot b.term))
-      (scalarExprType d) next = some v := by
-    rw [lowerScalarExprWith_type (by intros; rfl),scalar_stored (x := out i) rep]
-    have h := scalar_cast d (d.stored_range (out i)) next
-    rw [scalar_unqualified] at h
-    exact h
   have amount : frameBytes g (formals ps) = parameterBytes ks := by
     rw [formal_types,local_bytes]
   have ret := frame.returns (ctx := ctx) (extras := extras) (ty := scalarExprType d)

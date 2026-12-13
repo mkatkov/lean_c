@@ -301,6 +301,31 @@ theorem denied : ¬ ProgramMeetsSpec (bundle 2 2) := by
 
 theorem results : first.result () = 0 ∧ admitted.result () = 37 := ⟨rfl,rfl⟩
 
+/-- A caller uses the registry's declaration order. Its own requirements
+cover the chosen body plus dispatch, independently of the entry slot. -/
+abbrev caller (work : Nat) :=
+  (ScopedDraft.empty ((programFuncs (bundle 2 3)).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ 0)
+
+theorem guarded_call : admitted.PreparedCall (caller 4) 0 safeBody :=
+  admitted.prepareCall (caller 4) 0 safeBody
+
+theorem float_call : admitted.PreparedCall (caller 3) 1 floatBody :=
+  admitted.prepareCall (caller 3) 1 floatBody
+
+theorem scalar_call : admitted.PreparedCall (caller 2) 2 entryBody :=
+  admitted.prepareCall (caller 2) 2 entryBody
+
+theorem call_fits (work : Nat) :
+    admitted.PreparedCall (caller work) 0 safeBody ↔ 4 ≤ work :=
+  ⟨fun c => (c.resources.accepted.2 0).1, fun fits =>
+    admitted.prepareCall (caller work) 0 safeBody (found := rfl)
+      (resources := .derive ⟨trivial,fun _ => ⟨fits,Nat.le_refl _⟩⟩)⟩
+
+theorem wrong_callee (work : Nat) : ¬ admitted.PreparedCall (caller work) 0 entryBody := by
+  intro c
+  exact wrong_slot 3 { first with entry := c.found, signed := rfl }
+
 end Registry
 
 end Examples.BodyAdmission

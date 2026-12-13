@@ -1,4 +1,5 @@
 import Examples.Resources
+import Examples.AllocationOperands
 import Examples.SourceArrayField
 import LeanC.CallIndex
 import LeanC.BinaryInteger
@@ -592,3 +593,28 @@ theorem return_required :
   omega
 
 end Examples.IntegerSum
+
+
+namespace Examples.BodyAdmission.Registry
+open LeanC
+open Examples.CopyIndex (countLaw leafCounts)
+
+/-- The same source model counts a return and a dispatch. The registry
+supplies the return charge automatically. -/
+abbrev countedCaller (limit : Nat) :=
+  (caller 4).limiting (admitted.prices leafCounts) countLaw ⟨limit⟩
+
+theorem counted_iff (limit : Nat) :
+    admitted.PreparedCall (countedCaller limit) 0 safeBody ↔ 2 ≤ limit :=
+  guarded_call.limiting_iff leafCounts countLaw ⟨limit⟩
+
+theorem counted : admitted.PreparedCall (countedCaller 2) 0 safeBody :=
+  (counted_iff 2).mpr (Nat.le_refl _)
+
+theorem underpriced (limit : Nat) :
+    ¬ admitted.PreparedCall ((caller 4).limiting leafCounts countLaw ⟨limit⟩) 0 safeBody := by
+  intro c
+  have impossible : 1 ≤ 0 := c.accounted.2
+  omega
+
+end Examples.BodyAdmission.Registry
