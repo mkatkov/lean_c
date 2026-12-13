@@ -51,6 +51,57 @@ theorem exprCalls_declared {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
   case binop il ir | shift il ir | ptrAdd il ir | indexAt il ir => exact found.elim il ir
   all_goals first | contradiction | solve_by_elim
 
+section
+variable {Γ : Type v} [CContext Γ]
+
+/-- Changing only the price of calls cannot change a call-free body's
+charge. Use the registry traversal to discharge the premise. -/
+theorem CExpr.resource_no_calls {R : Type} [CResourceType R] [CResource R]
+    (p : SourceCharges R) (calls : List Type → CallSite → R)
+    {α : Type} [IsCType α] (a : CExpr Γ α) (none : exprCalls a = []) :
+    a.resource (localCharge {p with invoke := calls}) = a.resource (localCharge p) := by
+  induction a <;> simp only [exprCalls,List.append_eq_nil_iff] at none
+  case invoke => contradiction
+  case tern _ _ _ g y n =>
+    rw [resource,resource,g none.1.1,y none.1.2,n none.2]
+  case binop l r | shift l r | ptrAdd l r | indexAt l r =>
+    rw [resource,resource,l none.1,r none.2]
+    rfl
+  all_goals first | rfl | (rename_i ih; rw [resource,resource,ih none]; rfl)
+
+private theorem neither {a b : List CallSite} (l : a = []) (r : b = []) : a ++ b = [] :=
+  by rw [l,r]; rfl
+
+open Clight
+
+set_option maxHeartbeats 800000 in
+theorem Clight.IntegerTerm.no_calls (a : IntegerTerm Γ d) : exprCalls a.expr = [] := by
+  induction a with
+  | literal | character | temp => rfl
+  | @cast _ src _ ih => cases src <;> exact ih
+  | ring op k _ _ _ l r | division op k _ _ _ l r | bitwise op k _ _ _ l r
+  | shift op k _ _ _ _ l r =>
+    cases k <;> try contradiction
+    all_goals cases op <;> exact neither l r
+  | compare op _ _ _ _ l r => cases op <;> exact neither l r
+  | unary op k _ _ ih =>
+    cases k <;> try contradiction
+    all_goals cases op <;> exact ih
+
+theorem Clight.ScalarTerm.no_calls (a : ScalarTerm Γ d) : exprCalls a.expr = [] := by
+  induction a with
+  | integer a => exact a.no_calls
+  | floating a =>
+    cases a with
+    | literal => rfl
+    | fromInteger i => exact i.no_calls
+  | floatDivide _ _ l r => exact neither l r
+  | floatRing op _ _ l r | floatCompare op _ _ l r => cases op <;> exact neither l r
+  | floatNeg _ ih | floatNot _ ih | intCast _ _ ih | floatCast _ _ ih
+  | fromInteger _ _ ih | fromFloat _ _ ih => exact ih
+
+end
+
 /-- Collect slots of calls occurring inside typed arguments. -/
 def exprNested {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
     CExpr Γ α → List Nat

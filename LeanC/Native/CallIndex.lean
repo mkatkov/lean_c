@@ -192,70 +192,76 @@ end Prepared
 
 open LeanC.Native.IntegerCall LeanC.Native.Parameters
 
-variable (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
+variable {n : Nat} {ps : Fin n → Producer scope lit}
+    (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
-    {body : Returning lit update observe} {callee : Copy.Callee scope}
-    (admitted : Admitted body ctx.requiresCost)
-    (permit : CExpr.ResourceProof ctx (call body admitted callee) ∧
-      (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat)
-    {table id : ident} {symbols : Nat → Option ident}
-    (mapped : MapsSlot symbols callee.toNat id)
+    (admitted : ∀ j, Admitted (ps j).body ctx.requiresCost)
+    (permit : ∀ j, CExpr.ResourceProof ctx (call (ps j).body (admitted j) (ps j).slot) ∧
+      (CFunc.withSteps.{0} (ps j).body (admitted j)).Accounted ctx (ps j).slot.toNat)
+    {table : ident} {ids : Fin n → ident} {symbols : Nat → Option ident}
+    (mapped : ∀ j, MapsSlot symbols (ps j).slot.toNat (ids j))
 
-/-- Each argument gets a separate temporary. The existing call proof
-runs on the state left by its predecessors and supplies the conversion. -/
-def arguments (table : ident) (mapped : MapsSlot symbols callee.toNat id) :
-    (ks : List IntKind) → (I → Contents lit) → Nat → Arguments ctx extras size (parameters ks)
-  | [], _, _ => .nil
-  | k :: ks, vs, start =>
+/-- At each position use the selected declaration and the state after
+the preceding stores. The shared argument rule performs the conversion. -/
+def arguments (table : ident) (mapped : ∀ j, MapsSlot symbols (ps j).slot.toNat (ids j)) :
+    (ks : List IntKind) → (Fin ks.length → Fin n) → (I → Contents lit) → Nat →
+      Arguments ctx extras size (parameters ks)
+  | [], _, _, _ => .nil
+  | k :: ks, pick, vs, start =>
     .cons (Argument.integer (ctx := ctx)
-      (extra := (invocationContext ctx extras (bodyCost body extras ctx.store)).store)
-      k (tempId start) (invokeAt size extras b tick vs admitted permit table id (tempId start) mapped)
-      (returned.delivers _ _ _))
-      (arguments table mapped ks (fun i => update (vs i)) (start+1))
+      (extra := (invocationContext ctx extras (bodyCost (ps (pick 0)).body extras ctx.store)).store)
+      k (tempId start) (invokeAt size extras b tick vs (admitted (pick 0)) (permit (pick 0))
+        table (ids (pick 0)) (tempId start) (mapped (pick 0))) (returned.delivers _ _ _))
+      (arguments table mapped ks (fun j => pick j.succ)
+        (fun i => (ps (pick 0)).update (vs i)) (start+1))
 
-theorem argument_terms (table : ident) (ks : List IntKind) (vs : I → Contents lit) (start : Nat) :
-    (arguments size extras b tick admitted permit table mapped ks vs start).terms =
-      actualTerms (call body admitted callee) ks := by
+theorem argument_terms (table : ident) (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    (vs : I → Contents lit) (start : Nat) :
+    (arguments size extras b tick admitted permit table mapped ks pick vs start).terms =
+      actualTerms (fun j => call (ps j).body (admitted j) (ps j).slot) ks pick := by
   induction ks generalizing vs start with
   | nil => funext i; exact Fin.elim0 i
   | cons k ks ih =>
     funext i
     cases i using Fin.cases with
     | zero => rfl
-    | succ j => exact congrFun (ih (fun i => update (vs i)) (start+1)) j
+    | succ j => exact congrFun (ih (fun i => pick i.succ)
+        (fun i => (ps (pick 0)).update (vs i)) (start+1)) j
 
-theorem argument_types (table : ident) (ks : List IntKind) (vs : I → Contents lit) (start : Nat) :
-    (arguments size extras b tick admitted permit table mapped ks vs start).types = ks.map intType := by
+theorem argument_types (table : ident) (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    (vs : I → Contents lit) (start : Nat) :
+    (arguments size extras b tick admitted permit table mapped ks pick vs start).types = ks.map intType := by
   induction ks generalizing vs start with
   | nil => rfl
-  | cons k ks ih => exact congrArg (List.cons (intType k)) (ih (fun i => update (vs i)) (start+1))
+  | cons k ks ih =>
+    exact congrArg (List.cons (intType k)) (ih (fun i => pick i.succ) (fun i => (ps (pick 0)).update (vs i)) (start+1))
 
-/-- Keep every intermediate memory. Each subproof records the exact
-stores of one call starting at the preceding result. -/
-def writesFor (body : Returning lit update observe) (b : block) :
-    List IntKind → Contents lit → mem → mem → Prop
-  | [], _, m, last => last = m
-  | _ :: ks, s, m, last => ∃ next, written body.action s b m next ∧
-      writesFor body b ks (update s) next last
+/-- Keep every intermediate memory. Each proof records the stores of
+the selected function on the actual state passed to it. -/
+def writesFor (ps : Fin n → Producer scope lit) (b : block) :
+    (ks : List IntKind) → (Fin ks.length → Fin n) → Contents lit → mem → mem → Prop
+  | [], _, _, m, last => last = m
+  | _ :: ks, pick, s, m, last =>
+    ∃ next, written (ps (pick 0)).body.action s b m next ∧
+      writesFor ps b ks (fun j => pick j.succ) ((ps (pick 0)).update s) next last
 
-theorem writesFor.initialized {ks : List IntKind} {s : Contents lit} {m last : mem} {g table b}
-    (run : writesFor body b ks s m last) (writable : lit.source.form ≠ .stringStorage)
+theorem writesFor.initialized {ks : List IntKind} {pick : Fin ks.length → Fin n}
+    {s : Contents lit} {m last : mem} {g table b}
+    (run : writesFor ps b ks pick s m last) (writable : lit.source.form ≠ .stringStorage)
     (init : Initialized g table lit.source m b s) :
-    Initialized g table lit.source last b (afterCalls body ks s) := by
+    Initialized g table lit.source last b (afterCalls ps ks pick s) := by
   induction ks generalizing s m with
   | nil => cases run; exact init
   | cons k ks ih =>
     obtain ⟨_,first,rest⟩ := run
-    exact ih rest (contents_after body.action writable init first)
+    exact ih rest (contents_after (ps (pick 0)).body.action writable init first)
 
-/-- The arity determines exactly how often the producer runs. The first
-argument consumes the initial table, the last one sees every earlier write. -/
-theorem argument_results {ks : List IntKind} {vs : I → Contents lit} {start : Nat}
-    {i le m tr last after vals}
-    (run : (arguments size extras b tick admitted permit table mapped ks vs start).Eval
+theorem argument_results {ks : List IntKind} {pick : Fin ks.length → Fin n}
+    {vs : I → Contents lit} {start : Nat} {i le m tr last after vals}
+    (run : (arguments size extras b tick admitted permit table mapped ks pick vs start).Eval
       i le m tr last after vals) :
-    tr = E0 ∧ writesFor body b ks (vs i) m after ∧
-    (∀ j, vals = actuals (bindingsFor (actualValues body ks (vs i)) j)) ∧
+    tr = E0 ∧ writesFor ps b ks pick (vs i) m after ∧
+    (∀ j, vals = actuals (bindingsFor (actualValues ps ks pick (vs i)) j)) ∧
     ∀ j, j < start → PTree.get (tempId j) last = PTree.get (tempId j) le := by
   induction ks generalizing vs start le m tr vals with
   | nil =>
@@ -264,11 +270,11 @@ theorem argument_results {ks : List IntKind} {vs : I → Contents lit} {start : 
   | cons k ks ih =>
     obtain ⟨first,mid,next,x,rest,tail,⟨⟨u,ru,⟨rfl,write,eq⟩,rfl⟩,v,hv,rfl⟩,
       eval,_,rfl,rfl⟩ := run
-    have computed := hv.unique (y := (body.run (vs i)).2)
-      ⟨result_range body (vs i),(PTree.gss _ _ _).trans (congrArg some eq)⟩
+    have computed := hv.unique (y := ((ps (pick 0)).body.run (vs i)).2)
+      ⟨result_range (ps (pick 0)).body (vs i),(PTree.gss _ _ _).trans (congrArg some eq)⟩
     subst v
-    obtain ⟨rfl,restRun,converted,kept⟩ :=
-      ih (vs := fun j => update (vs j)) (start := start+1) eval
+    obtain ⟨rfl,restRun,converted,kept⟩ := ih (pick := fun j => pick j.succ)
+      (vs := fun j => (ps (pick 0)).update (vs j)) (start := start+1) eval
     refine ⟨rfl,⟨next,write,restRun⟩,?_,?_⟩
     · intro j
       rw [converted (j+1)]
@@ -277,150 +283,242 @@ theorem argument_results {ks : List IntKind} {vs : I → Contents lit} {start : 
       exact (kept j (Nat.lt_succ_of_lt before)).trans
         (PTree.gso _ _ (fun h => (Nat.ne_of_lt before) (tempId_injective h)))
 
-theorem argument_entry (ks : List IntKind) (vs : I → Contents lit) (start : Nat)
-    {i xi g e le m}
-    (link : Resolves g e id (.Internal (fn admitted table)) [] (intType .s32))
+theorem argument_entry (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    (vs : I → Contents lit) (start : Nat) {i xi g e le m}
+    (link : ∀ j, Resolves g e (ids j) (.Internal (fn (admitted j) table)) [] (intType .s32))
     (init : Initialized g table lit.source m b (vs i)) :
-    (arguments size extras b tick admitted permit table mapped ks vs start).Ready i xi g e le m := by
+    (arguments size extras b tick admitted permit table mapped ks pick vs start).Ready i xi g e le m := by
   induction ks generalizing vs start le m with
   | nil => exact trivial
   | cons k ks ih =>
-    refine ⟨⟨link,init⟩,?_⟩
+    refine ⟨⟨link (pick 0),init⟩,?_⟩
     rintro first mid next _ ⟨⟨_,_,⟨_,write,_⟩,_⟩,_⟩
-    refine ⟨ih (fun j => update (vs j)) (start+1) (contents_after body.action admitted.writable init write),?_⟩
+    refine ⟨ih (fun j => pick j.succ) (fun j => (ps (pick 0)).update (vs j)) (start+1)
+      (contents_after (ps (pick 0)).body.action (admitted (pick 0)).writable init write),?_⟩
     intro rest last after vals ev
     exact (argument_results size extras b tick admitted permit mapped
-      (ks := ks) (vs := fun j => update (vs j)) (start := start+1) ev).2.2.2 start (Nat.lt_succ_self _)
+      (ks := ks) (pick := fun j => pick j.succ) (vs := fun j => (ps (pick 0)).update (vs j))
+      (start := start+1) ev).2.2.2 start (Nat.lt_succ_self _)
 
-theorem argument_bounds (ks : List IntKind) (vs : I → Contents lit) (start time peak : Nat) :
-    (arguments size extras b tick admitted permit table mapped ks vs start).bounds
+def argumentSteps (ps : Fin n → Producer scope lit) (j : Fin n) :=
+  3 * writes (ps j).body.action + 6
+
+theorem argument_bounds (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    (vs : I → Contents lit) (start time peak : Nat) :
+    (arguments size extras b tick admitted permit table mapped ks pick vs start).bounds
         (Resource.costs ⟨fun _ => time⟩ ⟨fun _ => peak⟩ CResource.zero) =
-      Resource.costs ⟨fun _ => ks.length * (3 * writes body.action + 6) + time⟩
+      Resource.costs ⟨fun _ => sumFor (argumentSteps ps) ks pick + time⟩
         ⟨fun _ => peak⟩ CResource.zero := by
   induction ks generalizing vs start with
-  | nil => rw [List.length_nil,Nat.zero_mul,Nat.zero_add]; rfl
+  | nil => rw [sumFor,Nat.zero_add]; rfl
   | cons k ks ih =>
     change sequenceCost standard oneStepCosts
-      (invocationCost standard oneStepCosts (bodyCost body standard oneStepCosts))
-      ((arguments size extras b tick admitted permit table mapped ks (fun i => update (vs i))
-        (start+1)).bounds _) = _
+      (invocationCost standard oneStepCosts (bodyCost (ps (pick 0)).body standard oneStepCosts))
+      ((arguments size extras b tick admitted permit table mapped ks (fun j => pick j.succ)
+        (fun i => (ps (pick 0)).update (vs i)) (start+1)).bounds _) = _
     rw [ih,body_standard]
-    have eq : 1 + (1 + (3 * writes body.action + 2 + 1) +
-        (1 + (ks.length * (3 * writes body.action + 6) + time))) =
-        (k :: ks).length * (3 * writes body.action + 6) + time := by
-      rw [List.length_cons,Nat.succ_mul ks.length]
+    have eq : 1 + (1 + (3 * writes (ps (pick 0)).body.action + 2 + 1) +
+        (1 + (sumFor (argumentSteps ps) ks (fun j => pick j.succ) + time))) =
+        sumFor (argumentSteps ps) (k :: ks) pick + time := by
+      rw [sumFor,argumentSteps]
       omega
-    change Resource.costs ⟨fun _ => 1 + (1 + (3 * writes body.action + 2 + 1) +
-        (1 + (ks.length * (3 * writes body.action + 6) + time)))⟩
+    change Resource.costs ⟨fun _ => 1 + (1 + (3 * writes (ps (pick 0)).body.action + 2 + 1) +
+        (1 + (sumFor (argumentSteps ps) ks (fun j => pick j.succ) + time)))⟩
       ⟨fun _ => max 0 (0 + max 0 (0 + max 0 (0 + peak)))⟩ CResource.zero = _
     simp only [eq,Nat.zero_add,Nat.zero_max]
 
 namespace Applied
 variable {ks : List IntKind} {vs : I → Contents lit} {d : ScalarDecl} {out : I → d.Value}
-    {consumer : ScalarBodyFor ks d (fun i => actualValues body ks (vs i)) out}
+    {pick : Fin ks.length → Fin n}
+    {consumer : ScalarBodyFor ks d (fun i => actualValues ps ks pick (vs i)) out}
     {ref : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type)}
-    (h : Applied body callee vs consumer ref ctx)
+    (h : Applied vs ps pick consumer ref ctx)
 
-/-- The same source slots map to the same two functions throughout the
-argument list. All symbols follow both the caller slots and argument slots. -/
-theorem names (h : Applied body callee vs consumer ref ctx) :
+/-- Reserve the first global for the table. Every function's identifier
+comes from its declared source slot, independent of call order. -/
+def functionId (slots slot : Nat) := poolId slots (slot+1)
+
+theorem functionId_injective {slots j k : Nat} (same : functionId slots j = functionId slots k) :
+    j = k := Nat.succ.inj (poolId_injective same)
+
+def slotMap (_ : Applied vs ps pick consumer ref ctx) (slot : Nat) :=
+  if slot = ref.toNat ∨ ∃ j, slot = (ps j).slot.toNat then
+    some (functionId (scope.length + ks.length) slot)
+  else none
+
+theorem names (h : Applied vs ps pick consumer ref ctx) :
     let slots := scope.length + ks.length
-    let symbols := pairedSymbols callee.toNat ref.toNat (poolId slots 1) (poolId slots 2)
-    MapsSlot symbols callee.toNat (poolId slots 1) ∧ MapsSlot symbols ref.toNat (poolId slots 2) :=
-  paired ⟨fun eq => (h.distinct eq).elim,fun eq => (by
-    have bad : 1 = 2 := poolId_injective eq
-    contradiction)⟩
+    (∀ j, MapsSlot h.slotMap (ps j).slot.toNat (functionId slots (ps j).slot.toNat)) ∧
+      MapsSlot h.slotMap ref.toNat (functionId slots ref.toNat) := by
+  intro slots
+  have one (slot : Nat) (mem : slot = ref.toNat ∨ ∃ j, slot = (ps j).slot.toNat) :
+      MapsSlot h.slotMap slot (functionId slots slot) := by
+    refine ⟨ite_eq_left mem,?_⟩
+    intro other eq
+    unfold slotMap at eq
+    split at eq
+    · exact functionId_injective (Option.some.inj eq)
+    contradiction
+  exact ⟨fun j => one _ (.inr ⟨j,rfl⟩),one _ (.inl rfl)⟩
 
-def operands (h : Applied body callee vs consumer ref ctx) :=
-  arguments size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ (poolId (scope.length + ks.length) 0)
-    h.names.1 ks vs (scope.length+1)
+theorem permits (h : Applied vs ps pick consumer ref ctx) (j : Fin n) :
+    CExpr.ResourceProof ctx (call (ps j).body (h.admitted j) (ps j).slot) ∧
+      (CFunc.withSteps.{0} (ps j).body (h.admitted j)).Accounted ctx (ps j).slot.toNat :=
+  ⟨h.invocation j,h.accounted j⟩
+
+def operands (h : Applied vs ps pick consumer ref ctx) :=
+  arguments size extras b tick h.admitted h.permits (poolId (scope.length + ks.length) 0)
+    h.names.1 ks pick vs (scope.length+1)
 
 variable [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
 
-def assign (h : Applied body callee vs consumer ref ctx) :=
+def assign (h : Applied vs ps pick consumer ref ctx) :=
   scalarCall (ctx := ctx) size extras consumer h.ready ref h.resources h.consumerAccounted
-    (h.operands size extras b tick) Eq (poolId (scope.length + ks.length) 2) (tempId scope.length)
+    (h.operands size extras b tick) Eq (functionId (scope.length + ks.length) ref.toNat) (tempId scope.length)
     h.names.2 (fun _ => tick _)
     (congrArg ((scalarDefinition consumer h.ready).invoke ref rfl)
-      (argument_terms size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _))
-    (argument_types size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _)
+      (argument_terms size extras b tick h.admitted h.permits h.names.1 _ _ _ _ _))
+    (argument_types size extras b tick h.admitted h.permits h.names.1 _ _ _ _ _)
 
-def Links (h : Applied body callee vs consumer ref ctx) (ge : genv) (e : env) :=
+def Links (h : Applied vs ps pick consumer ref ctx) (ge : genv) (e : env) :=
   let slots := scope.length + ks.length
-  Resolves ge e (poolId slots 1) (.Internal (fn h.admitted (poolId slots 0))) [] (intType .s32) ∧
-  Resolves ge e (poolId slots 2) (.Internal (deliverScalar consumer h.ready).val)
+  (∀ j, Resolves ge e (functionId slots (ps j).slot.toNat)
+    (.Internal (fn (h.admitted j) (poolId slots 0))) [] (intType .s32)) ∧
+  Resolves ge e (functionId slots ref.toNat) (.Internal (deliverScalar consumer h.ready).val)
     (ks.map intType) (scalarExprType d)
 
 theorem entry {i xi ge e le m} (links : h.Links ge e)
     (init : Initialized ge (poolId (scope.length + ks.length) 0) lit.source m b (vs i)) :
     (h.assign size extras b tick).entry i xi ge e le m := by
   have ty : (h.operands size extras b tick).types = ks.map intType :=
-    argument_types size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _
-  refine ⟨?_,argument_entry size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 ks vs _ links.1 init,?_⟩
+    argument_types size extras b tick h.admitted h.permits h.names.1 _ _ _ _ _
+  refine ⟨?_,argument_entry size extras b tick h.admitted h.permits h.names.1 ks pick vs _ links.1 init,?_⟩
   · rw [ty]
     exact links.2
   intro tr last after vals run
-  exact ⟨i,rfl,(argument_results size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
-    (ks := ks) (vs := vs) (start := scope.length+1) run).2.2.1 0⟩
+  exact ⟨i,rfl,(argument_results size extras b tick h.admitted h.permits h.names.1
+    (ks := ks) (pick := pick) (vs := vs) (start := scope.length+1) run).2.2.1 0⟩
 
-/-- Extend the producer's image with the exact function delivered for
-the consumer. The table definition is shared by all argument uses. -/
-def linked (h : Applied body callee vs consumer ref ctx) : program :=
+open CompCert4Lean.Common.AST (globdef prog_defmap_norepet)
+open CompCert4Lean.Cfrontend
+
+/-- Install each producer once, irrespective of the number of uses.
+The consumer reuses the scalar compiler for the actual converted tuple. -/
+def functions (h : Applied vs ps pick consumer ref ctx) :
+    List (ident × globdef Clight.fundef Ctypes.type) :=
   let slots := scope.length + ks.length
-  let p := Copy.linked slots h.admitted
-  {p with prog_defs := p.prog_defs.concat (poolId slots 2,.Gfun (.Internal (deliverScalar consumer h.ready).val))}
+  (functionId slots ref.toNat,.Gfun (.Internal (deliverScalar consumer h.ready).val)) ::
+    List.ofFn (fun j => (functionId slots (ps j).slot.toNat,
+      .Gfun (.Internal (fn (h.admitted j) (poolId slots 0)))))
 
-theorem initialized (h : Applied body callee vs consumer ref ctx) :
+def linked (h : Applied vs ps pick consumer ref ctx) : program :=
+  let slots := scope.length + ks.length
+  ⟨(poolId slots 0,.Gvar (global lit.source)) :: h.functions,
+    [],functionId slots ref.toNat,[],PTree.empty _,rfl⟩
+
+theorem noDuplicates (h : Applied vs ps pick consumer ref ctx) :
+    ((image h.linked).prog_defs.map Prod.fst).Nodup := by
+  let slots := scope.length + ks.length
+  change (poolId slots 0 :: (h.functions.map Prod.fst)).Nodup
+  unfold functions
+  dsimp only
+  erw [List.map_cons,List.map_ofFn]
+  change (poolId slots 0 :: functionId slots ref.toNat ::
+    List.ofFn (fun j => functionId slots (ps j).slot.toNat)).Nodup
+  simp only [List.nodup_cons,List.mem_cons,List.mem_ofFn,not_or,not_exists]
+  refine ⟨⟨fun eq => ?_,fun j eq => ?_⟩,fun j eq => ?_,?_⟩
+  · exact Nat.zero_ne_add_one _ (poolId_injective eq)
+  · exact Nat.zero_ne_add_one _ (poolId_injective eq.symm)
+  · exact h.distinct j (functionId_injective eq)
+  · apply List.nodup_iff_eq_of_getElem_eq.mpr
+    intro i j hi hj eq
+    rw [List.getElem_ofFn hi,List.getElem_ofFn hj] at eq
+    exact congrArg Fin.val (h.unique _ _ (functionId_injective eq))
+
+/-- A registered function with the requested signature resolves through
+the actual CompCert global environment. -/
+private theorem resolvesFunction {p : program} {id : ident} {f : Clight.fundef} {tys ret}
+    (unique : ((image p).prog_defs.map Prod.fst).Nodup)
+    (here : (id,.Gfun f) ∈ (image p).prog_defs)
+    (signature : Clight.type_of_fundef f = .Tfunction tys ret CompCert4Lean.Common.AST.cc_default) :
+    Resolves (globalenv p) empty_env id f tys ret := by
+  have installed := prog_defmap_norepet _ _ (image p) _ _ (Parameters.norepet unique) here
+  obtain ⟨b,sym,found⟩ := (Genv.find_def_symbol _ _ (image p) _ _).mp installed
+  refine ⟨signature,PTree.gempty _ _,b,sym,?_⟩
+  rw [Genv.find_funct_find_funct_ptr _ _ _ _,Genv.find_funct_ptr_iff _ _ _ _ _]
+  exact found
+
+theorem initialized (h : Applied vs ps pick consumer ref ctx) :
     let slots := scope.length + ks.length
     let ge := globalenv h.linked
     (∃ m, Genv.init_mem (image h.linked) = some m ∧
       Initialized ge (poolId slots 0) lit.source m (tempId 0)) ∧ h.Links ge empty_env := by
   intro slots ge
-  let table := PTree.set (poolId slots 0) (tempId 0) (PTree.empty ident)
-  let both := PTree.set (poolId slots 1) (tempId 1) table
-  have a : poolId slots 0 ≠ poolId slots 1 := fun eq => Nat.zero_ne_one (poolId_injective eq)
-  have b : poolId slots 0 ≠ poolId slots 2 := fun eq => (by decide : 0 ≠ 2) (poolId_injective eq)
-  have c : poolId slots 1 ≠ poolId slots 2 := fun eq => (by decide : 1 ≠ 2) (poolId_injective eq)
-  have signature := ((deliverScalar consumer h.ready).property.installed (poolId slots 2) h.linked).2.1
-  refine ⟨?_,⟨rfl,PTree.gempty _ _,tempId 1,(PTree.gso (tempId 2) both c).trans
-      (PTree.gss _ _ table),rfl⟩,
-    ⟨signature,PTree.gempty _ _,tempId 2,PTree.gss _ _ both,rfl⟩⟩
-  have installed : Installed h.linked (poolId slots 0) lit.source := by
-    apply CompCert4Lean.Common.AST.prog_defmap_norepet _ _ (image h.linked) _ _
-    · change CompCert4Lean.Lib.Coqlib.list_norepet [poolId slots 0,poolId slots 1,poolId slots 2]
-      exact .cons _ (by simp [a,b]) (.cons _ (by simp [c]) (.cons _ List.not_mem_nil (.nil _)))
-    · exact .head _
+  have unique := h.noDuplicates
+  have installed : Installed h.linked (poolId slots 0) lit.source :=
+    prog_defmap_norepet _ _ (image h.linked) _ _ (Parameters.norepet unique) (.head _)
   obtain ⟨m,init⟩ := init_exists h.linked (by
     intro id v here
     cases here with
     | head => exact ⟨lit.source,rfl⟩
-    | tail _ later => cases later with
-      | tail _ last => cases last with
-        | tail _ no => cases no)
-  obtain ⟨block,live⟩ := global_initialized installed init
-  have sym : Genv.find_symbol ge.genv_genv (poolId slots 0) = some (tempId 0) :=
-    (PTree.gso (tempId 2) both b).trans ((PTree.gso (tempId 1) table a).trans (PTree.gss _ _ _))
+    | tail _ later =>
+      cases later with
+      | tail _ last =>
+        obtain ⟨_,eq⟩ := List.mem_ofFn.mp last
+        cases eq)
+  obtain ⟨base,live⟩ := global_initialized installed init
+  have sym : Genv.find_symbol ge.genv_genv (poolId slots 0) = some (tempId 0) := by
+    have fresh := (List.nodup_cons.mp unique).1
+    let start := Genv.add_global (Genv.empty_genv Clight.fundef Ctypes.type [])
+      (poolId slots 0,.Gvar (global lit.source))
+    apply Genv.add_globals_preserves _ _
+      (fun g => Genv.find_symbol g (poolId slots 0) = some (tempId 0)) h.functions start
+    · intro g id defn prev member
+      have ne : poolId slots 0 ≠ id := by
+        intro eq
+        exact fresh (List.mem_map.mpr ⟨(id,defn),member,eq.symm⟩)
+      exact (PTree.gso _ _ ne).trans prev
+    · exact PTree.gss (poolId slots 0) (tempId 0) (PTree.empty block)
   cases Option.some.inj (live.symbol.symm.trans sym)
-  exact ⟨m,init,live⟩
+  refine ⟨⟨m,init,live⟩,fun j => resolvesFunction unique ?_ rfl,
+    resolvesFunction unique (.tail _ (.head _)) ?_⟩
+  · exact .tail _ (.tail _ (List.mem_ofFn.mpr ⟨j,rfl⟩))
+  · exact ((deliverScalar consumer h.ready).property.installed (functionId slots ref.toNat) h.linked).2.1
 
-theorem covered (h : Applied body callee vs consumer ref ctx)
+theorem covered (h : Applied vs ps pick consumer ref ctx)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
     (h.assign size extras (tempId 0) tick).Covered := by
   obtain ⟨⟨m,_,live⟩,links⟩ := h.initialized
   refine ⟨h.ready.domain,?_⟩
   intro i
-  obtain ⟨next,init⟩ := live.fill h.admitted.writable (vs i) (h.valid i)
+  obtain ⟨next,init⟩ := live.fill h.writable (vs i) (h.valid i)
   exact ⟨Main.noProviders,_,empty_env,PTree.empty _,next,h.entry size extras _ tick links init⟩
 
 theorem bounds :
     (h.assign size extras b tick).bounds =
-      Resource.costs ⟨fun _ => ks.length * (3 * writes body.action + 6) + 4⟩
+      Resource.costs ⟨fun _ => sumFor (argumentSteps ps) ks pick + 4⟩
         ⟨fun _ => parameterBytes ks⟩ CResource.zero := by
   change (h.operands size extras b tick).bounds (Resource.costs ⟨fun _ => 4⟩
     ⟨fun _ => max 0 (0 + max (parameterBytes ks) 0)⟩ CResource.zero) = _
   simp only [Nat.zero_add,Nat.max_zero,Nat.zero_max]
-  exact argument_bounds size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
-    (table := poolId (scope.length + ks.length) 0) ks vs (scope.length+1) 4 (parameterBytes ks)
+  exact argument_bounds size extras b tick h.admitted h.permits h.names.1
+    (table := poolId (scope.length + ks.length) 0) ks pick vs (scope.length+1) 4 (parameterBytes ks)
+
+/-- The observable result, every producer's stores, the surviving
+caller slots and the resource bounds for this particular statement. -/
+def Execution (h : Applied vs ps pick consumer ref ctx) (i : I) (code : statement)
+    (ge : genv) (e : env) (m : mem) (xi : ExternalCalls) (f : function) (c : cont) (le : temp_env) :=
+    let start := state.State f code c e le m
+    Total xi ge start fun xs last =>
+      (∃ final mid after, last = .State f .Sskip c e final after ∧
+        PTree.get (tempId scope.length) final = some (Aggregate.scalarDatum d.kind (d.stored (out i))) ∧
+        (∀ j, j < scope.length → PTree.get (tempId j) final = PTree.get (tempId j) le) ∧
+        writesFor ps b ks pick (vs i) m mid ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block mid p) mid after ∧
+        Initialized ge (poolId (scope.length + ks.length) 0) lit.source after b (afterCalls ps ks pick (vs i))) ∧
+      events xs = E0 ∧ Budget start xs last (sumFor (argumentSteps ps) ks pick + 4)
+        (parameterBytes ks) 0 ∧
+      extras.Holds ((h.operands size extras b tick).context ctx.store).store (size i) start xs last
 
 /-- Execute the delivered assignment from any matching state. The effect
 of each argument is witnessed in order and the consumer preserves all
@@ -428,24 +526,13 @@ blocks that exist on entry to its frame. -/
 theorem implements {i : I} {ge e m} (xi : ExternalCalls) (f : function) (c : cont) (le : temp_env)
     (links : h.Links ge e)
     (init : Initialized ge (poolId (scope.length + ks.length) 0) lit.source m b (vs i)) :
-    let op := h.assign size extras b tick
-    let start := state.State f op.code c e le m
-    Total xi ge start fun xs last =>
-      (∃ final mid after, last = .State f .Sskip c e final after ∧
-        PTree.get (tempId scope.length) final = some (Aggregate.scalarDatum d.kind (d.stored (out i))) ∧
-        (∀ j, j < scope.length → PTree.get (tempId j) final = PTree.get (tempId j) le) ∧
-        writesFor body b ks (vs i) m mid ∧
-        Mem.unchanged_on (fun p _ => Mem.valid_block mid p) mid after ∧
-        Initialized ge (poolId (scope.length + ks.length) 0) lit.source after b (afterCalls body ks (vs i))) ∧
-      events xs = E0 ∧ Budget start xs last (ks.length * (3 * writes body.action + 6) + 4)
-        (parameterBytes ks) 0 ∧
-      extras.Holds ((h.operands size extras b tick).context ctx.store).store (size i) start xs last := by
-  intro op start
+    h.Execution size extras b tick i (h.assign size extras b tick).code ge e m xi f c le := by
+  let op := h.assign size extras b tick
   apply Total.weaken (op.guarantees i xi ge f c e le m (h.entry size extras b tick links init))
   rintro xs last ⟨⟨_,after,done,first,mid,changed,vals,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost,extra⟩
-  obtain ⟨rfl,written,_,kept⟩ := argument_results size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
-    (table := poolId (scope.length + ks.length) 0) (ks := ks) (vs := vs) (start := scope.length+1) ev
-  have current := written.initialized h.admitted.writable init
+  obtain ⟨rfl,written,_,kept⟩ := argument_results size extras b tick h.admitted h.permits h.names.1
+    (table := poolId (scope.length + ks.length) 0) (ks := ks) (pick := pick) (vs := vs) (start := scope.length+1) ev
+  have current := written.initialized h.writable init
   have live := current.preserve (Mem.unchanged_on_implies _ _ _ _ same
     (by rintro _ _ rfl _; exact current.valid))
   unfold Certified.steps Certified.space at cost
@@ -454,6 +541,89 @@ theorem implements {i : I} {ge e m} (xi : ExternalCalls) (f : function) (c : con
   intro j lt
   exact (PTree.gso _ _ (fun eq => Nat.ne_of_lt lt (tempId_injective eq))).trans
     (kept j (Nat.lt_succ_of_lt lt))
+
+/-- The library builds the global environment and supplies a matching
+state for every source input. When the declared initializer already
+supplies that input, evaluation starts directly in the initial memory.
+Every matching entry executes the same delivered statement. -/
+theorem delivers (h : Applied vs ps pick consumer ref ctx)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
+    let ge := globalenv h.linked
+    let code := (h.covered size extras tick).deliver.val
+    let table := poolId (scope.length + ks.length) 0
+    ∃ initial, Genv.init_mem (image h.linked) = some initial ∧
+      (∀ i, ∃ m, Initialized ge table lit.source m (tempId 0) (vs i) ∧
+        (element lit.source = vs i → m = initial)) ∧
+      ∀ i m, Initialized ge table lit.source m (tempId 0) (vs i) →
+        ∀ xi f c le, h.Execution size extras (tempId 0) tick i code ge empty_env m xi f c le := by
+  intro ge code table
+  obtain ⟨⟨initial,start,live⟩,links⟩ := h.initialized
+  refine ⟨initial,start,?_,fun i m init xi f c le =>
+    h.implements size extras _ tick xi f c le links init⟩
+  intro i
+  by_cases same : element lit.source = vs i
+  · exact ⟨initial,same ▸ live,fun _ => rfl⟩
+  obtain ⟨m,init⟩ := live.fill h.writable (vs i) (h.valid i)
+  exact ⟨m,init,fun eq => (same eq).elim⟩
+
+/-- Use the actual initializer directly when it represents the input. -/
+theorem from_initializer (h : Applied vs ps pick consumer ref ctx) (i : I)
+    (same : element lit.source = vs i)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :
+    ∃ m, Genv.init_mem (image h.linked) = some m ∧
+      ∀ xi f c le, h.Execution size extras (tempId 0) tick i (h.covered size extras tick).deliver.val
+        (globalenv h.linked) empty_env m xi f c le := by
+  obtain ⟨m,init,prepare,run⟩ := h.delivers size extras tick
+  obtain ⟨other,live,eq⟩ := prepare i
+  rw [eq same] at live
+  exact ⟨m,init,run i m live⟩
+
+variable {other : ScopedDraft scope} (otherRules : Rules other.rs)
+    [Supports storeHistory otherRules other.store]
+    (otherTick : ∀ n, Tick (required otherRules) (withExtras oneStepCosts other.store) n)
+
+/-- Changing the resource model never changes the registers or the
+sequence of calls. Compare the actual argument lists without emitting
+another statement. -/
+private theorem argument_code
+    (otherAdmission : ∀ j, Admitted (ps j).body other.requiresCost)
+    (otherPermit : ∀ j, CExpr.ResourceProof other (call (ps j).body (otherAdmission j) (ps j).slot) ∧
+      (CFunc.withSteps.{0} (ps j).body (otherAdmission j)).Accounted other (ps j).slot.toNat)
+    (table : ident) (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    (vs : I → Contents lit) (start : Nat) :
+    let left := arguments size extras b tick admitted permit table mapped ks pick vs start
+    let right := arguments size otherRules b otherTick otherAdmission otherPermit table mapped ks pick vs start
+    left.registers = right.registers ∧ ∀ body, left.wrap body = right.wrap body := by
+  induction ks generalizing vs start with
+  | nil => exact ⟨rfl,fun _ => rfl⟩
+  | cons k ks ih =>
+    have rest := ih (fun j => pick j.succ) (fun i => (ps (pick 0)).update (vs i)) (start+1)
+    exact ⟨congrArg (List.cons _) rest.1,fun body => congrArg (statement.Ssequence _) (rest.2 body)⟩
+
+/-- Fix the source declarations, operand order and consumer. Any two
+contexts that admit them give exactly the same assignment and image,
+even if their resource requirements and history rules differ. -/
+theorem same_code (h : Applied vs ps pick consumer ref ctx)
+    (h' : Applied vs ps pick consumer ref other) (size : I → Nat)
+    (extras : Rules ctx.rs) (otherRules : Rules other.rs)
+    [Supports storeHistory extras ctx.store] [Supports storeHistory otherRules other.store]
+    [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    [Supports (frameHistory (parameterBytes ks)) otherRules other.store]
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (otherTick : ∀ n, Tick (required otherRules) (withExtras oneStepCosts other.store) n := by exact standard_tick) :
+    (h.covered size extras tick).deliver.val = (h'.covered size otherRules otherTick).deliver.val ∧
+    h.linked = h'.linked := by
+  refine ⟨?_,rfl⟩
+  change (h.assign size extras (tempId 0) tick).code = (h'.assign size otherRules (tempId 0) otherTick).code
+  rw [(h.assign size extras (tempId 0) tick).original.2.2.2.2.2,
+      (h'.assign size otherRules (tempId 0) otherTick).original.2.2.2.2.2]
+  have same := argument_code size extras (tempId 0) tick h.admitted h.permits h.names.1
+    otherRules otherTick h'.admitted h'.permits (poolId (scope.length + ks.length) 0) ks pick vs (scope.length+1)
+  unfold operands
+  erw [same.2,same.1,
+    argument_types size extras (tempId 0) tick h.admitted h.permits h.names.1 _ _ _ _ _,
+    argument_types size otherRules (tempId 0) otherTick h'.admitted h'.permits h'.names.1 _ _ _ _ _]
+  rfl
 
 end Applied
 

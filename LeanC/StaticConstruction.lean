@@ -361,45 +361,77 @@ theorem Prepared.indexRange {body : Returning lit update observe} {callee : Call
 
 open LeanC.Native.IntegerCall
 
-/-- Evaluate the same state-changing operand once per formal, in order.
-The next input is the state produced by the previous call. -/
-def actualValues : (ks : List IntKind) → Contents lit → ParamValues ks
-  | [], _, i => Fin.elim0 i
-  | k :: _, s, ⟨0,_⟩ => ⟨convertInt k (body.run s).2,convert_range _ _⟩
-  | _ :: ks, s, ⟨j+1,h⟩ => actualValues ks (body.run s).1 ⟨j,Nat.lt_of_succ_lt_succ h⟩
+/-- A typed producer slot paired with its existing returning sequence.
+The body fixes both the transformation and the final observation. -/
+structure Producer (scope : List Type) (lit : CheckedStaticLiteral) where
+  slot : Callee scope
+  {update : Contents lit → Contents lit}
+  {observe : Contents lit → Int}
+  body : Returning lit update observe
 
-def afterCalls : List IntKind → Contents lit → Contents lit
-  | [], s => s
-  | _ :: ks, s => afterCalls ks (body.run s).1
+variable {n : Nat} (ps : Fin n → Producer scope lit)
 
-/-- The original source arguments include the conversion required by
-each declared parameter, even when successive arguments share a slot. -/
-def actualTerms (a : CExpr (ScopedDraft scope) CInt32Type) :
-    (ks : List IntKind) → (i : Fin (parameterTypes ks).length) →
+/-- The position in the prototype selects a producer. Reusing a slot
+runs its body again, on the state left by all previous arguments. -/
+def actualValues : (ks : List IntKind) → (Fin ks.length → Fin n) → Contents lit → ParamValues ks
+  | [], _, _, i => Fin.elim0 i
+  | k :: _, pick, s, ⟨0,_⟩ =>
+    ⟨convertInt k ((ps (pick 0)).body.run s).2,convert_range _ _⟩
+  | _ :: ks, pick, s, ⟨j+1,h⟩ =>
+    actualValues ks (fun i => pick i.succ) ((ps (pick 0)).update s) ⟨j,Nat.lt_of_succ_lt_succ h⟩
+
+def afterCalls : (ks : List IntKind) → (Fin ks.length → Fin n) → Contents lit → Contents lit
+  | [], _, s => s
+  | _ :: ks, pick, s => afterCalls ks (fun i => pick i.succ) ((ps (pick 0)).update s)
+
+theorem afterCalls_valid (ks : List IntKind) (pick : Fin ks.length → Fin n)
+    {s : Contents lit} (ok : Valid lit s) : Valid lit (afterCalls ps ks pick s) := by
+  induction ks generalizing s with
+  | nil => exact ok
+  | cons k ks ih => exact ih (fun i => pick i.succ) (preserves (ps (pick 0)).body.action ok)
+
+/-- Retain the exact invocation and conversion at each source position. -/
+def actualTerms (a : Fin n → CExpr (ScopedDraft scope) CInt32Type) :
+    (ks : List IntKind) → (Fin ks.length → Fin n) →
+      (i : Fin (parameterTypes ks).length) →
       @CExpr (ScopedDraft scope) _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i)
-  | [], i => Fin.elim0 i
-  | k :: _, ⟨0,_⟩ => (.cast a (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
-  | _ :: ks, ⟨j+1,h⟩ => actualTerms a ks ⟨j,Nat.lt_of_succ_lt_succ h⟩
+  | [], _, i => Fin.elim0 i
+  | k :: _, pick, ⟨0,_⟩ =>
+    (.cast (a (pick 0)) (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
+  | _ :: ks, pick, ⟨j+1,h⟩ => actualTerms a ks (fun i => pick i.succ) ⟨j,Nat.lt_of_succ_lt_succ h⟩
 
-theorem actualCosts (a : CExpr (ScopedDraft scope) CInt32Type) (ks : List IntKind) (n cells : Nat) :
-    let times := List.ofFn fun i =>
-      @exprTimeFn _ _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i) (actualTerms a ks i) n
-    let space := List.ofFn fun i =>
-      @exprMemFn _ _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i) (actualTerms a ks i) n
-    times.sum = ks.length * (exprTimeFn a n + 1) ∧
-    space.foldr Nat.max cells = if ks = [] then cells else max (exprMemFn a n) cells := by
+def sumFor (price : Fin n → Nat) : (ks : List IntKind) → (Fin ks.length → Fin n) → Nat
+  | [], _ => 0
+  | _ :: ks, pick => price (pick 0) + sumFor price ks (fun i => pick i.succ)
+
+theorem sumFor_repeat (price : Fin n → Nat) (ks : List IntKind) (j : Fin n) :
+    sumFor price ks (fun _ => j) = ks.length * price j := by
   induction ks with
-  | nil => simp [parameterTypes]
+  | nil => simp [sumFor]
+  | cons k ks ih => rw [sumFor,ih,List.length_cons,Nat.succ_mul,Nat.add_comm]
+
+theorem actualCosts (a : Fin n → CExpr (ScopedDraft scope) CInt32Type)
+    (ks : List IntKind) (pick : Fin ks.length → Fin n) (size pool cells : Nat)
+    (price : Fin n → Nat)
+    (prices : ∀ j, exprTimeFn (a j) size + 1 = price j ∧ exprMemFn (a j) size = pool) :
+    let times := List.ofFn fun i =>
+      @exprTimeFn _ _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i) (actualTerms a ks pick i) size
+    let space := List.ofFn fun i =>
+      @exprMemFn _ _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i) (actualTerms a ks pick i) size
+    times.sum = sumFor price ks pick ∧
+    space.foldr Nat.max cells = if ks = [] then cells else max pool cells := by
+  induction ks with
+  | nil => simp [parameterTypes,sumFor]
   | cons k ks ih =>
-    dsimp only
-    simp only [parameterTypes,List.length_cons,List.ofFn_succ,List.sum_cons,List.foldr_cons,
-      List.cons_ne_nil,ite_false,Nat.succ_mul]
+    have rest := ih (fun i => pick i.succ)
+    simp only [parameterTypes,List.ofFn_succ,List.sum_cons,List.foldr_cons,
+      List.cons_ne_nil,ite_false]
     constructor
-    · exact (congrArg (exprTimeFn a n + 1 + ·) ih.1).trans (Nat.add_comm _ _)
-    · refine (congrArg (Nat.max (exprMemFn a n)) ih.2).trans ?_
+    · exact congr (congrArg Nat.add (prices (pick 0)).1) rest.1
+    · refine (congr (congrArg Nat.max (prices (pick 0)).2) rest.2).trans ?_
       split
       · rfl
-      change max (exprMemFn a n) (max (exprMemFn a n) cells) = _
+      change max pool (max pool cells) = _
       rw [← Nat.max_assoc,Nat.max_self]
 
 /-- Reuse the calling context's pool, resources and requirements for a
@@ -408,96 +440,215 @@ def parameterContext (ctx : ScopedDraft scope) (ks : List IntKind) : ScopedDraft
   ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost,ctx.requiresResources,ctx.coversCall⟩
 
 variable {ks : List IntKind} {d : ScalarDecl} {out : I → d.Value}
-    (consumer : ScalarBodyFor ks d (fun i => actualValues body ks (values i)) out)
+    (pick : Fin ks.length → Fin n)
+    (consumer : ScalarBodyFor ks d (fun i => actualValues ps ks pick (values i)) out)
     (ref : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
 
-def application (admitted : Admitted body ctx.requiresCost)
+def application (admitted : ∀ j, Admitted (ps j).body ctx.requiresCost)
     (ready : consumer.Prepared (parameterContext ctx ks).forReturn) :=
-  (scalarDefinition consumer ready).invoke ref rfl (actualTerms (call body admitted callee) ks)
+  (scalarDefinition consumer ready).invoke ref rfl
+    (actualTerms (fun j => call (ps j).body (admitted j) (ps j).slot) ks pick)
 
-/-- Both functions, the argument call and the complete invocation are
-checked in LeanC. The consumer must compute its result on the actual
-converted tuple produced by the ordered effects. -/
+/-- A slot has one implementation even if selected many times. Every
+producer and the consumer must satisfy the calling context, including
+the prices of internal calls. The consumer's input is fixed by the
+ordered state transformations and the declared parameter conversions. -/
 structure Applied (ctx : ScopedDraft scope) : Prop where
-  distinct : callee.toNat ≠ ref.toNat
-  admitted : Admitted body ctx.requiresCost
+  unique : ∀ j k, (ps j).slot.toNat = (ps k).slot.toNat → j = k
+  distinct : ∀ j, (ps j).slot.toNat ≠ ref.toNat
+  writable : lit.source.form ≠ .stringStorage
+  admitted : ∀ j, Admitted (ps j).body ctx.requiresCost
   valid : ∀ i, Valid lit (values i)
   ready : consumer.Prepared (parameterContext ctx ks).forReturn
-  invocation : CExpr.ResourceProof ctx (call body admitted callee)
-  accounted : (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat
+  invocation : ∀ j, CExpr.ResourceProof ctx (call (ps j).body (admitted j) (ps j).slot)
+  accounted : ∀ j, (CFunc.withSteps.{0} (ps j).body (admitted j)).Accounted ctx (ps j).slot.toNat
   consumerAccounted : (scalarDefinition consumer ready).Accounted ctx ref.toNat
-  resources : CExpr.ResourceProof ctx (application body callee values consumer ref (ctx := ctx) admitted ready)
+  resources : CExpr.ResourceProof ctx (application values ps pick consumer ref (ctx := ctx) admitted ready)
 
-theorem application_costs (admitted : Admitted body ctx.requiresCost)
-    (ready : consumer.Prepared (parameterContext ctx ks).forReturn) (n : Nat) :
-    let a := application body callee values consumer ref (ctx := ctx) admitted ready
-    exprTimeFn a n = ks.length * (5 * writes body.action + 6) + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧
-    exprMemFn a n = if ks = [] then 0 else max lit.source.count ks.length := by
+def sourceWork (j : Fin n) := 5 * writes (ps j).body.action + 6
+
+theorem application_costs (admitted : ∀ j, Admitted (ps j).body ctx.requiresCost)
+    (ready : consumer.Prepared (parameterContext ctx ks).forReturn) (size : Nat) :
+    let a := application values ps pick consumer ref (ctx := ctx) admitted ready
+    exprTimeFn a size = sumFor (sourceWork ps) ks pick + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧
+    exprMemFn a size = if ks = [] then 0 else max lit.source.count ks.length := by
   let f := scalarDefinition consumer ready
-  let arg := call body admitted callee
-  have t := actualCosts arg ks n (f.declaredMem n)
-  have h := costs body admitted callee n
-  have r := scalar_costs consumer ready n
+  let arg := fun j => call (ps j).body (admitted j) (ps j).slot
+  have t := actualCosts arg ks pick size lit.source.count (f.declaredMem size) (sourceWork ps) (by
+    intro j
+    have h := (costs (ps j).body (admitted j) (ps j).slot size).2.2
+    exact ⟨congrArg Nat.succ h.1,h.2.1⟩)
+  have r := scalar_costs consumer ready size
   dsimp only at t
   dsimp only [application,CFunc.invoke,exprTimeFn,exprMemFn]
-  rw [t.1,t.2,r.1,r.2.1,h.2.2.1,h.2.2.2.1]
+  rw [t.1,t.2,r.1,r.2.1]
   split
   · next eq => exact ⟨rfl,congrArg List.length eq⟩
   exact ⟨rfl,rfl⟩
 
-/-- Constant-time and constant-space admission for any fixed consumer
-and parameter list. No counts, Clight code or target premises are inputs. -/
-theorem applyConstant [Nonempty I] (distinct : callee.toNat ≠ ref.toNat)
+/-- Constant-time and constant-space admission for a fixed collection
+of producers and a fixed argument list. -/
+theorem applyConstant [Nonempty I]
+    (unique : ∀ j k, (ps j).slot.toNat = (ps k).slot.toNat → j = k)
+    (distinct : ∀ j, (ps j).slot.toNat ≠ ref.toNat)
     (writable : lit.source.form ≠ .stringStorage)
     (valid : ∀ i, Valid lit (values i)) :
-    Applied body callee values consumer ref (constantContext scope) := by
-  have admitted := admitConstant body scope writable
+    Applied values ps pick consumer ref (constantContext scope) := by
+  have admitted := fun j => admitConstant (ps j).body scope writable
   have ready := prepareScalarConstant consumer
-  have args := fun n => (costs body admitted callee n).2.2
-  have whole := application_costs body callee values consumer ref (ctx := constantContext scope) admitted ready
-  refine ⟨distinct,admitted,valid,ready,CExpr.fixedResources ?_,True.intro,True.intro,CExpr.fixedResources ?_⟩
-  · exact fun n => ⟨(args n).1.trans (args 0).1.symm,(args n).2.1.trans (args 0).2.1.symm⟩
-  · exact fun n => ⟨(whole n).1.trans (whole 0).1.symm,(whole n).2.trans (whole 0).2.symm⟩
+  have whole := application_costs values ps pick consumer ref (ctx := constantContext scope) admitted ready
+  refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ => trivial,trivial,CExpr.fixedResources ?_⟩
+  · intro j
+    have args := fun size => (costs (ps j).body (admitted j) (ps j).slot size).2.2
+    exact CExpr.fixedResources fun size =>
+      ⟨(args size).1.trans (args 0).1.symm,(args size).2.1.trans (args 0).2.1.symm⟩
+  · exact fun size => ⟨(whole size).1.trans (whole 0).1.symm,(whole size).2.trans (whole 0).2.symm⟩
 
-/-- Exact admission of both definitions and their calls. The producer
-is admitted in its own right even for an empty parameter list. -/
+/-- Exact admission for the registry and the actual ordered uses.
+An unused producer must satisfy its own bound, but contributes no
+dispatch, conversion or body work to the outer call. -/
 theorem applied_iff (work cells : Nat) :
     let c := (ScopedDraft.empty scope).requiring
-      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
-    Applied body callee values consumer ref c ↔
-      callee.toNat ≠ ref.toNat ∧ lit.source.form ≠ .stringStorage ∧
+      (fun t m => ∀ size, t.val size ≤ work ∧ m.val size ≤ cells)
+    Applied values ps pick consumer ref c ↔
+      (∀ j k, (ps j).slot.toNat = (ps k).slot.toNat → j = k) ∧
+      (∀ j, (ps j).slot.toNat ≠ ref.toNat) ∧ lit.source.form ≠ .stringStorage ∧
       Nonempty I ∧ (∀ i, Valid lit (values i)) ∧
-      5 * writes body.action + 5 ≤ work ∧ lit.source.count ≤ cells ∧
-      ks.length * (5 * writes body.action + 6) + (exprTimeFn consumer.term.expr 0 + 1) + 1 ≤ work ∧
+      (∀ j, 5 * writes (ps j).body.action + 5 ≤ work ∧ lit.source.count ≤ cells) ∧
+      sumFor (sourceWork ps) ks pick + (exprTimeFn consumer.term.expr 0 + 1) + 1 ≤ work ∧
       ks.length ≤ cells := by
   intro c
   constructor
   · intro h
-    have inner := ((c.standardAdmits_iff _).mp h.invocation.accepted).2 0
     have outer := ((c.standardAdmits_iff _).mp h.resources.accepted).2 0
     have ret := (scalar_fits_iff consumer work cells).mp h.ready
-    have args := (costs body h.admitted callee 0).2.2
-    have all := application_costs body callee values consumer ref (ctx := c) h.admitted h.ready 0
-    exact ⟨h.distinct,h.admitted.writable,h.ready.domain,h.valid,
-      args.1 ▸ inner.1,args.2.1 ▸ inner.2,all.1 ▸ outer.1,ret.2.2⟩
-  · rintro ⟨distinct,writable,domain,valid,ti,mi,to,mo⟩
-    have admitted : Admitted body c.requiresCost := by
-      refine ⟨writable,trivial,fun n => ?_⟩
-      rw [(body_costs body n).1,(body_costs body n).2]
-      exact ⟨by omega,mi⟩
+    have all := application_costs values ps pick consumer ref (ctx := c) h.admitted h.ready 0
+    refine ⟨h.unique,h.distinct,h.writable,h.ready.domain,h.valid,?_,all.1 ▸ outer.1,ret.2.2⟩
+    intro j
+    have inner := ((c.standardAdmits_iff _).mp (h.invocation j).accepted).2 0
+    have args := (costs (ps j).body (h.admitted j) (ps j).slot 0).2.2
+    exact ⟨args.1 ▸ inner.1,args.2.1 ▸ inner.2⟩
+  · rintro ⟨unique,distinct,writable,domain,valid,inner,to,mo⟩
+    have admitted : ∀ j, Admitted (ps j).body c.requiresCost := by
+      intro j
+      refine ⟨writable,trivial,fun size => ?_⟩
+      rw [(body_costs (ps j).body size).1,(body_costs (ps j).body size).2]
+      have := inner j
+      omega
     have ready : consumer.Prepared (parameterContext c ks).forReturn :=
       (scalar_fits_iff consumer work cells).mpr ⟨domain,by omega,mo⟩
-    refine ⟨distinct,admitted,valid,ready,.derive ((c.standardAdmits_iff _).mpr ⟨trivial,?_⟩),True.intro,True.intro,
+    refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ => trivial,trivial,
       .derive ((c.standardAdmits_iff _).mpr ⟨trivial,?_⟩)⟩
-    · intro n
-      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
-      have h := (costs body admitted callee n).2.2
+    · intro j
+      refine .derive ((c.standardAdmits_iff _).mpr ⟨trivial,fun size => ?_⟩)
+      change exprTimeFn _ size ≤ work ∧ exprMemFn _ size ≤ cells
+      have h := (costs (ps j).body (admitted j) (ps j).slot size).2.2
       rw [h.1,h.2.1]
-      exact ⟨ti,mi⟩
-    · intro n
-      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
-      have h := application_costs body callee values consumer ref (ctx := c) admitted ready n
+      exact inner j
+    · intro size
+      change exprTimeFn _ size ≤ work ∧ exprMemFn _ size ≤ cells
+      have h := application_costs values ps pick consumer ref (ctx := c) admitted ready size
       rw [h.1,h.2]
-      exact ⟨to,by split <;> omega⟩
+      refine ⟨to,?_⟩
+      split
+      · exact Nat.zero_le _
+      next ne =>
+        have len := List.length_pos_iff.mpr ne
+        exact Nat.max_le.mpr ⟨(inner (pick ⟨0,len⟩)).2,mo⟩
+
+namespace Applied
+variable {ps : Fin n → Producer scope lit} {vs : I → Contents lit} {pick : Fin ks.length → Fin n}
+    {consumer : ScalarBodyFor ks d (fun i => actualValues ps ks pick (vs i)) out}
+    {ref : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type)}
+    (h : Applied vs ps pick consumer ref ctx)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+
+/-- Compute the additional cost of each registered call from the body
+at its slot. Both kinds of definition are call-free. Unrelated slots
+retain their original model. -/
+def prices (h : Applied vs ps pick consumer ref ctx) (base : SourceCharges R) : SourceCharges R :=
+  {base with invoke := fun slots site =>
+    if site.slot = ref.toNat then (scalarDefinition consumer h.ready).price .defined base
+    else match (List.finRange n).find? (fun j => (ps j).slot.toNat == site.slot) with
+      | some j => (CFunc.withSteps.{0} (ps j).body (h.admitted j)).price .steps base
+      | none => base.invoke slots site}
+
+private theorem writes_price {f : Contents lit → Contents lit}
+    (action : SequentialProcess (Write lit) f) (calls : List Type → CallSite → R) :
+    action.fold (fun op => (Write.assignment op).cost (CExpr.localCharge {base with invoke := calls})
+      (base.store lit.source.element.type)) CResource.seqCombine =
+    action.fold (fun op => (Write.assignment op).cost (CExpr.localCharge base)
+      (base.store lit.source.element.type)) CResource.seqCombine := by
+  induction action with
+  | one op => cases op; rfl
+  | seq _ _ left right => simp only [SequentialProcess.fold,left,right]
+
+theorem producer_price (j : Fin n) :
+    let f := CFunc.withSteps.{0} (ps j).body (h.admitted j)
+    (h.prices base).invoke scope ⟨(ps j).slot.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
+      f.price .steps (h.prices base) := by
+  have found : (List.finRange n).find? (fun k => (ps k).slot.toNat == (ps j).slot.toNat) = some j := by
+    cases eq : (List.finRange n).find? (fun k => (ps k).slot.toNat == (ps j).slot.toNat) with
+    | none => exact (List.find?_eq_none.mp eq j (List.mem_finRange j) (beq_self_eq_true _)).elim
+    | some k =>
+      have same := List.find?_some eq
+      exact congrArg some (h.unique k j (eq_of_beq same))
+  dsimp only [prices]
+  rw [ite_eq_right (h.distinct j),found]
+  have same (u : Producer scope lit) (ok : Admitted u.body ctx.requiresCost) :
+      (CFunc.withSteps.{0} u.body ok).price .steps base =
+        (CFunc.withSteps.{0} u.body ok).price .steps (h.prices base) := by
+    obtain ⟨_,action,result⟩ := u
+    cases result with
+    | cell i =>
+      exact congrArg (fun c => CResource.seqCombine c (CResource.seqCombine
+        ((Observe.expression (Observe.cell (lit := lit) i)).resource (CExpr.localCharge base))
+        (base.returning 0))) (writes_price base action (h.prices base).invoke).symm
+  exact same (ps j) (h.admitted j)
+
+theorem consumer_price :
+    let f := scalarDefinition consumer h.ready
+    (h.prices base).invoke scope ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
+      f.price .defined (h.prices base) := by
+  dsimp only [prices]
+  rw [ite_eq_left rfl]
+  exact congrArg (fun c => CResource.seqCombine c (base.returning (parameterTypes ks).length))
+    (consumer.term.expr.resource_no_calls base (h.prices base).invoke consumer.term.no_calls).symm
+
+variable (law : SourceLaw R) (limit : R)
+
+/-- All additional obligations concern the model's limit. Call prices
+and the connection to each body follow from the typed registry. The
+original requirements are retained in the extended context. -/
+theorem limiting_iff :
+    Applied vs ps pick consumer ref (ctx.limiting (h.prices base) law limit) ↔
+      (∀ j, law.covers ((call (ps j).body (h.admitted j) (ps j).slot).operationCharges none
+        (h.prices base)) limit) ∧
+      law.covers (consumer.term.expr.operationCharges none (h.prices base)) limit ∧
+      law.covers ((scalarDefinition consumer h.ready).price .defined (h.prices base)) limit ∧
+      law.covers ((application vs ps pick consumer ref (ctx := ctx) h.admitted h.ready).operationCharges
+        none (h.prices base)) limit := by
+  constructor
+  · intro ext
+    exact ⟨fun j => (ext.invocation j).additional.2,ext.ready.resources.additional.1.2,
+      ext.ready.resources.additional.2.2,ext.resources.additional.2⟩
+  · rintro ⟨args,expr,returned,whole⟩
+    have ready : consumer.Prepared
+        (parameterContext (ctx.limiting (h.prices base) law limit) ks).forReturn :=
+      ⟨.derive h.ready.resources.accepted
+        ⟨⟨h.ready.resources.additional.1,expr⟩,h.ready.resources.additional.2,returned⟩,
+        h.ready.domain⟩
+    refine ⟨h.unique,h.distinct,h.writable,h.admitted,h.valid,ready,
+      fun j => .derive (h.invocation j).accepted ⟨(h.invocation j).additional,args j⟩,
+      fun j => ⟨h.accounted j,?_⟩,⟨h.consumerAccounted,?_⟩,
+      .derive h.resources.accepted ⟨h.resources.additional,whole⟩⟩
+    · have price := h.producer_price base j
+      dsimp only at price
+      exact price.symm ▸ law.refl _
+    · have price := h.consumer_price base
+      dsimp only at price
+      exact price.symm ▸ law.refl _
+
+end Applied
 
 end LeanC.Native.Static.Copy

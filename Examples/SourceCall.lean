@@ -345,39 +345,43 @@ def advance : Returning lit (fun s => Copy.updated lit src middle (Copy.updated 
     (fun s => convertInt .s32 (s dst)) :=
   ⟨.seq (.one (.copy middle dst)) (.one (.copy src middle)),.cell dst⟩
 
-def inputs (i : Fin 3) := Copy.actualValues advance Kinds (data i)
+abbrev pairSlots := [Copy.Signature,CFunctionType (parameters Kinds) false CInt32Type]
+def shiftRef : Copy.Callee pairSlots := ⟨0,rfl⟩
+def sumRef : CVarRef (ScopedDraft pairSlots) (CFunctionType (parameters Kinds) false CInt32Type) := ⟨1,rfl⟩
+
+def shifts (_ : Fin 1) : Copy.Producer pairSlots lit := ⟨shiftRef,advance⟩
+def both (_ : Fin Kinds.length) : Fin 1 := 0
+
+def inputs (i : Fin 3) := Copy.actualValues shifts Kinds both (data i)
 def total (i : Fin 3) := sum (inputs i)
 
 theorem ordered :
     (∀ i, (inputs i 0).val = 0 ∧ (inputs i 1).val = (i.val : Int)) ∧
     (∀ i, total i = (i.val : Int)) ∧
-    (∀ i j, Copy.afterCalls advance Kinds (data i) j = (i.val : Int)) := by
+    (∀ i j, Copy.afterCalls shifts Kinds both (data i) j = (i.val : Int)) := by
   decide +kernel
 
 def consume : BodyFor Kinds .s32 inputs total :=
-  ⟨IntegerSum.body.term,fun i => IntegerSum.body.evaluates (inputs i)⟩
-
-abbrev pairSlots := [Copy.Signature,CFunctionType (parameters Kinds) false CInt32Type]
-def shiftRef : Copy.Callee pairSlots := ⟨0,rfl⟩
-def sumRef : CVarRef (ScopedDraft pairSlots) (CFunctionType (parameters Kinds) false CInt32Type) := ⟨1,rfl⟩
+  IntegerSum.body.atInputs inputs
 
 abbrev limited (work cells : Nat) :=
   (ScopedDraft.empty pairSlots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
 
-theorem constant : Copy.Applied advance shiftRef data consume.scalar sumRef (constantContext pairSlots) :=
-  Copy.applyConstant advance shiftRef data consume.scalar sumRef (by decide) ready.admitted.writable ready.valid
+theorem constant : Copy.Applied data shifts both consume.scalar sumRef (constantContext pairSlots) :=
+  Copy.applyConstant data shifts both consume.scalar sumRef (by decide) (by decide)
+    ready.admitted.writable ready.valid
 
 theorem limits (work cells : Nat) :
-    Copy.Applied advance shiftRef data consume.scalar sumRef (limited work cells) ↔
+    Copy.Applied data shifts both consume.scalar sumRef (limited work cells) ↔
       39 ≤ work ∧ 3 ≤ cells := by
-  apply Iff.trans (Copy.applied_iff advance shiftRef data consume.scalar sumRef work cells)
+  apply Iff.trans (Copy.applied_iff data shifts both consume.scalar sumRef work cells)
   constructor
-  · exact fun h => ⟨h.2.2.2.2.2.2.1,h.2.2.2.2.2.1⟩
+  · exact fun h => ⟨h.2.2.2.2.2.2.1,(h.2.2.2.2.2.1 0).2⟩
   · rintro ⟨t,m⟩
-    exact ⟨constant.distinct,ready.admitted.writable,ready.domain,ready.valid,
-      Nat.le_trans (by decide : 15 ≤ 39) t,m,t,Nat.le_trans (by decide : 2 ≤ 3) m⟩
+    exact ⟨constant.unique,constant.distinct,ready.admitted.writable,ready.domain,ready.valid,
+      fun _ => ⟨Nat.le_trans (by decide : 15 ≤ 39) t,m⟩,t,Nat.le_trans (by decide : 2 ≤ 3) m⟩
 
-theorem allowed : Copy.Applied advance shiftRef data consume.scalar sumRef (limited 39 3) :=
+theorem allowed : Copy.Applied data shifts both consume.scalar sumRef (limited 39 3) :=
   (limits 39 3).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
 
 /-- A second source resource counts writes, returns and dispatches.
@@ -412,41 +416,137 @@ def counts (calls : List Type → CallSite → ExactCount) : SourceCharges Exact
 executable definitions. No operation counts are inputs to the model. -/
 def leafCounts := counts (fun _ _ => ⟨0⟩)
 
-def callerCounts := counts fun _ site =>
-  if site.slot = shiftRef.toNat then
-    (CFunc.withSteps.{0} advance allowed.admitted).price .steps leafCounts
-  else
-    (scalarDefinition consume.scalar allowed.ready).price .defined leafCounts
+def callerCounts := allowed.prices leafCounts
 
 abbrev counting (cap : Nat) :=
   (limited 39 3).limiting callerCounts countLaw ⟨cap⟩
 
 theorem counted_iff (cap : Nat) :
-    Copy.Applied advance shiftRef data consume.scalar sumRef (counting cap) ↔ 10 ≤ cap := by
-  constructor
-  · exact fun h => h.resources.additional.2
-  intro bound
-  have inner := Nat.le_trans (by decide : 4 ≤ 10) bound
-  have returned := Nat.le_trans (by decide : 1 ≤ 10) bound
-  refine ⟨allowed.distinct,allowed.admitted,allowed.valid,?_,
-    .derive allowed.invocation.accepted ⟨trivial,inner⟩,
-    ⟨trivial,Nat.le_refl 3⟩,⟨trivial,Nat.le_refl 1⟩,?_⟩
-  · exact ⟨.derive allowed.ready.resources.accepted
-      ⟨⟨trivial,Nat.zero_le _⟩,⟨trivial,returned⟩⟩,allowed.ready.domain⟩
-  · exact .derive allowed.resources.accepted ⟨trivial,bound⟩
+    Copy.Applied data shifts both consume.scalar sumRef (counting cap) ↔ 10 ≤ cap := by
+  refine (allowed.limiting_iff leafCounts countLaw ⟨cap⟩).trans ?_
+  exact ⟨fun h => h.2.2.2,fun bound => ⟨fun _ => Nat.le_trans (by decide : 4 ≤ 10) bound,
+    Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 10) bound,bound⟩⟩
 
-theorem counted : Copy.Applied advance shiftRef data consume.scalar sumRef (counting 10) :=
-  ⟨allowed.distinct,allowed.admitted,allowed.valid,⟨sourceResources,allowed.ready.domain⟩,
-    sourceResources,sourceCosts,sourceCosts,sourceResources⟩
+theorem counted : Copy.Applied data shifts both consume.scalar sumRef (counting 10) :=
+  (allowed.limiting_iff leafCounts countLaw ⟨10⟩).mpr sourceCosts
 
 /-- Increasing the outer cap cannot fix a model that silently prices
 the table-writing function at zero. -/
 theorem underpriced (cap : Nat) :
-    ¬ Copy.Applied advance shiftRef data consume.scalar sumRef
+    ¬ Copy.Applied data shifts both consume.scalar sumRef
       ((limited 39 3).limiting leafCounts countLaw ⟨cap⟩) := by
   intro h
-  have bad : 3 ≤ 0 := h.accounted.2
+  have bad : 3 ≤ 0 := (h.accounted 0).2
   omega
+
+namespace Mixed
+
+/-- The domain contains every initialized three-element U16 table. -/
+abbrev Input := {s : Contents lit // Valid lit s}
+instance : Nonempty Input := ⟨⟨element lit.source,initial_valid lit⟩⟩
+
+def finish : Returning lit (Copy.updated lit middle dst) (fun s => convertInt .s32 (s dst)) :=
+  ⟨.one (.copy middle dst),.cell dst⟩
+
+abbrev slots := [Copy.Signature,CFunctionType (parameters Kinds) false CInt32Type,Copy.Signature]
+def target : CVarRef (ScopedDraft slots) (CFunctionType (parameters Kinds) false CInt32Type) := ⟨1,rfl⟩
+
+/-- The first producer is the last declared slot. The second uses the
+first declaration and consumes the middle cell written by the first. -/
+def producers : Fin 2 → Copy.Producer slots lit
+  | ⟨0,_⟩ => ⟨⟨2,rfl⟩,advance⟩
+  | ⟨1,_⟩ => ⟨⟨0,rfl⟩,finish⟩
+
+def pick (i : Fin Kinds.length) : Fin 2 := i
+def reverse (i : Fin Kinds.length) : Fin 2 := ⟨1 - i.val,by omega⟩
+
+def consumeAt (order : Fin Kinds.length → Fin 2) :
+    BodyFor Kinds .s32 (fun s : Input => Copy.actualValues producers Kinds order s.val)
+      (fun s => sum (Copy.actualValues producers Kinds order s.val)) :=
+  IntegerSum.body.atInputs (fun s : Input => Copy.actualValues producers Kinds order s.val)
+
+def inputs (s : Input) := Copy.actualValues producers Kinds pick s.val
+def result (s : Input) := sum (inputs s)
+abbrev consume := consumeAt pick
+
+theorem narrowing :
+    let s : Input := ⟨fun _ => 300,fun _ => by show InRange .u16 300; decide⟩
+    (inputs s 0).val = 44 ∧ (inputs s 1).val = 300 ∧ result s = 344 := by
+  decide +kernel
+
+theorem ordered (s : Input) :
+    (inputs s 0).val = convertInt .u8 (convertInt .s32 (s.val middle)) ∧
+    (inputs s 1).val = convertInt .u16 (convertInt .s32 (s.val src)) ∧
+    (∀ j, Copy.afterCalls producers Kinds pick s.val j = s.val src) := by
+  refine ⟨rfl,rfl,?_⟩
+  intro j
+  match j with
+  | ⟨0,_⟩ | ⟨1,_⟩ | ⟨2,_⟩ => rfl
+
+/-- Different orders can have the same price but observably different results. -/
+theorem order_matters :
+    let s := element lit.source
+    sum (Copy.actualValues producers Kinds pick s) = 2 ∧
+    sum (Copy.actualValues producers Kinds reverse s) = 0 ∧
+    Copy.afterCalls producers Kinds pick s dst = 2 ∧
+    Copy.afterCalls producers Kinds reverse s dst = 0 ∧
+    Copy.sumFor (Copy.sourceWork producers) Kinds pick =
+      Copy.sumFor (Copy.sourceWork producers) Kinds reverse := by
+  decide +kernel
+
+abbrev budget (work cells : Nat) :=
+  (ScopedDraft.empty slots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem constant : Copy.Applied Subtype.val producers pick consume.scalar target (constantContext slots) :=
+  Copy.applyConstant _ _ _ _ _ (by decide) (by decide) ready.admitted.writable Subtype.property
+
+theorem reversed : Copy.Applied Subtype.val producers reverse (consumeAt reverse).scalar target
+    (constantContext slots) :=
+  Copy.applyConstant _ _ _ _ _ constant.unique constant.distinct constant.writable Subtype.property
+
+theorem limits (work cells : Nat) :
+    Copy.Applied Subtype.val producers pick consume.scalar target (budget work cells) ↔
+      34 ≤ work ∧ 3 ≤ cells := by
+  apply Iff.trans (Copy.applied_iff Subtype.val producers pick consume.scalar target work cells)
+  constructor
+  · exact fun h => ⟨h.2.2.2.2.2.2.1,(h.2.2.2.2.2.1 0).2⟩
+  · rintro ⟨t,m⟩
+    refine ⟨constant.unique,constant.distinct,constant.writable,inferInstance,Subtype.property,?_,
+      t,Nat.le_trans (by decide : 2 ≤ 3) m⟩
+    have fits : ∀ j, 5 * Copy.writes (producers j).body.action + 5 ≤ 34 := by decide
+    exact fun j => ⟨Nat.le_trans (fits j) t,m⟩
+
+theorem allowed : Copy.Applied Subtype.val producers pick consume.scalar target (budget 34 3) :=
+  (limits 34 3).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
+
+abbrev counting (cap : Nat) :=
+  (budget 34 3).limiting (allowed.prices leafCounts) countLaw ⟨cap⟩
+
+theorem counted_iff (cap : Nat) :
+    Copy.Applied Subtype.val producers pick consume.scalar target (counting cap) ↔ 9 ≤ cap := by
+  refine (allowed.limiting_iff leafCounts countLaw ⟨cap⟩).trans ?_
+  constructor
+  · exact fun h => h.2.2.2
+  · intro bound
+    refine ⟨?_,Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 9) bound,bound⟩
+    intro j
+    apply Nat.le_trans _ bound
+    revert j
+    decide +kernel
+
+theorem counted : Copy.Applied Subtype.val producers pick consume.scalar target (counting 9) :=
+  (allowed.limiting_iff leafCounts countLaw ⟨9⟩).mpr ⟨by simp only [countLaw]; decide +kernel,sourceCosts⟩
+
+/-- The same definition can be called twice, but two bodies cannot
+claim a single slot, even when both prototypes coincide. -/
+def colliding (i : Fin 2) : Copy.Producer slots lit := {producers i with slot := ⟨0,rfl⟩}
+
+theorem collision_denied (ctx : ScopedDraft slots) :
+    ¬ Copy.Applied Subtype.val colliding pick consume.scalar target ctx := by
+  intro h
+  exact (by decide : (0 : Fin 2) ≠ 1) (h.unique 0 1 rfl)
+
+end Mixed
 
 end Examples.CopyIndex
 

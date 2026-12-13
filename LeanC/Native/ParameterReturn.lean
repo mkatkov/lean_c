@@ -27,7 +27,7 @@ private theorem alloc_unique {vars e₀ e' m'} (a : alloc_variables g e₀ initi
       cases first.symm.trans second
       exact ih rest
 
-private theorem norepet {ids : List ident} (h : ids.Nodup) :
+theorem norepet {ids : List ident} (h : ids.Nodup) :
     CompCert4Lean.Lib.Coqlib.list_norepet ids := by
   induction ids with
   | nil => exact .nil _

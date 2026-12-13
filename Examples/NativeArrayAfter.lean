@@ -158,7 +158,7 @@ def sumDelivered := (counted.covered Fin.val .nil).deliver
 
 theorem counted_same_code :
     sumDelivered.val = (allowed.covered Fin.val .nil).deliver.val ∧
-    counted.linked = allowed.linked := ⟨rfl,rfl⟩
+    counted.linked = allowed.linked := counted.same_code allowed Fin.val .nil .nil
 
 /-- Starting from [2,0,1], the producer returns 0 and then 2. Evaluating
 both arguments in the initial state would give a sum of 0. -/
@@ -173,15 +173,60 @@ theorem sum_from_initializer :
               lit.source after (tempId 0) (fun _ => 2)) ∧
           events xs = E0 ∧ Budget start xs last 28 3 0 := by
   intro ge
-  obtain ⟨⟨m,init,live⟩,links⟩ := counted.initialized
-  rw [show element lit.source = data 2 from funext changed.1] at live
+  obtain ⟨m,init,run⟩ := counted.from_initializer Fin.val .nil 2 (funext changed.1)
   refine ⟨m,init,?_⟩
   intro xi f c le start
-  apply Total.weaken (counted.implements (ctx := counting 10) Fin.val .nil _ standard_tick
-    xi f c le links live)
+  apply Total.weaken (run xi f c le)
   rintro xs last ⟨⟨_,_,_,done,returned,_,_,_,final⟩,quiet,bound,_⟩
-  rw [show Copy.afterCalls advance IntegerSum.Kinds (data 2) = fun _ => 2 from
+  rw [show Copy.afterCalls shifts IntegerSum.Kinds both (data 2) = fun _ => 2 from
     funext (ordered.2.2 2)] at final
   exact ⟨⟨_,_,done,returned,final⟩,quiet,bound⟩
+
+namespace Mixed
+
+def size (_ : Input) := lit.source.count
+
+def delivered := (counted.covered size .nil).deliver
+
+theorem same_code :
+    delivered.val = (allowed.covered size .nil).deliver.val ∧
+    counted.linked = allowed.linked := counted.same_code allowed size .nil .nil
+
+/-- The result uses the two converted values. All cells end up with
+the original first element, even when that value exceeds 255. -/
+theorem all_tables (s : Input) :
+    let ge := globalenv counted.linked
+    let table := poolId (slots.length + IntegerSum.Kinds.length) 0
+    ∀ m, Initialized ge table lit.source m (tempId 0) s.val →
+      ∀ xi f c le, let start := state.State f delivered.val c empty_env le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State f .Sskip c empty_env out after ∧
+            PTree.get (tempId slots.length) out = some (.Vint (word (result s))) ∧
+            (∀ j, j < slots.length → PTree.get (tempId j) out = PTree.get (tempId j) le) ∧
+            Initialized ge table lit.source after (tempId 0) (fun _ => s.val src)) ∧
+          events xs = E0 ∧ Budget start xs last 25 3 0 := by
+  intro ge table m init xi f c le start
+  obtain ⟨_,_,_,run⟩ := counted.delivers size .nil
+  apply Total.weaken (run s m init xi f c le)
+  rintro xs last ⟨⟨_,_,_,done,returned,kept,_,_,final⟩,quiet,bound,_⟩
+  rw [show Copy.afterCalls producers IntegerSum.Kinds pick s.val = fun _ => s.val src from
+    funext (ordered s).2.2] at final
+  change PTree.get _ _ = some (CompCert4Lean.Common.Values.Vint (word (convertInt .s32 (result s)))) at returned
+  rw [convert_preserves (show InRange .s32 (result s) from (consume.evaluates s).range)] at returned
+  exact ⟨⟨_,_,done,returned,kept,final⟩,quiet,bound⟩
+
+/-- Both statements run against the declared initializer. The slot order
+in the scope and the order in which the callee bodies run are distinct. -/
+theorem from_initializer :
+    let s : Input := ⟨element lit.source,initial_valid lit⟩
+    (∃ m, Genv.init_mem (image counted.linked) = some m ∧
+      ∀ xi f c le, counted.Execution (ctx := counting 9) size .nil (tempId 0) standard_tick s
+        delivered.val (globalenv counted.linked) empty_env m xi f c le) ∧
+    (∃ m, Genv.init_mem (image reversed.linked) = some m ∧
+      ∀ xi f c le, reversed.Execution (ctx := constantContext slots) size .nil (tempId 0) standard_tick s
+        (reversed.covered size .nil).deliver.val (globalenv reversed.linked) empty_env m xi f c le) :=
+  ⟨counted.from_initializer size .nil _ rfl,reversed.from_initializer size .nil _ rfl⟩
+
+end Mixed
 
 end Examples.CopyIndex
