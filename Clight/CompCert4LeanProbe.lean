@@ -1847,3 +1847,110 @@ end LeanCPortCheck
 #print axioms Examples.NativeControl.Wide.skippedCode
 #print axioms Examples.NativeControl.Wide.no_dead_export
 #print axioms Examples.NativeControl.Wide.skipped_exact
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Flocq.IEEE754.Binary
+open CompCert4Lean.Common.Memory (mem)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- Repeating an arm repeats its syntax. In any matching state a defined
+integer test transfers control to just one copy of the consumer. -/
+theorem repeated_pointer_use {Γ : Type u} [CContext Γ] {kind : IntKind} {d : ScalarDecl}
+    {src : CExpr Γ (CPointerType d.type)} (p : Heap.Pointer d src) (use : expr → statement)
+    {b : IntegerBindings} {x : Int} {t : IntegerTerm Γ (.fixed kind)}
+    (test : t.Evaluates b x) {le : temp_env} (init : IntegerMatches b le)
+    (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) (m : mem) :
+    let code := (Heap.Pointer.tern (.integer t) p p).emit use
+    code = .Sifthenelse (lowerInteger t.tree) (p.emit use) (p.emit use) ∧
+      Silent xi ge 1 (.State fn code k e le m) (.State fn (p.emit use) k e le m) := by
+  refine ⟨rfl,?_⟩
+  have step := branch_steps (.integer test) init (p.emit use) (p.emit use) xi ge fn k e m
+  rw [ite_self] at step
+  exact step
+end LeanCPortCheck
+
+#print axioms LeanC.Native.Control.EvalIn.exactYes
+#print axioms LeanC.Native.Control.EvalIn.exactNo
+#print axioms LeanC.Native.Heap.Pointer.atRoot
+#print axioms LeanC.Native.Heap.Pointer.atRoot_all
+#print axioms LeanC.Native.Heap.Pointer.atRoot_map₂
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.root
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.root_inScope
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.unique
+#print axioms LeanC.Native.Heap.Pointer.pathCost_subset
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.exactPath
+#print axioms LeanC.Native.Heap.Pointer.EvalIn.path_bounds
+#print axioms LeanC.Native.Heap.Pointer.Computes.var
+#print axioms LeanC.Native.Heap.Pointer.Computes.add
+#print axioms LeanC.Native.Heap.Pointer.Computes.tern
+#print axioms LeanC.Native.Heap.Pointer.Computes.pointer
+#print axioms LeanC.Native.Heap.Pointer.Computes.define
+#print axioms LeanC.Native.Heap.Pointer.eval_choice
+#print axioms LeanC.Native.Heap.Pointer.choice_costs
+#print axioms LeanC.Native.Heap.Pointer.emit_choice
+#print axioms LeanC.Native.Heap.Pointer.coverage
+#print axioms Examples.NativeOffset.choiceComputes
+#print axioms Examples.NativeOffset.chosenSlot
+#print axioms Examples.NativeOffset.choiceReady
+#print axioms Examples.NativeOffset.choice_refused
+#print axioms Examples.NativeOffset.reversed_undefined
+#print axioms Examples.NativeOffset.TwoSlots.root
+#print axioms Examples.NativeOffset.TwoSlots.ready
+#print axioms Examples.NativeOffset.choiceElement
+#print axioms Examples.NativeOffset.choice_same_read
+#print axioms Examples.NativeOffset.differentSlots
+#print axioms Examples.NativeOffset.differentSlots_code
+#print axioms LeanCPortCheck.repeated_pointer_use
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Flocq.IEEE754.Binary
+open CompCert4Lean.Common.Memory (mem)
+open CompCert4Lean.Common.AST (ident)
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+variable {scope : List Type} {ctx : ScopedDraft scope} {d : ScalarDecl}
+
+/-- A plain read has no integer operands. The direct interface hides
+the mapping to target blocks that the general interface exposes. -/
+theorem direct_pointer_read (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (r : CVarRef (ScopedDraft scope) (CPointerType d.type))
+    (resources : CExpr.ResourceProof ctx (.deref (.var r))) (dst : ident)
+    (fresh : tempId r.toNat ≠ dst) :
+    (certifyHeapReadIn ctx extras r resources dst fresh).code =
+      (Heap.Pointer.var r).readCode dst ∧
+    ∀ (a : Heap.Input d) (le : temp_env) (m : mem), Heap.Matches r a le m ↔
+      ∃ ids, Heap.Pointer.Ready (.var r) (fun _ => none) ids a.ref a.index.toNat le m ∧
+        Heap.Agrees a.heap a.contents ids m := by
+  refine ⟨rfl,fun a le m => ?_⟩
+  constructor
+  · rintro ⟨ids,world,agree,base⟩
+    exact ⟨ids,⟨world,(by intro i k x bad; cases bad),base⟩,agree⟩
+  · rintro ⟨ids,ready,agree⟩
+    exact ⟨ids,ready.world,agree,ready.base⟩
+
+/-- A direct store carries the same block mapping and the integer
+bindings of the value being assigned. The old cell may be unknown. -/
+theorem direct_pointer_store {src dst : IntegerDecl} {I : Type u}
+    {bindings : I → IntegerBindings} {value : I → Int}
+    (extras : Rules ctx.rs) [Supports storeHistory extras ctx.store]
+    (r : CVarRef (ScopedDraft scope) (CPointerType (ScalarDecl.integer dst).type))
+    (rhs : CheckedInteger (ScopedDraft scope) bindings src value)
+    (resources : CExpr.ResourceProof ctx (.deref (.var r)) (storeRhs rhs.term.expr)) :
+    (certifyHeapStoreIn ctx extras r rhs resources).code =
+      (Heap.Pointer.var r).storeCode (lowerInteger rhs.term.tree) ∧
+    ∀ (i : I) (a : Heap.Destination (.integer dst)) (le : temp_env) (m : mem),
+      IntegerMatches (bindings i) le ∧ a.ready r le m ↔
+      Heap.Pointer.Ready (.var r) (bindings i) a.ids a.ref a.index.val le m ∧
+        Heap.Agrees a.heap a.contents a.ids m := by
+  refine ⟨rfl,fun i a le m => ?_⟩
+  constructor
+  · rintro ⟨ints,world,agree,base⟩
+    exact ⟨⟨world,ints,base⟩,agree⟩
+  · rintro ⟨ready,agree⟩
+    exact ⟨ready.ints,ready.world,agree,ready.base⟩
+end LeanCPortCheck
+
+#print axioms LeanCPortCheck.direct_pointer_read
+#print axioms LeanCPortCheck.direct_pointer_store

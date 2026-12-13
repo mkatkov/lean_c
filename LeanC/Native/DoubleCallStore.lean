@@ -63,7 +63,10 @@ def assign (store : h.StoreCall contents one) (ids : I → Blocks)
     tick limits (by
       rintro i xi ge fn cont e le m ⟨ready,agree⟩ tr mid changed ⟨_,same,ints,kept,arg,index⟩
       have world := ready.world.unchanged same
-      have root := (kept _ (List.getElem?_eq_some_iff.mp p.root.declared).1).trans ready.base
+      have root : p.atRoot ((bindings i).inScope scope) (fun r =>
+          PTree.get (tempId r.toNat) mid = some (ptrValue d (ids i (ref i).id) (first i))) :=
+        atRoot_map₂ ready.base (atRoot_all fun r => (List.getElem?_eq_some_iff.mp r.declared).1)
+          (fun _ h lt => (kept _ lt).trans h)
       have ev := (h.base.run i).choose_spec.inScope
       let use := fun base => statement.Sassign
         (loadCode d (addCode d base (.Etempvar (tempId scope.length) (intType s))))

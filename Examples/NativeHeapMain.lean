@@ -89,8 +89,10 @@ variable {left right : CExpr (ScopedDraft slots) (CPointerType element.type)}
 
 /-- Close the generally computed write and read over the same harness. -/
 theorem completeAt (writeAt : Heap.Pointer element left) (readAt : Heap.Pointer element right)
-    (writeRoot : writeAt.root = ptr) (readRoot : readAt.root = ptr)
-    (n : Input) (index : Fin n.val.toNat) {w r : Nat}
+    (n : Input)
+    (writeRoot : writeAt.atRoot (bindings n) = fun P => P ptr)
+    (readRoot : readAt.atRoot (bindings n) = fun P => P ptr)
+    (index : Fin n.val.toNat) {w r : Nat}
     (writePath : Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 writeAt index.val w)
     (readPath : Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 readAt index.val r)
     (xi : ExternalCalls) :
@@ -106,8 +108,8 @@ theorem completeAt (writeAt : Heap.Pointer element left) (readAt : Heap.Pointer 
   have silent := first.silent
   have budget := first.budget
   obtain rfl := first.result
-  refine (runAt (linked n code).1 (linked n code).2 writeAt readAt writeRoot readRoot
-    n index writePath readPath m xi (mainFn n code) (.Kseq finish .Kstop)).thenDo ?_
+  refine (runAt (linked n code).1 (linked n code).2 writeAt readAt n writeRoot readRoot
+    index writePath readPath m xi (mainFn n code) (.Kseq finish .Kstop)).thenDo ?_
   rintro ys last ⟨⟨after, rfl, _⟩, bound, quiet⟩
   apply Total.weaken (pure_steps (after_body n m.nextblock after xi code))
   intro zs t rest
@@ -124,7 +126,7 @@ theorem complete (n : Input) (xi : ExternalCalls) :
       Total xi (envOf n) s fun xs last =>
         final_state last (answer n) ∧ events xs = E0 ∧ Budget s xs last 21 (n.val.toNat * 2 + 8) 0 := by
   let i : Fin n.val.toNat := ⟨0, by omega⟩
-  exact completeAt (.var ptr) (.var ptr) rfl rfl n i
+  exact completeAt (.var ptr) (.var ptr) n rfl rfl i
     (.var (Nat.zero_le _)) (.var (Nat.zero_le _)) xi
 
 theorem all_starts (n : Input) (xi : ExternalCalls) {s : state} (start : initial_state (harness n) s) :

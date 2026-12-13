@@ -1,5 +1,6 @@
 import LeanC.PointerConstruction
-import LeanC.Native.CertifiedPointer
+import LeanC.Native.HeapContents
+import LeanC.Native.BranchResources
 
 namespace LeanC.Native.Heap
 open LeanC.Native.Aggregate LeanC.Native.Resource
@@ -60,6 +61,9 @@ theorem shift_exact {p index : expr} {kind : IntKind}
 
 variable {Γ : Type u} [CContext Γ]
 
+def pointer (r : CVarRef Γ (CPointerType d.type)) : expr :=
+  .Etempvar (tempId r.toNat) (ptrType d)
+
 namespace Pointer
 
 variable {a : CExpr Γ (CPointerType d.type)} {path : Pointer d a}
@@ -68,10 +72,32 @@ variable {a : CExpr Γ (CPointerType d.type)} {path : Pointer d a}
 def emit : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → (expr → statement) → statement
   | _, .var r, use => use (pointer r)
   | _, .add base delta, use => base.emit (fun p => delta.emit (fun v => use (addCode d p v)))
+  | _, .tern guard y n, use => branchCode guard (y.emit use) (n.emit use)
+
+def loadCode (d : ScalarDecl) (p : expr) := expr.Ederef p (scalarExprType d)
+
+def readCode (path : Pointer d a) (dst : ident) : statement :=
+  path.emit (fun p => .Sset dst (loadCode d p))
+
+def addressCode (path : Pointer d a) (dst : ident) : statement := path.emit (.Sset dst)
+
+def storeCode (path : Pointer d a) (rhs : expr) : statement :=
+  path.emit (fun p => .Sassign (loadCode d p) rhs)
+
+/-- With a variable base and an already promoted offset, choosing the
+offset and choosing the shifted pointer share the exact Clight syntax.
+The continuation may form the address, read it, or store through it. -/
+theorem emit_choice {gs gb sz sg} {g : CExpr Γ (CIntType gs gb)}
+    {l r : CExpr Γ (CIntType sz sg)} (slot : CVarRef Γ (CPointerType d.type))
+    (guard : Control g) (yes : Control l) (no : Control r)
+    (wide : promoteInt (.ofCType sz sg) = .ofCType sz sg) (use : expr → statement) :
+    emit (.tern guard (.add (.var slot) yes) (.add (.var slot) no)) use =
+      emit (.add (.var slot) (.tern guard yes no wide)) use := rfl
 
 def testsBound : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → Nat
   | _, .var _ => 0
   | _, .add base delta => base.testsBound + maxTests delta
+  | _, .tern guard y n => maxTests guard + 1 + max y.testsBound n.testsBound
 
 theorem EvalIn.bounds (ev : EvalIn bindings count start path pos tests) :
     start ≤ count ∧ pos ≤ count ∧ tests ≤ path.testsBound := by
@@ -79,10 +105,16 @@ theorem EvalIn.bounds (ev : EvalIn bindings count start path pos tests) :
   | var h => exact ⟨h,h,Nat.le_refl _⟩
   | add _ right _ inside ih =>
     exact ⟨ih.1,inside,Nat.add_le_add ih.2.2 (maxTests_sound right)⟩
+  | yes test _ _ ih =>
+    exact ⟨ih.1,ih.2.1,Nat.add_le_add (Nat.succ_le_succ (maxTests_sound test))
+      (Nat.le_trans ih.2.2 (Nat.le_max_left _ _))⟩
+  | no test _ ih =>
+    exact ⟨ih.1,ih.2.1,Nat.add_le_add (Nat.succ_le_succ (maxTests_sound test))
+      (Nat.le_trans ih.2.2 (Nat.le_max_right _ _))⟩
 
 theorem selected (ev : EvalIn bindings count start path pos tests)
     (ints : IntegerMatches bindings le)
-    (base : PTree.get (tempId path.root.toNat) le = some (ptrValue d b start))
+    (base : path.atRoot bindings (fun r => PTree.get (tempId r.toNat) le = some (ptrValue d b start)))
     (use : expr → statement) (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont)
     (e : env) (m : mem) :
     ∃ p, typeof p = ptrType d ∧ ExactValue ge e le m p (ptrValue d b pos) ∧
@@ -94,6 +126,16 @@ theorem selected (ev : EvalIn bindings count start path pos tests)
     obtain ⟨v, ty, arg, second⟩ := Control.selected right ints
       (fun v => use (addCode d p v)) xi ge fn k e m
     exact ⟨_, rfl, shift_exact ptr pty arg ty right.range shift, Control.join first second⟩
+  | @yes _ _ _ _ _ guard y n _ _ _ _ test nz _ ih =>
+    have step := branch_steps test ints (y.emit use) (n.emit use) xi ge fn k e m
+    rw [ite_eq_left nz] at step
+    obtain ⟨p,ty,ptr,rest⟩ := ih (base.1 (test.takesYes nz)) use
+    exact ⟨p,ty,ptr,Control.join step rest⟩
+  | @no _ _ _ _ _ guard y n _ _ _ test _ ih =>
+    have step := branch_steps test ints (y.emit use) (n.emit use) xi ge fn k e m
+    rw [ite_eq_right (by simp)] at step
+    obtain ⟨p,ty,ptr,rest⟩ := ih (base.2 test.takesNo) use
+    exact ⟨p,ty,ptr,Control.join step rest⟩
 
 end Pointer
 end LeanC.Native.Heap

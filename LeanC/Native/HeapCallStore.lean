@@ -62,7 +62,7 @@ theorem Ready.unchanged {d : ScalarDecl}
     Ready p (b.inScope scope) ids ref start mid after where
   world := ready.world.unchanged same
   ints j t z found := (kept _ (b.fresh scope j t z found)).trans (ready.ints j t z found)
-  base := (kept _ (freshResult p b).1).trans ready.base
+  base := atRoot_map₂ ready.base (freshResult p b).1 (fun _ h ne => (kept _ ne).trans h)
 
 def callLayouts : program := ⟨[],[],tempId 0,[],PTree.empty _,rfl⟩
 

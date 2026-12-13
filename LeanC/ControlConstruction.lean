@@ -277,6 +277,34 @@ open CExpr (Usage)
 variable {scope : List Type} {sz sg} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
     {p : Control a} {b : IntegerBindings} {x : Int} {n : Nat}
 
+/-- The selected arm determines the source charge independently of
+whether its result is an integer, a floating value or a pointer. -/
+theorem EvalIn.exactYes (test : EvalIn b p x n) (nz : x ≠ 0)
+    {yes no : Nat → Usage}
+    (guard : ∃ w, ∀ size, p.pathCost b size = Usage.exactCost w 0)
+    (arm : ∃ u, ∀ size, yes size = Usage.exactCost u 0) :
+    ∃ work, ∀ size, (p.pathCost b size).seq
+      ((whenTaken b p true (yes size)).branch (whenTaken b p false (no size))) =
+        Usage.exactCost work 0 := by
+  obtain ⟨w,h⟩ := guard
+  obtain ⟨u,f⟩ := arm
+  refine ⟨w+(u+1),fun size => ?_⟩
+  erw [Usage.branch,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
+    Usage.seq_exact,Usage.seq_exact] <;> rfl
+
+theorem EvalIn.exactNo (test : EvalIn b p 0 n)
+    {yes no : Nat → Usage}
+    (guard : ∃ w, ∀ size, p.pathCost b size = Usage.exactCost w 0)
+    (arm : ∃ u, ∀ size, no size = Usage.exactCost u 0) :
+    ∃ work, ∀ size, (p.pathCost b size).seq
+      ((whenTaken b p true (yes size)).branch (whenTaken b p false (no size))) =
+        Usage.exactCost work 0 := by
+  obtain ⟨w,h⟩ := guard
+  obtain ⟨u,f⟩ := arm
+  refine ⟨w+(u+1),fun size => ?_⟩
+  erw [Usage.branch,test.choice true,ite_eq_right (by decide),h,f,Usage.unit,
+    Usage.seq_exact,Usage.seq_exact] <;> rfl
+
 /-- For a fixed input, every permitted source path has the same work and
 zero scratch cells. Its charge may differ from the worst case. -/
 theorem EvalIn.exactPath (run : EvalIn b p x n) :
@@ -289,17 +317,9 @@ theorem EvalIn.exactPath (run : EvalIn b p x n) :
     refine ⟨w+1,fun size => ?_⟩
     erw [Control.pathCost,h,Usage.unit,Usage.seq_exact] <;> rfl
   | yes test nz _ guard arm =>
-    obtain ⟨w,h⟩ := guard
-    obtain ⟨u,f⟩ := arm
-    refine ⟨w+(u+1),fun size => ?_⟩
-    erw [Control.pathCost,Usage.branch,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
-      Usage.seq_exact,Usage.seq_exact] <;> rfl
+    exact test.exactYes nz guard arm
   | no test _ guard arm =>
-    obtain ⟨w,h⟩ := guard
-    obtain ⟨u,f⟩ := arm
-    refine ⟨w+(u+1),fun size => ?_⟩
-    erw [Control.pathCost,Usage.branch,test.choice true,ite_eq_right (by decide),h,f,Usage.unit,
-      Usage.seq_exact,Usage.seq_exact] <;> rfl
+    exact test.exactNo guard arm
   | andSkip test guard =>
     obtain ⟨w,h⟩ := guard
     refine ⟨w+0+1,fun size => ?_⟩

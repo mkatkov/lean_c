@@ -118,7 +118,7 @@ def certifyHeapStoreIn {scope : List Type} {src dst : IntegerDecl}
         Heap.Agrees a.heap (Heap.write a.contents a.ref a.index z) a.ids after ∧
         Heap.Matches r (a.written z (convert_range _ _)) le' after) := by
   have arg := integer_lowering rhs
-  refine ⟨resources.transfer rfl, .Sassign (Heap.deref r) (lowerInteger rhs.term.tree), oneStepCosts,
+  refine ⟨resources.transfer rfl, (Heap.Pointer.var r).storeCode (lowerInteger rhs.term.tree), oneStepCosts,
     ⟨_, _, Heap.correct r, arg, rfl⟩, ?_⟩
   rintro ⟨i,a⟩ xi ge fn k e le m ⟨env,ready⟩
   obtain ⟨range, _, run⟩ := arg.evaluate i

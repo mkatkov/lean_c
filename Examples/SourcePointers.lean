@@ -82,35 +82,44 @@ theorem write_source (n : Input) :
   · have pos : 2 ≤ n.val := by omega
     exact .add (past_source n) (.yes test h (.checked minusTwo n)) (by omega) (by omega)
 
+/-- Choose the pointer instead of the offset. For a singleton, the
+first arm would move before the allocation. It needs a proof only
+on the inputs with at least two elements. -/
+abbrev choice :=
+  let positive := Heap.Pointer.Computes.add
+    (Heap.Pointer.Computes.var (d := element) ptr (start := fun _ => 0)
+      (count := fun i : {n : Input // n.val - 1 ≠ 0} => i.val.val.toNat) (fun _ => Nat.zero_le _))
+    ((Control.Computes.integer before).atInputs Subtype.val) (fun i => by
+      have := i.val.property
+      have := i.property
+      omega)
+  let singleton := Heap.Pointer.Computes.add
+    (Heap.Pointer.Computes.var (d := element) ptr (start := fun _ => 0)
+      (count := fun i : {n : Input // n.val - 1 = 0} => i.val.val.toNat) (fun _ => Nat.zero_le _))
+    ((Control.Computes.integer zero).atInputs Subtype.val) (fun _ => by omega)
+  Heap.Pointer.Computes.tern (count := fun n => n.val.toNat) (start := fun _ => 0)
+    (Control.Computes.integer previous) positive singleton
+
+def chooseAt := choice.pointer
+
+theorem choiceComputes : Heap.Pointer.Computes chooseAt bindings
+    (fun n => n.val.toNat) (fun _ => 0) (fun n => (index n).val) (fun _ => 1) := by
+  intro n
+  have run := choice n
+  by_cases one : n.val - 1 = 0
+  · have eq : (n.val-2).toNat = 0 := by omega
+    simpa [one,eq,index,chooseAt,Heap.Pointer.Computes.pointer] using run
+  · simpa [one,index,chooseAt,Heap.Pointer.Computes.pointer] using run
+
 theorem read_source (n : Input) :
-    Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 readAt (index n).val 1 := by
-  have test := Control.EvalIn.checked previous n
-  simp only [index]
-  by_cases h : n.val - 1 = 0
-  · rw [h] at test
-    exact .add (.var (Nat.zero_le _)) (.no test (.checked zero n)) (by omega) (by omega)
-  · have pos : 2 ≤ n.val := by omega
-    exact .add (.var (Nat.zero_le _)) (.yes test h (.checked before n)) (by omega) (by omega)
-
-private def integerResult {sz sg} {a : CExpr (ScopedDraft slots) (CIntType sz sg)}
-    (p : Control a) (n : Input) (x : Int) : Prop :=
-  match sz, sg, a, p with
-  | _, _, _, @Control.integer _ _ kind t => intMeaning (bindings n) t.tree = some x
-  | _, _, _, _ => True
-
-private theorem result_eq {sz sg} {a : CExpr (ScopedDraft slots) (CIntType sz sg)}
-    {p : Control a} {n : Input} {x : Int} {t : Nat} (run : Control.EvalIn (bindings n) p x t) :
-    integerResult p n x := by
-  cases run with
-  | integer h => exact h.correct
-  | _ => trivial
+    Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 readAt (index n).val 1 :=
+  (Heap.Pointer.eval_choice rfl).mp (choiceComputes n)
 
 theorem too_low (n : Input) (t : Nat) :
     ¬ ∃ j, Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 (base.add (.integer minusOne.term)) j t := by
   intro bad
   obtain ⟨_,x,arg,lo,_⟩ := Heap.Pointer.add_domain.mp bad
-  have result : intMeaning (bindings n) minusOne.term.tree = some x := result_eq arg
-  have eq : x = -1 := Option.some.inj (result.symm.trans (minusOne.evaluates n).correct)
+  have eq : x = -1 := (arg.unique (.checked minusOne n)).1
   omega
 
 instance : Nonempty Input := ⟨⟨1,by decide⟩⟩
@@ -152,6 +161,40 @@ theorem readReady : Heap.Pointer.PreparedRead limits readAt bindings (fun _ => 0
     exact ⟨_,read_source i⟩
   · exact fun i => (storeReady.written i).1
 
+theorem chosenSlot (n : Input) : chooseAt.atRoot (bindings n) = fun P => P ptr := by
+  funext P
+  have test := Control.EvalIn.checked previous n
+  by_cases h : n.val - 1 = 0 <;>
+    simp [chooseAt,Heap.Pointer.Computes.pointer,Heap.Pointer.atRoot,test.takes_iff,h]
+
+theorem choiceReady : Heap.Pointer.PreparedRead limits chooseAt bindings (fun _ => 0) stored := by
+  apply chooseAt.prepareReadConstant
+  · simp only [stored,Int.toNat_natCast]
+    exact choiceComputes.define handle (fun i => by rw [chosenSlot]; rfl)
+  · exact fun i => (storeReady.written i).1
+
+theorem choice_refused :
+    ¬ Heap.Pointer.PreparedRead (limits.requiring (fun work _ => ∀ n, work.val n ≤ 7))
+      chooseAt bindings (fun _ => 0) stored := by
+  intro h
+  exact (by decide : ¬ 8 ≤ 7) (h.resources.accepted.2 0)
+
+/-- A singleton skips the bad displacement. Reversing the arms
+would evaluate it and cannot produce a defined pointer. -/
+theorem reversed_undefined (t j : Nat) :
+    let one : Input := ⟨1,by decide⟩
+    ¬ Heap.Pointer.EvalIn (bindings one) 1 0
+      (.tern (.integer previous.term) (base.add (.integer zero.term))
+        (base.add (.integer before.term))) j t := by
+  intro one bad
+  have guard := Control.EvalIn.checked previous one
+  cases bad with
+  | yes test nz _ => exact nz (test.unique guard).1
+  | no _ arm =>
+    obtain ⟨_,x,arg,lo,_⟩ := Heap.Pointer.add_domain.mp ⟨_,arm⟩
+    have eq : x = -1 := (arg.unique (.checked before one)).1
+    omega
+
 def two : Input := ⟨2,by decide⟩
 
 /-- An in-range read alone cannot justify all the claims about a heap.
@@ -169,5 +212,42 @@ theorem invalidOther_rejected :
     have bad : InRange .u16 65536 :=
       valid (handle two) ⟨1,by decide⟩ (show invalidOther _ 1 = some 65536 from rfl)
     exact (by decide : ¬ InRange .u16 65536) bad
+
+namespace TwoSlots
+/-- Both pointer slots are declared. Only the selected one needs
+an initialized cell. The two inputs have different live extents. -/
+abbrev scope := [CInt64Type, CPointerType element.type, CPointerType element.type]
+def left : CVarRef (ScopedDraft scope) (CPointerType element.type) := ⟨1,rfl⟩
+def right : CVarRef (ScopedDraft scope) (CPointerType element.type) := ⟨2,rfl⟩
+def env (flag : Bool) : IntegerBindings := fun i =>
+  if i = 0 then some (.s64,if flag then 1 else 0) else none
+def test : CheckedInteger (ScopedDraft scope) env (.fixed .s64) (fun b => if b then 1 else 0) :=
+  .temp _ ⟨0,rfl⟩ (fun _ => rfl) (fun b => by cases b <;> decide)
+def selected := Heap.Pointer.tern (.integer test.term)
+  (.var (d := element) left) (.var right)
+def cell (flag : Bool) := stored (if flag then two else ⟨1,by decide⟩)
+
+theorem root (flag : Bool) :
+    selected.atRoot (env flag) = fun P => P (if flag then left else right) := by
+  funext P
+  have h := Control.EvalIn.checked test flag
+  cases flag <;> simp [selected,Heap.Pointer.atRoot,h.takes_iff]
+
+theorem ready :
+    Heap.Pointer.PreparedRead (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) selected env (fun _ => 0) cell := by
+  apply selected.prepareReadConstant
+  · refine selected.defineAt (fun i => (cell i).ref) ?_ ?_
+    · intro flag
+      have h := Control.EvalIn.checked test flag
+      cases flag
+      · exact ⟨_,.no h (.var (Nat.zero_le _))⟩
+      · exact ⟨_,.yes h (by decide) (.var (Nat.zero_le _))⟩
+    · intro flag
+      rw [root]
+      cases flag <;> rfl
+  · exact fun flag => (storeReady.written (if flag then two else ⟨1,by decide⟩)).1
+
+end TwoSlots
 
 end Examples.NativeOffset

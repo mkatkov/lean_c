@@ -27,23 +27,23 @@ variable {Γ : Type u} [CContext Γ] {d : ScalarDecl} {a : CExpr Γ (CPointerTyp
     {start pos tests : Nat} {ge : genv} {e : env} {le : temp_env} {m : mem}
     {dst : ident}
 
-/-- Only the root pointer and the integer input slots are given. The
+/-- Only the selected root pointer and the integer input slots are given. The
 target must compute every other address from the original operands. -/
 structure Ready (path : Pointer d a) (bindings : IntegerBindings) (ids : Blocks)
     (ref : CDynamicMemoryBlock h ⟨d,count⟩) (start : Nat) (le : temp_env) (m : mem) : Prop where
   world : Realizes h ids m
   ints : IntegerMatches bindings le
-  base : PTree.get (tempId path.root.toNat) le = some (ptrValue d (ids ref.id) start)
+  base : path.atRoot bindings (fun r => PTree.get (tempId r.toNat) le = some (ptrValue d (ids ref.id) start))
 
 def Fresh (path : Pointer d a) (dst : ident) (bindings : IntegerBindings) :=
-  tempId path.root.toNat ≠ dst ∧ Control.FreshFor dst bindings
+  path.atRoot bindings (fun r => tempId r.toNat ≠ dst) ∧ Control.FreshFor dst bindings
 
 theorem Ready.keep (ready : Ready path bindings ids ref start le m)
     (fresh : path.Fresh dst bindings) (out : val) :
     Ready path bindings ids ref start (PTree.set dst out le) m where
   world := ready.world
   ints i kind x found := (PTree.gso out le (fresh.2 i kind x found)).trans (ready.ints i kind x found)
-  base := (PTree.gso out le fresh.1).trans ready.base
+  base := atRoot_map₂ ready.base fresh.1 (fun _ h ne => (PTree.gso out le ne).trans h)
 
 /-- Exact address, unsigned byte offset and permission boundary. The
 one-past case is a legal computed value, with neither a load nor a store. -/
@@ -74,16 +74,6 @@ theorem Address.ofBound (world : Realizes h ids m) (bound : pos ≤ count.toNat)
 theorem address (ev : EvalIn bindings count.toNat start path pos tests)
     (ready : Ready path bindings ids ref start le m) : Address ids ref pos m :=
   .ofBound ready.world ev.bounds.2.1
-
-def loadCode (d : ScalarDecl) (p : expr) := expr.Ederef p (scalarExprType d)
-
-def readCode (path : Pointer d a) (dst : ident) : statement :=
-  path.emit (fun p => .Sset dst (loadCode d p))
-
-def addressCode (path : Pointer d a) (dst : ident) : statement := path.emit (.Sset dst)
-
-def storeCode (path : Pointer d a) (rhs : expr) : statement :=
-  path.emit (fun p => .Sassign (loadCode d p) rhs)
 
 theorem form (ev : EvalIn bindings count.toNat start path pos tests)
     (ready : Ready path bindings ids ref start le m) (dst : ident) (xi : ExternalCalls)

@@ -283,16 +283,8 @@ theorem Evaluates.exactPath (run : tree.Evaluates b v) :
   induction run with
   | @scalar t => exact ⟨_,fun size => t.scalarCost.exact size⟩
   | yes test nz _ arm =>
-    obtain ⟨w,h⟩ := test.exactPath
-    obtain ⟨u,f⟩ := arm
-    refine ⟨w+(u+1),fun size => ?_⟩
-    erw [pathCost,Usage.branch,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
-      Usage.seq_exact,Usage.seq_exact] <;> rfl
+    exact test.exactYes nz test.exactPath arm
   | no test _ arm =>
-    obtain ⟨w,h⟩ := test.exactPath
-    obtain ⟨u,f⟩ := arm
-    refine ⟨w+(u+1),fun size => ?_⟩
-    erw [pathCost,Usage.branch,test.choice true,ite_eq_right (by decide),h,f,Usage.unit,
-      Usage.seq_exact,Usage.seq_exact] <;> rfl
+    exact test.exactNo test.exactPath arm
 
 end LeanC.FloatControl

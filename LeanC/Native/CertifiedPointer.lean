@@ -1,5 +1,4 @@
-import LeanC.Native.HeapContents
-import LeanC.Native.CertifiedExpression
+import LeanC.Native.PointerOffset
 
 namespace LeanC.Native.Heap
 open LeanC.Native.Aggregate
@@ -21,13 +20,10 @@ open CompCert4Lean.Common.Events (E0)
 
 variable {Γ : Type u} [CContext Γ] {d : ScalarDecl}
 
-def pointer (r : CVarRef Γ (CPointerType d.type)) : expr :=
-  .Etempvar (tempId r.toNat) (.Tpointer (scalarExprType d) noattr)
-
-def deref (r : CVarRef Γ (CPointerType d.type)) : expr := .Ederef (pointer r) (scalarExprType d)
+def deref (r : CVarRef Γ (CPointerType d.type)) : expr := Pointer.loadCode d (pointer r)
 
 def Input.address (a : Input d) (ids : Blocks) :=
-  val.Vptr (ids a.ref.id) (sizeWord (offset d a.index.toNat))
+  ptrValue d (ids a.ref.id) a.index.toNat
 
 def Matches (r : CVarRef Γ (CPointerType d.type)) (a : Input d) (le : temp_env) (m : mem) : Prop :=
   ∃ ids, Realizes a.heap ids m ∧ Agrees a.heap a.contents ids m ∧
@@ -81,7 +77,7 @@ def certifyHeapReadIn {scope : List Type} {d : ScalarDecl}
         le' = PTree.set dst (scalarDatum d.kind a.value) le ∧
         (PTree.get dst le').bind (readBack d.kind) = some a.value) := by
   have cert := Heap.correct r
-  refine ⟨resources.transfer rfl, .Sset dst (Heap.deref r), pureCosts, ⟨_,cert,rfl⟩, ?_⟩
+  refine ⟨resources.transfer rfl, (Heap.Pointer.var r).readCode dst, pureCosts, ⟨_,cert,rfl⟩, ?_⟩
   intro a xi ge fn k e le m ready
   obtain ⟨_, _, read, observed⟩ := cert.evaluate a ready ge e
   apply Total.weaken (include_context (ctx := ctx) (extras := extras)

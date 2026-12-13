@@ -87,8 +87,10 @@ theorem runAt {ge : genv} {e : env}
     (malloc : Linked ge e (tempId 3) .EF_malloc [intType .u64] Heap.voidPtr)
     (free : Linked ge e (tempId 4) .EF_free [Heap.voidPtr] .Tvoid)
     (writeAt : Heap.Pointer element left) (readAt : Heap.Pointer element right)
-    (writeRoot : writeAt.root = ptr) (readRoot : readAt.root = ptr)
-    (n : Input) (index : Fin n.val.toNat) {w r : Nat}
+    (n : Input)
+    (writeRoot : writeAt.atRoot (bindings n) = fun P => P ptr)
+    (readRoot : readAt.atRoot (bindings n) = fun P => P ptr)
+    (index : Fin n.val.toNat) {w r : Nat}
     (writePath : Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 writeAt index.val w)
     (readPath : Heap.Pointer.EvalIn (bindings n) n.val.toNat 0 readAt index.val r)
     (m : mem) xi fn k :
@@ -144,15 +146,15 @@ theorem runAt {ge : genv} {e : env}
     have init : IntegerMatches (bindings n)
         (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n)) :=
       matched n _ ((PTree.gso _ _ (show tempId 0 ≠ tempId 1 by decide)).trans (PTree.gss _ _ _))
-    have base : PTree.get (tempId writeAt.root.toNat)
+    have base : writeAt.atRoot (bindings n) (fun r => PTree.get (tempId r.toNat)
         (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n)) =
-        some (Heap.ptrValue element (mapped ref.id) 0) := by
+        some (Heap.ptrValue element (mapped ref.id) 0)) := by
       rw [writeRoot]; exact PTree.gss _ _ _
     apply Executes.seq (tick n) (assign.execute () xi ge fn _ e _ acquired
       ⟨⟨world,init,base⟩,agree⟩)
     rintro _ le₂ changed ⟨rfl,rfl,stored,still,updated,_⟩
     have kept := still.world
-    rw [writeRoot, ← readRoot] at base
+    rw [writeRoot.trans readRoot.symm] at base
     apply Executes.seq (tick n) (reload.execute ((),mapped) xi ge fn _ e _ changed
       ⟨⟨kept,init,base⟩,updated⟩)
     rintro _ le₃ same ⟨rfl,rfl,rfl,_⟩
@@ -190,7 +192,7 @@ theorem run {ge : genv} {e : env}
       (∃ after, last = .State fn .Sskip k e (finalTemps n m.nextblock) after ∧ Heap.Dead after m.nextblock) ∧
       Budget start xs last 14 (n.val.toNat * 2 + 8) 0 ∧ (events xs).length = 0 := by
   let i : Fin n.val.toNat := ⟨0, by omega⟩
-  exact runAt malloc free (.var ptr) (.var ptr) rfl rfl n i
+  exact runAt malloc free (.var ptr) (.var ptr) n rfl rfl i
     (.var (Nat.zero_le _)) (.var (Nat.zero_le _)) m xi fn k
 
 end Examples.NativeHeap

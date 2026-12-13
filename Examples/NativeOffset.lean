@@ -27,7 +27,7 @@ theorem form_past (n : Input) {h : CHeap Heap.scalarTarget} {ids : Heap.Blocks}
   intro start out
   have fresh : past.Fresh (tempId 6) (bindings n) := by
     constructor
-    · decide
+    · exact (by decide : tempId 1 ≠ tempId 6)
     intro i kind x found
     unfold bindings at found
     split at found
@@ -48,6 +48,19 @@ def endPointer := (pastReady.covered size .nil).deliver
 def writeElement := (storeReady.covered size .nil).deliver
 def readElement := (readReady.covered size .nil).deliver
 
+def choiceElement := (choiceReady.covered size .nil).deliver
+def differentSlots := (TwoSlots.ready.covered (fun _ => 0) .nil).deliver
+
+/-- The same continuation produces the same statement for both
+constructions. No equivalence of arbitrary resource models is assumed. -/
+theorem choice_same_read : choiceElement.val = readElement.val :=
+  Heap.Pointer.emit_choice (d := element) ptr (.integer previous.term)
+    (.integer before.term) (.integer zero.term) rfl
+    (fun p => .Sset (tempId slots.length) (Heap.Pointer.loadCode element p))
+
+theorem differentSlots_code :
+    differentSlots.val = TwoSlots.selected.readCode (tempId TwoSlots.scope.length) := rfl
+
 /-- The independently delivered statements are the ones in the whole program. -/
 theorem delivered_body :
     code = .Ssequence allocate (.Ssequence writeElement.val
@@ -61,7 +74,7 @@ theorem complete (n : Input) (xi : ExternalCalls) :
       Total xi (envOf n code) s fun xs last =>
         final_state last (answer n) ∧ events xs = E0 ∧
         Budget s xs last 23 (n.val.toNat * 2 + 8) 0 :=
-  completeAt writeAt readAt rfl rfl n (index n) (write_source n) (read_source n) xi
+  completeAt writeAt chooseAt n rfl (chosenSlot n) (index n) (write_source n) (choiceComputes n) xi
 
 theorem execution (n : Input) :
     ∃ s last steps, initial_state (harness n code) s ∧

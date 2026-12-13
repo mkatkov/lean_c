@@ -20,8 +20,8 @@ variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u} {d : ScalarD
 
 theorem freshResult (p : Pointer d ptr) (b : IntegerBindings) :
     Fresh p (tempId scope.length) (b.inScope scope) := by
-  obtain ⟨lt,_⟩ := List.getElem?_eq_some_iff.mp p.root.declared
-  exact ⟨fun eq => Nat.ne_of_lt lt (tempId_injective eq),b.fresh scope⟩
+  refine ⟨atRoot_all fun r eq => ?_,b.fresh scope⟩
+  exact Nat.ne_of_lt (List.getElem?_eq_some_iff.mp r.declared).1 (tempId_injective eq)
 
 /-- The assignment slot is chosen from the scope. The root pointer is
 installed alongside the finite integer bindings, preserving every one. -/
@@ -30,12 +30,16 @@ theorem Defined.ready (h : Defined p env ref first atPos) (i : I)
     ∃ le, Ready p ((env i).inScope scope) ids (ref i) (first i) le m := by
   let v := ptrValue d (ids (ref i).id) (first i)
   let ints := (env i).temps scope.length
-  refine ⟨PTree.set (tempId p.root.toNat) v ints,world,?_,PTree.gss _ _ _⟩
+  obtain ⟨_,run⟩ := h.run i
+  obtain ⟨r,root⟩ := run.inScope.root
+  have separate : env i r.toNat = none :=
+    (root _).mp ((run.root_inScope _).mpr (h.separate i))
+  refine ⟨PTree.set (tempId r.toNat) v ints,world,?_,(root _).mpr (PTree.gss _ _ _)⟩
   intro j kind z found
-  have apart : tempId j ≠ tempId p.root.toNat := by
+  have apart : tempId j ≠ tempId r.toNat := by
     intro eq
     have some := (IntegerBindings.inScope_slot found).2
-    rw [tempId_injective eq,h.separate] at some
+    rw [tempId_injective eq,separate] at some
     contradiction
   exact (PTree.gso v ints apart).trans ((env i).initialized scope _ _ _ found)
 
@@ -89,6 +93,58 @@ theorem PreparedRead.covered (h : PreparedRead ctx p env first input)
     (contents_iff (Genv.to_senv witnessGlobals.genv_genv) initial).mp (h.valid i)
   obtain ⟨le,ready⟩ := h.defined.ready i world
   exact ⟨Main.noProviders,witnessGlobals,empty_env,le,m,ready,agree⟩
+
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+
+/-- Exactly the admitted source paths have covered delivery. The same
+statement works for every input, including different selected slots,
+allocation generations and one-past addresses. -/
+theorem coverage (ctx : ScopedDraft scope) (ptr : CExpr (ScopedDraft scope) (CPointerType d.type))
+    (env : I → IntegerBindings) (ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩)
+    (first atPos : I → Nat) :
+    (∃ (p : Pointer d ptr) (h : Prepared ctx p env ref first atPos) (code : statement),
+      (∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] (initial : mem),
+        ∃ w : ((h.assign size extras).atInputs (fun i => (i,frameBlock initial.nextblock))).Covered,
+          w.deliver.val = code) ∧
+      ∀ i, ∃ r n work,
+        (∀ P, p.atRoot (env i) P ↔ P r) ∧
+        (∀ j t, EvalIn (env i) (len i).toNat (first i) p j t ↔ j = atPos i ∧ t = n) ∧
+        (∀ size, p.pathCost (env i) size = CExpr.Usage.exactCost work 0 ∧ work ≤ exprTimeFn ptr size) ∧
+        ∀ {ids le m}, Ready p ((env i).inScope scope) ids (ref i) (first i) le m →
+          Address ids (ref i) (atPos i) m ∧
+          ∀ (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont)
+              (e : CompCert4Lean.Cfrontend.Clight.env),
+            let dst := tempId scope.length
+            let v := ptrValue d (ids (ref i).id) (atPos i)
+            let s := state.State fn code k e le m
+            (∃ a, typeof a = ptrType d ∧ ExactValue ge e le m a v ∧
+              Silent xi ge n s (.State fn (.Sset dst a) k e le m)) ∧
+            Silent xi ge (n+1) s (.State fn .Sskip k e (PTree.set dst v le) m)) ↔
+    Nonempty I ∧ ctx.admits ptr ∧ ∃ p : Pointer d ptr, ∀ i,
+      p.atRoot (env i) (fun r => env i r.toNat = none) ∧
+        ∃ n, EvalIn (env i) (len i).toNat (first i) p (atPos i) n := by
+  constructor
+  · rintro ⟨p,h,_⟩
+    exact ⟨h.defined.domain,h.resources.admission,p,fun i => ⟨h.defined.separate i,h.defined.run i⟩⟩
+  · rintro ⟨domain,ok,p,run⟩
+    have h : Prepared ctx p env ref first atPos :=
+      ⟨⟨domain,fun i => (run i).1,fun i => (run i).2⟩,.ofAdmission ok⟩
+    refine ⟨p,h,p.addressCode (tempId scope.length),fun size extras _ initial =>
+      ⟨h.covered size extras initial,rfl⟩,?_⟩
+    intro i
+    obtain ⟨n,ev⟩ := (run i).2
+    obtain ⟨r,root⟩ := ev.root
+    obtain ⟨work,path⟩ := ev.exactPath
+    refine ⟨r,n,work,root,?_,?_,?_⟩
+    · intro j t
+      exact ⟨fun other => other.unique ev,by rintro ⟨rfl,rfl⟩; exact ev⟩
+    · intro size
+      have here : p.pathCost (env i) size work 0 := by rw [path]; exact ⟨rfl,rfl⟩
+      exact ⟨path size,((ptr.usage_fits size).2 (p.pathCost_subset _ _ here)).1⟩
+    · intro ids le m ready
+      refine ⟨address ev.inScope ready,fun xi ge fn k e => ?_⟩
+      exact ⟨selected ev.inScope ready.ints ready.base _ xi ge fn k e m,
+        (form ev.inScope ready _ xi ge fn k e).2⟩
 
 variable {src dst : IntegerDecl} {z : I → Int}
     {dest : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer dst).type)}
