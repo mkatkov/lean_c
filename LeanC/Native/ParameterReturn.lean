@@ -16,6 +16,23 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
+/-- Bind the exact representation read from a scalar object. -/
+theorem Binding.storage_datum (id : ident) (d : ScalarDecl) (z : Int) (range : scalarRange d.kind z) :
+    (Binding.input id d (d.fromStorage z range)).datum = scalarDatum d.kind z := by
+  cases d with
+  | integer => rfl
+  | floating fmt =>
+    change floatValue fmt (BitVec.ofInt fmt.width ((BitVec.ofInt fmt.width z).toNat : Int)) = _
+    rw [BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq]
+    rfl
+
+/-- Computed arguments use the same parameter binding as a stored
+argument of the same type and representation. -/
+theorem Binding.argument_datum (id : ident) (d : ScalarDecl) (x : d.Value) :
+    (Binding.input id d (d.asInput x)).datum = scalarDatum d.kind (d.stored x) := by
+  have rep : d.asInput x = d.fromStorage (d.stored x) (d.stored_range x) := by cases d <;> rfl
+  rw [rep, Binding.storage_datum]
+
 variable {g : genv} {e : env} {ps : List Binding} {initial m next after : mem}
 
 private theorem alloc_unique {vars e₀ e' m'} (a : alloc_variables g e₀ initial vars e m)

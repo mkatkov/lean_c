@@ -290,7 +290,8 @@ namespace Examples.WriteThrough
 open Examples.NativeHeap Examples.NativeOffset
 
 abbrev scope := [CFunctionType (Heap.WriteThrough.params element) false element.type,
-  CPointerType element.type,element.type]
+  CPointerType element.type,element.type,
+  CFunctionType (ScalarDecl.parameters [element,element]) false (ScalarDecl.floating .binary32).type]
 
 def fn : Heap.WriteThrough.FunctionRef scope element := ⟨0,rfl⟩
 def pointer : CVarRef (ScopedDraft scope) (CPointerType element.type) := ⟨1,rfl⟩
@@ -357,5 +358,47 @@ theorem underpriced (limit : Nat) :
     ¬ Writes ((cap 10 2).limiting leafCounts countLaw ⟨limit⟩) := by
   intro h
   exact (by decide : ¬ 2 ≤ 0) h.accounted.2
+
+abbrev Pair := ScalarDecl.Arguments [element,element]
+
+/-- The consumer is defined for all U16 pairs. The caller chooses the
+particular pair supplied by the write and the subsequent read. -/
+def sum :=
+  let saved := CheckedScalarExpr.parameter (ds := [element,element]) (I := Pair) id 0
+  let read := CheckedScalarExpr.parameter (ds := [element,element]) (I := Pair) id 1
+  (saved.toFloat .binary32).floatArithmetic .sumOp (read.toFloat .binary32)
+
+def ref : Heap.WriteThrough.Consumer scope element (.floating .binary32) := ⟨3,rfl⟩
+
+theorem applied : ready.Applied sum ref ready.inputs :=
+  ready.consumeConstant sum ref ready.inputs
+
+abbrev Nested (ctx : ScopedDraft scope) := ∃ h : Writes ctx, h.Applied sum ref ready.inputs
+
+theorem nested_iff (work cells : Nat) :
+    Nested (cap work cells) ↔ 21 ≤ work ∧ 2 ≤ cells :=
+  applied.fits_iff work cells
+
+theorem insufficient : ¬ Nested (cap 20 2) ∧ ¬ Nested (cap 21 1) :=
+  ⟨fun h => (by decide : ¬ 21 ≤ 20) ((nested_iff 20 2).mp h).1,
+   fun h => (by decide : ¬ 2 ≤ 1) ((nested_iff 21 1).mp h).2⟩
+
+/-- Count the one store, two returns and two dispatches. The resource
+model gives arithmetic and conversions zero weight. -/
+theorem observations_iff (limit : Nat) :
+    Nested ((CExpr.constantLimits scope).limiting (applied.prices leafCounts) countLaw ⟨limit⟩) ↔
+      5 ≤ limit := by
+  refine (applied.limiting_iff leafCounts countLaw ⟨limit⟩).trans ?_
+  have writer : 3 ≤ 5 := by decide
+  exact ⟨fun h => h.2.2.2.2.2,fun b => ⟨Nat.le_trans writer b,Nat.zero_le _,Nat.le_trans writer b,
+    Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 5) b,b⟩⟩
+
+/-- A large overall budget cannot make up for omitting the consumer
+from the call charges. -/
+theorem missing_consumer (limit : Nat) :
+    ¬ Nested ((CExpr.constantLimits scope).limiting (Heap.WriteThrough.prices fn leafCounts)
+      countLaw ⟨limit⟩) := by
+  rintro ⟨_,a⟩
+  exact (by decide : ¬ 1 ≤ 0) a.accounted.2
 
 end Examples.WriteThrough

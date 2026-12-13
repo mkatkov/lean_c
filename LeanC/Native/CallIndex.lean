@@ -393,7 +393,7 @@ theorem entry {i xi ge e le m} (links : h.Links ge e)
   have ty : (h.operands size extras b tick).types = ks.map intType :=
     argument_types size extras b tick h.admitted h.permits h.names.1 _ _ _ _ _
   refine ⟨?_,argument_entry size extras b tick h.admitted h.permits h.names.1 ks pick vs _ links.1 init,?_⟩
-  · rw [ty]
+  · erw [ty]
     exact links.2
   intro tr last after vals run
   exact ⟨i,rfl,(argument_results size extras b tick h.admitted h.permits h.names.1

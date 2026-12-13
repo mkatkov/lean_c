@@ -170,41 +170,295 @@ theorem returnsFor [Supports (frameHistory (parameterBytes ks)) extras ctx.store
 
 def fn (body : Body k r x y) := functionFor body
 
-/-- The argument rule is shared by integer and mixed scalar returns.
-The representation of each result is fixed by its source observation. -/
-private def frameCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Value}
-    (b : ScalarBodyFor ks d inputs result)
-    (ready : b.Prepared limits.forReturn)
+/-- Install one function while retaining the caller's composite layouts.
+This witnesses callee resolution, independently of an enclosing main. -/
+def functionImage (fn : function) (id : ident) (layouts : program) : program :=
+  { layouts with prog_defs := [(id,.Gfun (.Internal fn))], prog_public := [id], prog_main := id }
+
+theorem function_resolves {fn : function} {args : List Ctypes.type} {ret : Ctypes.type}
+    (sig : type_of_fundef (.Internal fn) = .Tfunction args ret cc_default)
+    {id : ident} (layouts : program) {e : env} (visible : PTree.get id e = none) :
+    Resolves (globalenv (functionImage fn id layouts)) e id (.Internal fn) args ret :=
+  ⟨sig,visible,tempId 0,PTree.gss id (tempId 0) (PTree.empty ident),rfl⟩
+
+theorem function_initialized (fn : function) (id : ident) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (functionImage fn id layouts)) = some m := by
+  apply Static.init_exists
+  intro key v here
+  cases here with
+  | tail _ later => cases later
+
+def linked (body : BodyFor ks r vs y) (id : ident) (layouts : program) : program :=
+  functionImage (functionFor body) id layouts
+
+theorem resolves (body : BodyFor ks r vs y) {id : ident} (layouts : program) {e : env}
+    (visible : PTree.get id e = none) :
+    Resolves (globalenv (linked body id layouts)) e id (.Internal (functionFor body)) (ks.map intType) (intType r) :=
+  function_resolves (signature body) layouts visible
+
+theorem initialized (body : BodyFor ks r vs y) (id : ident) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (linked body id layouts)) = some m :=
+  function_initialized _ _ _
+
+section
+variable {ds : List ScalarDecl} {args : I → ScalarDecl.Arguments ds}
+    {budget : ScopedDraft (ds.map ScalarDecl.type)}
+
+/-- An admitted mixed prototype determines one function. The same
+function executes for every admitted parameter tuple and caller memory.
+A resource model for frame histories may add its own target claims. -/
+structure ParameterImplementation (b : ScalarDecl.Body ds d args out)
+    (_ready : b.Prepared budget.forReturn) (fn : function) : Prop where
+  code : fn = returnExpr (frameLocals id ds 0) (scalarExprType d) (lowerScalarExprWith slot b.term)
+  signature : type_of_fundef (.Internal fn) =
+    .Tfunction (ds.map scalarExprType) (scalarExprType d) cc_default
+  installed : ∀ sym layouts, let image := functionImage fn sym layouts
+    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
+    Resolves (globalenv image) empty_env sym (.Internal fn) (ds.map scalarExprType) (scalarExprType d)
+  runs : ∀ {caller : List Type} {ctx : ScopedDraft caller} (extras : Rules ctx.rs)
+      [Supports (frameHistory (frameSize id ds)) extras ctx.store] (i : I) (xi : ExternalCalls)
+      (g : genv) (m : mem) (n : Nat),
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      v = scalarDatum d.kind (d.stored (out i)) ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      Returns (required extras) (withExtras (costsFor (frameSize id ds)) ctx.store) n xi g
+        (.Internal fn) (actuals (frameBindings id (args i) 0)) m
+        (fun tr w last => tr = E0 ∧ w = v ∧ last = after)
+
+/-- Delivery needs only the LeanC admission proof. Both the old integer
+lookup and the direct scalar parameters use the same expression compiler,
+frame construction and Clight execution theorem. -/
+def deliverParameters (b : ScalarDecl.Body ds d args out) (ready : b.Prepared budget.forReturn) :
+    { fn : function // ParameterImplementation b ready fn } := by
+  let code := lowerScalarExprWith slot b.term
+  have sig := scalar_signature id ds d code
+  refine ⟨scalarCode id ds b.term,rfl,sig,
+    fun sym layouts => ⟨function_initialized _ _ _,function_resolves sig layouts (PTree.gempty _ _)⟩,?_⟩
+  intro caller ctx extras support i xi g m n
+  have evaluated := scalar_expr_exact_in (slot := slot)
+    (fun _ _ => rfl) (fun _ _ _ _ bad => by contradiction) (read_input (args i)) (b.evaluates i)
+  obtain ⟨v,after,rep,kept,run⟩ :=
+    scalar_frame (ctx := ctx) (extras := extras) id (ks := ds) (args i) (x := out i)
+      (lowerScalarExprWith_type (fun _ _ => rfl) b.term) evaluated n xi g m
+  exact ⟨v,after,rep,scalar_stored (x := out i) rep,kept,run _ ⟨rfl,rfl,rfl⟩⟩
+
+/-- Instantiate the general execution proof with the standard target
+model. The returned datum is fixed by the declared source observation. -/
+theorem ParameterImplementation.returns {b : ScalarDecl.Body ds d args out}
+    {ready : b.Prepared budget.forReturn} {fn : function} (checked : ParameterImplementation b ready fn)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) (n : Nat) :
+    Returns standard (costsFor (frameSize id ds)) n xi g (.Internal fn) (actuals (frameBindings id (args i) 0)) m
+      (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+        v = scalarDatum d.kind (d.stored (out i)) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
+  obtain ⟨v,after,rep,bits,kept,run⟩ := checked.runs (ctx := ScopedDraft.empty []) .nil i xi g m n
+  intro k hk
+  apply Total.weaken (run k hk)
+  rintro xs last ⟨⟨w,lastMem,done,quiet,rfl,rfl⟩,bound⟩
+  exact ⟨⟨w,lastMem,done,quiet,rep,bits,kept⟩,bound⟩
+
+theorem parameter_delivery_iff (b : ScalarDecl.Body ds d args out)
+    (ctx : ScopedDraft (ds.map ScalarDecl.type)) :
+    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
+      ∀ other, ParameterImplementation b h other → other = fn) ↔ b.Prepared ctx.forReturn := by
+  refine ⟨fun ⟨h,_⟩ => h,fun h => ?_⟩
+  let delivered := deliverParameters b h
+  exact ⟨h,delivered.val,delivered.property,fun _ k => k.code.trans delivered.property.code.symm⟩
+
+theorem parameter_limits (b : ScalarDecl.Body ds d args out) (work cells : Nat) :
+    let ctx := (ScopedDraft.empty (ds.map ScalarDecl.type)).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
+      ∀ other, ParameterImplementation b h other → other = fn) ↔
+        Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ds.length ≤ cells := by
+  intro ctx
+  rw [parameter_delivery_iff]
+  simpa only [List.length_map] using b.return_fits_iff work cells
+
+end
+
+/-- Delivery fixes the exact return expression, activation costs, signature
+and initialization. Execution applies in every environment and memory,
+including the memory left by the last argument of a call. -/
+structure ScalarImplementation (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (fn : function) : Prop where
+  executable : (scalarDefinition b ready).Executable
+  domain : Nonempty I
+  resources : CExpr.ResourceProof limits b.term.expr
+  accepted : limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
+    ⟨(scalarDefinition b ready).declaredMem⟩
+  additional : limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+    (parameterTypes ks).length)
+  usage : ∀ n t m, let f := scalarDefinition b ready
+    f.usage n t m ↔ t = f.declaredTime n ∧ m = f.declaredMem n
+  code : fn.fn_body = .Sreturn (some (lowerScalarExprWith slot b.term))
+  installed : ∀ id layouts, let image := functionImage fn id layouts
+    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
+    Resolves (globalenv image) empty_env id (.Internal fn) (ks.map intType) (scalarExprType d)
+  returns : ∀ i xi g m n, Returns standard (costsFor (parameterBytes ks)) n xi g
+    (.Internal fn) (actuals (bindingsFor (vs i) 0)) m
+    (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+      v = scalarDatum d.kind (d.stored (out i)) ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after)
+
+def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    {fn : function // ScalarImplementation b ready fn} := by
+  obtain ⟨exec,dom,proof,cost,more⟩ := scalar_admitted b ready
+  refine ⟨scalarFunction b,exec,dom,proof,cost,more,?_,rfl,?_,?_⟩
+  · intro n t m f
+    unfold f
+    have h := scalar_costs b ready n
+    rw [h.1,h.2.1]
+    exact h.2.2 t m
+  · exact fun id layouts => ⟨function_initialized _ _ _,function_resolves (scalarSignature b)
+      layouts (PTree.gempty _ _)⟩
+  · intro i xi g m n
+    exact scalarReturns (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi g m _
+      (fun _ _ rep kept => ⟨rfl,rep,scalar_stored (x := out i) rep,kept⟩)
+
+/-- The continuation after a call can use the very memory returned by the
+parameter frame. Every execution reaches this same value and memory. -/
+theorem delivered_frame (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      Returns standard (costsFor (parameterBytes ks)) 0 xi g (.Internal (deliverScalar b ready).val)
+        (actuals (bindingsFor (vs i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
+  obtain ⟨v,after,rep,kept,execute⟩ :=
+    scalarFrame (ctx := ScopedDraft.empty []) (fun _ => 0) .nil b i xi g m
+  exact ⟨v,after,rep,kept,execute _ ⟨rfl,rfl,rfl⟩⟩
+
+/-- Recover a parameterized function from the stored type witnesses.
+The proof of the exact source definition rules out a missing witness
+or a body whose bindings do not describe those parameters. -/
+private def storedCode : CFunc → Option function
+  | @CFunc.withBody _ _ _ ps _ _ (.scalar (a := a) _) =>
+    (declaredKinds ps).map (fun kinds => scalarCode fixedDecl kinds a.term)
+  | _ => none
+
+private theorem storedCode_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    storedCode (scalarDefinition b ready) = some (deliverScalar b ready).val := by
+  change (declaredKinds (parameters ks)).map (fun kinds => scalarCode fixedDecl kinds b.term) = _
+  rw [declared_parameters]
+  rfl
+
+def storedFunction {f : CFunc} (proof : f.ParameterBody) : function :=
+  (storedCode f).get (by
+    obtain ⟨_,_,_,_,_,_,b,ready,rfl⟩ := proof
+    rw [storedCode_eq b ready]
+    rfl)
+
+theorem stored_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (proof : (scalarDefinition b ready).ParameterBody) :
+    storedFunction proof = (deliverScalar b ready).val :=
+  Option.get_of_eq_some _ (storedCode_eq b ready)
+
+theorem delivered_signature (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    type_of_fundef (.Internal (deliverScalar b ready).val) =
+      .Tfunction (ks.map intType) (scalarExprType d) cc_default :=
+  scalarSignature b
+
+namespace PreparedReturn
+variable {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input}
+    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
+
+/-- Select the already delivered function. The caller never lowers the
+body again or supplies an independent implementation. -/
+def fn (p : PreparedReturn decl keys values d out term) : function := by
+  cases p with
+  | integer b ready => exact (deliverScalar b ready).val
+  | scalar b ready => exact (deliverParameters b ready).val
+
+theorem signature (p : PreparedReturn decl keys values d out term) :
+    type_of_fundef (.Internal p.fn) =
+      .Tfunction (keys.map fun k => scalarExprType (decl k)) (scalarExprType d) cc_default := by
+  cases p with
+  | integer b ready => exact delivered_signature b ready
+  | scalar b ready => exact (deliverParameters b ready).property.signature
+
+/-- Preserve the caller's additional target observations on the actual
+frame history. Both parameter interfaces use the delivered function. -/
+theorem returnsIn (p : PreparedReturn decl keys values d out term)
+    [Supports (frameHistory (frameSize decl keys)) extras ctx.store]
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) (n : Nat) :
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
+      Returns (required extras) (withExtras (costsFor (frameSize decl keys)) ctx.store) n xi g (.Internal p.fn)
+        (actuals (frameBindings decl (values i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
+  cases p with
+  | integer b ready =>
+    obtain ⟨v,after,rep,kept,execute⟩ := scalarFrame (ctx := ctx) (fun _ => n) extras b i xi g m
+    exact ⟨v,after,rep,kept,execute _ ⟨rfl,rfl,rfl⟩⟩
+  | scalar b ready =>
+    obtain ⟨v,after,obs,_,kept,run⟩ := (deliverParameters b ready).property.runs (ctx := ctx) extras i xi g m n
+    exact ⟨v,after,obs,kept,run⟩
+
+theorem returns (p : PreparedReturn decl keys values d out term)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
+      Returns standard (costsFor (frameSize decl keys)) 0 xi g (.Internal p.fn)
+        (actuals (frameBindings decl (values i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) :=
+  p.returnsIn (ctx := ScopedDraft.empty []) .nil i xi g m 0
+
+end PreparedReturn
+
+/-- One argument rule for both representations of a prepared return.
+The callee fixes the source charges, Clight function and converted inputs. -/
+private def frameCall {K : Type} {decl : K → ScalarDecl} {keys : List K} {J : Type w}
+    {inputs : J → (j : Fin keys.length) → (decl (keys.get j)).Input} {result : J → d.Value}
+    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
+    (p : PreparedReturn decl keys inputs d result term)
     (bits : J → Int) (range : ∀ j, scalarRange d.kind (bits j))
     (rep : ∀ j v, ScalarResult d (d.observe (result j)) v → v = scalarDatum d.kind (bits j))
-    (callee : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.ofScalars decl keys) false d.type))
     {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
-    (accounted : (scalarDefinition b ready).Accounted ctx callee.toNat)
-    (as : Arguments ctx extras size (parameters ks))
+    (accounted : p.definition.Accounted ctx callee.toNat)
+    (as : Arguments ctx extras size (CVarScope.ofScalars decl keys))
     (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
     (linked : MapsSlot mapping callee.toNat id)
-    [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    [Supports (frameHistory (frameSize decl keys)) extras ctx.store]
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
-    (original : as.source (d := d)
-      (scalarDefinition b ready)
-      callee rfl = source)
-    (agree : as.types = ks.map intType) :=
-  certifyCallIn (d := d) ctx extras size mapping
-    (scalarDefinition b ready)
-    id dst callee rfl as (by rw [original]; exact resources) accounted (.Internal (scalarFunction b)) linked
-    (by rw [agree]; exact scalarSignature b) (costsFor (parameterBytes ks)) ctx.store
-    (fun i _ _ args _ => ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0))
+    (original : as.source (d := d) p.definition callee p.contract.1 = source)
+    (agree : as.types = keys.map fun k => scalarExprType (decl k)) :=
+  certifyCallIn (d := d) ctx extras size mapping p.definition id dst callee p.contract.1 as
+    (by rw [original]; exact resources) accounted (.Internal p.fn) linked
+    (by rw [agree]; exact p.signature) (costsFor (frameSize decl keys)) ctx.store
+    (fun i _ _ args _ => ∃ j, allowed i j ∧ args = actuals (frameBindings decl (inputs j) 0))
     (fun i args m tr v after =>
       tr = E0 ∧ Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
-      ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0) ∧ v = scalarDatum d.kind (bits j))
+      ∃ j, allowed i j ∧ args = actuals (frameBindings decl (inputs j) 0) ∧ v = scalarDatum d.kind (bits j))
     tick
     (by
-      rintro i xi g _ m ⟨j,ok,rfl⟩
-      exact scalarReturns (ctx := ctx) (fun _ => size i) extras b j xi g m _
-        (fun v _ read same => ⟨rfl,same,j,ok,rfl,rep j v read⟩))
+      rintro i xi g _ m ⟨j,ok,rfl⟩ k hk
+      obtain ⟨v,after,read,same,run⟩ := p.returnsIn (ctx := ctx) extras j xi g m (size i)
+      apply Total.weaken (run k hk)
+      rintro xs last ⟨⟨_,_,done,quiet,rfl,rfl⟩,cost⟩
+      exact ⟨⟨_,_,done,quiet,same,j,ok,rfl,rep j _ read⟩,cost⟩)
     (by
       rintro _ _ _ _ _ _ ⟨_,_,j,_,_,rfl⟩
       exact ⟨_,range j,rfl⟩)
+
+/-- Every typed return can consume an ordered argument list, including
+operands which write into the caller's memory. -/
+def PreparedReturn.call {K : Type} {decl : K → ScalarDecl} {keys : List K} {J : Type w}
+    {inputs : J → (j : Fin keys.length) → (decl (keys.get j)).Input} {result : J → d.Value}
+    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
+    (p : PreparedReturn decl keys inputs d result term)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.ofScalars decl keys) false d.type))
+    {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
+    (accounted : p.definition.Accounted ctx callee.toNat)
+    (as : Arguments ctx extras size (CVarScope.ofScalars decl keys))
+    (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
+    (linked : MapsSlot mapping callee.toNat id)
+    [Supports (frameHistory (frameSize decl keys)) extras ctx.store]
+    (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (original : as.source (d := d) p.definition callee p.contract.1 = source := by rfl)
+    (agree : as.types = keys.map fun k => scalarExprType (decl k) := by rfl) :=
+  frameCall size extras p (fun j => d.stored (result j))
+    (fun _ => d.stored_range _) (fun j _ h => scalar_stored (x := result j) h)
+    callee resources accounted as allowed id dst linked tick original agree
 
 /-- A checked scalar body can return any scalar, including exact floating
 payloads. Both the source activation and the entire invocation must fit. -/
@@ -220,8 +474,7 @@ def scalarCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Va
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (original : as.source (d := d) (scalarDefinition b ready) callee rfl = source := by rfl)
     (agree : as.types = ks.map intType := by rfl) :=
-  frameCall size extras b ready (fun j => d.stored (result j))
-    (fun _ => d.stored_range _) (fun j _ h => scalar_stored (x := result j) h)
+  PreparedReturn.call (ctx := ctx) size extras (.integer b ready)
     callee resources accounted as allowed id dst linked tick original agree
 
 /-- Fixed-width integers already carry their range proof. Their native
@@ -241,7 +494,7 @@ def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (original : as.source (d := .integer (.fixed r)) (definition b ready) callee rfl = source := by rfl)
     (agree : as.types = ks.map intType := by rfl) :=
-  frameCall (d := .integer (.fixed r)) (result := out) size extras b.scalar ready out (fun j => (b.evaluates j).range)
+  frameCall (d := .integer (.fixed r)) (result := out) size extras (.integer b.scalar ready) out (fun j => (b.evaluates j).range)
     (fun _ _ h => h.2.1) callee resources accounted as allowed id dst linked tick original agree
 
 def symbols (key : Nat) (id : ident) (other : Nat) :=
@@ -516,228 +769,6 @@ theorem observed (id : ident) {i le m tr last after z}
   exact ⟨silent,same,kept,(held.unique (y := z) ⟨range,read⟩).symm⟩
 
 end Prepared
-
-/-- Install one function while retaining the caller's composite layouts.
-This witnesses callee resolution, independently of an enclosing main. -/
-def functionImage (fn : function) (id : ident) (layouts : program) : program :=
-  { layouts with prog_defs := [(id,.Gfun (.Internal fn))], prog_public := [id], prog_main := id }
-
-theorem function_resolves {fn : function} {args : List Ctypes.type} {ret : Ctypes.type}
-    (sig : type_of_fundef (.Internal fn) = .Tfunction args ret cc_default)
-    {id : ident} (layouts : program) {e : env} (visible : PTree.get id e = none) :
-    Resolves (globalenv (functionImage fn id layouts)) e id (.Internal fn) args ret :=
-  ⟨sig,visible,tempId 0,PTree.gss id (tempId 0) (PTree.empty ident),rfl⟩
-
-theorem function_initialized (fn : function) (id : ident) (layouts : program) :
-    ∃ m, Genv.init_mem (Static.image (functionImage fn id layouts)) = some m := by
-  apply Static.init_exists
-  intro key v here
-  cases here with
-  | tail _ later => cases later
-
-def linked (body : BodyFor ks r vs y) (id : ident) (layouts : program) : program :=
-  functionImage (functionFor body) id layouts
-
-theorem resolves (body : BodyFor ks r vs y) {id : ident} (layouts : program) {e : env}
-    (visible : PTree.get id e = none) :
-    Resolves (globalenv (linked body id layouts)) e id (.Internal (functionFor body)) (ks.map intType) (intType r) :=
-  function_resolves (signature body) layouts visible
-
-theorem initialized (body : BodyFor ks r vs y) (id : ident) (layouts : program) :
-    ∃ m, Genv.init_mem (Static.image (linked body id layouts)) = some m :=
-  function_initialized _ _ _
-
-section
-variable {ds : List ScalarDecl} {args : I → ScalarDecl.Arguments ds}
-    {budget : ScopedDraft (ds.map ScalarDecl.type)}
-
-/-- An admitted mixed prototype determines one function. The same
-function executes for every admitted parameter tuple and caller memory.
-A resource model for frame histories may add its own target claims. -/
-structure ParameterImplementation (b : ScalarDecl.Body ds d args out)
-    (_ready : b.Prepared budget.forReturn) (fn : function) : Prop where
-  code : fn = returnExpr (frameLocals id ds 0) (scalarExprType d) (lowerScalarExprWith slot b.term)
-  signature : type_of_fundef (.Internal fn) =
-    .Tfunction (ds.map scalarExprType) (scalarExprType d) cc_default
-  installed : ∀ sym layouts, let image := functionImage fn sym layouts
-    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
-    Resolves (globalenv image) empty_env sym (.Internal fn) (ds.map scalarExprType) (scalarExprType d)
-  runs : ∀ {caller : List Type} {ctx : ScopedDraft caller} (extras : Rules ctx.rs)
-      [Supports (frameHistory (frameSize id ds)) extras ctx.store] (i : I) (xi : ExternalCalls)
-      (g : genv) (m : mem) (n : Nat),
-    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
-      v = scalarDatum d.kind (d.stored (out i)) ∧
-      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
-      Returns (required extras) (withExtras (costsFor (frameSize id ds)) ctx.store) n xi g
-        (.Internal fn) (actuals (frameBindings id (args i) 0)) m
-        (fun tr w last => tr = E0 ∧ w = v ∧ last = after)
-
-/-- Delivery needs only the LeanC admission proof. Both the old integer
-lookup and the direct scalar parameters use the same expression compiler,
-frame construction and Clight execution theorem. -/
-def deliverParameters (b : ScalarDecl.Body ds d args out) (ready : b.Prepared budget.forReturn) :
-    { fn : function // ParameterImplementation b ready fn } := by
-  let code := lowerScalarExprWith slot b.term
-  have sig := scalar_signature id ds d code
-  refine ⟨scalarCode id ds b.term,rfl,sig,
-    fun sym layouts => ⟨function_initialized _ _ _,function_resolves sig layouts (PTree.gempty _ _)⟩,?_⟩
-  intro caller ctx extras support i xi g m n
-  have evaluated := scalar_expr_exact_in (slot := slot)
-    (fun _ _ => rfl) (fun _ _ _ _ bad => by contradiction) (read_input (args i)) (b.evaluates i)
-  obtain ⟨v,after,rep,kept,run⟩ :=
-    scalar_frame (ctx := ctx) (extras := extras) id (ks := ds) (args i) (x := out i)
-      (lowerScalarExprWith_type (fun _ _ => rfl) b.term) evaluated n xi g m
-  exact ⟨v,after,rep,scalar_stored (x := out i) rep,kept,run _ ⟨rfl,rfl,rfl⟩⟩
-
-/-- Instantiate the general execution proof with the standard target
-model. The returned datum is fixed by the declared source observation. -/
-theorem ParameterImplementation.returns {b : ScalarDecl.Body ds d args out}
-    {ready : b.Prepared budget.forReturn} {fn : function} (checked : ParameterImplementation b ready fn)
-    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) (n : Nat) :
-    Returns standard (costsFor (frameSize id ds)) n xi g (.Internal fn) (actuals (frameBindings id (args i) 0)) m
-      (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
-        v = scalarDatum d.kind (d.stored (out i)) ∧
-        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
-  obtain ⟨v,after,rep,bits,kept,run⟩ := checked.runs (ctx := ScopedDraft.empty []) .nil i xi g m n
-  intro k hk
-  apply Total.weaken (run k hk)
-  rintro xs last ⟨⟨w,lastMem,done,quiet,rfl,rfl⟩,bound⟩
-  exact ⟨⟨w,lastMem,done,quiet,rep,bits,kept⟩,bound⟩
-
-theorem parameter_delivery_iff (b : ScalarDecl.Body ds d args out)
-    (ctx : ScopedDraft (ds.map ScalarDecl.type)) :
-    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
-      ∀ other, ParameterImplementation b h other → other = fn) ↔ b.Prepared ctx.forReturn := by
-  refine ⟨fun ⟨h,_⟩ => h,fun h => ?_⟩
-  let delivered := deliverParameters b h
-  exact ⟨h,delivered.val,delivered.property,fun _ k => k.code.trans delivered.property.code.symm⟩
-
-theorem parameter_limits (b : ScalarDecl.Body ds d args out) (work cells : Nat) :
-    let ctx := (ScopedDraft.empty (ds.map ScalarDecl.type)).requiring
-      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
-    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
-      ∀ other, ParameterImplementation b h other → other = fn) ↔
-        Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ds.length ≤ cells := by
-  intro ctx
-  rw [parameter_delivery_iff]
-  simpa only [List.length_map] using b.return_fits_iff work cells
-
-end
-
-/-- Delivery fixes the exact return expression, activation costs, signature
-and initialization. Execution applies in every environment and memory,
-including the memory left by the last argument of a call. -/
-structure ScalarImplementation (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
-    (fn : function) : Prop where
-  executable : (scalarDefinition b ready).Executable
-  domain : Nonempty I
-  resources : CExpr.ResourceProof limits b.term.expr
-  accepted : limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
-    ⟨(scalarDefinition b ready).declaredMem⟩
-  additional : limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
-    (parameterTypes ks).length)
-  usage : ∀ n t m, let f := scalarDefinition b ready
-    f.usage n t m ↔ t = f.declaredTime n ∧ m = f.declaredMem n
-  code : fn.fn_body = .Sreturn (some (lowerScalarExprWith slot b.term))
-  installed : ∀ id layouts, let image := functionImage fn id layouts
-    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
-    Resolves (globalenv image) empty_env id (.Internal fn) (ks.map intType) (scalarExprType d)
-  returns : ∀ i xi g m n, Returns standard (costsFor (parameterBytes ks)) n xi g
-    (.Internal fn) (actuals (bindingsFor (vs i) 0)) m
-    (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
-      v = scalarDatum d.kind (d.stored (out i)) ∧
-      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after)
-
-def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
-    {fn : function // ScalarImplementation b ready fn} := by
-  obtain ⟨exec,dom,proof,cost,more⟩ := scalar_admitted b ready
-  refine ⟨scalarFunction b,exec,dom,proof,cost,more,?_,rfl,?_,?_⟩
-  · intro n t m f
-    unfold f
-    have h := scalar_costs b ready n
-    rw [h.1,h.2.1]
-    exact h.2.2 t m
-  · exact fun id layouts => ⟨function_initialized _ _ _,function_resolves (scalarSignature b)
-      layouts (PTree.gempty _ _)⟩
-  · intro i xi g m n
-    exact scalarReturns (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi g m _
-      (fun _ _ rep kept => ⟨rfl,rep,scalar_stored (x := out i) rep,kept⟩)
-
-/-- The continuation after a call can use the very memory returned by the
-parameter frame. Every execution reaches this same value and memory. -/
-theorem delivered_frame (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
-    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
-    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
-      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
-      Returns standard (costsFor (parameterBytes ks)) 0 xi g (.Internal (deliverScalar b ready).val)
-        (actuals (bindingsFor (vs i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
-  obtain ⟨v,after,rep,kept,execute⟩ :=
-    scalarFrame (ctx := ScopedDraft.empty []) (fun _ => 0) .nil b i xi g m
-  exact ⟨v,after,rep,kept,execute _ ⟨rfl,rfl,rfl⟩⟩
-
-/-- Recover a parameterized function from the stored type witnesses.
-The proof of the exact source definition rules out a missing witness
-or a body whose bindings do not describe those parameters. -/
-private def storedCode : CFunc → Option function
-  | @CFunc.withBody _ _ _ ps _ _ (.scalar (a := a) _) =>
-    (declaredKinds ps).map (fun kinds => scalarCode fixedDecl kinds a.term)
-  | _ => none
-
-private theorem storedCode_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
-    storedCode (scalarDefinition b ready) = some (deliverScalar b ready).val := by
-  change (declaredKinds (parameters ks)).map (fun kinds => scalarCode fixedDecl kinds b.term) = _
-  rw [declared_parameters]
-  rfl
-
-def storedFunction {f : CFunc} (proof : f.ParameterBody) : function :=
-  (storedCode f).get (by
-    obtain ⟨_,_,_,_,_,_,b,ready,rfl⟩ := proof
-    rw [storedCode_eq b ready]
-    rfl)
-
-theorem stored_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
-    (proof : (scalarDefinition b ready).ParameterBody) :
-    storedFunction proof = (deliverScalar b ready).val :=
-  Option.get_of_eq_some _ (storedCode_eq b ready)
-
-theorem delivered_signature (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
-    type_of_fundef (.Internal (deliverScalar b ready).val) =
-      .Tfunction (ks.map intType) (scalarExprType d) cc_default :=
-  scalarSignature b
-
-namespace PreparedReturn
-variable {K : Type} {decl : K → ScalarDecl} {keys : List K}
-    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input}
-    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
-
-/-- Select the already delivered function. The caller never lowers the
-body again or supplies an independent implementation. -/
-def fn (p : PreparedReturn decl keys values d out term) : function := by
-  cases p with
-  | integer b ready => exact (deliverScalar b ready).val
-  | scalar b ready => exact (deliverParameters b ready).val
-
-theorem signature (p : PreparedReturn decl keys values d out term) :
-    type_of_fundef (.Internal p.fn) =
-      .Tfunction (keys.map fun k => scalarExprType (decl k)) (scalarExprType d) cc_default := by
-  cases p with
-  | integer b ready => exact delivered_signature b ready
-  | scalar b ready => exact (deliverParameters b ready).property.signature
-
-theorem returns (p : PreparedReturn decl keys values d out term)
-    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
-    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
-      Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
-      Returns standard (costsFor (frameSize decl keys)) 0 xi g (.Internal p.fn)
-        (actuals (frameBindings decl (values i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
-  cases p with
-  | integer b ready => exact delivered_frame b ready i xi g m
-  | scalar b ready =>
-    obtain ⟨v,after,obs,_,kept,run⟩ :=
-      (deliverParameters b ready).property.runs (ctx := ScopedDraft.empty []) .nil i xi g m 0
-    exact ⟨v,after,obs,kept,run⟩
-
-end PreparedReturn
 
 /-- Exact admission for a complete generated function, for any source
 requirement. An inhabited domain and both cost checks suffice. -/

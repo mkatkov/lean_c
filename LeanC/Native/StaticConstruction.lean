@@ -1253,19 +1253,6 @@ private def Evaluated (proof : ComputesScalar ctx d x e) {ge : genv}
       ScalarRunIn (fun _ _ last _ => Keeps (start + proof.slots.length) after last)
         a d (d.observe (x i))
 
-open Parameters in
-/-- An already converted result supplies the exact Clight argument
-used to initialize that formal, including both floating representations. -/
-private theorem argument_datum (id : ident) (d : ScalarDecl) (x : d.Value) :
-    (Binding.input id d (d.asInput x)).datum = scalarDatum d.kind (d.stored x) := by
-  cases d with
-  | integer => rfl
-  | floating f =>
-    change floatValue f (BitVec.ofInt f.width
-      ((BitVec.ofInt f.width ((ScalarDecl.floating f).stored x)).toNat : Int)) = _
-    rw [BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq]
-    rfl
-
 open IntegerCall Parameters in
 /-- Once the last operand finishes, the entire list still evaluates to
 the values required by the stored body, in parameter order. -/
@@ -1307,7 +1294,7 @@ private theorem evalMany {K : Type} {decl : K → ScalarDecl} {ks : List K}
       refine ExactArgs.cons (read (ge := ge) (e := empty_env) (m := memory) kept) ?_ (reads last memory keep)
       have cast := return_cast (x := xs i 0) ty rep memory
       exact cast.trans (congrArg some ((scalar_stored (x := xs i 0) rep).trans
-        (argument_datum (tempId offset) (decl j) (xs i 0)).symm))
+        (Binding.argument_datum (tempId offset) (decl j) (xs i 0)).symm))
 
 /-- The decision consumes a value immediately. Inside either arm, all
 temporaries below `first` still have their values from before the test. -/

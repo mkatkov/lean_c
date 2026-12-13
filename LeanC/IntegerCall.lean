@@ -2,6 +2,12 @@ import LeanC.OperationSequence
 import LeanC.ControlConstruction
 import LeanC.CallUsage
 
+/-- A parameter scope inherits every resource and obligation of the
+calling context, including its source model for additional charges. -/
+def LeanC.ScopedDraft.forParameters {scope : List Type} (ctx : LeanC.ScopedDraft scope)
+    (ts : List Type) : LeanC.ScopedDraft ts :=
+  ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost,ctx.requiresResources,ctx.coversCall⟩
+
 namespace LeanC.Clight
 
 def CheckedScalarExpr.parameter {I : Type u} {ds : List ScalarDecl}

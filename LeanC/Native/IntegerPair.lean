@@ -55,6 +55,36 @@ theorem namedBoth (scope : List Type) (f g : Nat) :
 
 end Together
 
+/-- Install two distinct definitions in one environment. The order
+fixes the two global blocks independently of the parameter types. -/
+def pairImage (leftId rightId : ident) (first second : function) (layouts : program) : program :=
+  { layouts with
+    prog_defs := [(rightId,.Gfun (.Internal second)),(leftId,.Gfun (.Internal first))]
+    prog_public := [rightId,leftId]
+    prog_main := rightId }
+
+theorem pair_resolves {leftId rightId : ident} {first second : function}
+    {a b : List Ctypes.type} {r s : Ctypes.type}
+    (distinct : leftId ≠ rightId)
+    (one : type_of_fundef (.Internal first) = .Tfunction a r CompCert4Lean.Common.AST.cc_default)
+    (two : type_of_fundef (.Internal second) = .Tfunction b s CompCert4Lean.Common.AST.cc_default)
+    (layouts : program) :
+    let g := globalenv (pairImage leftId rightId first second layouts)
+    Resolves g empty_env leftId (.Internal first) a r ∧
+    Resolves g empty_env rightId (.Internal second) b s := by
+  let table := PTree.set rightId (tempId 0) (PTree.empty ident)
+  exact ⟨⟨one,PTree.gempty _ _,tempId 1,PTree.gss _ (tempId 1) table,rfl⟩,
+    ⟨two,PTree.gempty _ _,tempId 0,(PTree.gso (tempId 1) table distinct.symm).trans
+      (PTree.gss _ _ _),rfl⟩⟩
+
+theorem pair_initialized (leftId rightId : ident) (first second : function) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (pairImage leftId rightId first second layouts)) = some m := by
+  apply Static.init_exists
+  intro key v here
+  cases here with
+  | tail _ later => cases later with
+    | tail _ last => cases last
+
 namespace Compatible
 open Together
 
@@ -62,11 +92,7 @@ open Together
 an argument can change without introducing a new linker. -/
 def linked (_pair : Compatible f left g right) (layouts : program) : program :=
   if f.toNat = g.toNat then IntegerCall.linked right (tempId (scope.length+1)) layouts
-  else { layouts with
-    prog_defs := [(tempId (scope.length+1),.Gfun (.Internal (fn right))),
-      (firstId scope f.toNat g.toNat,.Gfun (.Internal (fn left)))]
-    prog_public := [tempId (scope.length+1),firstId scope f.toNat g.toNat]
-    prog_main := tempId (scope.length+1) }
+  else pairImage (firstId scope f.toNat g.toNat) (tempId (scope.length+1)) (fn left) (fn right) layouts
 
 def Links (_pair : Compatible f left g right) (ge : genv) (e : env) : Prop :=
   Resolves ge e (firstId scope f.toNat g.toNat) (.Internal (fn left)) [intType k] (intType r) ∧
@@ -83,11 +109,7 @@ theorem resolves (pair : Compatible f left g right) (layouts : program) :
     exact ⟨IntegerCall.resolves right layouts (PTree.gempty _ _),
       IntegerCall.resolves right layouts (PTree.gempty _ _)⟩
   · erw [ite_eq_right eq]
-    let id := tempId (scope.length+1)
-    let table := PTree.set id (tempId 0) (PTree.empty ident)
-    exact ⟨⟨rfl,PTree.gempty _ _,tempId 1,PTree.gss _ (tempId 1) table,rfl⟩,
-      ⟨rfl,PTree.gempty _ _,tempId 0,(PTree.gso (tempId 1) table (distinct scope eq).symm).trans
-        (PTree.gss _ _ _),rfl⟩⟩
+    exact pair_resolves (distinct scope eq) rfl rfl layouts
 
 theorem initialized (pair : Compatible f left g right) (layouts : program) :
     ∃ m, Genv.init_mem (Static.image (pair.linked layouts)) = some m := by
@@ -96,11 +118,7 @@ theorem initialized (pair : Compatible f left g right) (layouts : program) :
   · erw [ite_eq_left eq]
     exact IntegerCall.initialized _ _ _
   erw [ite_eq_right eq]
-  apply Static.init_exists
-  intro key v here
-  cases here with
-  | tail _ later => cases later with
-    | tail _ last => cases last
+  exact pair_initialized _ _ _ _ layouts
 
 def initial (pair : Compatible f left g right) (layouts : program) :=
   (Genv.init_mem (Static.image (pair.linked layouts))).get

@@ -9,6 +9,12 @@ open LeanC.Native.Aggregate IntegerModel FloatModel ScalarModel
 theorem stored_range (d : ScalarDecl) (z : d.Value) : scalarRange d.kind (d.stored z) := by
   cases d <;> exact convert_range _ _
 
+/-- An already stored representation at its declared scalar type.
+Integer inputs retain the range witness. Floating inputs retain all bits. -/
+def fromStorage : (d : ScalarDecl) → (z : Int) → scalarRange d.kind z → d.Input
+  | .integer _, z, h => ⟨z,h⟩
+  | .floating fmt, z, _ => BitVec.ofInt fmt.width z
+
 end LeanC.Clight.ScalarDecl
 
 namespace LeanC.Native

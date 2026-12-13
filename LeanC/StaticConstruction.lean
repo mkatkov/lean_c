@@ -437,7 +437,7 @@ theorem actualCosts (a : Fin n → CExpr (ScopedDraft scope) CInt32Type)
 /-- Reuse the calling context's pool, resources and requirements for a
 body whose declared slots are the parameters. -/
 def parameterContext (ctx : ScopedDraft scope) (ks : List IntKind) : ScopedDraft (parameterTypes ks) :=
-  ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost,ctx.requiresResources,ctx.coversCall⟩
+  ctx.forParameters (parameterTypes ks)
 
 variable {ks : List IntKind} {d : ScalarDecl} {out : I → d.Value}
     (pick : Fin ks.length → Fin n)

@@ -180,4 +180,48 @@ theorem return_and_reload (i : Input) :
   rintro xs last ⟨⟨_,_,done,effect,_,held,got⟩,silent,budget,_⟩
   exact ⟨⟨_,_,done,effect.initialized,held,got⟩,silent,budget⟩
 
+/-- The source proof determines both linked functions and this statement. -/
+def nested := applied.deliver .nil
+
+/-- Exactly the same statement is available under a numeric budget
+whenever the complete source construction fits it. -/
+theorem delivered_iff (work cells : Nat) :
+    (∃ h : Writes (cap work cells), ∃ a : h.Applied sum ref ready.inputs,
+      (a.deliver .nil).val = nested.val) ↔ 21 ≤ work ∧ 2 ≤ cells := by
+  refine Iff.trans ?_ (nested_iff work cells)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+theorem extra_iff (limit : Nat) :
+    (∃ h : Writes ((CExpr.constantLimits scope).limiting (applied.prices Examples.CopyIndex.leafCounts)
+        Examples.CopyIndex.countLaw ⟨limit⟩), ∃ a : h.Applied sum ref ready.inputs,
+      (a.deliver .nil).val = nested.val) ↔ 5 ≤ limit := by
+  refine Iff.trans ?_ (observations_iff limit)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+open FloatModel
+
+def answer (i : Input) :=
+  let v := integerObservation .binary32 (input i)
+  (ScalarDecl.floating .binary32).stored (floatRingFormatsFor .x86_64 .sumOp .binary32 .binary32 v v)
+
+/-- The pointer still addresses the converted U16 after the second call.
+The result is the stored binary32 sum of the return and the reload. -/
+theorem all_inputs (i : Input) (xi : ExternalCalls) :
+    let g := globalenv applied.linked
+    ∃ le m, applied.entry applied.blocks i xi g empty_env le m ∧
+      ∀ (f : function) (k : cont),
+        let start := state.State f nested.val k empty_env le m
+        Total xi g start fun xs last =>
+          (∃ output after, last = .State f .Sskip k empty_env output after ∧
+            Heap.Initialized (applied.blocks i) after (handle i) (index i) (input i) ∧
+            (PTree.get applied.resultId output).bind (readBack (ScalarDecl.floating .binary32).kind) =
+              some (answer i)) ∧ events xs = E0 ∧ Budget start xs last 16 10 0 := by
+  intro g
+  obtain ⟨le,m,start⟩ := nested.property.2.2.1 i xi
+  refine ⟨le,m,start,?_⟩
+  intro f k initial
+  apply Total.weaken (nested.property.2.2.2 _ i xi g f k _ le m start)
+  rintro xs last ⟨⟨_,_,_,done,_,_,live,_,got,_⟩,quiet,budget,_⟩
+  exact ⟨⟨_,_,done,live.initialized,got⟩,quiet,budget⟩
+
 end Examples.WriteThrough
