@@ -445,16 +445,19 @@ def CFunc.Body.intAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     (b : CFunc.Body [] term) {k : IntKind} (kind : b.decl = .integer (.fixed k))
     (i : b.inputs) : Int := cast (congrArg ScalarDecl.Value kind) (b.value i)
 
+open Clight.FloatModel
+
+set_option genSizeOf false in
 /-- Source evidence for a return over global function slots. Each constructor
 determines the original CExpr and its mathematical value on the input family.
 No data slot or parameter is silently assumed to be initialized. -/
-inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globals) → {I : Type v} →
-    (k : IntKind) → (I → Int) → CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type →
+inductive CExpr.ComputesScalar : {globals : List Type} → (ctx : ScopedDraft globals) → {I : Type v} →
+    (d : ScalarDecl) → (I → d.Value) → CExpr (ScopedDraft globals) d.type →
       Type (max 2 (v+1)) where
   | pure {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k : IntKind} {x : I → Int}
       (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x) :
-      ComputesInt ctx k x a.term.expr
+      ComputesScalar ctx (.integer (.fixed k)) x a.term.expr
   | call {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
       {n dt dm} {cost : SourceCosts} (path : body.Chain n dt dm (@cost))
@@ -463,57 +466,84 @@ inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globa
         false (IntegerDecl.fixed k).type))
       (accounted : ctx.coversCall globals
         ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type,dt,dm⟩ cost) :
-      ComputesInt ctx k (fun i => body.intAt kind (input i)) (.invoke ref (fun i => Fin.elim0 i) dt dm)
+      ComputesScalar ctx (.integer (.fixed k)) (fun i => body.intAt kind (input i)) (.invoke ref (fun i => Fin.elim0 i) dt dm)
   | stored {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
-      {slots : List Type} {inner : ScopedDraft slots} {J : Type v} {k : IntKind} {y : J → Int}
-      {term : CExpr (ScopedDraft slots) (IntegerDecl.fixed k).type}
-      (callee : ComputesInt inner k y term) (resources : ResourceProof (inner.forActivation 0) term)
+      {slots : List Type} {inner : ScopedDraft slots} {J : Type v} {d : ScalarDecl} {y : J → d.Value}
+      {term : CExpr (ScopedDraft slots) d.type}
+      (callee : ComputesScalar inner d y term) (resources : ResourceProof (inner.forActivation 0) term)
       (input : I → J)
       (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
-        false (IntegerDecl.fixed k).type)) :
-      ComputesInt ctx k (fun i => y (input i))
+        false d.type)) :
+      ComputesScalar ctx d (fun i => y (input i))
         (.invoke ref (fun i => Fin.elim0 i) (CFunc.returnWork term) (exprMemFn term))
   /-- Evaluate each converted argument in the caller. The input supplied to
   the stored scalar proof must agree with every value in the prototype. -/
   | apply {globals : List Type} {ctx : ScopedDraft globals} {I J : Type v}
-      {ks : List IntKind} {r : IntKind} {xs : I → ParamValues ks}
+      {ks : List IntKind} {r : ScalarDecl} {xs : I → ParamValues ks}
       {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (IntegerDecl.fixed (ks.get j)).type}
-      {vs : J → ParamValues ks} {y : J → Int} {limits : ScopedDraft (parameterTypes ks)}
-      (args : (j : Fin ks.length) → ComputesInt ctx (ks.get j) (fun i => (xs i j).val) (a j))
-      (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+      {vs : J → ParamValues ks} {y : J → r.Value} {limits : ScopedDraft (parameterTypes ks)}
+      (args : (j : Fin ks.length) → ComputesScalar ctx (.integer (.fixed (ks.get j))) (fun i => (xs i j).val) (a j))
+      (b : ScalarBodyFor ks r vs y) (ready : b.Prepared limits.forReturn)
       (input : I → J) (actual : ∀ i, vs (input i) = xs i)
-      (ref : CVarRef (ScopedDraft globals) (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type)) :
-      ComputesInt ctx r (fun i => y (input i))
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (parameters ks) false r.type)) :
+      ComputesScalar ctx r (fun i => y (input i))
         (.invoke ref (parameterTerms ks a) (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr))
+  /-- Only a defined truncation can become an integer operand. The
+  obligation is over the selected input domain, including branch guards. -/
+  | fromFloat {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {fmt} {x : I → FloatObservation} {a} (dst : IntKind)
+      (arg : ComputesScalar ctx (.floating fmt) x a) {z : I → Int}
+      (defined : ∀ i, FloatModel.floatToInt fmt dst (x i) = some (z i)) :
+      ComputesScalar ctx (.integer (.fixed dst)) z (.cast a (.floatToInteger fmt dst.size dst.signed))
+  | floatCast {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {fmt} {x : I → FloatObservation} {a} (dst : BinaryFloatFormat)
+      (arg : ComputesScalar ctx (.floating fmt) x a) :
+      ComputesScalar ctx (.floating dst) (fun i => FloatModel.changeFormat fmt dst (x i))
+        (.cast a (.floatFormat fmt dst))
+  | floatNeg {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {fmt} {x : I → FloatObservation} {a} (arg : ComputesScalar ctx (.floating fmt) x a) :
+      ComputesScalar ctx (.floating fmt) (fun i => FloatModel.negFloat fmt (x i))
+        (.unop (In := CFloatType fmt.size) (Out := CFloatType fmt.size) CNegOp.neg a)
+  | floatNot {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {fmt} {x : I → FloatObservation} {a} (arg : ComputesScalar ctx (.floating fmt) x a) :
+      ComputesScalar ctx (.integer (.fixed .s32)) (fun i => FloatModel.notFloat fmt (x i))
+        (.unop (In := CFloatType fmt.size) (Out := CIntType .I32 true) CNotOp.not a)
   | convert {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
-      {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
-      ComputesInt ctx dst (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
+      {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesScalar ctx (.integer (.fixed k)) x a) :
+      ComputesScalar ctx (.integer (.fixed dst)) (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
   | unary {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k} {x z : I → Int} {a} (op : UnaryIntOp) (wide : promoteInt k = k)
-      (arg : ComputesInt ctx k x a) (defined : ∀ i, unaryAt op k (x i) = some (z i)) :
-      ComputesInt ctx (unaryResultKind op k) z (IntegerTerm.unaryExpr op k wide a)
+      (arg : ComputesScalar ctx (.integer (.fixed k)) x a) (defined : ∀ i, unaryAt op k (x i) = some (z i)) :
+      ComputesScalar ctx (.integer (.fixed (unaryResultKind op k))) z (IntegerTerm.unaryExpr op k wide a)
   | binary {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k j d} {x y z : I → Int} {a b} (op : BinaryInteger k j d)
-      (left : ComputesInt ctx k x a) (right : ComputesInt ctx j y b)
+      (left : ComputesScalar ctx (.integer (.fixed k)) x a) (right : ComputesScalar ctx (.integer (.fixed j)) y b)
       (defined : ∀ i, op.Apply (x i) (y i) (z i)) :
-      ComputesInt ctx d z (op.source a b)
+      ComputesScalar ctx (.integer (.fixed d)) z (op.source a b)
   | tern {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {j k}
       {x : I → Int} {y : {i // x i ≠ 0} → Int} {z : {i // x i = 0} → Int} {g a b}
-      (guard : ComputesInt ctx j x g) (yes : ComputesInt ctx k y a) (no : ComputesInt ctx k z b)
+      (guard : ComputesScalar ctx (.integer (.fixed j)) x g) (yes : ComputesScalar ctx (.integer (.fixed k)) y a) (no : ComputesScalar ctx (.integer (.fixed k)) z b)
       (wide : promoteInt k = k) :
-      ComputesInt ctx k (fun i => if h : x i = 0 then z ⟨i,h⟩ else y ⟨i,h⟩) (.tern g a b)
+      ComputesScalar ctx (.integer (.fixed k)) (fun i => if h : x i = 0 then z ⟨i,h⟩ else y ⟨i,h⟩) (.tern g a b)
   | land {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k}
       {x : I → Int} {y : {i // x i ≠ 0} → Int} {a b}
-      (left : ComputesInt ctx k x a) (right : ComputesInt ctx k y b) :
-      ComputesInt ctx .s32 (fun i => if h : x i = 0 then 0 else if y ⟨i,h⟩ ≠ 0 then 1 else 0)
+      (left : ComputesScalar ctx (.integer (.fixed k)) x a) (right : ComputesScalar ctx (.integer (.fixed k)) y b) :
+      ComputesScalar ctx (.integer (.fixed .s32)) (fun i => show Int from if h : x i = 0 then 0 else if y ⟨i,h⟩ ≠ 0 then 1 else 0)
         (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLandOp.land a b)
   | lor {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k}
       {x : I → Int} {y : {i // x i = 0} → Int} {a b}
-      (left : ComputesInt ctx k x a) (right : ComputesInt ctx k y b) :
-      ComputesInt ctx .s32 (fun i => if h : x i = 0 then (if y ⟨i,h⟩ ≠ 0 then 1 else 0) else 1)
+      (left : ComputesScalar ctx (.integer (.fixed k)) x a) (right : ComputesScalar ctx (.integer (.fixed k)) y b) :
+      ComputesScalar ctx (.integer (.fixed .s32)) (fun i => show Int from if h : x i = 0 then (if y ⟨i,h⟩ ≠ 0 then 1 else 0) else 1)
         (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLorOp.lor a b)
 
-namespace CExpr.ComputesInt
+/-- Fixed-width integer computations remain the operands of the integer
+operators and supply the converted arguments of an integer prototype. -/
+abbrev CExpr.ComputesInt {globals : List Type} (ctx : ScopedDraft globals) {I : Type v}
+    (k : IntKind) (x : I → Int) (e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type) :=
+  CExpr.ComputesScalar ctx (.integer (.fixed k)) x e
+
+namespace CExpr.ComputesScalar
+section
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
     {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
 
@@ -522,33 +552,46 @@ selected conversion executes. The result has the promoted common kind. -/
 def select {l r} {y : {i // x i ≠ 0} → Int} {z : {i // x i = 0} → Int} {a b}
     (guard : ComputesInt ctx k x e) (yes : ComputesInt ctx l y a) (no : ComputesInt ctx r z b) :=
   tern guard (convert (commonInt l r) yes) (convert (commonInt l r) no) (common_promoted l r)
+end
+
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
 
 /-- A fresh model can price even a repeated use of the same callee.
 The agreement with the original expression under registry pricing is
 proved in Program. -/
-def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : SourceCosts := fun prices =>
+def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e} (proof : ComputesScalar ctx d x e) : SourceCosts := fun prices =>
   match proof with
-  | .pure a => a.term.expr.operationCharges none prices
-  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ cost _ _ _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
-  | .stored callee _ _ _ =>
+  | @ComputesScalar.pure _ _ _ _k _ a => a.term.expr.operationCharges none prices
+  | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ cost _ _kind _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
+  | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ =>
     CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
-  | @ComputesInt.apply _ _ _ _ ks _ _ _ _ _ _ args b _ _ _ _ =>
+  | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args b _ _ _ _ =>
     (List.ofFn fun i => (args i).charges prices).foldr CResource.seqCombine
       (CResource.seqCombine
         (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length prices)
         prices.dispatch)
-  | @ComputesInt.convert _ _ _ _ _ a dst arg =>
+  | @ComputesScalar.fromFloat _ _ _ fmt _ a dst arg _ _ =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.floatToInteger fmt dst.size dst.signed)))
+  | @ComputesScalar.floatCast _ _ _ fmt _ a dst arg =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.floatFormat fmt dst)))
+  | @ComputesScalar.floatNeg _ _ _ fmt _ a arg =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices
+      (.unop (In := CFloatType fmt.size) (Out := CFloatType fmt.size) CNegOp.neg a))
+  | @ComputesScalar.floatNot _ _ _ fmt _ a arg =>
+    CResource.seqCombine (arg.charges prices) (localCharge prices
+      (.unop (In := CFloatType fmt.size) (Out := CIntType .I32 true) CNotOp.not a))
+  | @ComputesScalar.convert _ _ _ _ _ a dst arg =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
-  | @ComputesInt.unary _ _ _ _ _ _ a op wide arg _ =>
+  | @ComputesScalar.unary _ _ _ _kind _ _ a op wide arg _ =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (IntegerTerm.unaryExpr op _ wide a))
-  | @ComputesInt.binary _ _ _ _ _ _ _ _ _ a b op l r _ =>
+  | @ComputesScalar.binary _ _ _ _ _ _kind _ _ _ a b op l r _ =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices)) (localCharge prices (op.source a b))
-  | .tern guard yes no _ =>
+  | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ guard yes no _ =>
     CResource.seqCombine (guard.charges prices) (CResource.branchCombine (yes.charges prices) (no.charges prices))
-  | @ComputesInt.land _ _ _ k _ _ a b l r =>
+  | @ComputesScalar.land _ _ _ k _ _ a b l r =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices))
       (localCharge prices (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLandOp.land a b))
-  | @ComputesInt.lor _ _ _ k _ _ a b l r =>
+  | @ComputesScalar.lor _ _ _ k _ _ a b l r =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices))
       (localCharge prices (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLorOp.lor a b))
 
@@ -565,36 +608,39 @@ theorem allArgs_iff {n : Nat} {P : Fin n → Prop} : allArgs P ↔ ∀ i, P i :=
     rw [eq,ih]
     exact ⟨fun h i => Fin.cases h.1 h.2 i,fun h => ⟨h 0,fun i => h i.succ⟩⟩
 
+variable {d : ScalarDecl} {value : I → d.Value} {term : CExpr (ScopedDraft globals) d.type}
+
 /-- Every reference to a computed return must cover its activation under the
 caller’s resource models. Recurse in the callee's own context as well.
 Direct calls carry this evidence in their constructor. -/
-def Accounted (proof : ComputesInt ctx k x e) : Prop := by
+def Accounted (proof : ComputesScalar ctx d value term) : Prop := by
   induction proof with
   | pure | call => exact True
   | @stored scope caller _ _ _ _ j _ term callee _ _ ref paid =>
     exact paid ∧ caller.coversCall scope
-      ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed j).type,
+      ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false j.type,
         CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
   | @apply scope caller _ _ ks r _ _ _ _ _ _ b _ _ _ ref paid =>
     exact allArgs paid ∧ caller.coversCall scope
-      ⟨ref.toNat,CFunctionType (parameters ks) false (IntegerDecl.fixed r).type,
+      ⟨ref.toNat,CFunctionType (parameters ks) false r.type,
         CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩
       (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length)
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
-structure Prepared (proof : ComputesInt ctx k x e) : Prop where
+structure Prepared (proof : ComputesScalar ctx d value term) : Prop where
   domain : Nonempty I
-  resources : ResourceProof (ctx.forActivation 0) e
+  resources : ResourceProof (ctx.forActivation 0) term
   accounted : proof.Accounted
 
-theorem prepare (proof : ComputesInt ctx k x e) (domain : Nonempty I := by infer_instance)
-    (resources : ResourceProof (ctx.forActivation 0) e := by exact sourceResources)
+theorem prepare (proof : ComputesScalar ctx d value term) (domain : Nonempty I := by infer_instance)
+    (resources : ResourceProof (ctx.forActivation 0) term := by exact sourceResources)
     (accounted : proof.Accounted := by exact sourceCosts) :
     proof.Prepared := ⟨domain,resources,accounted⟩
 
-end CExpr.ComputesInt
+end CExpr.ComputesScalar
 
 /-- Cost analysis can refer to measured expressions and external contracts.
 Only a definition with a prepared source body is executable. -/
@@ -605,9 +651,9 @@ inductive CFunc where
 | withCall {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     (body : CFunc.Body.{v} [] term) {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
     (path : body.Chain (n+1) dt dm (@cost)) : CFunc
-| withInteger {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
-    (proof : CExpr.ComputesInt ctx k x e) (ready : proof.Prepared) : CFunc
+| withComputed {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
+    (proof : CExpr.ComputesScalar ctx d x e) (ready : proof.Prepared) : CFunc
 | withSteps {lit : CheckedStaticLiteral} {update observe}
     (body : Returning lit update observe) {need : SourceRequirement}
     (ready : Admitted body need) : CFunc
@@ -629,16 +675,16 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
   | caller {α : Type} [IsCType α] {term : CExpr DraftCtx α}
       {body : CFunc.Body.{v} [] term} {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
       {path : body.Chain (n+1) dt dm cost} : Executable (.withCall body path)
-  | computed {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
-    {proof : CExpr.ComputesInt ctx k x e} {ready} : Executable (.withInteger proof ready)
+  | computed {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
+    {proof : CExpr.ComputesScalar ctx d x e} {ready} : Executable (.withComputed proof ready)
   | steps {lit : CheckedStaticLiteral} {update observe} {body : Returning lit update observe}
       {need : SourceRequirement} {ready : Admitted body need} :
       Executable (.withSteps body ready)
 
 def CFunc.parameters : CFunc → List Type
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
-  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withInteger _ _ _ _ _ _ _ _ | .withSteps _ _ => []
+  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ | .withSteps _ _ => []
   | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
   | @CFunc.leaf _ _ ts _ _ _ _ => ts
 
@@ -646,8 +692,8 @@ def CFunc.parameters : CFunc → List Type
 def CFunc.signature : CFunc → Type
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
 | @CFunc.withCall α _ _ _ _ _ _ _ _ => CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α
-| @CFunc.withInteger _ _ _ k _ _ _ _ =>
-    CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type
+| @CFunc.withComputed _ _ _ k _ _ _ _ =>
+    CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false k.type
 | .withSteps _ _ => Copy.Signature
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
@@ -655,7 +701,7 @@ def CFunc.signature : CFunc → Type
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
 | @CFunc.withCall _ _ _ _ _ dt _ _ _ => dt
-| @CFunc.withInteger _ _ _ _ _ e _ _ => returnWork e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => returnWork e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
@@ -663,7 +709,7 @@ def CFunc.declaredTime : CFunc → Nat → Nat
 def CFunc.declaredMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
 | @CFunc.withCall _ _ _ _ _ _ dm _ _ => dm
-| @CFunc.withInteger _ _ _ _ _ e _ _ => exprMemFn e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => exprMemFn e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
@@ -675,7 +721,7 @@ def CFunc.sourceCharges : CFunc → Option SourceCosts
   | @CFunc.withBody _ _ ts _ _ body _ =>
     some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
   | @CFunc.withCall _ _ _ _ _ _ _ cost _ => some (α := SourceCosts) cost
-  | @CFunc.withInteger _ _ _ _ _ _ proof _ =>
+  | @CFunc.withComputed _ _ _ _ _ _ proof _ =>
     some (α := SourceCosts) (SourceCosts.activation proof.charges 0)
   | @CFunc.withSteps lit _ _ body _ _ =>
     some (α := SourceCosts) (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
@@ -777,7 +823,7 @@ end CFunc.Body.Chain
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprTimeBound call)
-| @CFunc.withInteger _ _ _ _ _ e _ _ => exprTimeBound e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => exprTimeBound e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
@@ -785,7 +831,7 @@ def CFunc.bodyTime : CFunc → Nat → Nat
 def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprMemBound call)
-| @CFunc.withInteger _ _ _ _ _ e _ _ => exprMemBound e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => exprMemBound e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
@@ -793,7 +839,7 @@ def CFunc.bodyMem : CFunc → Nat → Nat
 def CFunc.calls : CFunc → List CallSite
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprCalls call)
-| @CFunc.withInteger _ _ _ _ _ e _ _ => exprCalls e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => exprCalls e
 | .withSteps body _ => Native.Static.collect exprCalls body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprCalls body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
@@ -801,7 +847,7 @@ def CFunc.calls : CFunc → List CallSite
 def CFunc.nested : CFunc → List Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprNested call)
-| @CFunc.withInteger _ _ _ _ _ e _ _ => exprNested e
+| @CFunc.withComputed _ _ _ _ _ e _ _ => exprNested e
 | .withSteps body _ => Native.Static.collect exprNested body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
@@ -840,7 +886,7 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withCall | withInteger | withSteps | measured | leaf => exact False.elim h
+  | withCall | withComputed | withSteps | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
@@ -851,7 +897,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => by
     cases path
     exact ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
-  | @CFunc.withInteger _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
+  | @CFunc.withComputed _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩

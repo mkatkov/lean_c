@@ -464,7 +464,7 @@ theorem nested_denied :
   exact (by decide : ¬ (7 : Nat) ≤ 6) (h.accepted.2.2 0).1
 
 namespace Arithmetic
-open CExpr.ComputesInt
+open CExpr.ComputesScalar
 
 /-- Two uses of the same declaration surround a call to a guarded
 function through slot 3. Promote the results before doing arithmetic. -/
@@ -500,9 +500,9 @@ theorem affordable (work : Nat) : (total work).Prepared ↔ 18 ≤ work := by
       trivial,fun _ => ⟨ok,Nat.le_refl _⟩⟩ ⟨trivial,trivial⟩)
 
 theorem ready : (total 18).Prepared := (total 18).prepare
-def entry := CFunc.withInteger (total 18) ready
+def entry := CFunc.withComputed (total 18) ready
 def program := prior.addEntry entry
-theorem checked : program.ScalarRegistry := installed.appendInteger (total 18) ready
+theorem checked : program.ScalarRegistry := installed.appendComputed (total 18) ready
 
 theorem costs (n : Nat) :
     (entry.calls.map CallSite.slot = [2,3,2]) ∧ programWorstTime program n = 18 ∧
@@ -555,7 +555,7 @@ for the larger entry. Both invocations reuse the original declaration. -/
 def five := ((bundle 2 40).addEntry middle.definition).addEntry entry
 
 theorem fiveReady : five.ScalarRegistry :=
-  (((bundle 2 40).prepareExpressions entryBody).registry.append middle).appendInteger (total 18) ready
+  (((bundle 2 40).prepareExpressions entryBody).registry.append middle).appendComputed (total 18) ready
 
 abbrev budget (work : Nat) :=
   (ScopedDraft.empty ((programFuncs five).map CFunc.signature)).requiring
@@ -573,9 +573,9 @@ theorem twice_iff (work : Nat) : (twice (budget work)).Prepared ↔ 40 ≤ work 
       trivial,fun _ => ⟨ok,Nat.le_refl _⟩⟩ ⟨trivial,trivial⟩)
 
 theorem twiceReady : (twice (budget 40)).Prepared := (twice (budget 40)).prepare
-def twiceEntry := CFunc.withInteger (twice (budget 40)) twiceReady
+def twiceEntry := CFunc.withComputed (twice (budget 40)) twiceReady
 def six := five.addEntry twiceEntry
-theorem sixReady : six.ScalarRegistry := fiveReady.appendInteger _ twiceReady
+theorem sixReady : six.ScalarRegistry := fiveReady.appendComputed _ twiceReady
 
 /-- The same five definitions fit a program limit of 18. Resolving
 both calls cannot authorize a return costing 40 under that limit. -/

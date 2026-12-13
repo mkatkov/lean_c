@@ -294,7 +294,7 @@ theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.v
 
 /-- Adding the dispatch-and-return limit changes no instruction. -/
 theorem same_code :
-    (installed.appendInteger _ countedReady).linked = delivered.val := rfl
+    (installed.appendComputed _ countedReady).linked = delivered.val := rfl
 
 theorem registers : ready.fn.fn_temps =
     [(tempId 0,intType .s32),(tempId 1,intType .s32),(tempId 2,intType .s32)] := rfl
@@ -308,21 +308,13 @@ threshold as the source proof, including the enclosing return. -/
 theorem twice_delivery_iff (work : Nat) :
     let tree := twice (budget work)
     (∃ (admitted : tree.Prepared)
-      (registry : (five.addEntry (.withInteger tree admitted)).ScalarRegistry)
+      (registry : (five.addEntry (.withComputed tree admitted)).ScalarRegistry)
       (code : CompCert4Lean.Cfrontend.Clight.program),
       registry.ImplementsInteger admitted code ∧
         ∀ other, registry.ImplementsInteger admitted other → other = code) ↔ 40 ≤ work := by
   intro tree
-  have scope : ((programFuncs five).map CFunc.signature).length ≤ (programFuncs five).length :=
-    Nat.le_of_eq (List.length_map _)
-  refine (fiveReady.integerDelivery_iff tree scope).trans
-    ((fiveReady.integerAdmission tree scope).symm.trans ?_)
-  constructor
-  · rintro ⟨admitted,_⟩
-    exact (twice_iff work).mp admitted
-  · intro fits
-    have admitted := (twice_iff work).mpr fits
-    exact ⟨admitted,fiveReady.appendInteger _ admitted⟩
+  exact (fiveReady.integerDelivery_prepared tree (fun h => fiveReady.appendComputed _ h)).trans
+    (twice_iff work)
 
 theorem twice_exits (xi : ExternalCalls) (tr r) :
     (∃ s n last, initial_state twiceDelivered.val s ∧
@@ -339,7 +331,7 @@ theorem twice_runs (xi : ExternalCalls) {s : state} (start : initial_state twice
   exact ⟨done,quiet,same,unchanged,bounds⟩
 
 theorem twice_code :
-    (fiveReady.appendInteger _ extraReady).linked = twiceDelivered.val ∧
+    (fiveReady.appendComputed _ extraReady).linked = twiceDelivered.val ∧
     twiceReady.fn.fn_temps = [(tempId 0,intType .s32),(tempId 1,intType .s32)] := ⟨rfl,rfl⟩
 
 /-- The same library theorem covers calls inside the test and both
@@ -355,7 +347,7 @@ theorem control_exits (xi : ExternalCalls) (tr r) :
 /-- Both arms are present in the function. The last call appears once.
 The three remaining temporaries store the results of the decisions. -/
 theorem control_sites :
-    CExpr.ComputesInt.directCalls controlReady.fn.fn_body =
+    CExpr.ComputesScalar.directCalls controlReady.fn.fn_body =
       some ([0,2,0,2,2,4,2].map (Static.poolId 0)) ∧
     (guardedSum 40 21).decisions = 3 ∧ controlReady.fn.fn_temps.length = 10 :=
   ⟨controlReady.call_sites,rfl,rfl⟩

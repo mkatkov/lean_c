@@ -688,38 +688,40 @@ theorem run (path : body.Chain n dt dm (@cost)) {ge : genv}
 
 end CFunc.Body.Chain
 
-namespace CExpr.ComputesInt
+namespace CExpr.ComputesScalar
 open Clight.IntegerModel Clight.ObjectModel
 
-variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {k : IntKind}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
 
 /-- Count the result temporaries that let both arms continue at a single
 statement. Callees have their own frames. -/
-def decisions {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e}
-    (proof : ComputesInt ctx k x e) : Nat :=
+def decisions {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e}
+    (proof : ComputesScalar ctx d x e) : Nat :=
   match proof with
-  | .pure _ => 0
-  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => 0
-  | .stored _ _ _ _ => 0
-  | .apply args _ _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
-  | .convert _ a | .unary _ _ a _ => a.decisions
-  | .binary _ l r _ => l.decisions + r.decisions
-  | .tern g t f _ => 1 + g.decisions + t.decisions + f.decisions
+  | @ComputesScalar.pure _ _ _ _k _ _ => 0
+  | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ _ _ => 0
+  | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ _ _ _ _ => 0
+  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
+  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.decisions
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ => l.decisions + r.decisions
+  | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => 1 + g.decisions + t.decisions + f.decisions
   | .land l r | .lor l r => 1 + l.decisions + r.decisions
 
 /-- One temporary per syntactic invocation and one per decision, even
 when a branch is skipped. The guard and arms have disjoint ranges. -/
-def slots {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : List FrameDecl :=
+def slots {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e} (proof : ComputesScalar ctx d x e) : List FrameDecl :=
   match proof with
-  | .pure _ => []
-  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ _ _
-  | @ComputesInt.stored _ _ _ _ _ _ j _ _ _ _ _ _ => [.temp (.integer (.fixed j))]
-  | @ComputesInt.apply _ _ _ _ _ r _ _ _ _ _ args _ _ _ _ _ =>
-    (List.ofFn fun j => (args j).slots).flatten ++ [.temp (.integer (.fixed r))]
-  | .convert _ a | .unary _ _ a _ => a.slots
-  | .binary _ a b _ => a.slots ++ b.slots
-  | @ComputesInt.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
+  | @ComputesScalar.pure _ _ _ _k _ _ => []
+  | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ _ _ => [.temp (.integer (.fixed j))]
+  | @ComputesScalar.stored _ _ _ _ _ _ j _ _ _ _ _ _ => [.temp j]
+  | @ComputesScalar.apply _ _ _ _ _ r _ _ _ _ _ args _ _ _ _ _ =>
+    (List.ofFn fun j => (args j).slots).flatten ++ [.temp r]
+  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.slots
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _ => a.slots ++ b.slots
+  | @ComputesScalar.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
     .temp (.integer (.fixed j)) :: (g.slots ++ t.slots ++ f.slots)
   | .land l r | .lor l r => .temp (.integer (.fixed .s32)) :: (l.slots ++ r.slots)
 
@@ -735,10 +737,10 @@ private theorem argument_lengths {n : Nat} (temps : Fin n → List FrameDecl)
     simp only [List.ofFn_succ,List.flatten_cons,List.length_append,List.sum_cons,each,tail]
     omega
 
-theorem slots_length (proof : ComputesInt ctx k x e) :
+theorem slots_length (proof : ComputesScalar ctx d x e) :
     proof.slots.length = (exprCalls e).length + proof.decisions := by
   induction proof with
-  | pure a => rw [a.term.no_calls]; rfl
+  | pure a => erw [a.term.no_calls]; rfl
   | call | stored => rfl
   | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ ih =>
     rw [slots,decisions,List.length_append,List.length_singleton,exprCalls,List.length_cons,
@@ -746,11 +748,12 @@ theorem slots_length (proof : ComputesInt ctx k x e) :
       argument_lengths (fun j => (args j).slots) (fun j => exprCalls (a j))
         (fun j => (args j).decisions) ih]
     omega
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih
-  | unary op wide _ _ ih => rw [(unary_parts op wide _).1]; exact ih
+  | unary op wide _ _ ih => erw [(unary_parts op wide _).1]; exact ih
   | binary op _ _ _ l r =>
-    rw [slots,decisions,(binary_parts op _ _).1,List.length_append,List.length_append,l,r]
-    omega
+    erw [slots,decisions,(binary_parts op _ _).1,List.length_append,List.length_append,l,r]
+    exact Nat.add_add_add_comm _ _ _ _
   | tern _ _ _ _ g t f =>
     simp only [slots,decisions,List.length_cons,List.length_append,exprCalls]
     erw [g,t,f]
@@ -762,33 +765,35 @@ theorem slots_length (proof : ComputesInt ctx k x e) :
     erw [l,r]
     ac_rfl
 
-theorem slots_calls (proof : ComputesInt ctx k x e) (straight : proof.decisions = 0 := by rfl) :
+theorem slots_calls (proof : ComputesScalar ctx d x e) (straight : proof.decisions = 0 := by rfl) :
     proof.slots.length = (exprCalls e).length := by
   rw [slots_length,straight,Nat.add_zero]
 
-def steps {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : Nat :=
+def steps {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e} (proof : ComputesScalar ctx d x e) : Nat :=
   match proof with
-  | .pure _ => 0
-  | @ComputesInt.call _ _ _ _ _ _ body n _ _ _ _ _ _ _ _ _ => body.tests + (2 + 6*n) + 4
-  | .stored callee _ _ _ => callee.steps + 2 + 4
-  | .apply args _ _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
-  | .convert _ a | .unary _ _ a _ => a.steps
-  | .binary _ a b _ => a.steps + b.steps
-  | .tern g t f _ => g.steps + (max t.steps f.steps + 1) + 3
+  | @ComputesScalar.pure _ _ _ _k _ _ => 0
+  | @ComputesScalar.call _ _ _ _ _ _ body n _ _ _ _ _kind _ _ _ _ => body.tests + (2 + 6*n) + 4
+  | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ => callee.steps + 2 + 4
+  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
+  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.steps
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _ => a.steps + b.steps
+  | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => g.steps + (max t.steps f.steps + 1) + 3
   | .land l r | .lor l r => l.steps + (r.steps + 1 + 1) + 3
 
 /-- Each scalar parameter is released before the next activation.
 This counts fresh Clight bytes independently of the LeanC cell model. -/
-def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e}
-    (proof : ComputesInt ctx k x e) : Nat :=
+def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e}
+    (proof : ComputesScalar ctx d x e) : Nat :=
   match proof with
-  | .pure _ | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => 0
-  | .stored callee _ _ _ => callee.peak
-  | @ComputesInt.apply _ _ _ _ ks _ _ _ _ _ _ args _ _ _ _ _ =>
+  | @ComputesScalar.pure _ _ _ _k _ _ | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ _ _ => 0
+  | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ => callee.peak
+  | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args _ _ _ _ _ =>
     max ((List.ofFn fun j => (args j).peak).foldr Nat.max 0) (IntegerCall.parameterBytes ks)
-  | .convert _ a | .unary _ _ a _ => a.peak
-  | .binary _ l r _ | .land l r | .lor l r => max l.peak r.peak
-  | .tern g t f _ => max g.peak (max t.peak f.peak)
+  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.peak
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ | .land l r | .lor l r => max l.peak r.peak
+  | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => max g.peak (max t.peak f.peak)
 
 /-- A decision writes one result in either branch. The rest of the
 expression, including any further calls, occurs only once in the code. -/
@@ -806,24 +811,30 @@ private def consumeMany : (n : Nat) → (Fin n → Nat → (expr → statement) 
 
 /-- The same operand order drives sequencing and temporary numbering.
 A decision assigns its result once and shares the remaining consumer. -/
-private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e)
+private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e} (proof : ComputesScalar ctx d x e)
     (start : Nat) (use : expr → statement) : statement :=
   match proof with
-  | .pure a => use (lowerInteger a.term.tree)
-  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ ref _
-  | @ComputesInt.stored _ _ _ _ _ _ j _ _ _ _ _ ref =>
+  | @ComputesScalar.pure _ _ _ _k _ a => use (lowerInteger a.term.tree)
+  | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ ref _ =>
     CFunc.Body.invokeThen (intType j) ref.toNat start use
-  | @ComputesInt.apply _ _ _ _ ks r _ _ _ _ _ args _ _ _ _ ref =>
+  | @ComputesScalar.stored _ _ _ _ _ _ j _ _ _ _ _ ref =>
+    CFunc.Body.invokeThen (scalarExprType j) ref.toNat start use
+  | @ComputesScalar.apply _ _ _ _ ks r _ _ _ _ _ args _ _ _ _ ref =>
     consumeMany ks.length (fun j => (args j).consume) (fun j => (args j).slots.length) start fun values =>
-      CFunc.Body.invokeThen (intType r) ref.toNat
+      CFunc.Body.invokeThen (scalarExprType r) ref.toNat
         (start + (List.ofFn fun j => (args j).slots).flatten.length) use (ks.map intType) values
-  | .convert dst a => a.consume start fun value => use (intCastCode dst value)
-  | @ComputesInt.unary _ _ _ j _ _ _ op _ a _ =>
+  | .fromFloat dst a _ => a.consume start fun value => use (intCastCode dst value)
+  | .floatCast dst a => a.consume start fun value => use (floatCastCode dst value)
+  | @ComputesScalar.floatNeg _ _ _ fmt _ _ a =>
+    a.consume start fun value => use (floatNegCode fmt value)
+  | .floatNot a => a.consume start fun value => use (floatNotCode value)
+  | @ComputesScalar.convert _ _ _ _ _ _ dst a => a.consume start fun value => use (intCastCode dst value)
+  | @ComputesScalar.unary _ _ _ j _ _ _ op _ a _ =>
     a.consume start fun value => use (intUnaryCode op j value)
-  | @ComputesInt.binary _ _ _ _ _ d _ _ _ _ _ op l r _ =>
+  | @ComputesScalar.binary _ _ _ _ _ d _ _ _ _ _ op l r _ =>
     l.consume start fun left => r.consume (start + l.slots.length) fun right =>
       use (op.node left right)
-  | @ComputesInt.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
+  | @ComputesScalar.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
     let first := start + 1 + g.slots.length
     let save := statement.Sset (tempId start)
     let body := g.consume (start + 1) (Control.choose
@@ -838,11 +849,11 @@ private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : 
     let rhs := r.consume (start + 1 + l.slots.length)
     joinValue start .s32 (l.consume (start + 1) (Control.orCode rhs save)) use
 
-def Prepared.fn {proof : ComputesInt ctx k x e} (_ready : proof.Prepared) : function :=
-  Main.returning (intType k) (Frame.temps proof.slots) (proof.consume 0 (fun a => .Sreturn (some a)))
+def Prepared.fn {proof : ComputesScalar ctx d x e} (_ready : proof.Prepared) : function :=
+  Main.returning (scalarExprType d) (Frame.temps proof.slots) (proof.consume 0 (fun a => .Sreturn (some a)))
 
-theorem Prepared.signature {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
-    Clight.type_of_fundef (.Internal ready.fn) = .Tfunction [] (intType k) cc_default := rfl
+theorem Prepared.signature {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) :
+    Clight.type_of_fundef (.Internal ready.fn) = .Tfunction [] (scalarExprType d) cc_default := rfl
 
 /-- Read the direct calls in textual order, including both arms. Reject
 statements outside this fragment. This observes the actual Clight body. -/
@@ -869,17 +880,18 @@ def callId (site : CallSite) : ident := poolId 0 site.slot
 
 /-- Clight dispatches a call after its argument. The declaration
 inventory lists the parent first, so compare the two orders explicitly. -/
-def dispatches {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e}
-    (proof : ComputesInt ctx k x e) : List ident :=
+def dispatches {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e}
+    (proof : ComputesScalar ctx d x e) : List ident :=
   match proof with
-  | .pure _ => []
-  | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ref _
-  | @ComputesInt.stored _ _ _ _ _ _ _ _ _ _ _ _ ref => [poolId 0 ref.toNat]
-  | .apply args _ _ _ _ ref =>
+  | @ComputesScalar.pure _ _ _ _k _ _ => []
+  | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ ref _
+  | @ComputesScalar.stored _ _ _ _ _ _ _kind _ _ _ _ _ ref => [poolId 0 ref.toNat]
+  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ ref =>
     (List.ofFn fun j => (args j).dispatches).flatten ++ ([poolId 0 ref.toNat] : List ident)
-  | .convert _ a | .unary _ _ a _ => a.dispatches
-  | .binary _ l r _ | .land l r | .lor l r => l.dispatches ++ r.dispatches
-  | .tern g t f _ => g.dispatches ++ t.dispatches ++ f.dispatches
+  | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
+  | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.dispatches
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ | .land l r | .lor l r => l.dispatches ++ r.dispatches
+  | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => g.dispatches ++ t.dispatches ++ f.dispatches
 
 private theorem argument_perm {n : Nat} (sites : Fin n → List ident) (calls : Fin n → List CallSite)
     (each : ∀ j, (sites j).Perm ((calls j).map callId)) :
@@ -890,19 +902,20 @@ private theorem argument_perm {n : Nat} (sites : Fin n → List ident) (calls : 
     simp only [List.ofFn_succ,List.flatten_cons,List.map_append]
     exact (each 0).append (ih (fun j => sites j.succ) (fun j => calls j.succ) (fun j => each j.succ))
 
-theorem dispatches_perm (proof : ComputesInt ctx k x e) :
+theorem dispatches_perm (proof : ComputesScalar ctx d x e) :
     proof.dispatches.Perm ((exprCalls e).map callId) := by
   induction proof with
-  | pure a => rw [a.term.no_calls]; exact .refl _
+  | pure a => erw [a.term.no_calls]; exact .refl _
   | call | stored => exact .refl _
   | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ ref ih =>
     rw [exprCalls,IntegerCall.parameterTerms_map a (fun t => exprCalls t),dispatches]
     have perm := argument_perm (fun j => (args j).dispatches) (fun j => exprCalls (a j)) ih
     exact (perm.append_right _).trans List.perm_append_comm
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih
-  | unary op wide _ _ ih => rw [(unary_parts op wide _).1]; exact ih
+  | unary op wide _ _ ih => erw [(unary_parts op wide _).1]; exact ih
   | binary op _ _ _ l r =>
-    rw [(binary_parts op _ _).1,List.map_append]; exact l.append r
+    erw [(binary_parts op _ _).1,List.map_append]; exact l.append r
   | tern _ _ _ _ g t f =>
     simp only [exprCalls,List.map_append]; exact (g.append t).append f
   | land _ _ l r | lor _ _ l r =>
@@ -924,7 +937,7 @@ private theorem consumeMany_calls {n : Nat} (emit : Fin n → Nat → (expr → 
     exact ih (fun j => emit j.succ) (fun j => width j.succ) (fun j => sites j.succ)
       (fun j => each j.succ) _ (fun vs => use (v::vs)) (fun _ => rest _)
 
-private theorem consume_calls (proof : ComputesInt ctx k x e) (start : Nat)
+private theorem consume_calls (proof : ComputesScalar ctx d x e) (start : Nat)
     (use : expr → statement) (tail : List ident) (rest : ∀ v, directCalls (use v) = some tail) :
     directCalls (proof.consume start use) =
       some (proof.dispatches ++ tail) := by
@@ -939,6 +952,7 @@ private theorem consume_calls (proof : ComputesInt ctx k x e) (start : Nat)
     intro _
     rw [CFunc.Body.invokeThen,directCalls,rest]
     rfl
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih start _ tail (fun _ => rest _)
   | unary op wide _ _ ih =>
     exact ih start _ tail (fun _ => rest _)
@@ -970,7 +984,7 @@ private theorem consume_calls (proof : ComputesInt ctx k x e) (start : Nat)
 
 /-- Every occurrence in the source becomes one direct call in this frame.
 A later operand is never copied into the branches of an earlier one. -/
-theorem Prepared.call_sites {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
+theorem Prepared.call_sites {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) :
     directCalls ready.fn.fn_body = some proof.dispatches := by
   have eq := proof.consume_calls 0 (fun a => .Sreturn (some a)) [] (fun _ => rfl)
   rw [List.append_nil] at eq
@@ -979,10 +993,10 @@ theorem Prepared.call_sites {proof : ComputesInt ctx k x e} (ready : proof.Prepa
 /-- When no call occurs inside an argument, the source inventory is
 already in dispatch order. In particular this preserves the direct-call
 ordering theorem for all the earlier parameterless programs. -/
-theorem dispatches_eq (proof : ComputesInt ctx k x e) (flat : exprNested e = []) :
+theorem dispatches_eq (proof : ComputesScalar ctx d x e) (flat : exprNested e = []) :
     proof.dispatches = (exprCalls e).map callId := by
   induction proof with
-  | pure a => rw [a.term.no_calls]; rfl
+  | pure a => erw [a.term.no_calls]; rfl
   | call | stored => rfl
   | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ _ =>
     rw [exprNested,IntegerCall.parameterTerms_map a (fun t => exprCalls t),List.map_eq_nil_iff] at flat
@@ -992,14 +1006,16 @@ theorem dispatches_eq (proof : ComputesInt ctx k x e) (flat : exprNested e = [])
     rw [dispatches,List.length_eq_zero_iff.mp size,exprCalls,
       IntegerCall.parameterTerms_map a (fun t => exprCalls t),flat]
     rfl
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih flat
   | unary op wide _ _ ih =>
-    rw [(unary_parts op wide _).2.1] at flat
-    rw [(unary_parts op wide _).1]
+    erw [(unary_parts op wide _).2.1] at flat
+    erw [(unary_parts op wide _).1]
     exact ih flat
   | binary op _ _ _ left right =>
-    rw [(binary_parts op _ _).2.1,List.append_eq_nil_iff] at flat
-    rw [dispatches,(binary_parts op _ _).1,List.map_append,left flat.1,right flat.2]
+    erw [(binary_parts op _ _).2.1,List.append_eq_nil_iff] at flat
+    erw [dispatches,(binary_parts op _ _).1,List.map_append,left flat.1,right flat.2]
+    rfl
   | tern _ _ _ _ g t f =>
     simp only [exprNested,List.append_eq_nil_iff] at flat
     simp only [dispatches,exprCalls,List.map_append,g flat.1.1,t flat.1.2,f flat.2]
@@ -1009,7 +1025,7 @@ theorem dispatches_eq (proof : ComputesInt ctx k x e) (flat : exprNested e = [])
     simp only [dispatches,exprCalls,List.map_append,l flat.1,r flat.2]
     rfl
 
-theorem Prepared.call_inventory {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
+theorem Prepared.call_inventory {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) :
     ∃ ids, directCalls ready.fn.fn_body = some ids ∧
       ids.Perm ((exprCalls e).map callId) ∧ (exprNested e = [] → ids = (exprCalls e).map callId) :=
   ⟨_,ready.call_sites,proof.dispatches_perm,proof.dispatches_eq⟩
@@ -1029,7 +1045,7 @@ theorem direct {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc
   rw [kind]
   rfl
 
-def Links (proof : ComputesInt ctx k x e) (ge : genv) : Prop := by
+def Links (proof : ComputesScalar ctx d x e) (ge : genv) : Prop := by
   induction proof with
   | pure => exact True
   | @call _ _ _ _ _ _ body _ _ _ _ path _ _ _ ref _ =>
@@ -1037,10 +1053,11 @@ def Links (proof : ComputesInt ctx k x e) (ge : genv) : Prop := by
       (scalarExprType body.decl) ∧ path.Links ge
   | @stored _ _ _ _ _ _ j _ _ callee _ _ ref ih =>
     exact ∃ ready : callee.Prepared,
-      Resolves ge empty_env (poolId 0 ref.toNat) (.Internal ready.fn) [] (intType j) ∧ ih
+      Resolves ge empty_env (poolId 0 ref.toNat) (.Internal ready.fn) [] (scalarExprType j) ∧ ih
   | @apply _ _ _ _ ks r _ _ _ _ _ _ b ready _ _ ref ih =>
     exact (∀ j, ih j) ∧ Resolves ge empty_env (poolId 0 ref.toNat)
-      (.Internal (IntegerCall.deliverScalar b ready).val) (ks.map intType) (intType r)
+      (.Internal (IntegerCall.deliverScalar b ready).val) (ks.map intType) (scalarExprType r)
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
@@ -1125,30 +1142,29 @@ theorem invoke {slot : Nat} {ty : Ctypes.type} {types : List Ctypes.type}
     (Main.resume_sequence xi ge fn ret k _ _ _) rfl
 
 open IntegerCall Parameters in
-theorem frame {J : Type v} {ks : List IntKind} {r : IntKind} {vs : J → ParamValues ks} {y : J → Int}
+theorem frame {J : Type v} {ks : List IntKind} {r : ScalarDecl} {vs : J → ParamValues ks} {y : J → r.Value}
     {limits : ScopedDraft (parameterTypes ks)}
-    (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+    (b : ScalarBodyFor ks r vs y) (ready : b.Prepared limits.forReturn)
     (i : J) (xi : ExternalCalls) (ge : genv) (m : mem) :
-    InRange r (y i) ∧ ∃ after, ∀ saved, call_cont saved = saved →
+    ∃ v after, ScalarResult r (r.observe (y i)) v ∧ ∀ saved, call_cont saved = saved →
       Run xi ge 2 (parameterBytes ks)
         (.Callstate (.Internal (deliverScalar b ready).val) (actuals (bindingsFor (vs i) 0)) saved m)
-        (.Returnstate (intValue r (y i)) saved after) := by
+        (.Returnstate v saved after) := by
   obtain ⟨v,after,obs,kept,run⟩ := delivered_frame b ready i xi ge m
-  refine ⟨obs.1,?_⟩
   cases ks with
   | nil =>
-    refine ⟨m,fun saved contEq => ?_⟩
+    refine ⟨v,m,obs,fun saved contEq => ?_⟩
     obtain ⟨n,bound,w,seen,steps⟩ := (CFunc.Body.scalar ready).closedReturns i xi ge saved m
     have eq : n = 0 := Nat.eq_zero_of_le_zero bound
     subst n
-    rw [CFunc.Body.closedScalar b ready,contEq,seen.2.1] at steps
+    have same : w = v := (scalar_stored (d := r) (x := y i) seen).trans (scalar_stored obs).symm
+    rw [CFunc.Body.closedScalar b ready,contEq,same] at steps
     exact .ofSilent steps
   | cons j ks =>
-    refine ⟨after,fun saved contEq => ?_⟩
+    refine ⟨v,after,obs,fun saved contEq => ?_⟩
     apply Total.weaken (run saved contEq)
     rintro xs _ ⟨⟨w,last,rfl,quiet,rfl,rfl⟩,cost⟩
-    refine ⟨?_,quiet,standard_iff.mp cost,kept,?_⟩
-    · rw [obs.2.1]; rfl
+    refine ⟨rfl,quiet,standard_iff.mp cost,kept,?_⟩
     · intro zero
       have positive : 0 < bytes j := by cases j <;> decide
       change bytes j + parameterBytes ks = 0 at zero
@@ -1160,13 +1176,32 @@ end Run
 private def Keeps (start : Nat) (le after : temp_env) : Prop :=
   ∀ j, j < start → PTree.get (tempId j) after = PTree.get (tempId j) le
 
-private theorem savedValue (start : Nat) (le : temp_env) (v : val) (ty : Ctypes.type) (ge : genv) :
+private theorem savedValue (start : Nat) (le : temp_env) (v : val) (ty : Ctypes.type) :
     let after := PTree.set (tempId start) v le
-    Keeps start le after ∧ ∀ last m, Keeps (start+1) after last →
-      ExactValue ge empty_env last m (.Etempvar (tempId start) ty) v := by
+    Keeps start le after ∧ ∀ {ge e last m}, Keeps (start+1) after last →
+      ExactValue ge e last m (.Etempvar (tempId start) ty) v := by
   refine ⟨fun _ before => PTree.gso _ _ (fun eq => (Nat.ne_of_lt before) (tempId_injective eq)),?_⟩
-  intro last m keep
+  intro ge e last m keep
   exact temp_exact ty ((keep start (Nat.lt_succ_self _)).trans (PTree.gss _ _ _))
+
+/-- The observed result of a returned scalar remains available in
+its temporary across later operand evaluations, including float payloads. -/
+private theorem savedScalar {d : ScalarDecl} {x : d.Value} {v : val}
+    (obs : ScalarResult d (d.observe x) v) (start : Nat) (le : temp_env) :
+    let ty := scalarExprType d
+    let after := PTree.set (tempId start) v le
+    Keeps start le after ∧ ScalarRunIn (fun _ _ last _ => Keeps (start+1) after last)
+      (.Etempvar (tempId start) ty) d (d.observe x) := by
+  obtain ⟨kept,read⟩ := savedValue start le v (scalarExprType d)
+  refine ⟨kept,?_⟩
+  cases d with
+  | integer k =>
+    obtain ⟨fit,rfl,_⟩ := obs
+    exact ⟨fit,read⟩
+  | floating fmt =>
+    obtain ⟨bits,rep,observed⟩ := obs
+    obtain rfl := observe_float.mp observed
+    exact ⟨bits,rep,read⟩
 
 private theorem callValue {d : ScalarDecl} {s : d.Value} {v : val}
     (kind : d = .integer (.fixed k)) (obs : ScalarResult d (d.observe s) v) :
@@ -1177,15 +1212,15 @@ private theorem callValue {d : ScalarDecl} {s : d.Value} {v : val}
 
 /-- Evaluating the operands leaves an exact Clight expression. Its value
 survives all later calls whose temporaries begin after these slots. -/
-private def Evaluated (proof : ComputesInt ctx k x e) {ge : genv}
+private def Evaluated (proof : ComputesScalar ctx d x e) {ge : genv}
     (i : I) (xi : ExternalCalls) (caller : function) (c : cont) (m : mem)
     (le : temp_env) (start : Nat) (use : expr → statement) : Prop :=
     ∃ a after final,
       Run xi ge proof.steps proof.peak (.State caller (proof.consume start use) c empty_env le m)
         (.State caller (use a) c empty_env after final) ∧
-      Keeps start le after ∧ typeof a = intType k ∧ InRange k (x i) ∧
-      ∀ last memory, Keeps (start + proof.slots.length) after last →
-        ExactValue ge empty_env last memory a (intValue k (x i))
+      Keeps start le after ∧ typeof a = scalarExprType d ∧
+      ScalarRunIn (fun _ _ last _ => Keeps (start + proof.slots.length) after last)
+        a d (d.observe (x i))
 
 open IntegerCall Parameters in
 /-- Once the last operand finishes, the entire list still evaluates to
@@ -1222,7 +1257,7 @@ private theorem evalMany {ks : List IntKind} {xs : I → ParamValues ks}
       simp only [List.length_cons,List.ofFn_succ,List.flatten_cons,List.length_append,← Nat.add_assoc] at keep
       have kept : Keeps next mid last := fun p lt =>
         (keep p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved p lt)
-      refine ExactArgs.cons (read last memory kept) ?_ (reads last memory keep)
+      refine ExactArgs.cons (read (ge := ge) (e := empty_env) (m := memory) kept) ?_ (reads last memory keep)
       rw [ty]
       exact (int_cast j j fit memory).trans (congrArg (fun z => some (intValue j z)) (convert_preserves fit))
 
@@ -1239,16 +1274,17 @@ private def Reaches (ge : genv) (xi : ExternalCalls) (caller : function) (c : co
 section
 variable {ge : genv} {xi : ExternalCalls} {caller : function} {c : cont} {m : mem}
     {le : temp_env} {first bound start bytes : Nat} {use : expr → statement} {j : IntKind} {z : Int}
-    {proof : ComputesInt ctx k x e} {i : I}
+    {y : I → Int} {t : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+    {proof : ComputesInt ctx k y t} {i : I}
 
 private theorem Evaluated.immediate
     (value : proof.Evaluated (ge := ge) i xi caller c m le start use)
     (before : first ≤ start := by exact Nat.le_refl _) (cap : proof.steps ≤ bound := by exact Nat.le_refl _)
     (space : proof.peak ≤ bytes := by exact Nat.le_refl _) :
-    Reaches ge xi caller c m le first bound bytes (proof.consume start use) use k (x i) := by
+    Reaches ge xi caller c m le first bound bytes (proof.consume start use) use k (y i) := by
   obtain ⟨a,after,final,run,kept,ty,range,read⟩ := value
   exact ⟨a,after,final,run.relax cap space,fun p lt => kept p (Nat.lt_of_lt_of_le lt before),
-    ty,range,read after final (fun _ _ => rfl)⟩
+    ty,range,read (ge := ge) (e := empty_env) (le := after) (m := final) (fun _ _ => rfl)⟩
 
 private theorem Reaches.choose {code yes no : statement} {tests peak : Nat} {g : IntKind} {v : Int}
     (test : Reaches ge xi caller c m le first tests peak code (Control.choose yes no) g v)
@@ -1282,35 +1318,38 @@ private theorem merge {code : statement}
     (shape : proof.consume start use = .Ssequence code (use (.Etempvar (tempId start) (intType k))))
     (cost : proof.steps = bound + 3) (space : proof.peak = bytes) (fresh : 0 < proof.slots.length)
     (selected : Reaches ge xi caller (.Kseq (use (.Etempvar (tempId start) (intType k))) c)
-      m le (start+1) bound bytes code (.Sset (tempId start)) k (x i)) :
+      m le (start+1) bound bytes code (.Sset (tempId start)) k (y i)) :
     proof.Evaluated (ge := ge) i xi caller c m le start use := by
   obtain ⟨a,after,final,run,kept,_,range,read⟩ := selected
-  obtain ⟨saved,value⟩ := savedValue start after (intValue k (x i)) (intType k) ge
+  obtain ⟨saved,value⟩ := savedValue start after (intValue k (y i)) (intType k)
   unfold Evaluated
   rw [shape,cost,space]
   refine ⟨.Etempvar (tempId start) (intType k),_,final,.next (Main.begin_sequence xi ge caller _ _ _ _ _ _) rfl ?_,
     fun p lt => (saved p lt).trans (kept p (Nat.lt_succ_of_lt lt)),rfl,range,?_⟩
   · exact (run.finish (read.step_set xi caller _ _) rfl).finish
       (Main.resume_sequence xi ge caller _ c _ _ _) rfl
-  · intro last memory keep
-    exact value last memory fun p lt => keep p (Nat.lt_of_lt_of_le lt (Nat.add_le_add_left fresh _))
+  · intro ge e last memory keep
+    exact value fun p lt => keep p (Nat.lt_of_lt_of_le lt (Nat.add_le_add_left fresh _))
 
 end
 
-private theorem Prepared.finish {proof : ComputesInt ctx k x e} (ready : proof.Prepared) {ge : genv}
+private theorem Prepared.finish {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) {ge : genv}
     (i : I) (xi : ExternalCalls) (c : cont) (m : mem)
     (evaluation : proof.Evaluated (ge := ge) i xi ready.fn c m
       (create_undef_temps (Frame.temps proof.slots)) 0 (fun a => .Sreturn (some a))) :
-    InRange k (x i) ∧ ∃ final,
+    ∃ v final, ScalarResult d (d.observe (x i)) v ∧
       Run xi ge (proof.steps + 2) proof.peak (.Callstate (.Internal ready.fn) [] c m)
-        (.Returnstate (intValue k (x i)) (call_cont c) final) := by
-  obtain ⟨a,after,final,run,_,ty,range,value⟩ := evaluation
-  have cast : Cop.sem_cast (intValue k (x i)) (typeof a) (intType k) final = some (intValue k (x i)) := by
-    rw [ty,int_cast k k range,convert_preserves range]
-  refine ⟨range,final,.next (Main.enterReturning ge _ _ _ m xi) rfl ?_⟩
-  exact run.finish (Main.return_value ready.fn (value after final (fun _ _ => rfl)) cast xi) rfl
+        (.Returnstate v (call_cont c) final) := by
+  obtain ⟨a,after,final,run,_,ty,result⟩ := evaluation
+  obtain ⟨v,obs,value⟩ := result.observed
+  have cast : Cop.sem_cast v (typeof a) (scalarExprType d) final = some v := by
+    rw [ty]
+    exact CFunc.Body.resultCast obs final
+  refine ⟨v,final,obs,.next (Main.enterReturning ge _ _ _ m xi) rfl ?_⟩
+  exact run.finish (Main.return_value ready.fn
+    (value (ge := ge) (e := empty_env) (le := after) (m := final) (fun _ _ => rfl)) cast xi) rfl
 
-private theorem evaluate (proof : ComputesInt ctx k x e) {ge : genv} (links : proof.Links ge)
+private theorem evaluate (proof : ComputesScalar ctx d x e) {ge : genv} (links : proof.Links ge)
     (i : I) (xi : ExternalCalls) (caller : function) (c : cont) (m : mem)
     (le : temp_env) (start : Nat) (use : expr → statement) :
     proof.Evaluated (ge := ge) i xi caller c m le start use := by
@@ -1319,7 +1358,7 @@ private theorem evaluate (proof : ComputesInt ctx k x e) {ge : genv} (links : pr
     refine ⟨lowerInteger a.term.tree,le,m,.ofSilent (.done _),fun _ _ => rfl,?_,
       (a.evaluates i).range,?_⟩
     · rw [lowerInteger_type,a.term.tree_kind]; rfl
-    · intro last memory _
+    · intro g env last memory _
       exact integer_exact (a.evaluates i) (by intro _ _ _ found; contradiction) _ _ _
   | @call _ _ _ _ _ _ body depth _ _ _ path j kind input ref _ =>
     let a := expr.Etempvar (tempId start) (intType j)
@@ -1329,44 +1368,60 @@ private theorem evaluate (proof : ComputesInt ctx k x e) {ge : genv} (links : pr
       caller le start (use a)
     obtain ⟨range,rfl⟩ := callValue kind obs
     rw [show scalarExprType body.decl = intType j by rw [kind]; rfl] at run
-    obtain ⟨kept,read⟩ := savedValue start le (intValue j (body.intAt kind (input i))) (intType j) ge
+    obtain ⟨kept,read⟩ := savedValue start le (intValue j (body.intAt kind (input i))) (intType j)
     exact ⟨a,_,m,(Run.ofSilent run).relax
       (Nat.add_le_add_right (Nat.add_le_add_right cap _) _) (Nat.le_refl _),kept,rfl,range,read⟩
   | @stored _ _ _ _ _ _ j y _ callee _ input ref ih =>
     obtain ⟨ready,resolved,prior⟩ := links
-    let a := expr.Etempvar (tempId start) (intType j)
+    let a := expr.Etempvar (tempId start) (scalarExprType j)
     let saved := cont.Kcall (some (tempId start)) caller empty_env le (.Kseq (use a) c)
-    obtain ⟨range,final,run⟩ :=
+    obtain ⟨v,final,obs,run⟩ :=
       ready.finish (ge := ge) (input i) xi saved m (ih prior (input i) ready.fn saved m _ _ _)
-    obtain ⟨kept,read⟩ := savedValue start le (intValue j (y (input i))) (intType j) ge
-    exact ⟨a,_,final,Run.invoke resolved .nil caller c start (use a) run,kept,rfl,range,read⟩
+    obtain ⟨kept,read⟩ := savedScalar obs start le
+    exact ⟨a,_,final,Run.invoke resolved .nil caller c start (use a) run,kept,rfl,read⟩
   | @apply _ _ _ _ ks r xs a vs y _ args b ready input actual ref ih =>
     let dst := start + (List.ofFn fun j => (args j).slots).flatten.length
-    let result := expr.Etempvar (tempId dst) (intType r)
+    let result := expr.Etempvar (tempId dst) (scalarExprType r)
     let ret := use result
     obtain ⟨values,mid,next,first,saved,read⟩ := evalMany (xs := xs) (a := a) args i xi caller c
       (fun j => ih j (links.1 j) i caller c) m le start 0
-      (fun values => CFunc.Body.invokeThen (intType r) ref.toNat dst use (ks.map intType) values)
+      (fun values => CFunc.Body.invokeThen (scalarExprType r) ref.toNat dst use (ks.map intType) values)
     have actuals := read mid next (fun _ _ => rfl)
     rw [← actual i] at actuals
-    obtain ⟨range,final,body⟩ := Run.frame b ready (input i) xi ge next
+    obtain ⟨v,final,obs,body⟩ := Run.frame b ready (input i) xi ge next
     let k := cont.Kcall (some (tempId dst)) caller empty_env mid (.Kseq ret c)
     have call := Run.invoke links.2 actuals caller c dst ret (body k rfl)
-    obtain ⟨kept,after⟩ := savedValue dst mid (intValue r (y (input i))) (intType r) ge
-    refine ⟨result,_,final,first.join call,?_,rfl,range,?_⟩
+    obtain ⟨kept,after⟩ := savedScalar obs dst mid
+    refine ⟨result,_,final,first.join call,?_,rfl,?_⟩
     · exact fun p lt => (kept p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved p lt)
     · rw [slots,List.length_append,List.length_singleton,← Nat.add_assoc]
       exact after
+  | fromFloat dst arg defined ih =>
+    obtain ⟨b,after,final,run,kept,ty,read⟩ :=
+      ih links i caller c m le start (fun v => use (intCastCode dst v))
+    exact ⟨_,_,_,run,kept,rfl,ScalarRunIn.toInteger dst ty read (defined i)⟩
+  | floatCast dst arg ih =>
+    obtain ⟨b,after,final,run,kept,ty,read⟩ :=
+      ih links i caller c m le start (fun v => use (floatCastCode dst v))
+    exact ⟨_,_,_,run,kept,rfl,ScalarRunIn.castFloat dst ty read⟩
+  | @floatNeg _ _ _ fmt _ _ arg ih =>
+    obtain ⟨b,after,final,run,kept,ty,read⟩ :=
+      ih links i caller c m le start (fun v => use (floatNegCode fmt v))
+    exact ⟨_,_,_,run,kept,rfl,ScalarRunIn.neg ty read⟩
+  | floatNot arg ih =>
+    obtain ⟨b,after,final,run,kept,ty,read⟩ :=
+      ih links i caller c m le start (fun v => use (floatNotCode v))
+    exact ⟨_,_,_,run,kept,rfl,ScalarRunIn.logicalNot ty read⟩
   | @convert _ _ _ j y a dst arg ih =>
     obtain ⟨b,after,final,run,kept,ty,range,read⟩ :=
       ih links i caller c m le start (fun v => use (intCastCode dst v))
-    refine ⟨_,_,_,run,kept,rfl,convert_range _ _,fun last memory keep => cast_exact _ (read last memory keep) ?_⟩
+    refine ⟨_,_,_,run,kept,rfl,convert_range _ _,fun {_ _ last memory} keep => cast_exact _ (read keep) ?_⟩
     rw [ty]
     exact int_cast j dst range memory
   | @unary _ _ _ j y z a op wide arg defined ih =>
     obtain ⟨b,after,final,run,kept,ty,range,read⟩ :=
       ih links i caller c m le start (fun v => use (intUnaryCode op j v))
-    refine ⟨_,_,_,run,kept,rfl,unary_range (defined i),fun last memory keep => unary_exact _ (read last memory keep) ?_⟩
+    refine ⟨_,_,_,run,kept,rfl,unary_range (defined i),fun {_ _ last memory} keep => unary_exact _ (read keep) ?_⟩
     rw [ty]
     exact unary_int_correct memory op wide range (defined i)
   | @binary _ _ _ l r d y z out a b op left right defined ihL ihR =>
@@ -1378,67 +1433,77 @@ private theorem evaluate (proof : ComputesInt ctx k x e) {ge : genv} (links : pr
     refine ⟨op.node u v,after,final,first.join second,?_,rfl,range,?_⟩
     · intro j lt
       exact (kept j (by omega)).trans (saved j lt)
-    · intro last memory keep
+    · intro g env last memory keep
       rw [slots,List.length_append,← Nat.add_assoc] at keep
       have leftOk : Keeps (start + left.slots.length) mid last :=
         fun j lt => (keep j (by omega)).trans (kept j lt)
-      apply binary_exact _ (readU last memory leftOk) (readV last memory keep)
+      apply binary_exact _ (readU leftOk) (readV keep)
       rw [tyU,tyV]
-      exact (op.correct rangeU rangeV (defined i) ge.genv_cenv memory).2
+      exact (op.correct rangeU rangeV (defined i) g.genv_cenv memory).2
   | @tern _ _ _ _ _ x _ _ _ _ _ g t f _ guard yes no =>
     refine merge (bound := g.steps + (max t.steps f.steps + 1)) (bytes := max g.peak (max t.peak f.peak)) rfl rfl rfl (Nat.succ_pos _) ?_
     apply Reaches.choose (guard links.1 i caller _ m le (start+1) _).immediate
     intro mid next
     by_cases h : x i = 0
-    · rw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
+    · erw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
       exact (no links.2.2 ⟨i,h⟩ caller _ next mid _ _).immediate
         (Nat.le_trans (Nat.le_add_right _ _) (Nat.le_add_right _ _)) (Nat.le_max_right _ _) (Nat.le_max_right _ _)
-    · rw [ite_eq_left h,dite_eq_right h]
+    · erw [ite_eq_left h,dite_eq_right h]
       exact (yes links.2.1 ⟨i,h⟩ caller _ next mid _ _).immediate (Nat.le_add_right _ _) (Nat.le_max_left _ _) (Nat.le_max_left _ _)
   | @land _ _ _ _ x _ _ _ l r left right =>
-    refine merge (bound := l.steps + (r.steps + 1 + 1)) (bytes := max l.peak r.peak) rfl rfl rfl (Nat.succ_pos _) ?_
+    refine merge (proof := land l r) (bound := l.steps + (r.steps + 1 + 1)) (bytes := max l.peak r.peak) rfl rfl rfl (Nat.succ_pos _) ?_
     apply Reaches.choose (left links.1 i caller _ m le (start+1) _).immediate
     intro mid next
     by_cases h : x i = 0
-    · rw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
+    · erw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
       exact .bool (by decide)
-    · rw [ite_eq_left h,dite_eq_right h]
+    · erw [ite_eq_left h,dite_eq_right h]
       exact ((right links.2 ⟨i,h⟩ caller _ next mid _ _).immediate (Nat.le_add_right _ _)).normalized
   | @lor _ _ _ _ x _ _ _ l r left right =>
-    refine merge (bound := l.steps + (r.steps + 1 + 1)) (bytes := max l.peak r.peak) rfl rfl rfl (Nat.succ_pos _) ?_
+    refine merge (proof := lor l r) (bound := l.steps + (r.steps + 1 + 1)) (bytes := max l.peak r.peak) rfl rfl rfl (Nat.succ_pos _) ?_
     apply Reaches.choose (left links.1 i caller _ m le (start+1) _).immediate
     intro mid next
     by_cases h : x i = 0
-    · rw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
+    · erw [ite_eq_right (show ¬ (x i ≠ 0) from fun nz => nz h),dite_eq_left h]
       exact ((right links.2 ⟨i,h⟩ caller _ next mid _ _).immediate (Nat.le_add_right _ _)).normalized
-    · rw [ite_eq_left h,dite_eq_right h]
+    · erw [ite_eq_left h,dite_eq_right h]
       exact .bool (by decide)
 
-theorem Prepared.run {proof : ComputesInt ctx k x e} (ready : proof.Prepared) {ge : genv} (links : proof.Links ge)
+theorem Prepared.run {proof : ComputesScalar ctx d x e} (ready : proof.Prepared) {ge : genv} (links : proof.Links ge)
     (i : I) (xi : ExternalCalls) (c : cont) (m : mem) :
-    InRange k (x i) ∧ ∃ final,
+    ∃ v final, ScalarResult d (d.observe (x i)) v ∧
       Run xi ge (proof.steps + 2) proof.peak (.Callstate (.Internal ready.fn) [] c m)
-        (.Returnstate (intValue k (x i)) (call_cont c) final) :=
+        (.Returnstate v (call_cont c) final) :=
   ready.finish i xi c m (proof.evaluate links i xi ready.fn c m _ _ _)
+
+/-- All floating leaves in this family are calls. A straight computation
+with no slots therefore has the existing pure integer representation. -/
+private def Straight : {d : ScalarDecl} → {x : I → d.Value} → {e : CExpr (ScopedDraft globals) d.type} →
+    ComputesScalar ctx d x e → Prop
+  | .integer (.fixed k), x, e, proof =>
+    ∃ a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x,
+      a.term.expr = e ∧ ∀ start use, proof.consume start use = use (lowerInteger a.term.tree)
+  | _, _, _, _ => False
 
 /-- Reconstruct one checked term for the entire input family. Even inside a
 larger continuation, the pure part emits exactly the ordinary integer code. -/
-private theorem pureCode (proof : ComputesInt ctx k x e) (empty : proof.slots = []) :
-    ∃ a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x,
-      a.term.expr = e ∧ ∀ start use, proof.consume start use = use (lowerInteger a.term.tree) := by
+private theorem pureCode (proof : ComputesScalar ctx d x e) (empty : proof.slots = []) :
+    proof.Straight := by
   induction proof with
   | pure a => exact ⟨a,rfl,fun _ _ => rfl⟩
   | call | stored | apply | tern | land | lor => simp [slots] at empty
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih =>
+    exact False.elim (ih empty)
   | convert dst arg ih =>
     obtain ⟨a,rfl,code⟩ := ih empty
     refine ⟨a.cast dst,rfl,fun start use => ?_⟩
-    rw [consume,code]
+    erw [consume,code]
     rfl
   | @unary _ _ _ j y z t op wide arg defined ih =>
     obtain ⟨a,rfl,code⟩ := ih empty
     refine ⟨⟨.unary op j wide a.term,fun i => .unary op wide (a.evaluates i) (defined i)⟩,
       rfl,fun start use => ?_⟩
-    rw [consume,code]
+    erw [consume,code]
     simp only [IntegerTerm.tree,lowerInteger,lowerIntegerWith,IntegerTerm.tree_kind,IntegerDecl.kind,wide]
   | @binary _ _ _ l r d y z out u v op left right defined ihL ihR =>
     rw [slots,List.append_eq_nil_iff] at empty
@@ -1465,7 +1530,7 @@ private theorem pureCode (proof : ComputesInt ctx k x e) (empty : proof.slots = 
         (defined i)⟩,rfl,?_⟩
     all_goals
       intro start use
-      rw [consume,first,second]
+      erw [consume,first,second]
       simp only [IntegerTerm.tree,lowerInteger,lowerIntegerWith,BinaryInteger.node,BinaryInteger.target]
       try congr 3
     case ring.e_ty => exact (IntegerTerm.tree_kind (.ring f l w a.term b.term)).symm
@@ -1475,17 +1540,17 @@ private theorem pureCode (proof : ComputesInt ctx k x e) (empty : proof.slots = 
 
 /-- Without calls or decisions the entire function, including the empty temporary list,
 is exactly the ordinary return of the checked integer expression. -/
-theorem Prepared.noCalls {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+theorem Prepared.noCalls {x : I → Int} {e} {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
     (empty : exprCalls e = []) (straight : proof.decisions = 0 := by rfl) :
     ∃ a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x,
       a.term.expr = e ∧ ready.fn = Parameters.returnExpr [] (intType k) (lowerInteger a.term.tree) := by
-  have noneNeeded : proof.slots = [] := List.length_eq_zero_iff.mp (by rw [slots_calls proof straight,empty]; rfl)
+  have noneNeeded : proof.slots = [] := List.length_eq_zero_iff.mp (by erw [slots_calls proof straight,empty]; rfl)
   obtain ⟨a,same,code⟩ := proof.pureCode noneNeeded
   refine ⟨a,same,?_⟩
-  rw [fn,noneNeeded,code]
+  erw [fn,noneNeeded,code]
   rfl
 
-end CExpr.ComputesInt
+end CExpr.ComputesScalar
 
 /-- Each call names the exact prior definition. A registry with all
 of those implementations satisfies the execution premise. -/
@@ -1495,11 +1560,11 @@ def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
     ∀ i xi k m, ∃ tests, tests ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
       Silent xi ge (tests + (2 + 6*(n+1))) (.Callstate (.Internal path.fn) [] k m)
         (.Returnstate v (call_cont k) m)
-  | @CFunc.withInteger _ _ _ k x _ proof ready =>
+  | @CFunc.withComputed _ _ _ k x _ proof ready =>
     proof.Linked p ∧ ∀ ge, proof.Links ge →
-      ∀ i xi c m, IntegerModel.InRange k (x i) ∧ ∃ final,
-        CExpr.ComputesInt.Run xi ge (proof.steps + 2) proof.peak (.Callstate (.Internal ready.fn) [] c m)
-          (.Returnstate (intValue k (x i)) (call_cont c) final)
+      ∀ i xi c m, ∃ v final, ScalarResult k (k.observe (x i)) v ∧
+        CExpr.ComputesScalar.Run xi ge (proof.steps + 2) proof.peak (.Callstate (.Internal ready.fn) [] c m)
+          (.Returnstate v (call_cont c) final)
   | _ => False
 
 /-- Every position retains the implementation proof for its own kind
@@ -1511,7 +1576,7 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
   cases spec.definition found with
   | defined => exact .inl (CFunc.Body.lowering _ _)
   | caller => exact .inr (.inr ⟨link,fun _ links => CFunc.Body.Chain.run _ links⟩)
-  | computed => exact .inr (.inr ⟨link,fun _ links => CExpr.ComputesInt.Prepared.run _ links⟩)
+  | computed => exact .inr (.inr ⟨link,fun _ links => CExpr.ComputesScalar.Prepared.run _ links⟩)
   | @steps lit update observe body need ready =>
     exact .inr (.inl ⟨lit,update,observe,body,need,ready,rfl,
       fun n => ⟨CFunc.usage_fits _ n,Copy.body_costs body n⟩,Copy.correct ready⟩)
@@ -1525,7 +1590,7 @@ def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : functi
       have frame : (CFunc.withBody proto body).ParameterBody := closed
       exact IntegerCall.storedFunction frame
   | withCall _ path => exact path.fn
-  | withInteger _ ready => exact ready.fn
+  | withComputed _ ready => exact ready.fn
   | withSteps | measured | leaf => exact False.elim closed
 
 open IntegerCall in
@@ -1710,8 +1775,8 @@ theorem initialized (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
   rw [signed] at resolved
   exact h.startup resolved
 
-theorem integerLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft globals}
-    {I : Type u} {k} {x : I → Int} {e} (proof : CExpr.ComputesInt scope k x e)
+theorem computedLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft globals}
+    {I : Type u} {d : ScalarDecl} {x : I → d.Value} {e} (proof : CExpr.ComputesScalar scope d x e)
     (linked : proof.Linked p) : proof.Links (globalenv h.linked) := by
   induction proof with
   | pure => exact True.intro
@@ -1723,24 +1788,25 @@ theorem integerLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft globa
     refine ⟨ready,resolvesFunction h.distinct (h.atSlot found) ready.signature,?_⟩
     exact ih (h.spec.linked _ (List.mem_of_getElem? found))
   | apply _ b ready _ _ ref ih =>
-    exact ⟨fun j => ih j (CExpr.ComputesInt.allArgs_iff.mp linked.1 j),(h.scalarAt b ready ref.toNat linked.2).1⟩
+    exact ⟨fun j => ih j (CExpr.ComputesScalar.allArgs_iff.mp linked.1 j),(h.scalarAt b ready ref.toNat linked.2).1⟩
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih linked
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l linked.1,r linked.2⟩
   | tern _ _ _ _ g t f => exact ⟨g linked.1,t linked.2.1,f linked.2.2⟩
 
 /-- The linked definition at any computed slot implements its result in
 every caller frame. Only an entry selected for startup must return I32. -/
-theorem integerAt (h : p.ScalarRegistry) {globals} {ctx : ScopedDraft globals}
-    {I : Type u} {k} {x : I → Int} {e} {tree : CExpr.ComputesInt ctx k x e}
+theorem computedAt (h : p.ScalarRegistry) {globals} {ctx : ScopedDraft globals}
+    {I : Type u} {d : ScalarDecl} {x : I → d.Value} {e} {tree : CExpr.ComputesScalar ctx d x e}
     (ready : tree.Prepared) (slot : Nat)
-    (found : programFindFunc p slot = some (.withInteger tree ready)) :
-    Resolves (globalenv h.linked) empty_env (poolId 0 slot) (.Internal ready.fn) [] (intType k) ∧
+    (found : programFindFunc p slot = some (.withComputed tree ready)) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 slot) (.Internal ready.fn) [] (scalarExprType d) ∧
     tree.Links (globalenv h.linked) ∧
-    ∀ i xi c m, IntegerModel.InRange k (x i) ∧ ∃ final,
-      CExpr.ComputesInt.Run xi (globalenv h.linked) (tree.steps + 2) tree.peak
+    ∀ i xi c m, ∃ v final, ScalarResult d (d.observe (x i)) v ∧
+      CExpr.ComputesScalar.Run xi (globalenv h.linked) (tree.steps + 2) tree.peak
         (.Callstate (.Internal ready.fn) [] c m)
-        (.Returnstate (intValue k (x i)) (call_cont c) final) := by
-  have links := h.integerLinks tree (h.spec.linked _ (List.mem_of_getElem? found))
+        (.Returnstate v (call_cont c) final) := by
+  have links := h.computedLinks tree (h.spec.linked _ (List.mem_of_getElem? found))
   exact ⟨resolvesFunction h.distinct (h.atSlot found) ready.signature,links,ready.run links⟩
 
 private theorem position (h : p.ScalarRegistry) {j : Nat} {g : CFunc.{u}}
@@ -1798,6 +1864,17 @@ theorem appendScalar_eq (h : p.ScalarRegistry) {I : Type u} {ks} {vs : I → Par
       .Gfun (.Internal (deliverScalar b ready).val))] : List (ident × globdef Clight.fundef Ctypes.type)) := by
   rw [← CFunc.ReturnsScalar.scalar_eq b ready]
   exact ⟨rfl,h.append_image _ next (extended _ _)⟩
+
+/-- Adding a stored computation as a helper preserves both the entry and
+the complete compiled function, including the types of its temporaries. -/
+theorem appendComputed_eq (h : p.ScalarRegistry) {globals} {ctx : ScopedDraft globals}
+    {I : Type u} {d : ScalarDecl} {x : I → d.Value} {e} {tree : CExpr.ComputesScalar ctx d x e}
+    (ready : tree.Prepared)
+    (next : (p.addFunction (.withComputed tree ready)).ScalarRegistry) :
+    (p.addFunction (.withComputed tree ready)).main = p.main ∧
+    next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,
+      .Gfun (.Internal ready.fn))] : List (ident × globdef Clight.fundef Ctypes.type)) :=
+  ⟨rfl,h.append_image (f := .withComputed tree ready) True.intro next (extended _ _)⟩
 
 theorem append_eq (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
     (next : (p.addEntry path.definition).ScalarRegistry) :
@@ -1857,7 +1934,7 @@ def ExitAt {globals : List Type} (ctx : ScopedDraft globals) (result : Int) (lim
         extras.Holds ctx.store n start xs last
     | p+1 => Mem.unchanged_on (fun b _ => Mem.valid_block (memoryOf start) b)
         (memoryOf start) (memoryOf last) ∧ Budget start xs last limit (p+1) 0 ∧
-      ∀ n (extras : Rules ctx.rs) [Supports (CExpr.ComputesInt.effects limit (p+1)) extras ctx.store],
+      ∀ n (extras : Rules ctx.rs) [Supports (CExpr.ComputesScalar.effects limit (p+1)) extras ctx.store],
         extras.Holds ctx.store n start xs last
 
 abbrev Exit {globals : List Type} (ctx : ScopedDraft globals) (result : Int) (limit : Nat) :=
@@ -1867,7 +1944,7 @@ private theorem exit_of_run {globals : List Type} (ctx : ScopedDraft globals)
     {code : program} {start : state} {xi : ExternalCalls} {fn : function} {m after : mem}
     {z : Int} {limit peak : Nat} (begins : initial_state code start)
     (initial : initial_state code (.Callstate (.Internal fn) [] .Kstop m))
-    (run : CExpr.ComputesInt.Run xi (globalenv code) limit peak
+    (run : CExpr.ComputesScalar.Run xi (globalenv code) limit peak
       (.Callstate (.Internal fn) [] .Kstop m) (.Returnstate (represent z) .Kstop after)) :
     Total xi (globalenv code) start (ExitAt ctx z limit peak start) := by
   cases Main.initial_unique initial begins
@@ -1895,7 +1972,7 @@ private theorem exit_of_return {globals : List Type} (ctx : ScopedDraft globals)
     IntegerModel.InRange .s32 z ∧ Total xi (globalenv code) start (Exit ctx z limit start) := by
   obtain ⟨range,rfl⟩ := signedValue signed obs
   exact ⟨range,exit_of_run ctx begins initial
-    ((CExpr.ComputesInt.Run.ofSilent run).relax cap (Nat.le_refl _))⟩
+    ((CExpr.ComputesScalar.Run.ofSilent run).relax cap (Nat.le_refl _))⟩
 
 end CProgram.ClosedExpressions
 
@@ -2239,7 +2316,7 @@ variable {globals} {ctx : ScopedDraft globals} {I : Type u} {x : I → Int}
 
 structure ImplementsInteger (h : p.ScalarRegistry) (ready : proof.Prepared) (code : program) : Prop where
   spec : ProgramMeetsSpec p
-  main : programFindFunc p p.main = some (.withInteger proof ready)
+  main : programFindFunc p p.main = some (.withComputed proof ready)
   exactCode : code = h.linked
   unique : ((image code).prog_defs.map Prod.fst).Nodup
   links : proof.Links (globalenv code)
@@ -2251,15 +2328,17 @@ structure ImplementsInteger (h : p.ScalarRegistry) (ready : proof.Prepared) (cod
 /-- A checked return and a source registry select both the program and
 the result. Clients have no target proof or cost parameters. -/
 def deliverInteger (h : p.ScalarRegistry) (ready : proof.Prepared)
-    (main : programFindFunc p p.main = some (.withInteger proof ready) := by rfl) :
+    (main : programFindFunc p p.main = some (.withComputed proof ready) := by rfl) :
     {code : program // h.ImplementsInteger ready code} := by
-  obtain ⟨resolved,links,runAt⟩ := h.integerAt ready _ main
+  obtain ⟨resolved,links,runAt⟩ := h.computedAt ready _ main
   have entry : ∃ m, initial_state h.linked (.Callstate (.Internal ready.fn) [] .Kstop m) :=
     h.startup resolved
   refine ⟨h.linked,h.spec,main,rfl,h.distinct,links,entry,?_⟩
   intro i xi start begins
   obtain ⟨m,initial⟩ := entry
-  obtain ⟨range,_,run⟩ := runAt i xi .Kstop m
+  obtain ⟨v,_,obs,run⟩ := runAt i xi .Kstop m
+  have range : IntegerModel.InRange .s32 (x i) := obs.1
+  rw [obs.2.1] at run
   exact ⟨range,exit_of_run ctx begins initial run⟩
 
 /-- Exact export criterion for extending this registry with a signed
@@ -2267,13 +2346,13 @@ integer entry. The source side mentions no Clight program or target bound.
 Proof irrelevance fixes the delivered program even if the witnesses differ. -/
 theorem integerDelivery_iff (h : p.ScalarRegistry) (tree : CExpr.ComputesInt ctx .s32 x source)
     (scope : globals.length ≤ (programFuncs p).length) :
-    (∃ (ready : tree.Prepared) (checked : (p.addEntry (.withInteger tree ready)).ScalarRegistry)
+    (∃ (ready : tree.Prepared) (checked : (p.addEntry (.withComputed tree ready)).ScalarRegistry)
       (code : program), checked.ImplementsInteger ready code ∧
         ∀ other, checked.ImplementsInteger ready other → other = code) ↔
     Nonempty I ∧ CExpr.ResourceProof (ctx.forActivation 0) source ∧ tree.Accounted ∧ tree.Linked p ∧
       p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork source n)⟩
         ⟨fun n => max (programWorstMem p n) (exprMemFn source n)⟩ := by
-  refine Iff.trans ?_ (h.integerAdmission tree scope)
+  refine Iff.trans ?_ (h.computedAdmission tree scope)
   constructor
   · rintro ⟨ready,checked,_⟩
     exact ⟨ready,checked⟩
@@ -2281,6 +2360,21 @@ theorem integerDelivery_iff (h : p.ScalarRegistry) (tree : CExpr.ComputesInt ctx
     let delivered := checked.deliverInteger ready (installed _ _)
     exact ⟨ready,checked,delivered.val,delivered.property,
       fun _ ok => ok.exactCode.trans delivered.property.exactCode.symm⟩
+
+/-- For a caller built over this registry, once linkage and the whole
+program budget follow from preparation, the remaining criterion for unique
+delivery is exactly the local source contract. -/
+theorem integerDelivery_prepared (h : p.ScalarRegistry)
+    {ctx : ScopedDraft ((programFuncs p).map CFunc.signature)} {e}
+    (tree : CExpr.ComputesInt ctx .s32 x e)
+    (extend : ∀ ready : tree.Prepared, (p.addEntry (.withComputed tree ready)).ScalarRegistry) :
+    (∃ (ready : tree.Prepared) (checked : (p.addEntry (.withComputed tree ready)).ScalarRegistry)
+      (code : program), checked.ImplementsInteger ready code ∧
+        ∀ other, checked.ImplementsInteger ready other → other = code) ↔ tree.Prepared := by
+  have scope : ((programFuncs p).map CFunc.signature).length ≤ (programFuncs p).length :=
+    Nat.le_of_eq (List.length_map _)
+  exact (h.integerDelivery_iff tree scope).trans ((h.computedAdmission tree scope).symm.trans
+    ⟨fun ⟨ready,_⟩ => ready,fun ready => ⟨ready,extend ready⟩⟩)
 
 theorem ImplementsInteger.returns_iff {h : p.ScalarRegistry} {ready : proof.Prepared} {code : program}
     (checked : h.ImplementsInteger ready code) (i : I) (xi : ExternalCalls) (tr r) :

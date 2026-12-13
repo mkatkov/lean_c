@@ -167,7 +167,7 @@ theorem exits (xi : ExternalCalls) (tr r) :
   delivered.property.returns_iff () xi tr r
 
 theorem order :
-    CExpr.ComputesInt.directCalls ready.fn.fn_body =
+    CExpr.ComputesScalar.directCalls ready.fn.fn_body =
       some ([1,0,1,2,1].map (Static.poolId 0)) ∧ ready.fn.fn_temps.length = 6 :=
   ⟨ready.call_sites,rfl⟩
 
@@ -185,22 +185,14 @@ installed program, including all the nested arguments. -/
 theorem delivery_iff (work cells cap : Nat) :
     let tree := sum work cells cap
     (∃ (admitted : tree.Prepared)
-      (registry : (prior.addEntry (.withInteger tree admitted)).ScalarRegistry)
+      (registry : (prior.addEntry (.withComputed tree admitted)).ScalarRegistry)
       (code : CompCert4Lean.Cfrontend.Clight.program),
       registry.ImplementsInteger admitted code ∧
         ∀ other, registry.ImplementsInteger admitted other → other = code) ↔
       23 ≤ work ∧ 1 ≤ cells ∧ 11 ≤ cap := by
   intro tree
-  have scope : ((programFuncs prior).map CFunc.signature).length ≤ (programFuncs prior).length :=
-    Nat.le_of_eq (List.length_map _)
-  refine (installed.integerDelivery_iff tree scope).trans
-    ((installed.integerAdmission tree scope).symm.trans ?_)
-  constructor
-  · rintro ⟨admitted,_⟩
-    exact (admission work cells cap).mp admitted
-  · intro fits
-    have admitted := (admission work cells cap).mpr fits
-    exact ⟨admitted,installed.appendInteger _ admitted⟩
+  exact (installed.integerDelivery_prepared tree (fun h => installed.appendComputed _ h)).trans
+    (admission work cells cap)
 
 def gatedCode (enabled : Bool) := (gateChecked enabled).deliverInteger (gateReady enabled)
 
@@ -227,7 +219,7 @@ theorem exits (xi : ExternalCalls) (tr r) :
   delivered.property.returns_iff () xi tr r
 
 theorem order :
-    CExpr.ComputesInt.directCalls ready.fn.fn_body =
+    CExpr.ComputesScalar.directCalls ready.fn.fn_body =
       some ([0,2,0,3,2].map (Static.poolId 0)) ∧ ready.fn.fn_temps.length = 5 :=
   ⟨ready.call_sites,rfl⟩
 
@@ -243,24 +235,73 @@ theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.v
 theorem delivery_iff (work cells cap : Nat) :
     let proof := tree work cells cap
     (∃ (admitted : proof.Prepared)
-      (registry : (prior.addEntry (.withInteger proof admitted)).ScalarRegistry)
+      (registry : (prior.addEntry (.withComputed proof admitted)).ScalarRegistry)
       (code : CompCert4Lean.Cfrontend.Clight.program),
       registry.ImplementsInteger admitted code ∧
         ∀ other, registry.ImplementsInteger admitted other → other = code) ↔
       29 ≤ work ∧ 2 ≤ cells ∧ 11 ≤ cap := by
   intro proof
-  have scope : ((programFuncs prior).map CFunc.signature).length ≤ (programFuncs prior).length :=
-    Nat.le_of_eq (List.length_map _)
-  refine (installed.integerDelivery_iff proof scope).trans
-    ((installed.integerAdmission proof scope).symm.trans ?_)
-  constructor
-  · rintro ⟨admitted,_⟩
-    exact (admission work cells cap).mp admitted
-  · intro fits
-    have admitted := (admission work cells cap).mpr fits
-    exact ⟨admitted,installed.appendInteger _ admitted⟩
+  exact (installed.integerDelivery_prepared proof (fun h => installed.appendComputed _ h)).trans
+    (admission work cells cap)
 
 end Ordered
+
+namespace Floating
+
+/-- The registry gives the exact bit pattern for the stored F32 return in
+every caller. The result was negated and narrowed after the F64 call. -/
+theorem helper_bits (xi : ExternalCalls) (k : cont) (m : mem) :
+    ∃ final, CExpr.ComputesScalar.Run xi (globalenv installed.linked) 14 8
+      (.Callstate (.Internal helperReady.fn) [] k m)
+      (.Returnstate (floatValue .binary32 0xbf800000) (call_cont k) final) := by
+  obtain ⟨v,final,obs,run⟩ := (installed.computedAt helperReady 2 rfl).2.2 () xi k m
+  have eq := scalar_stored (d := .floating .binary32) (x := helper.result ()) obs
+  rw [eq] at run
+  exact ⟨final,run⟩
+
+def delivered := checked.deliverInteger ready
+
+theorem order :
+    CExpr.ComputesScalar.directCalls helperReady.fn.fn_body = some ([0,1].map (Static.poolId 0)) ∧
+    CExpr.ComputesScalar.directCalls ready.fn.fn_body = some ([2,2].map (Static.poolId 0)) :=
+  ⟨helperReady.call_sites,ready.call_sites⟩
+
+theorem exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state delivered.val s ∧
+      starN (step1 xi) (globalenv delivered.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word (-1) :=
+  delivered.property.returns_iff () xi tr r
+
+theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.val s) :
+    Total xi (globalenv delivered.val) s fun xs last =>
+      final_state last (word (-1)) ∧ events xs = E0 ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block (memoryOf s) b) (memoryOf s) (memoryOf last) ∧
+      Budget s xs last 38 8 0 := by
+  apply Total.weaken (delivered.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,old,budget,_⟩
+  exact ⟨done,quiet,old,budget⟩
+
+theorem delivery_iff (work cells cap : Nat) :
+    let proof := tree work cells cap
+    (∃ (admitted : proof.Prepared)
+      (registry : (prior.addEntry (.withComputed proof admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      registry.ImplementsInteger admitted code ∧
+        ∀ other, registry.ImplementsInteger admitted other → other = code) ↔
+      44 ≤ work ∧ 1 ≤ cells ∧ 13 ≤ cap := by
+  intro proof
+  exact (installed.integerDelivery_prepared proof (fun h => installed.appendComputed _ h)).trans
+    (admission work cells cap)
+
+def guardedCode := guardedChecked.deliverInteger guardedReady
+
+theorem guarded_exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state guardedCode.val s ∧
+      starN (step1 xi) (globalenv guardedCode.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 7 :=
+  guardedCode.property.returns_iff () xi tr r
+
+end Floating
 
 end Registry
 

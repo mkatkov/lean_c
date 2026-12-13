@@ -662,7 +662,7 @@ theorem nested_underpriced (limit : Nat) :
 
 namespace Arithmetic
 
-open CExpr.ComputesInt
+open CExpr.ComputesScalar
 
 abbrev counted (cap : Nat) :=
   (limits 18).limiting (installed.spec.prices leafCounts) countLaw ⟨cap⟩
@@ -683,7 +683,7 @@ theorem countedReady : (countedTotal 9).Prepared := (countedTotal 9).prepare
 
 theorem price :
     (entry.price .computed leafCounts).val = 9 ∧
-    ((CFunc.withInteger _ countedReady).price .computed leafCounts).val = 9 := ⟨rfl,rfl⟩
+    ((CFunc.withComputed _ countedReady).price .computed leafCounts).val = 9 := ⟨rfl,rfl⟩
 
 abbrev twiceCounted (cap : Nat) :=
   (budget 40).limiting (fiveReady.spec.prices leafCounts) countLaw ⟨cap⟩
@@ -706,7 +706,7 @@ theorem twice_underpriced (cap : Nat) :
 
 theorem twice_price :
     (twiceEntry.price .computed leafCounts).val = 21 ∧
-    ((CFunc.withInteger _ extraReady).price .computed leafCounts).val = 21 := ⟨rfl,rfl⟩
+    ((CFunc.withComputed _ extraReady).price .computed leafCounts).val = 21 := ⟨rfl,rfl⟩
 
 open LeanC.Clight.IntegerModel
 
@@ -748,9 +748,9 @@ theorem guarded_iff (work cap : Nat) : (guardedSum work cap).Prepared ↔ 40 ≤
     ⟨⟨trivial,Nat.le_trans (by decide : 20 ≤ 21) c⟩,trivial,c⟩)
 
 theorem controlReady : (guardedSum 40 21).Prepared := (guardedSum 40 21).prepare
-def controlEntry := CFunc.withInteger _ controlReady
+def controlEntry := CFunc.withComputed _ controlReady
 def controlProgram := five.addEntry controlEntry
-theorem controlChecked : controlProgram.ScalarRegistry := fiveReady.appendInteger _ controlReady
+theorem controlChecked : controlProgram.ScalarRegistry := fiveReady.appendComputed _ controlReady
 
 /-- Seven static references, four executed dispatches in this frame.
 The selected work includes the enclosing return. -/
@@ -852,7 +852,7 @@ theorem underpriced (cap : Nat) :
 
 
 namespace Frames
-open LeanC.Clight.IntegerModel CExpr.ComputesInt
+open LeanC.Clight.IntegerModel CExpr.ComputesScalar
 
 /-- The same declaration works for every input. The caller supplies
 the argument, including any conversion, at each use of the slot. -/
@@ -880,13 +880,13 @@ abbrev limits (work cells cap : Nat) :=
 starts after the previous argument has finished executing. -/
 def sum (work cells cap : Nat) :=
   let ctx := limits work cells cap
-  let arg := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx) (.literal .s32 293)
+  let arg := CExpr.ComputesScalar.pure (I := Unit) (ctx := ctx) (.literal .s32 293)
   let test := applyAt (p := prior) arg 1 (pass .u8).scalar (passReady .u8) arg.result
   let seed := invokeAt (.base (body := entryBody)) prior ctx 0 .s32
     (fun _ : { _i : Unit // convertInt .u8 293 ≠ 0 } => ())
   let byte := applyAt (p := prior) seed 1 (pass .u8).scalar (passReady .u8) seed.result
   let wide := applyAt (p := prior) byte 2 (pass .s64).scalar (passReady .s64) byte.result
-  let fallback := CExpr.ComputesInt.pure (I := { _i : Unit // convertInt .u8 293 = 0 })
+  let fallback := CExpr.ComputesScalar.pure (I := { _i : Unit // convertInt .u8 293 = 0 })
     (ctx := ctx) (.literal .s32 0)
   let left := tern test (convert .s32 wide) fallback rfl
   binary (z := fun _ => 74) (.ring .sumOp rfl) left (convert .s32 test)
@@ -903,9 +903,9 @@ theorem admission (work cells cap : Nat) :
     ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 22 ≤ 23) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
     ⟨⟨trivial,Nat.le_trans (by decide : 10 ≤ 11) c⟩,trivial,c⟩)
 
-def entry := CFunc.withInteger _ ready
+def entry := CFunc.withComputed _ ready
 def program := prior.addEntry entry
-theorem checked : program.ScalarRegistry := installed.appendInteger _ ready
+theorem checked : program.ScalarRegistry := installed.appendComputed _ ready
 
 theorem selected (n : Nat) :
     (sum 23 1 11).pathCost () n = CExpr.Usage.exactCost 22 1 := by
@@ -915,7 +915,7 @@ theorem selected (n : Nat) :
         CExpr.Usage.exactCost 0 0 := rfl
   have nonzero : convertInt .u8 293 ≠ 0 := by decide +kernel
   simp only [sum,applyAt,← Fin.zero_eta,List.ofFn_succ,List.ofFn_zero,List.foldr_cons,List.foldr_nil,
-    invokeAt,pathCost,CExpr.ComputesInt.result,CheckedInteger.literal,
+    invokeAt,pathCost,CExpr.ComputesScalar.result,CheckedInteger.literal,
     dite_eq_right nonzero,seed,literal,CExpr.Usage.unit,CExpr.Usage.seq_exact]
   rfl
 
@@ -932,17 +932,17 @@ theorem costs (n : Nat) :
 entire frame history, including nested calls. -/
 def gated (enabled : Bool) :=
   let ctx := ScopedDraft.empty ((programFuncs program).map CFunc.signature)
-  let left := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx)
+  let left := CExpr.ComputesScalar.pure (I := Unit) (ctx := ctx)
     (.literal .s32 (if enabled then 1 else 0) (by cases enabled <;> decide))
   land left (ready.invoke program ctx 3 (fun _ => ()))
 
 theorem gateReady (enabled : Bool) : (gated enabled).Prepared := (gated enabled).prepare
 
-def gatedEntry (enabled : Bool) := CFunc.withInteger _ (gateReady enabled)
+def gatedEntry (enabled : Bool) := CFunc.withComputed _ (gateReady enabled)
 def gatedProgram (enabled : Bool) := program.addEntry (gatedEntry enabled)
 
 theorem gateChecked (enabled : Bool) : (gatedProgram enabled).ScalarRegistry :=
-  checked.appendInteger _ (gateReady enabled)
+  checked.appendComputed _ (gateReady enabled)
 
 theorem gate_usage (n : Nat) :
     (gatedEntry false).usage n 2 0 ∧ (gatedEntry true).usage n 26 1 ∧
@@ -959,7 +959,7 @@ theorem gate_usage (n : Nat) :
 end Frames
 
 namespace Ordered
-open LeanC.Clight.IntegerModel CExpr.ComputesInt
+open LeanC.Clight.IntegerModel CExpr.ComputesScalar
 
 def prior := helpers 29 2
 
@@ -978,7 +978,7 @@ def inner (work cells cap : Nat) (flip : Bool) (j : Fin Kinds.length) :
     Actual (limits work cells cap) Unit (Kinds.get j) :=
   let ctx := limits work cells cap
   let seed := invokeAt (.base (body := entryBody)) prior ctx 0 .s32 (fun _ : Unit => ())
-  let big := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx) (.literal .u64 300)
+  let big := CExpr.ComputesScalar.pure (I := Unit) (ctx := ctx) (.literal .u64 300)
   match j with
   | ⟨0,_⟩ => if flip then asArgument .u8 big else asArgument .u8 seed
   | ⟨1,_⟩ => if flip then asArgument .u16 seed else asArgument .u16 big
@@ -1009,16 +1009,111 @@ theorem admission (work cells cap : Nat) :
     ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 28 ≤ 29) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
     ⟨⟨trivial,Nat.le_trans (by decide : 10 ≤ 11) c⟩,trivial,c⟩)
 
-def entry := CFunc.withInteger _ ready
+def entry := CFunc.withComputed _ ready
 def program := prior.addEntry entry
-theorem checked : program.ScalarRegistry := installed.appendInteger _ ready
+theorem checked : program.ScalarRegistry := installed.appendComputed _ ready
 
 theorem costs (n : Nat) :
-    (tree 29 2 11).result () = 125 ∧ entry.calls.map CallSite.slot = [2,2,0,3,0] ∧
+    (tree 29 2 11).result () = (125 : Int) ∧ entry.calls.map CallSite.slot = [2,2,0,3,0] ∧
     entry.nested = [2,0,3,0] ∧ programWorstTime program n = 29 ∧ programWorstMem program n = 2 ∧
     (entry.price .computed leafCounts).val = 11 := by
   exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 end Ordered
+
+namespace Floating
+open CExpr.ComputesScalar LeanC.Clight.IntegerModel LeanC.Clight.FloatModel
+
+def baseProgram := (base 44 1).addFunction (scalarDefinition returning return_ready)
+
+theorem baseReady : baseProgram.ScalarRegistry :=
+  ((base 44 1).prepareExpressions entryBody).registry.appendScalar returning return_ready
+
+abbrev budget (p : CProgram.{0}) (h : p.ScalarRegistry) (work cells cap : Nat) :=
+  ((ScopedDraft.empty ((programFuncs p).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
+      (h.spec.prices leafCounts) countLaw ⟨cap⟩
+
+/-- The argument is the return of slot 0. Slot 1 computes the parity
+expression in binary64. The new helper returns its negation in binary32. -/
+def helper :=
+  let ctx := budget baseProgram baseReady 19 1 5
+  let seed := invokeAt (.base (body := entryBody)) baseProgram ctx 0 .s32 (fun _ : Unit => ())
+  let wide := applyAt (p := baseProgram) seed 1 returning return_ready (fun _ => ⟨37,by decide⟩)
+  floatCast .binary32 wide.floatNeg
+
+theorem helperReady : helper.Prepared := helper.prepare
+
+def prior := baseProgram.addFunction (.withComputed helper helperReady)
+theorem installed : prior.ScalarRegistry := baseReady.keepEntry (baseReady.appendComputed _ helperReady)
+
+/-- Both uses of the stored helper execute. Their results are consumed
+by the existing checked float conversion and logical negation rules. -/
+def tree (work cells cap : Nat) :=
+  let ctx := budget prior installed work cells cap
+  let v := helperReady.invoke prior ctx 2 (fun _ : Unit => ())
+  let z := v.toIntegerExact .s32 (fun _ => -1) (by intro; rfl) (by intro; decide)
+  binary (z := fun _ => -1) (.ring .sumOp rfl) z v.floatNot
+    (fun _ => by change ringAt .sumOp .s32 (-1) 0 = some (-1); decide +kernel)
+
+theorem ready : (tree 44 1 13).Prepared := (tree 44 1 13).prepare
+
+theorem admission (work cells cap : Nat) :
+    (tree work cells cap).Prepared ↔ 44 ≤ work ∧ 1 ≤ cells ∧ 13 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,(h.resources.accepted.2.2 0).2,
+    h.resources.additional.2.2⟩,fun ⟨w,m,c⟩ => ?_⟩
+  exact (tree work cells cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 43 ≤ 44) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 12 ≤ 13) c⟩,trivial,c⟩)
+
+def entry := CFunc.withComputed _ ready
+def program := prior.addEntry entry
+theorem checked : program.ScalarRegistry := installed.appendComputed _ ready
+
+theorem costs (n : Nat) :
+    prior.main = 0 ∧ program.main = 3 ∧ entry.calls.map CallSite.slot = [2,2] ∧
+    programWorstTime program n = 44 ∧ programWorstMem program n = 1 ∧
+    (entry.price .computed leafCounts).val = 13 := ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+/-- The helper returns the infinity bit pattern unchanged. It has no
+parameters. A call is defined even though a subsequent cast may fail. -/
+def infinite : ScalarBodyFor [] (.floating .binary64)
+    (fun _ : Unit => fun j => Fin.elim0 j) (fun _ => .bitPattern 0x7ff0000000000000) :=
+  (FloatLiteral.mk (fmt := .binary64) 0x7ff0000000000000).checked.scalar
+
+theorem infiniteReady : infinite.Prepared (CExpr.constantLimits (parameterTypes [])).forReturn :=
+  prepareScalarConstant infinite
+
+def withInfinity := baseProgram.addFunction (scalarDefinition infinite infiniteReady)
+theorem infinityInstalled : withInfinity.ScalarRegistry := baseReady.appendScalar infinite infiniteReady
+
+abbrev edgeLimits := budget withInfinity infinityInstalled 5 0 3
+
+def exceptional (A : Type) :=
+  applyArgsAt (p := withInfinity) (I := A) (caller := edgeLimits) 2 infinite infiniteReady
+    (fun j => Fin.elim0 j) (fun _ => ()) (by intro; funext j; exact Fin.elim0 j)
+
+theorem noInteger (dst : IntKind) :
+    ¬ ∃ z : Unit → Int, ∀ i, floatToInt .binary64 dst ((exceptional Unit).result i) = some (z i) := by
+  rintro ⟨z,ok⟩
+  have eq := ok ()
+  change none = some (z ()) at eq
+  contradiction
+
+/-- The false edge has no inputs. Only that fact permits the conversion
+in the unselected arm. The uniform source bound still includes the call. -/
+def guarded :=
+  let test := CExpr.ComputesScalar.pure (I := Unit) (ctx := edgeLimits) (.literal .s32 1)
+  let yes := CExpr.ComputesScalar.pure (I := { _i : Unit // (1 : Int) ≠ 0 }) (ctx := edgeLimits)
+    (.literal .s32 7)
+  let no := (exceptional { _i : Unit // (1 : Int) = 0 }).toInteger .s32
+    (fun i => False.elim ((by decide : (1 : Int) ≠ 0) i.property))
+  tern test yes no rfl
+
+theorem guardedReady : guarded.Prepared := guarded.prepare
+def guardedProgram := withInfinity.addEntry (.withComputed _ guardedReady)
+theorem guardedChecked : guardedProgram.ScalarRegistry := infinityInstalled.appendComputed _ guardedReady
+
+end Floating
 
 end Examples.NativeScalar.Registry

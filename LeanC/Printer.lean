@@ -119,7 +119,7 @@ abbrev CFunc.Printable := CFunc.ClosedExpression
 def CFunc.bodySrc (f : CFunc) (proof : f.Printable) : String := by
   cases f with
   | @withBody _ _ _ _ _ body _ => exact emitExpr body ++ ";"
-  | withCall | withInteger | withSteps | measured | leaf => exact False.elim proof
+  | withCall | withComputed | withSteps | measured | leaf => exact False.elim proof
 
 /-- C sketch: `x{idx} = <rhs>;`. -/
 def emitAssign {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]

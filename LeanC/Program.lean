@@ -84,33 +84,35 @@ def ProgramNestedResolve (p : CProgram) : Prop :=
 
 open Clight Clight.IntegerModel
 
-namespace CExpr.ComputesInt
-variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+namespace CExpr.ComputesScalar
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
 
 /-- Every occurrence must denote its original executable body. A second
 use of one slot in either operand must therefore refer to the same body. -/
-def Linked (proof : ComputesInt ctx k x e) (p : CProgram.{v}) : Prop := by
+def Linked (proof : ComputesScalar ctx d x e) (p : CProgram.{v}) : Prop := by
   induction proof with
   | pure => exact True
   | call path _ _ ref _ => exact programFindFunc p ref.toNat = some path.definition
   | stored callee _ _ ref _ =>
-    exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withInteger callee ready)
+    exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withComputed callee ready)
   | apply _ b ready _ _ ref ih =>
     exact allArgs ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
-theorem linked_of_no_calls (proof : ComputesInt ctx k x e) {p : CProgram.{v}}
+theorem linked_of_no_calls (proof : ComputesScalar ctx d x e) {p : CProgram.{v}}
     (none : exprCalls e = []) : proof.Linked p := by
   induction proof with
   | pure => exact True.intro
   | call | stored | apply => contradiction
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih none
   | unary op wide _ _ ih => exact ih ((unary_parts op wide _).1.symm.trans none)
   | binary op _ _ _ l r =>
-    rw [(binary_parts op _ _).1,List.append_eq_nil_iff] at none
+    erw [(binary_parts op _ _).1,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
   | tern _ _ _ _ g t f =>
     simp only [exprCalls,List.append_eq_nil_iff] at none
@@ -119,7 +121,7 @@ theorem linked_of_no_calls (proof : ComputesInt ctx k x e) {p : CProgram.{v}}
     simp only [exprCalls,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
 
-theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
+theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
     (ok : proof.Linked p)
     (keep : ∀ {j f}, j < globals.length → programFindFunc p j = some f → programFindFunc q j = some f) :
     proof.Linked q := by
@@ -132,17 +134,18 @@ theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
   | apply _ _ _ _ _ ref ih =>
     exact ⟨allArgs_iff.mpr (fun j => ih j (allArgs_iff.mp ok.1 j) keep),
       keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
   | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
 
-theorem Linked.mono {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
+theorem Linked.mono {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
     (ok : proof.Linked p)
     (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
     proof.Linked q :=
   ok.onSlots (fun _ found => keep found)
 
-theorem intSignature {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+theorem intSignature {k : IntKind} {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     {body : CFunc.Body.{v} [] term} {n dt dm} {cost : SourceCosts}
     (path : body.Chain n dt dm (@cost)) (kind : body.decl = .integer (.fixed k)) :
     path.definition.signature =
@@ -150,11 +153,11 @@ theorem intSignature {α : Type} [IsCType α] {term : CExpr DraftCtx α}
   rw [path.signature,kind]
   rfl
 
-theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
+theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
     (ok : proof.Linked p) {s : CallSite} (called : s ∈ exprCalls e) :
     callResolves p s.slot s.signature s.declaredTime s.declaredMem := by
   induction proof with
-  | pure a => rw [a.term.no_calls] at called; contradiction
+  | pure a => erw [a.term.no_calls] at called; contradiction
   | @call _ _ _ _ _ _ _ _ t m _ path j kind _ ref _ =>
     have eq : s = ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
         false (IntegerDecl.fixed j).type,t,m⟩ := List.mem_singleton.mp called
@@ -163,7 +166,7 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
   | @stored _ _ _ _ _ _ j _ term callee _ _ ref _ =>
     obtain ⟨ready,found⟩ := ok
     have eq : s = ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
-        false (IntegerDecl.fixed j).type,CFunc.returnWork term,exprMemFn term⟩ :=
+        false j.type,CFunc.returnWork term,exprMemFn term⟩ :=
       List.mem_singleton.mp called
     subst s
     exact ⟨_,found,rfl,rfl,rfl⟩
@@ -174,10 +177,11 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
     · obtain ⟨l,present,here⟩ := List.mem_flatten.mp inner
       obtain ⟨j,rfl⟩ := List.mem_ofFn.mp present
       exact ih j (allArgs_iff.mp ok.1 j) here
+  | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih ok called
-  | unary op wide _ _ ih => rw [(unary_parts op wide _).1] at called; exact ih ok called
+  | unary op wide _ _ ih => erw [(unary_parts op wide _).1] at called; exact ih ok called
   | binary op _ _ _ l r =>
-    rw [(binary_parts op _ _).1,List.mem_append] at called
+    erw [(binary_parts op _ _).1,List.mem_append] at called
     exact called.elim (l ok.1) (r ok.2)
   | tern _ _ _ _ g t f =>
     simp only [exprCalls,List.mem_append] at called
@@ -186,7 +190,7 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
     simp only [exprCalls,List.mem_append] at called
     exact called.elim (l ok.1) (r ok.2)
 
-end CExpr.ComputesInt
+end CExpr.ComputesScalar
 
 /-- A stored call returns the value of a particular checked definition.
 Equal signatures and equal costs alone cannot identify that value. -/
@@ -198,14 +202,14 @@ def CFunc.Body.Chain.linkedIn {α : Type} [IsCType α] {term : CExpr DraftCtx α
 
 def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.linkedIn p
-  | @CFunc.withInteger _ _ _ _ _ _ proof _ => proof.Linked p
+  | @CFunc.withComputed _ _ _ _ _ _ proof _ => proof.Linked p
   | _ => True
 
 theorem CFunc.linkedIn_of_no_calls {p : CProgram.{u}} {f : CFunc.{u}}
     (none : f.calls = []) : f.linkedIn p := by
   cases f with
   | withCall _ path => cases path; contradiction
-  | withInteger proof _ => exact proof.linked_of_no_calls none
+  | withComputed proof _ => exact proof.linked_of_no_calls none
   | _ => trivial
 
 theorem programLinksOfNoCalls {p : CProgram} (none : programCallsComputed p = []) :
@@ -389,7 +393,7 @@ def CFunc.ParameterBody (f : CFunc.{u}) : Prop :=
 /-- Scalar returns with no data globals. Closed bodies can also use
 conditional control. A nonempty frame requires the parameter proof. -/
 def CFunc.ReturnsScalar : CFunc.{u} → Prop
-  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withInteger _ _ _ _ _ _ _ _ => True
+  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ => True
   | f@(@CFunc.withBody _ _ (_ :: _) _ _ _ _) => f.ParameterBody
   | f => f.ClosedExpression
 
@@ -466,14 +470,14 @@ theorem ProgramMeetsSpec.scalarAccounted {p : CProgram.{u}} (h : ProgramMeetsSpe
     (body := .scalar ready) found b.term.no_calls scope
   exact eq.symm ▸ law.refl _
 
-namespace CExpr.ComputesInt
-variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+namespace CExpr.ComputesScalar
+variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
     {p : CProgram.{v}}
 
 /-- The expression cost obtained by following the actual bodies agrees
 with the original CExpr traversal using the linked registry prices. -/
-theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
+theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p)
     (linked : proof.Linked p) {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) :
     proof.charges base = e.operationCharges none (spec.prices base) := by
   induction proof with
@@ -486,7 +490,7 @@ theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
   | @stored scope _ _ _ _ _ _ _ _ callee _ _ ref _ =>
     obtain ⟨ready,found⟩ := linked
-    have eq := spec.lookupPrice base (f := .withInteger callee ready) (slot := ref.toNat)
+    have eq := spec.lookupPrice base (f := .withComputed callee ready) (slot := ref.toNat)
       found .computed scope
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
   | @apply scope _ _ _ ks r _ a _ _ _ args b ready _ _ ref ih =>
@@ -499,6 +503,18 @@ theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
     rw [charges,left,← Native.IntegerCall.parameterTerms_map a
       (fun e => e.operationCharges none (spec.prices base))]
     exact congrArg (fun c => List.foldr CResource.seqCombine c _) right
+  | @fromFloat _ _ _ fmt _ a dst _ _ _ ih =>
+    exact congrArg (fun x => CResource.seqCombine x
+      (localCharge base (.cast a (.floatToInteger fmt dst.size dst.signed)))) (ih linked)
+  | @floatCast _ _ _ fmt _ a dst _ ih =>
+    exact congrArg (fun x => CResource.seqCombine x
+      (localCharge base (.cast a (.floatFormat fmt dst)))) (ih linked)
+  | @floatNeg _ _ _ fmt _ a _ ih =>
+    exact congrArg (fun x => CResource.seqCombine x
+      (localCharge base (.unop (In := CFloatType fmt.size) (Out := CFloatType fmt.size) CNegOp.neg a))) (ih linked)
+  | @floatNot _ _ _ fmt _ a _ ih =>
+    exact congrArg (fun x => CResource.seqCombine x
+      (localCharge base (.unop (In := CFloatType fmt.size) (Out := CIntType .I32 true) CNotOp.not a))) (ih linked)
   | @convert _ _ _ _ _ a dst _ ih =>
     exact congrArg (fun x => CResource.seqCombine x
       (localCharge base (.cast a (.integer dst.size dst.signed)))) (ih linked)
@@ -532,10 +548,27 @@ def invokeAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
   let binding : callResolves p slot
       (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type) dt dm :=
     ⟨_,found,intSignature path kind,path.contract.1,path.contract.2.1⟩
-  ComputesInt.call (ctx := ctx) path kind input binding.ref accounted
+  ComputesScalar.call (ctx := ctx) path kind input binding.ref accounted
+
+open FloatModel in
+/-- The result is inferred from the float observation. The domain must
+exclude undefined conversions before this operand can be constructed. -/
+def toInteger {fmt : BinaryFloatFormat} {y : I → FloatObservation} {a} (dst : IntKind)
+    (arg : ComputesScalar ctx (.floating fmt) y a)
+    (defined : ∀ i, (floatToInt fmt dst (y i)).isSome := by intro; decide) :=
+  fromFloat dst arg (z := fun i => (floatToInt fmt dst (y i)).get (defined i))
+    (fun i => (Option.some_get (defined i)).symm)
+
+open FloatModel in
+/-- A proof at the destination width also fixes the mathematical result
+without relying on any narrowing in the target's conversion register. -/
+def toIntegerExact {fmt : BinaryFloatFormat} {y : I → FloatObservation} {a} (dst : IntKind)
+    (arg : ComputesScalar ctx (.floating fmt) y a) (z : I → Int)
+    (truncated : ∀ i, truncateFloat fmt (y i) = some (z i)) (fits : ∀ i, InRange dst (z i)) :=
+  fromFloat dst arg (z := z) (fun i => floatToInt_exact (truncated i) (fits i))
 
 /-- Extract the result function fixed by the source derivation. -/
-abbrev result (_proof : ComputesInt ctx k x e) := x
+abbrev result (_proof : ComputesScalar ctx d x e) := x
 
 open Native.IntegerCall
 
@@ -545,7 +578,7 @@ abbrev Actual (caller : ScopedDraft globals) (I : Type v) (j : IntKind) :=
   Σ x : I → {z : Int // InRange j z}, Σ a : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type,
     ComputesInt caller j (fun i => (x i).val) a
 
-def asArgument (j : IntKind) (a : ComputesInt ctx k x e) : Actual ctx I j :=
+def asArgument {k : IntKind} {x : I → Int} {e} (j : IntKind) (a : ComputesInt ctx k x e) : Actual ctx I j :=
   ⟨fun i => ⟨convertInt j (x i),convert_range j (x i)⟩,_,.convert j a⟩
 
 def operands {ks : List IntKind} (args : (j : Fin ks.length) → Actual ctx I (ks.get j))
@@ -554,63 +587,63 @@ def operands {ks : List IntKind} (args : (j : Fin ks.length) → Actual ctx I (k
 /-- The caller supplies the operands in prototype order. The input of the
 stored proof must give the same values, including each conversion. -/
 def applyArgsAt {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
-    {J : Type v} {ks : List IntKind} {r : IntKind} {vs : J → ParamValues ks} {y : J → Int}
+    {J : Type v} {ks : List IntKind} {r : ScalarDecl} {vs : J → ParamValues ks} {y : J → r.Value}
     {limits : ScopedDraft (parameterTypes ks)}
-    (slot : Nat) (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+    (slot : Nat) (b : ScalarBodyFor ks r vs y) (ready : b.Prepared limits.forReturn)
     (args : (j : Fin ks.length) → Actual caller I (ks.get j))
     (input : I → J) (actual : ∀ i, vs (input i) = operands args i := by intro; rfl)
     (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
-  let binding : callResolves p slot (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type)
+  let binding : callResolves p slot (CFunctionType (parameters ks) false r.type)
       (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
-  ComputesInt.apply (xs := operands args) (a := fun j => (args j).2.1)
+  ComputesScalar.apply (xs := operands args) (a := fun j => (args j).2.1)
     (fun j => (args j).2.2) b ready input actual binding.ref
 
 /-- The one-argument convenience form uses the same derivation. -/
 def applyAt {src : IntKind} {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
-    {J : Type v} {j r : IntKind} {x : I → Int} {a} {vs : J → ParamValues [j]} {y : J → Int}
+    {J : Type v} {j : IntKind} {r : ScalarDecl} {x : I → Int} {a} {vs : J → ParamValues [j]} {y : J → r.Value}
     {limits : ScopedDraft (parameterTypes [j])}
     (arg : ComputesInt caller src x a)
-    (slot : Nat) (b : ScalarBodyFor [j] (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+    (slot : Nat) (b : ScalarBodyFor [j] r vs y) (ready : b.Prepared limits.forReturn)
     (input : I → J) (actual : ∀ i, vs (input i) = singleton j (x i) := by intro; rfl)
     (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
-  let binding : callResolves p slot (CFunctionType (parameters [j]) false (IntegerDecl.fixed r).type)
+  let binding : callResolves p slot (CFunctionType (parameters [j]) false r.type)
       (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
-  ComputesInt.apply (xs := fun i => singleton j (x i)) (a := fun i => match i with
+  ComputesScalar.apply (xs := fun i => singleton j (x i)) (a := fun i => match i with
     | ⟨0,_⟩ => .cast a (.integer j.size j.signed))
     (fun i => match i with | ⟨0,_⟩ => .convert j arg) b ready input actual binding.ref
 
 /-- The next caller gets its result, work, storage and typed reference from
 the admitted return at this position. The callee retains its own scope. -/
-def Prepared.invoke {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+def Prepared.invoke {proof : ComputesScalar ctx d x e} (ready : proof.Prepared)
     (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
     (slot : Nat) {A : Type v} (input : A → I)
-    (found : programFindFunc p slot = some (.withInteger proof ready) := by rfl) :=
+    (found : programFindFunc p slot = some (.withComputed proof ready) := by rfl) :=
   let binding : callResolves p slot
-      (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type)
+      (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false d.type)
       (CFunc.returnWork e) (exprMemFn e) := ⟨_,found,rfl,rfl,rfl⟩
   stored (ctx := caller) proof ready.resources input binding.ref
 
 /-- Select the admission already present in the registry. -/
-theorem registered {proof : ComputesInt ctx k x e} {ready : proof.Prepared}
-    {slot : Nat} (found : programFindFunc p slot = some (.withInteger proof ready)) :
-    ∃ admitted : proof.Prepared, programFindFunc p slot = some (.withInteger proof admitted) :=
+theorem registered {proof : ComputesScalar ctx d x e} {ready : proof.Prepared}
+    {slot : Nat} (found : programFindFunc p slot = some (.withComputed proof ready)) :
+    ∃ admitted : proof.Prepared, programFindFunc p slot = some (.withComputed proof admitted) :=
   ⟨ready,found⟩
 
-theorem Prepared.invoke_linked {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+theorem Prepared.invoke_linked {proof : ComputesScalar ctx d x e} (ready : proof.Prepared)
     (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
     (slot : Nat) {A : Type v} (input : A → I)
-    (found : programFindFunc p slot = some (.withInteger proof ready)) :
+    (found : programFindFunc p slot = some (.withComputed proof ready)) :
     (ready.invoke p caller slot input found).Linked p := registered found
 
-theorem Prepared.invoke_accounted_iff {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+theorem Prepared.invoke_accounted_iff {proof : ComputesScalar ctx d x e} (ready : proof.Prepared)
     (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
     (slot : Nat) {A : Type v} (input : A → I)
-    (found : programFindFunc p slot = some (.withInteger proof ready)) :
+    (found : programFindFunc p slot = some (.withComputed proof ready)) :
     (ready.invoke p caller slot input found).Accounted ↔
-      (CFunc.withInteger proof ready).Accounted caller slot :=
+      (CFunc.withComputed proof ready).Accounted caller slot :=
   ⟨fun h => h.2,fun h => ⟨ready.accounted,h⟩⟩
 
-end CExpr.ComputesInt
+end CExpr.ComputesScalar
 
 namespace CFunc.Body.Chain
 variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
@@ -699,8 +732,8 @@ private theorem linked_mono {q : CProgram.{u}} {g : CFunc.{u}} (link : g.linkedI
     g.linkedIn q := by
   cases g with
   | withCall _ path => cases path; exact keep link
-  | withInteger proof _ =>
-    exact CExpr.ComputesInt.Linked.mono (proof := proof) (p := p) (q := q) link keep
+  | withComputed proof _ =>
+    exact CExpr.ComputesScalar.Linked.mono (proof := proof) (p := p) (q := q) link keep
   | _ => trivial
 
 private theorem keepLink (f : CFunc.{u}) {g : CFunc.{u}} (link : g.linkedIn p) :
@@ -762,6 +795,16 @@ open Native.IntegerCall
 variable {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
     {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
 
+/-- Reuse the checked extension as a helper without changing the entry.
+All installed slots, charges and links are identical in the two registries. -/
+theorem keepEntry (h : p.ScalarRegistry) {f : CFunc.{u}}
+    (ext : (p.addEntry f).ScalarRegistry) : (p.addFunction f).ScalarRegistry := by
+  obtain ⟨entry,found⟩ := h.spec.mainExists
+  refine ⟨mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.spec.defined ext.spec.callsResolve
+    ext.spec.nestedResolve ext.spec.cost ?_,ext.bodies,ext.pool,ext.modules⟩
+  intro g member
+  exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
+
 /-- Adding a helper leaves the previous entry in charge of startup.
 All earlier links and the new body's price are checked in this registry. -/
 theorem appendScalar (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
@@ -771,13 +814,8 @@ theorem appendScalar (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
     (p.addFunction (scalarDefinition b ready)).ScalarRegistry := by
   let f := scalarDefinition b ready
   have empty : f.calls = [] := b.term.no_calls
-  have ext := h.appendDefinition f .defined (CFunc.scalarParameters b ready) True.intro
-    (by rw [empty]; simp) (fun _ => CExpr.ComputesInt.nested_call b.term.expr) fits
-  obtain ⟨entry,found⟩ := h.spec.mainExists
-  refine ⟨mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.spec.defined ext.spec.callsResolve
-    ext.spec.nestedResolve fits ?_,ext.bodies,ext.pool,ext.modules⟩
-  intro g member
-  exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
+  exact h.keepEntry (h.appendDefinition f .defined (CFunc.scalarParameters b ready) True.intro
+    (by rw [empty]; simp) (fun _ => CExpr.ComputesScalar.nested_call b.term.expr) fits)
 
 /-- A parameterized function must fit its own context and the original
 program budget, including every live formal even if it is unused. -/
@@ -821,40 +859,40 @@ theorem append (h : p.ScalarRegistry)
       exact prior.binding link
   · cases path; intro slot nested; contradiction
 
-/-- An integer return may contain arbitrarily many occurrences of
+/-- A computed scalar return may contain arbitrarily many occurrences of
 previously installed definitions. Check the combined program budget. -/
-theorem appendInteger (h : p.ScalarRegistry)
-    {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
-    (proof : CExpr.ComputesInt ctx k x e) (ready : proof.Prepared)
+theorem appendComputed (h : p.ScalarRegistry)
+    {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
+    (proof : CExpr.ComputesScalar ctx d x e) (ready : proof.Prepared)
     (link : proof.Linked p := by
-      repeat' first | exact True.intro | apply And.intro | rfl | apply CExpr.ComputesInt.registered)
-    (fits : p.requiresCost ⟨programWorstTime (p.addEntry (.withInteger proof ready))⟩
-      ⟨programWorstMem (p.addEntry (.withInteger proof ready))⟩ := by exact sourceCosts) :
-    (p.addEntry (.withInteger proof ready)).ScalarRegistry :=
-  h.appendDefinition _ .computed True.intro link (fun _ site => link.resolves site) (fun _ => CExpr.ComputesInt.nested_call e) fits
+      repeat' first | exact True.intro | apply And.intro | rfl | apply CExpr.ComputesScalar.registered)
+    (fits : p.requiresCost ⟨programWorstTime (p.addEntry (.withComputed proof ready))⟩
+      ⟨programWorstMem (p.addEntry (.withComputed proof ready))⟩ := by exact sourceCosts) :
+    (p.addEntry (.withComputed proof ready)).ScalarRegistry :=
+  h.appendDefinition _ .computed True.intro link (fun _ site => link.resolves site) (fun _ => CExpr.ComputesScalar.nested_call e) fits
 
 /-- The source registry has exactly these admission requirements. A
 reference from the old scope cannot point to the newly appended entry.
 The pointwise maximum includes every older definition. -/
-theorem integerAdmission (h : p.ScalarRegistry)
-    {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {k : IntKind}
-    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
-    (proof : CExpr.ComputesInt ctx k x e)
+theorem computedAdmission (h : p.ScalarRegistry)
+    {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {d : ScalarDecl}
+    {x : I → d.Value} {e : CExpr (ScopedDraft globals) d.type}
+    (proof : CExpr.ComputesScalar ctx d x e)
     (scope : globals.length ≤ (programFuncs p).length) :
-    (∃ ready : proof.Prepared, (p.addEntry (.withInteger proof ready)).ScalarRegistry) ↔
+    (∃ ready : proof.Prepared, (p.addEntry (.withComputed proof ready)).ScalarRegistry) ↔
     Nonempty I ∧ CExpr.ResourceProof (ctx.forActivation 0) e ∧ proof.Accounted ∧ proof.Linked p ∧
       p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork e n)⟩
         ⟨fun n => max (programWorstMem p n) (exprMemFn e n)⟩ := by
   have budget (ready : proof.Prepared) :
-      p.requiresCost ⟨programWorstTime (p.addEntry (.withInteger proof ready))⟩
-        ⟨programWorstMem (p.addEntry (.withInteger proof ready))⟩ ↔
+      p.requiresCost ⟨programWorstTime (p.addEntry (.withComputed proof ready))⟩
+        ⟨programWorstMem (p.addEntry (.withComputed proof ready))⟩ ↔
       p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork e n)⟩
         ⟨fun n => max (programWorstMem p n) (exprMemFn e n)⟩ := by
-    exact append_cost p (.withInteger proof ready)
+    exact append_cost p (.withComputed proof ready)
   constructor
   · rintro ⟨ready,checked⟩
-    have linked : proof.Linked (p.addEntry (.withInteger proof ready)) :=
+    have linked : proof.Linked (p.addEntry (.withComputed proof ready)) :=
       checked.spec.linked _ (List.mem_of_getElem? (installed _ _))
     refine ⟨ready.domain,ready.resources,ready.accounted,linked.onSlots ?_,(budget ready).mp checked.spec.cost⟩
     intro j f before found
@@ -862,7 +900,7 @@ theorem integerAdmission (h : p.ScalarRegistry)
     rwa [extended,List.getElem?_append_left (Nat.lt_of_lt_of_le before scope)] at found
   · rintro ⟨domain,resources,paid,link,cost⟩
     let ready := proof.prepare domain resources paid
-    exact ⟨ready,h.appendInteger proof ready link ((budget ready).mpr cost)⟩
+    exact ⟨ready,h.appendComputed proof ready link ((budget ready).mpr cost)⟩
 
 end ScalarRegistry
 
