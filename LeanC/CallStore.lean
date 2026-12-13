@@ -519,252 +519,17 @@ abbrev Consumer (scope : List Type) (d result : ScalarDecl) :=
   CVarRef (ScopedDraft scope) (CFunctionType (ScalarDecl.parameters [d,d]) false result.type)
 
 namespace Prepared
-variable (h : Prepared ctx fn args out cell contents z)
-
-/-- The return is saved before the second operand reads the new contents.
-The existing input representation fixes both formal values. -/
-def inputs (i : I) : ScalarDecl.Arguments [d,d]
-  | ⟨0,_⟩ => d.fromStorage (z i) (h.range i)
-  | ⟨1,_⟩ => d.fromStorage (h.updated i).value (h.updated i).range
-
-variable {J : Type w} {result : ScalarDecl} {vs : J → ScalarDecl.Arguments [d,d]}
-    {y' : J → result.Value} (consumer : ScalarDecl.Body [d,d] result vs y')
-    (ref : Consumer scope d result)
-
-def operands (fn : FunctionRef scope d) (args : Actuals scope d I) (j : Fin [d,d].length) :
-    CExpr (ScopedDraft scope) ([d,d].get j).type :=
-  match j with
-  | ⟨0,_⟩ => args.invoke fn
-  | ⟨1,_⟩ => (.deref args.address : CExpr (ScopedDraft scope) d.type)
-
-def application (fn : FunctionRef scope d) (args : Actuals scope d I)
-    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn) :=
-  (CFunc.withParameters consumer ready).invoke ref rfl
-    (parameterTerms id [d,d] (operands fn args))
 
 abbrev Both (ctx : ScopedDraft scope) (fn : FunctionRef scope d)
     (args : Actuals scope d I) :=
   CExpr.SequenceProof ctx (args.invoke fn) none (.deref args.address) none
 
-theorem readAfter (both : Both ctx fn args) :
+theorem readAfter (h : Prepared ctx fn args out cell contents z) (both : Both ctx fn args) :
     args.path.PreparedRead ctx args.env (args.start cell) h.updated := by
   refine ⟨⟨h.domain,h.defined.separate,?_⟩,h.validAfter,both.second⟩
   intro i
   simp only [updated,Int.toNat_natCast]
   exact h.defined.run i
-
-/-- The input map allows a consumer defined on any domain which contains
-the exact converted pair. The caller checks the entire nested invocation. -/
-structure Applied (h : Prepared ctx fn args out cell contents z)
-    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
-    (input : I → J) : Prop where
-  distinct : fn.toNat ≠ ref.toNat
-  actual : ∀ i, vs (input i) = h.inputs i
-  both : Both ctx fn args
-  ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn
-  accounted : (CFunc.withParameters consumer ready).Accounted ctx ref.toNat
-  resources : CExpr.ResourceProof ctx (application consumer ref fn args (ctx := ctx) ready)
-
-theorem application_costs (fn : FunctionRef scope d)
-    (args : Actuals scope d I)
-    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn) (n : Nat) :
-    let a := application consumer ref fn args (ctx := ctx) ready
-    exprTimeFn a n = args.work + args.readWork + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧ exprMemFn a n = 2 := by
-  change exprTimeFn (args.invoke fn) n + (exprTimeFn (.deref args.address) n + 0) +
-    CFunc.returnWork consumer.term.expr n + 1 = _ ∧
-    max (exprMemFn (args.invoke fn) n)
-      (max (exprMemFn (.deref args.address) n) (CFunc.returnCells consumer.term.expr n)) = 2
-  rw [(args.costs fn n).1,(args.costs fn n).2,(args.read_costs n).1,(args.read_costs n).2]
-  rw [(consumer.return_costs n).1,(consumer.return_costs n).2.1]
-  exact ⟨rfl,rfl⟩
-
-theorem consume (h : Prepared ctx fn args out cell contents z)
-    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
-    (input : I → J) (both : Both ctx fn args)
-    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn)
-    (actual : ∀ i, vs (input i) = h.inputs i := by intro; rfl)
-    (distinct : fn.toNat ≠ ref.toNat := by decide)
-    (paid : (CFunc.withParameters consumer ready).Accounted ctx ref.toNat := by exact sourceCosts)
-    (resources : CExpr.ResourceProof ctx (application consumer ref fn args (ctx := ctx) ready) :=
-      by exact sourceResources) :
-    h.Applied consumer ref input :=
-  ⟨distinct,actual,both,ready,paid,resources⟩
-
-theorem consumeConstant (h : Prepared (CExpr.constantLimits scope) fn args out cell contents z)
-    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
-    (input : I → J) (actual : ∀ i, vs (input i) = h.inputs i := by intro; rfl)
-    (distinct : fn.toNat ≠ ref.toNat := by decide) :
-    h.Applied consumer ref input := by
-  letI : Nonempty J := h.domain.elim fun i => ⟨input i⟩
-  have ready := consumer.prepareReturnConstant
-  refine ⟨distinct,actual,h.resources.seqConstant (CExpr.constantResources args.read_costs),
-    ready,trivial,CExpr.fixedResources (fun n => ?_)⟩
-  have cost := application_costs consumer ref fn args (ctx := CExpr.constantLimits scope) ready
-  exact ⟨(cost n).1.trans (cost 0).1.symm,(cost n).2.trans (cost 0).2.symm⟩
-
-
-namespace Applied
-variable {h : Prepared ctx fn args out cell contents z}
-    {consumer : ScalarDecl.Body [d,d] result vs y'} {ref : Consumer scope d result}
-    {input : I → J} (a : h.Applied consumer ref input)
-
-def source (a : h.Applied consumer ref input) :=
-  application consumer ref fn args (ctx := ctx) a.ready
-
-theorem costs (n : Nat) :
-    exprTimeFn a.source n = args.work + args.readWork + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧
-      exprMemFn a.source n = 2 :=
-  application_costs consumer ref fn args (ctx := ctx) a.ready n
-
-/-- The source declaration order is parent first. The two pure
-computations contribute no other calls, even in skipped branches. -/
-theorem call_sites :
-    let f := CFunc.withParameters consumer a.ready
-    exprCalls a.source = [⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩,site fn] := by
-  intro f
-  change (⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ : CallSite) ::
-    (exprCalls (args.invoke fn) ++ (exprCalls args.address ++ [])) = _
-  rw [args.call_sites fn,args.path.no_calls]
-  rfl
-
-/-- The address is computed twice on the same bindings. The actual
-guard selects the same path for both operands. The two activations
-each use both parameter cells, with no overlap in their lifetimes. -/
-theorem usage_of_path (i : I) (n w : Nat)
-    (path : args.path.pathCost (args.env i) n w 0) :
-    let write := w + exprTimeFn args.scalar 0 + 7 + 1
-    let work := write + (w + 1) + (exprTimeFn consumer.term.expr 0 + 1) + 1
-    (args.invoke fn).usage n write 2 ∧
-    a.source.usage n work 2 ∧ work ≤ exprTimeFn a.source n := by
-  intro write work
-  have addr := args.path.pathCost_subset _ _ path
-  have call := args.usage_of_path fn i n w path
-  let f := CFunc.withParameters consumer a.ready
-  let final := exprTimeFn consumer.term.expr 0 + 1
-  have run : f.usage n final 2 := ((consumer.return_costs n).2.2 _ _).mpr ⟨rfl,rfl⟩
-  have paid := (f.usage_fits n).2 run
-  have complete : a.source.usage n work 2 := by
-    change ((args.invoke fn).usage n).seq (((args.address.usage n).seq .unit).seq
-      (.call (f.declaredTime n) (f.declaredMem n))) work 2
-    exact ⟨write,2,w+1+(final+1),2,call,⟨w+1,0,final+1,2,
-      ⟨_,_,1,0,addr,⟨rfl,rfl⟩,rfl,rfl⟩,⟨_,_,1,0,paid,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩,
-      by unfold work final; omega,rfl⟩
-  exact ⟨call,complete,((a.source.usage_fits n).2 complete).1⟩
-
-theorem selected_usage (i : I) :
-    ∃ w, ∀ n, args.path.pathCost (args.env i) n = CExpr.Usage.exactCost w 0 ∧
-      a.source.usage n (w + exprTimeFn args.scalar 0 + 7 + 1 + (w + 1) +
-        (exprTimeFn consumer.term.expr 0 + 1) + 1) 2 := by
-  obtain ⟨_,ev⟩ := h.defined.run i
-  obtain ⟨w,exactPath⟩ := ev.exactPath
-  exact ⟨w,fun n => ⟨exactPath n,(a.usage_of_path i n w
-    (by rw [exactPath]; exact ⟨rfl,rfl⟩)).2.1⟩⟩
-
-/-- Once the input map and body have been justified, these bounds
-characterize admission in a context with fixed work and cell limits.
-The writer releases its parameter frame before the consumer enters. -/
-theorem fits_iff (a : h.Applied consumer ref input) (work cells : Nat) :
-    (∃ next : Prepared ((ScopedDraft.empty scope).requiring
-      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) fn args out cell contents z,
-      next.Applied consumer ref input) ↔
-      args.work + args.readWork + (exprTimeFn consumer.term.expr 0 + 1) + 1 ≤ work ∧ 2 ≤ cells := by
-  constructor
-  · rintro ⟨_,extended⟩
-    have enough := ((ScopedDraft.standardAdmits_iff _ _).mp extended.resources.accepted).2 0
-    change exprTimeFn extended.source 0 ≤ work ∧ exprMemFn extended.source 0 ≤ cells at enough
-    rw [(extended.costs 0).1,(extended.costs 0).2] at enough
-    exact enough
-  · rintro ⟨w,c⟩
-    let cap := (ScopedDraft.empty scope).requiring
-      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
-    have paid : CExpr.ResourceProof cap (args.invoke fn) := by
-      refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,?_⟩)
-      intro n
-      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
-      rw [(args.costs fn n).1,(args.costs fn n).2]
-      exact ⟨by omega,c⟩
-    have reload : CExpr.ResourceProof cap (.deref args.address) := by
-      refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,?_⟩)
-      intro n
-      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
-      rw [(args.read_costs n).1,(args.read_costs n).2]
-      exact ⟨by omega,Nat.zero_le _⟩
-    have next : Prepared cap fn args out cell contents z :=
-      ⟨h.domain,h.actuals,h.valid,h.range,
-        paid,trivial⟩
-    have ready : consumer.Prepared (cap.forParameters ([d,d].map ScalarDecl.type)).forReturn :=
-      (consumer.return_fits_iff work cells).mpr ⟨a.ready.domain,by omega,c⟩
-    refine ⟨next,a.distinct,a.actual,
-      paid.seq reload ⟨trivial,fun n => ?_⟩,
-      ready,trivial,.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)⟩
-    · change ((args.invoke fn).resource CExpr.work).val n +
-        ((CExpr.deref args.address).resource CExpr.work).val n ≤ work ∧
-        max (((args.invoke fn).resource CExpr.scratch).val n)
-          (((CExpr.deref args.address).resource CExpr.scratch).val n) ≤ cells
-      rw [((args.invoke fn).standard n).1,((args.invoke fn).standard n).2,
-        ((CExpr.deref args.address).standard n).1,((CExpr.deref args.address).standard n).2,
-        (args.costs fn n).1,(args.costs fn n).2,(args.read_costs n).1,(args.read_costs n).2]
-      exact ⟨by omega,c⟩
-    change exprTimeFn a.source n ≤ work ∧ exprMemFn a.source n ≤ cells
-    rw [(a.costs n).1,(a.costs n).2]
-    exact ⟨w,c⟩
-
-variable {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
-
-/-- Both internal bodies are call-free. The caller prices each at its
-own typed slot and charges a separate dispatch for each invocation. -/
-def prices (a : h.Applied consumer ref input) (base : SourceCharges R) : SourceCharges R :=
-  {base with invoke := fun scope slot =>
-    if slot.slot = ref.toNat then (CFunc.withParameters consumer a.ready).price .parameters base
-    else (WriteThrough.prices fn base).invoke scope slot}
-
-theorem writer_price : (a.prices base).invoke scope (site fn) = charges d (a.prices base) := by
-  dsimp only [prices,site]
-  rw [ite_eq_right a.distinct]
-  exact (priced fn base).symm
-
-theorem consumer_price :
-    let f := CFunc.withParameters consumer a.ready
-    (a.prices base).invoke scope ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
-      f.price .parameters (a.prices base) := by
-  dsimp only [prices]
-  rw [ite_eq_left rfl]
-  exact congrArg (fun c => CResource.seqCombine c (base.returning 2))
-    (consumer.term.expr.resource_no_calls base (a.prices base).invoke consumer.term.no_calls).symm
-
-/-- Each required bound refers to source operations. A client adding
-a resource need not postulate either function's price or linkage. -/
-theorem limiting_iff (law : SourceLaw R) (limit : R) :
-    (∃ next : Prepared (ctx.limiting (a.prices base) law limit) fn args out cell contents z,
-      next.Applied consumer ref input) ↔
-      law.covers ((args.invoke fn).operationCharges none (a.prices base)) limit ∧
-      law.covers ((CExpr.deref args.address).operationCharges none (a.prices base)) limit ∧
-      law.covers (a.both.charges (a.prices base)) limit ∧
-      law.covers (consumer.term.expr.operationCharges none (a.prices base)) limit ∧
-      law.covers ((CFunc.withParameters consumer a.ready).price .parameters (a.prices base)) limit ∧
-      law.covers (a.source.operationCharges none (a.prices base)) limit := by
-  constructor
-  · rintro ⟨next,ext⟩
-    exact ⟨next.resources.additional.2,ext.both.second.additional.2,ext.both.additional.2,
-      ext.ready.resources.additional.1.2,ext.ready.resources.additional.2.2,ext.resources.additional.2⟩
-  · rintro ⟨writer,read,both,expr,activation,whole⟩
-    have next : Prepared (ctx.limiting (a.prices base) law limit) fn args out cell contents z :=
-      ⟨h.domain,h.actuals,h.valid,h.range,
-        .derive h.resources.accepted ⟨h.resources.additional,writer⟩,
-        h.accounted,by rw [a.writer_price]; exact law.refl _⟩
-    have ready : consumer.Prepared
-        ((ctx.limiting (a.prices base) law limit).forParameters ([d,d].map ScalarDecl.type)).forReturn :=
-      ⟨.derive a.ready.resources.accepted
-        ⟨⟨a.ready.resources.additional.1,expr⟩,a.ready.resources.additional.2,activation⟩,a.ready.domain⟩
-    refine ⟨next,a.distinct,a.actual,
-      ⟨next.resources,.derive a.both.second.accepted ⟨a.both.second.additional,read⟩,
-        a.both.accepted,a.both.additional,both⟩,ready,
-      ⟨a.accounted,?_⟩,.derive a.resources.accepted ⟨a.resources.additional,whole⟩⟩
-    have price := a.consumer_price base
-    dsimp only at price
-    exact price.symm ▸ law.refl _
-
-end Applied
 
 section Successive
 variable {rhs : CheckedScalarExpr (ScopedDraft scope) env d val .x86_64}
@@ -902,6 +667,398 @@ theorem limiting_iff (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
 
 end ThenWrite
 end Successive
+
+/-- Choose which existing proof must supply the second argument. This
+index contains only source data. `Pair` below is required to admit it. -/
+inductive Second {scope : List Type} {d : ScalarDecl} {I : Type u}
+    {heap : I → CHeap scalarTarget} {len : I → Int}
+    (out : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) : Actuals scope d I → Type _ where
+  | reload {args : Actuals scope d I} : Second out args
+  | write {ptr addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+      {env : I → IntegerBindings} {val value : I → d.Value}
+      {path : Pointer d ptr} {first : I → Nat}
+      {rhs : CheckedScalarExpr (ScopedDraft scope) env d val .x86_64}
+      (q : Pointer d addr) (start : I → Nat)
+      (arg : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64)
+      {otherLen : I → Int} (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩)
+      (second : ∀ i, Fin (otherLen i).toNat) : Second out (.computed path first rhs)
+
+namespace Second
+
+def term (tail : Second out args) (fn : FunctionRef scope d) : CExpr (ScopedDraft scope) d.type :=
+  match tail with
+  | .reload => .deref args.address
+  | .write q start arg .. => (Actuals.computed q start arg).invoke fn
+
+def work (tail : Second out args) : Nat :=
+  match tail with
+  | .reload => args.readWork
+  | .write q start arg .. => (Actuals.computed q start arg).work
+
+def stored (tail : Second out args) (z : I → Int) (i : I) : Int :=
+  match tail with
+  | .reload => z i
+  | .write (value := value) .. => d.stored (value i)
+
+theorem range (tail : Second out args) (h : ∀ i, scalarRange d.kind (z i)) (i : I) :
+    scalarRange d.kind (tail.stored z i) := by
+  cases tail with
+  | reload => exact h i
+  | write => exact d.stored_range _
+
+theorem costs (tail : Second out args) (fn : FunctionRef scope d) (n : Nat) :
+    exprTimeFn (tail.term fn) n = tail.work ∧ exprMemFn (tail.term fn) n ≤ 2 := by
+  cases tail with
+  | reload => exact ⟨(args.read_costs n).1, Nat.le_trans (Nat.le_of_eq (args.read_costs n).2) (Nat.zero_le _)⟩
+  | write q start arg =>
+    have fixed := (Actuals.computed q start arg).costs fn n
+    exact ⟨fixed.1,Nat.le_of_eq fixed.2⟩
+
+def Pair (tail : Second out args) (h : Prepared ctx fn args out cell contents z) : Prop :=
+  match tail with
+  | .reload => Both ctx fn args
+  | .write q start arg other second => h.ThenWrite q start arg other second
+
+variable {tail : Second out args} {h : Prepared ctx fn args out cell contents z}
+
+theorem Pair.sequence (ok : tail.Pair h) :
+    CExpr.SequenceProof ctx (args.invoke fn) none (tail.term fn) none := by
+  cases tail with
+  | reload => exact ok
+  | write q start arg other second => exact (show h.ThenWrite q start arg other second from ok).both
+
+/-- The pointer evidence survives a change of budget. Authorization
+of the whole ordered pair must be supplied for the new context. -/
+theorem Pair.rebase {ctx' : ScopedDraft scope} (ok : tail.Pair h)
+    (next : Prepared ctx' fn args out cell contents z)
+    (both : CExpr.SequenceProof ctx' (args.invoke fn) none (tail.term fn) none) : tail.Pair next := by
+  cases tail with
+  | reload => exact both
+  | write q start arg other second =>
+    have previous : h.ThenWrite q start arg other second := ok
+    exact (show next.ThenWrite q start arg other second from ⟨previous.defined,previous.roots,both⟩)
+
+end Second
+
+variable (h : Prepared ctx fn args out cell contents z)
+
+/-- Each saved value supplies its own parameter, even after an aliasing
+store makes the first value unavailable in the heap. -/
+def inputsFor (tail : Second out args) (i : I) : ScalarDecl.Arguments [d,d]
+  | ⟨0,_⟩ => d.fromStorage (z i) (h.range i)
+  | ⟨1,_⟩ => d.fromStorage (tail.stored z i) (tail.range h.range i)
+
+def inputs := h.inputsFor .reload
+
+variable {J : Type w} {result : ScalarDecl} {vs : J → ScalarDecl.Arguments [d,d]}
+    {y' : J → result.Value} (consumer : ScalarDecl.Body [d,d] result vs y')
+    (ref : Consumer scope d result)
+
+def operands (fn : FunctionRef scope d) (args : Actuals scope d I)
+    (right : CExpr (ScopedDraft scope) d.type := .deref args.address) :
+    (j : Fin [d,d].length) → CExpr (ScopedDraft scope) ([d,d].get j).type
+  | ⟨0,_⟩ => args.invoke fn
+  | ⟨1,_⟩ => right
+
+def application (fn : FunctionRef scope d) (args : Actuals scope d I)
+    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn)
+    (right : CExpr (ScopedDraft scope) d.type := .deref args.address) :=
+  (CFunc.withParameters consumer ready).invoke ref rfl
+    (parameterTerms id [d,d] (operands fn args right))
+
+/-- The input map allows a consumer defined on any domain which contains
+the exact converted pair. The caller checks the entire nested invocation. -/
+structure Applied (h : Prepared ctx fn args out cell contents z)
+    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
+    (input : I → J) (tail : Second out args := .reload) : Prop where
+  distinct : fn.toNat ≠ ref.toNat
+  actual : ∀ i, vs (input i) = h.inputsFor tail i
+  pair : tail.Pair h
+  ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn
+  accounted : (CFunc.withParameters consumer ready).Accounted ctx ref.toNat
+  resources : CExpr.ResourceProof ctx (application consumer ref fn args (ctx := ctx) ready (tail.term fn))
+
+theorem application_costs (fn : FunctionRef scope d) (args : Actuals scope d I)
+    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn)
+    (tail : Second out args) (n : Nat) :
+    let a := application consumer ref fn args (ctx := ctx) ready (tail.term fn)
+    exprTimeFn a n = args.work + tail.work + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧ exprMemFn a n = 2 := by
+  change exprTimeFn (args.invoke fn) n + (exprTimeFn (tail.term fn) n + 0) +
+    CFunc.returnWork consumer.term.expr n + 1 = _ ∧
+    max (exprMemFn (args.invoke fn) n)
+      (max (exprMemFn (tail.term fn) n) (CFunc.returnCells consumer.term.expr n)) = 2
+  rw [(args.costs fn n).1,(args.costs fn n).2,(tail.costs fn n).1,
+    (consumer.return_costs n).1,(consumer.return_costs n).2.1]
+  erw [Nat.max_eq_right (tail.costs fn n).2]
+  exact ⟨rfl,rfl⟩
+
+theorem consume (h : Prepared ctx fn args out cell contents z)
+    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
+    (input : I → J) (both : Both ctx fn args)
+    (ready : consumer.Prepared (ctx.forParameters ([d,d].map ScalarDecl.type)).forReturn)
+    (actual : ∀ i, vs (input i) = h.inputs i := by intro; rfl)
+    (distinct : fn.toNat ≠ ref.toNat := by decide)
+    (paid : (CFunc.withParameters consumer ready).Accounted ctx ref.toNat := by exact sourceCosts)
+    (resources : CExpr.ResourceProof ctx (application consumer ref fn args (ctx := ctx) ready) :=
+      by exact sourceResources) :
+    h.Applied consumer ref input :=
+  ⟨distinct,actual,both,ready,paid,resources⟩
+
+theorem consumePairConstant (h : Prepared (CExpr.constantLimits scope) fn args out cell contents z)
+    (tail : Second out args) (pair : tail.Pair h)
+    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
+    (input : I → J) (actual : ∀ i, vs (input i) = h.inputsFor tail i := by intro; rfl)
+    (distinct : fn.toNat ≠ ref.toNat := by decide) :
+    h.Applied consumer ref input tail := by
+  letI : Nonempty J := h.domain.elim fun i => ⟨input i⟩
+  have ready := consumer.prepareReturnConstant
+  refine ⟨distinct,actual,pair,ready,trivial,CExpr.fixedResources (fun n => ?_)⟩
+  have cost := application_costs consumer ref fn args (ctx := CExpr.constantLimits scope) ready tail
+  exact ⟨(cost n).1.trans (cost 0).1.symm,(cost n).2.trans (cost 0).2.symm⟩
+
+theorem consumeConstant (h : Prepared (CExpr.constantLimits scope) fn args out cell contents z)
+    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
+    (input : I → J) (actual : ∀ i, vs (input i) = h.inputs i := by intro; rfl)
+    (distinct : fn.toNat ≠ ref.toNat := by decide) :
+    h.Applied consumer ref input :=
+  h.consumePairConstant .reload (h.resources.seqConstant (CExpr.constantResources args.read_costs))
+    consumer ref input actual distinct
+
+namespace Applied
+variable {h : Prepared ctx fn args out cell contents z}
+    {consumer : ScalarDecl.Body [d,d] result vs y'} {ref : Consumer scope d result}
+    {input : I → J} {tail : Second out args} (a : h.Applied consumer ref input tail)
+
+theorem both (a : h.Applied consumer ref input tail) :
+    CExpr.SequenceProof ctx (args.invoke fn) none (tail.term fn) none :=
+  a.pair.sequence
+
+def source (a : h.Applied consumer ref input tail) :=
+  application consumer ref fn args (ctx := ctx) a.ready (tail.term fn)
+
+theorem costs (n : Nat) :
+    exprTimeFn a.source n = args.work + tail.work + (exprTimeFn consumer.term.expr 0 + 1) + 1 ∧
+      exprMemFn a.source n = 2 :=
+  application_costs consumer ref fn args (ctx := ctx) a.ready tail n
+
+/-- The source inventory is parent first and keeps siblings in order. -/
+theorem sites :
+    let f := CFunc.withParameters consumer a.ready
+    exprCalls a.source = ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ ::
+      site fn :: exprCalls (tail.term fn) := by
+  intro f
+  change (⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ : CallSite) ::
+    (exprCalls (args.invoke fn) ++ (exprCalls (tail.term fn) ++ [])) = _
+  rw [args.call_sites fn,List.append_nil]
+  rfl
+
+theorem call_sites (a : h.Applied consumer ref input) :
+    let f := CFunc.withParameters consumer a.ready
+    exprCalls a.source = [⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩,site fn] := by
+  rw [a.sites]
+  exact congrArg (fun rest => _ :: site fn :: rest) args.path.no_calls
+
+/-- A consumer activation follows the two operand evaluations. Its
+frame and the two operand frames never overlap. -/
+theorem usage_of_operands {n u v m : Nat}
+    (left : (args.invoke fn).usage n u 2) (right : (tail.term fn).usage n v m) (small : m ≤ 2) :
+    let work := u + v + (exprTimeFn consumer.term.expr 0 + 1) + 1
+    a.source.usage n work 2 ∧ work ≤ exprTimeFn a.source n := by
+  intro work
+  let f := CFunc.withParameters consumer a.ready
+  let final := exprTimeFn consumer.term.expr 0 + 1
+  have run : f.usage n final 2 := ((consumer.return_costs n).2.2 _ _).mpr ⟨rfl,rfl⟩
+  have paid := (f.usage_fits n).2 run
+  have complete : a.source.usage n work 2 := by
+    change ((args.invoke fn).usage n).seq (((tail.term fn).usage n).seq
+      (.call (f.declaredTime n) (f.declaredMem n))) work 2
+    exact ⟨u,2,v+(final+1),2,left,⟨v,m,final+1,2,right,
+      ⟨_,_,1,0,paid,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,(Nat.max_eq_right small).symm⟩,
+      by unfold work final; omega,rfl⟩
+  exact ⟨complete,((a.source.usage_fits n).2 complete).1⟩
+
+/-- The address is computed twice on the same bindings. The actual
+guard selects the same path for both operands. The two activations
+each use both parameter cells, with no overlap in their lifetimes. -/
+theorem usage_of_path (a : h.Applied consumer ref input) (i : I) (n w : Nat)
+    (path : args.path.pathCost (args.env i) n w 0) :
+    let write := w + exprTimeFn args.scalar 0 + 7 + 1
+    let work := write + (w + 1) + (exprTimeFn consumer.term.expr 0 + 1) + 1
+    (args.invoke fn).usage n write 2 ∧
+    a.source.usage n work 2 ∧ work ≤ exprTimeFn a.source n := by
+  intro write work
+  have addr := args.path.pathCost_subset _ _ path
+  have call := args.usage_of_path fn i n w path
+  exact ⟨call,a.usage_of_operands (v := w+1) (m := 0) call
+    ⟨_,_,1,0,addr,⟨rfl,rfl⟩,rfl,rfl⟩ (Nat.zero_le _)⟩
+
+theorem selected_usage (a : h.Applied consumer ref input) (i : I) :
+    ∃ w, ∀ n, args.path.pathCost (args.env i) n = CExpr.Usage.exactCost w 0 ∧
+      a.source.usage n (w + exprTimeFn args.scalar 0 + 7 + 1 + (w + 1) +
+        (exprTimeFn consumer.term.expr 0 + 1) + 1) 2 := by
+  obtain ⟨_,ev⟩ := h.defined.run i
+  obtain ⟨w,exactPath⟩ := ev.exactPath
+  exact ⟨w,fun n => ⟨exactPath n,(a.usage_of_path i n w
+    (by rw [exactPath]; exact ⟨rfl,rfl⟩)).2.1⟩⟩
+
+/-- Once the input map and body have been justified, these bounds
+characterize admission in a context with fixed work and cell limits.
+The writer releases its parameter frame before the consumer enters. -/
+theorem fits_iff (a : h.Applied consumer ref input tail) (work cells : Nat) :
+    (∃ next : Prepared ((ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) fn args out cell contents z,
+      next.Applied consumer ref input tail) ↔
+      args.work + tail.work + (exprTimeFn consumer.term.expr 0 + 1) + 1 ≤ work ∧ 2 ≤ cells := by
+  constructor
+  · rintro ⟨_,extended⟩
+    have enough := ((ScopedDraft.standardAdmits_iff _ _).mp extended.resources.accepted).2 0
+    change exprTimeFn extended.source 0 ≤ work ∧ exprMemFn extended.source 0 ≤ cells at enough
+    rw [(extended.costs 0).1,(extended.costs 0).2] at enough
+    exact enough
+  · rintro ⟨w,c⟩
+    let cap := (ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+    have paid : CExpr.ResourceProof cap (args.invoke fn) := by
+      refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,?_⟩)
+      intro n
+      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+      rw [(args.costs fn n).1,(args.costs fn n).2]
+      exact ⟨by omega,c⟩
+    have right : CExpr.ResourceProof cap (tail.term fn) := by
+      refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,?_⟩)
+      intro n
+      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+      rw [(tail.costs fn n).1]
+      exact ⟨by omega,Nat.le_trans (tail.costs fn n).2 c⟩
+    have next : Prepared cap fn args out cell contents z :=
+      ⟨h.domain,h.actuals,h.valid,h.range,
+        paid,trivial⟩
+    have ready : consumer.Prepared (cap.forParameters ([d,d].map ScalarDecl.type)).forReturn :=
+      (consumer.return_fits_iff work cells).mpr ⟨a.ready.domain,by omega,c⟩
+    refine ⟨next,a.distinct,a.actual,
+      a.pair.rebase next (paid.seq right ⟨trivial,fun n => ?_⟩),
+      ready,trivial,.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)⟩
+    · change ((args.invoke fn).resource CExpr.work).val n +
+        ((tail.term fn).resource CExpr.work).val n ≤ work ∧
+        max (((args.invoke fn).resource CExpr.scratch).val n)
+          (((tail.term fn).resource CExpr.scratch).val n) ≤ cells
+      rw [((args.invoke fn).standard n).1,((args.invoke fn).standard n).2,
+        ((tail.term fn).standard n).1,((tail.term fn).standard n).2,
+        (args.costs fn n).1,(args.costs fn n).2,(tail.costs fn n).1,Nat.max_eq_left (tail.costs fn n).2]
+      exact ⟨by omega,c⟩
+    change exprTimeFn a.source n ≤ work ∧ exprMemFn a.source n ≤ cells
+    rw [(a.costs n).1,(a.costs n).2]
+    exact ⟨w,c⟩
+
+variable {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+
+/-- Both internal bodies are call-free. The caller prices each at its
+own typed slot and charges a separate dispatch for each invocation. -/
+def prices (a : h.Applied consumer ref input tail) (base : SourceCharges R) : SourceCharges R :=
+  {base with invoke := fun scope slot =>
+    if slot.slot = ref.toNat then (CFunc.withParameters consumer a.ready).price .parameters base
+    else (WriteThrough.prices fn base).invoke scope slot}
+
+theorem writer_price : (a.prices base).invoke scope (site fn) = charges d (a.prices base) := by
+  dsimp only [prices,site]
+  rw [ite_eq_right a.distinct]
+  exact (priced fn base).symm
+
+theorem consumer_price :
+    let f := CFunc.withParameters consumer a.ready
+    (a.prices base).invoke scope ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
+      f.price .parameters (a.prices base) := by
+  dsimp only [prices]
+  rw [ite_eq_left rfl]
+  exact congrArg (fun c => CResource.seqCombine c (base.returning 2))
+    (consumer.term.expr.resource_no_calls base (a.prices base).invoke consumer.term.no_calls).symm
+
+/-- Each required bound refers to source operations. A client adding
+a resource need not postulate either function's price or linkage. -/
+theorem limiting_iff (law : SourceLaw R) (limit : R) :
+    (∃ next : Prepared (ctx.limiting (a.prices base) law limit) fn args out cell contents z,
+      next.Applied consumer ref input tail) ↔
+      law.covers ((args.invoke fn).operationCharges none (a.prices base)) limit ∧
+      law.covers ((tail.term fn).operationCharges none (a.prices base)) limit ∧
+      law.covers (a.both.charges (a.prices base)) limit ∧
+      law.covers (consumer.term.expr.operationCharges none (a.prices base)) limit ∧
+      law.covers ((CFunc.withParameters consumer a.ready).price .parameters (a.prices base)) limit ∧
+      law.covers (a.source.operationCharges none (a.prices base)) limit := by
+  constructor
+  · rintro ⟨next,ext⟩
+    exact ⟨next.resources.additional.2,ext.both.second.additional.2,ext.both.additional.2,
+      ext.ready.resources.additional.1.2,ext.ready.resources.additional.2.2,ext.resources.additional.2⟩
+  · rintro ⟨writer,read,both,expr,activation,whole⟩
+    have next : Prepared (ctx.limiting (a.prices base) law limit) fn args out cell contents z :=
+      ⟨h.domain,h.actuals,h.valid,h.range,
+        .derive h.resources.accepted ⟨h.resources.additional,writer⟩,
+        h.accounted,by rw [a.writer_price]; exact law.refl _⟩
+    have ready : consumer.Prepared
+        ((ctx.limiting (a.prices base) law limit).forParameters ([d,d].map ScalarDecl.type)).forReturn :=
+      ⟨.derive a.ready.resources.accepted
+        ⟨⟨a.ready.resources.additional.1,expr⟩,a.ready.resources.additional.2,activation⟩,a.ready.domain⟩
+    refine ⟨next,a.distinct,a.actual,
+      a.pair.rebase next ⟨next.resources,.derive a.both.second.accepted ⟨a.both.second.additional,read⟩,
+        a.both.accepted,a.both.additional,both⟩,ready,
+      ⟨a.accounted,?_⟩,.derive a.resources.accepted ⟨a.resources.additional,whole⟩⟩
+    have price := a.consumer_price base
+    dsimp only at price
+    exact price.symm ▸ law.refl _
+
+end Applied
+
+namespace ThenWrite
+variable {rhs : CheckedScalarExpr (ScopedDraft scope) env d val .x86_64}
+    {addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+    {otherLen : I → Int} {start : I → Nat} {value : I → d.Value}
+    {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩}
+    {second : ∀ i, Fin (otherLen i).toNat} {q : Pointer d addr}
+    {arg : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64}
+    {h : Prepared ctx fn (.computed path first rhs) out cell contents z}
+    (use : h.ThenWrite q start arg other second)
+
+def tail (_ : h.ThenWrite q start arg other second) : Second out (.computed path first rhs) :=
+  .write q start arg other second
+
+def inputs := h.inputsFor use.tail
+
+theorem consumeConstant
+    {h : Prepared (CExpr.constantLimits scope) fn (.computed path first rhs) out cell contents z}
+    (use : h.ThenWrite q start arg other second)
+    (consumer : ScalarDecl.Body [d,d] result vs y') (ref : Consumer scope d result)
+    (input : I → J) (actual : ∀ i, vs (input i) = use.inputs i := by intro; rfl)
+    (distinct : fn.toNat ≠ ref.toNat := by decide) :
+    h.Applied consumer ref input use.tail :=
+  h.consumePairConstant use.tail use consumer ref input actual distinct
+
+variable {consumer : ScalarDecl.Body [d,d] result vs y'} {ref : Consumer scope d result}
+    {input : I → J} (a : h.Applied consumer ref input use.tail)
+
+theorem call_sites :
+    let f := CFunc.withParameters consumer a.ready
+    exprCalls a.source = [⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩,site fn,site fn] := by
+  rw [a.sites]
+  exact congrArg (fun rest => _ :: site fn :: rest) ((Actuals.computed q start arg).call_sites fn)
+
+theorem selected_call_usage (i : I) :
+    let left := Actuals.computed path first rhs
+    let right := Actuals.computed q start arg
+    ∃ u v, ∀ n, path.pathCost (env i) n = CExpr.Usage.exactCost u 0 ∧
+      q.pathCost (env i) n = CExpr.Usage.exactCost v 0 ∧
+      a.source.usage n (u + exprTimeFn left.scalar 0 + 7 + 1 +
+        (v + exprTimeFn right.scalar 0 + 7 + 1) + (exprTimeFn consumer.term.expr 0 + 1) + 1) 2 := by
+  intro left right
+  obtain ⟨u,v,paths⟩ := use.selected_usage i
+  refine ⟨u,v,fun n => ⟨(paths n).1,(paths n).2.1,?_⟩⟩
+  have p := (paths n).1
+  have r := (paths n).2.1
+  exact (a.usage_of_operands (left.usage_of_path fn i n u
+    (p.symm ▸ (show CExpr.Usage.exactCost u 0 u 0 from ⟨rfl,rfl⟩)))
+    (right.usage_of_path fn i n v
+    (r.symm ▸ (show CExpr.Usage.exactCost v 0 v 0 from ⟨rfl,rfl⟩)))
+    (Nat.le_refl _)).1
+
+end ThenWrite
 
 end Prepared
 end Heap.WriteThrough

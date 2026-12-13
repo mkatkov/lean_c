@@ -324,6 +324,65 @@ theorem all_inputs (i : Input) (xi : ExternalCalls) :
   · rw [← second_value i]
     exact b
 
+def combined := applied.deliver .nil
+
+theorem combined_sites :
+    CExpr.ComputesScalar.directCalls combined.val =
+      some [ready.symbol,ready.symbol,applied.calleeId] :=
+  (applied.dispatches .nil applied.blocks standard_tick (fun _ _ _ _ ok => ok)).1
+
+theorem combined_iff (work cells : Nat) :
+    (∃ h : Writes (cap work cells), ∃ a : h.Applied sum consumer pair.inputs pair.tail,
+      (a.deliver .nil).val = combined.val) ↔ 38 ≤ work ∧ 2 ≤ cells := by
+  refine Iff.trans ?_ (nested_iff work cells)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+theorem combined_counted (limit : Nat) :
+    (∃ h : Writes (monitored limit), ∃ a : h.Applied sum consumer pair.inputs pair.tail,
+      (a.deliver .nil).val = combined.val) ↔ 8 ≤ limit := by
+  refine Iff.trans ?_ (nested_counted_iff limit)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+def combinedAnswer (i : Input) :=
+  (ScalarDecl.floating .binary32).stored (floatRingFormatsFor .x86_64 .sumOp .binary32 .binary32
+    (integerObservation .binary32 (input i)) (integerObservation .binary32 (lastValue i)))
+
+/-- The consumer receives both saved U16 returns in order. The first
+cell can already have the second value when the consumer starts. -/
+theorem combined_inputs (i : Input) (xi : ExternalCalls) :
+    let g := globalenv applied.linked
+    ∃ le m, applied.entry applied.blocks i xi g empty_env le m ∧
+      ∀ (f : function) (k : cont),
+        let initial := state.State f combined.val k empty_env le m
+        Total xi g initial fun xs last =>
+          (∃ output after, last = .State f .Sskip k empty_env output after ∧
+            Heap.Initialized (applied.blocks i) after (handle i) (index i)
+              (if i.val ≤ 2 then lastValue i else input i) ∧
+            Heap.Initialized (applied.blocks i) after (handle i) (first i) (lastValue i) ∧
+            PTree.get (tempId slots.length) output = some (scalarDatum element.kind (input i)) ∧
+            PTree.get (tempId (slots.length+1)) output = some (scalarDatum element.kind (lastValue i)) ∧
+            (PTree.get applied.resultId output).bind (readBack (ScalarDecl.floating .binary32).kind) =
+              some (combinedAnswer i)) ∧
+          events xs = E0 ∧ Budget initial xs last 29 10 0 := by
+  intro g
+  obtain ⟨le,m,start⟩ := combined.property.2.2.1 i xi
+  refine ⟨le,m,start,?_⟩
+  intro f k initial
+  apply Total.weaken (combined.property.2.2.2 _ i xi g f k _ le m start)
+  rintro xs last ⟨⟨_,_,_,done,_,_,live,_,got,a,b,_⟩,quiet,budget,_⟩
+  obtain ⟨left,right⟩ := pair.initialized live
+  rw [remaining i] at left
+  refine ⟨⟨_,_,done,left,?_,?_,?_,?_⟩,quiet,budget⟩
+  · rw [← second_value i]
+    exact right
+  · rw [← stored i]
+    exact a
+  · rw [← second_value i]
+    exact b
+  · unfold combinedAnswer
+    rw [← stored i,← second_value i]
+    exact got
+
 end Successive
 
 end Computed

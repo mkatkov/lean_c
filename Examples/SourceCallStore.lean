@@ -452,25 +452,27 @@ theorem stale : ¬ ready.Applied sum consumer (fun _ => ready.inputs two) := by
   have bad := congrArg (fun vs : Pair => (vs 1).val) (h.actual one)
   exact (by decide : (2 : Int) ≠ 1) bad
 
+theorem selected_address (i : Input) (n : Nat) :
+    actuals.path.pathCost (actuals.env i) n = CExpr.Usage.exactCost (if i.val = 1 then 5 else 7) 0 := by
+  have test := Control.EvalIn.checked previous i
+  change chooseAt.pathCost (bindings i) n = _
+  unfold chooseAt choice Heap.Pointer.Computes.pointer
+  erw [Heap.Pointer.pathCost,CExpr.Usage.branch,test.choice true]
+  by_cases one : i.val = 1
+  · rw [show i.val-1 = 0 by omega,ite_eq_right (by decide),ite_eq_left one]
+    simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
+      zero.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    rfl
+  · rw [decide_eq_true (show i.val-1 ≠ 0 by omega),ite_eq_left rfl,ite_eq_right one]
+    simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
+      before.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    rfl
+
 /-- The singleton takes a shorter branch on both visits. The context
 still has to cover the longer path for the entire input domain. -/
 theorem selected (i : Input) (n : Nat) :
     applied.source.usage n (if i.val = 1 then 30 else 34) 2 := by
-  have test := Control.EvalIn.checked previous i
-  have usage : actuals.path.pathCost (actuals.env i) n =
-      CExpr.Usage.exactCost (if i.val = 1 then 5 else 7) 0 := by
-    change chooseAt.pathCost (bindings i) n = _
-    unfold chooseAt choice Heap.Pointer.Computes.pointer
-    erw [Heap.Pointer.pathCost,CExpr.Usage.branch,test.choice true]
-    by_cases one : i.val = 1
-    · rw [show i.val-1 = 0 by omega,ite_eq_right (by decide),ite_eq_left one]
-      simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
-        zero.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
-      rfl
-    · rw [decide_eq_true (show i.val-1 ≠ 0 by omega),ite_eq_left rfl,ite_eq_right one]
-      simp only [Heap.Pointer.pathCost,Control.pathCost,previous.term.scalarCost.exact,
-        before.term.scalarCost.exact,CExpr.Usage.unit,CExpr.Usage.seq_exact]
-      rfl
+  have usage := selected_address i n
   have charge := (applied.usage_of_path i n (if i.val = 1 then 5 else 7) (by rw [usage]; exact ⟨rfl,rfl⟩)).2.1
   by_cases one : i.val = 1 <;> simp only [one, ↓reduceIte] at charge ⊢ <;> exact charge
 
@@ -543,6 +545,57 @@ theorem underpriced (limit : Nat) :
     ¬ Both ((CExpr.constantLimits slots).limiting leafCounts countLaw ⟨limit⟩) := by
   rintro ⟨h,_⟩
   exact (by decide : ¬ 2 ≤ 0) h.accounted.2
+
+/-- The sum receives the two returns in source order. At length two
+the second write replaces the first cell with 1, but argument zero is 2. -/
+theorem applied : ready.Applied sum consumer pair.inputs pair.tail :=
+  pair.consumeConstant sum consumer pair.inputs
+
+theorem saved :
+    (pair.inputs two 0).val = 2 ∧ (pair.inputs two 1).val = 1 ∧ pair.remaining two = 1 := by
+  rw [remaining]
+  exact ⟨rfl,rfl,rfl⟩
+
+theorem stale : ¬ ready.Applied sum consumer pair.next.inputs pair.tail := by
+  intro bad
+  have wrong := congrArg (fun vs : Pair => (vs 0).val) (bad.actual two)
+  exact (by decide : (1 : Int) ≠ 2) wrong
+
+abbrev Nested (ctx : ScopedDraft slots) :=
+  ∃ h : Writes ctx, h.Applied sum consumer pair.inputs pair.tail
+
+theorem nested_iff (work cells : Nat) :
+    Nested (cap work cells) ↔ 38 ≤ work ∧ 2 ≤ cells :=
+  applied.fits_iff work cells
+
+theorem selected (i : Input) (n : Nat) :
+    applied.source.usage n (if i.val = 1 then 36 else 38) 2 := by
+  have left := actuals.usage_of_path writer i n (if i.val = 1 then 5 else 7)
+    (by rw [selected_address]; exact ⟨rfl,rfl⟩)
+  have right := (Heap.WriteThrough.Actuals.computed base (fun _ => 0) arg).usage_of_path
+    writer i n 1 ⟨rfl,rfl⟩
+  have run := (applied.usage_of_operands left right (Nat.le_refl _)).1
+  by_cases one : i.val = 1 <;> simp only [one, ↓reduceIte] at run ⊢ <;> exact run
+
+theorem nested_denied : ¬ Nested (cap 37 2) ∧ ¬ Nested (cap 38 1) :=
+  ⟨fun h => (by decide : ¬ 38 ≤ 37) ((nested_iff 37 2).mp h).1,
+    fun h => (by decide : ¬ 2 ≤ 1) ((nested_iff 38 1).mp h).2⟩
+
+/-- The same source model counts two stores, three returns and three
+dispatches. The consumer is charged even though both operands fit. -/
+abbrev monitored (limit : Nat) :=
+  (CExpr.constantLimits slots).limiting (applied.prices leafCounts) countLaw ⟨limit⟩
+
+theorem nested_counted_iff (limit : Nat) : Nested (monitored limit) ↔ 8 ≤ limit := by
+  refine (applied.limiting_iff leafCounts countLaw ⟨limit⟩).trans ?_
+  have two : 6 ≤ 8 := by decide
+  have one := Nat.le_trans (by decide : 3 ≤ 6) two
+  exact ⟨fun h => h.2.2.2.2.2,fun b => ⟨Nat.le_trans one b,Nat.le_trans one b,
+    Nat.le_trans two b,Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 8) b,b⟩⟩
+
+theorem missing_consumer (limit : Nat) : ¬ Nested (counted limit) := by
+  rintro ⟨_,a⟩
+  exact (by decide : ¬ 1 ≤ 0) a.accounted.2
 
 end Successive
 
