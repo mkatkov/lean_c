@@ -20,7 +20,7 @@ abbrev Operand (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I → N
   Argument ctx extras size (.integer (.fixed k))
 
 def read (a : Operand ctx extras size k) :=
-  expr.Ecast (.Etempvar a.slot a.register) (intType k)
+  intCastCode k (.Etempvar a.slot a.register)
 
 theorem read_exact {a : Operand ctx extras size k} {i le m tr mid next x last}
     (run : a.post i le m tr mid next x)

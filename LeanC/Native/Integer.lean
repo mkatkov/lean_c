@@ -49,23 +49,23 @@ theorem integer_exact_with {lookup : IntegerBindings} {le : temp_env}
     exact unary_int_correct _ op wide arg.range ok
   | ring op wide lhs rhs ok il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    simp only [Resource.BinaryInteger.target,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
     exact ring_correct _ _ op wide lhs.range rhs.range ok
   | division op wide lhs rhs safe il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    simp only [Resource.BinaryInteger.target,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
     exact division_correct _ _ op wide lhs.range rhs.range safe
   | bitwise op wide _ _ il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    simp only [Resource.BinaryInteger.target,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
     exact bit_correct _ _ op wide _ _
   | compare op wide lhs rhs il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    simp only [Resource.BinaryInteger.target,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
     exact comparison_correct _ _ op wide lhs.range rhs.range
   | shift op wide lhs _ ok il ir =>
     refine binary_exact _ il ir ?_
-    rw [lowerIntegerWith_type typed, lowerIntegerWith_type typed, IntegerTerm.tree_kind, IntegerTerm.tree_kind]
+    simp only [Resource.BinaryInteger.target,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
     exact shift_correct _ _ op _ wide lhs.range ok
 
 theorem integer_exact {lookup : IntegerBindings} {le : temp_env}

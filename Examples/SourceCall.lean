@@ -685,6 +685,29 @@ theorem price :
     (entry.price .computed leafCounts).val = 9 ∧
     ((CFunc.withInteger _ countedReady).price .computed leafCounts).val = 9 := ⟨rfl,rfl⟩
 
+abbrev twiceCounted (cap : Nat) :=
+  (budget 40).limiting (fiveReady.spec.prices leafCounts) countLaw ⟨cap⟩
+
+/-- Two invocations of the computed return, each with nine internal
+charges and its own dispatch. The caller pays its return once. -/
+theorem twice_count_iff (cap : Nat) : (twice (twiceCounted cap)).Prepared ↔ 21 ≤ cap := by
+  refine ⟨fun h => h.resources.additional.2.2,fun fits => ?_⟩
+  exact (twice (twiceCounted cap)).prepare (resources := .derive sourceCosts
+    ⟨⟨trivial,Nat.le_trans (by decide : 20 ≤ 21) fits⟩,trivial,fits⟩)
+
+theorem extraReady : (twice (twiceCounted 21)).Prepared := (twice (twiceCounted 21)).prepare
+
+/-- Omitting the body from the price list fails admission even when
+the caller appears to fit under the supplied (incorrect) model. -/
+theorem twice_underpriced (cap : Nat) :
+    ¬ (twice ((budget 40).limiting leafCounts countLaw ⟨cap⟩)).Prepared := by
+  intro admitted
+  exact (by decide : ¬ (9 : Nat) ≤ 0) admitted.accounted.1.2.2
+
+theorem twice_price :
+    (twiceEntry.price .computed leafCounts).val = 21 ∧
+    ((CFunc.withInteger _ extraReady).price .computed leafCounts).val = 21 := ⟨rfl,rfl⟩
+
 end Arithmetic
 
 end Stored

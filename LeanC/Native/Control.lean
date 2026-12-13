@@ -27,7 +27,7 @@ def emit {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) (use : expr →
   | _, _, _, .leaf h => use (lower (I32.reify _ h))
   | _, _, _, @Control.integer _ _ kind t => use (lowerInteger t.tree)
   | _, _, _, @Control.scalar _ _ kind t => use (lowerScalarExpr t)
-  | _, _, _, .cast dst p => p.emit (fun v => use (.Ecast v (intType dst)))
+  | _, _, _, .cast dst p => p.emit (fun v => use (intCastCode dst v))
   | _, _, _, .tern c t f _ => c.emit (fun v => .Sifthenelse v (t.emit use) (f.emit use))
   | _, _, _, .land l r => l.emit (fun v => .Sifthenelse v (r.emit (normalize use)) (use (num 0)))
   | _, _, _, .lor l r => l.emit (fun v => .Sifthenelse v (use (num 1)) (r.emit (normalize use)))

@@ -23,7 +23,7 @@ open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 
 def ptrType (d : ScalarDecl) : Ctypes.type := .Tpointer (scalarExprType d) noattr
 def addCode (d : ScalarDecl) (p i : expr) : expr :=
-  .Ebinop .Oadd p (.Ecast i (intType .u64)) (ptrType d)
+  .Ebinop .Oadd p (intCastCode .u64 i) (ptrType d)
 
 def ptrValue (d : ScalarDecl) (b : block) (i : Nat) := val.Vptr b (sizeWord (offset d i))
 

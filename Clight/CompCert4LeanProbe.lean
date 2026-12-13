@@ -2740,3 +2740,65 @@ end LeanCPortCheck
 #print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.same_code
 #print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.registers
 #print axioms LeanC.CExpr.ComputesInt.Prepared.noCalls
+
+namespace LeanCPortCheck
+open LeanC.Native LeanC.Clight.IntegerModel CompCert4Lean.Cfrontend.Clight
+
+/-- Check each former equation for arbitrary subtrees and either slot
+convention. The right side describes the expected syntax one level deep. -/
+theorem integer_nodes (slot : Nat → IntKind → expr) (tree : IntTree) :
+    lowerIntegerWith slot tree = match tree with
+    | .intLit k x => integerLiteral k x
+    | .intSlot k i => slot i k
+    | .intCast k a => .Ecast (lowerIntegerWith slot a) (intType k)
+    | .intRing op l r => .Ebinop (ringOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
+        (intType (commonInt (integerKind l) (integerKind r)))
+    | .intDiv op l r => .Ebinop (divOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
+        (intType (commonInt (integerKind l) (integerKind r)))
+    | .intUnary op a => .Eunop (unaryOperator op) (lowerIntegerWith slot a)
+        (intType (unaryResultKind op (promoteInt (integerKind a))))
+    | .intBit op l r => .Ebinop (bitOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
+        (intType (commonInt (integerKind l) (integerKind r)))
+    | .intCompare op l r => .Ebinop (compareOp op) (lowerIntegerWith slot l) (lowerIntegerWith slot r) (intType .s32)
+    | .intShift op l r => .Ebinop (shiftOperator op) (lowerIntegerWith slot l) (lowerIntegerWith slot r)
+        (intType (promoteInt (integerKind l))) := by
+  cases tree <;> rfl
+
+end LeanCPortCheck
+
+#print axioms LeanCPortCheck.integer_nodes
+#print axioms LeanC.Clight.promote_idem
+#print axioms LeanC.Native.Resource.BinaryInteger.target
+#print axioms LeanC.Native.intCastCode
+#print axioms LeanC.Native.intUnaryCode
+#print axioms LeanC.CProgram.ScalarRegistry.integerAdmission
+#print axioms LeanC.CProgram.ScalarRegistry.integerAt
+#print axioms LeanC.CProgram.ScalarRegistry.integerDelivery_iff
+#print axioms LeanC.CExpr.ComputesInt.stored
+#print axioms LeanC.CExpr.ComputesInt.Accounted
+#print axioms LeanC.CExpr.ComputesInt.Linked.onSlots
+#print axioms LeanC.CExpr.ComputesInt.registered
+#print axioms LeanC.CExpr.ComputesInt.Prepared.invoke
+#print axioms LeanC.CExpr.ComputesInt.Prepared.invoke_linked
+#print axioms LeanC.CExpr.ComputesInt.Prepared.invoke_accounted_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.five
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.fiveReady
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.budget
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twiceReady
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twiceEntry
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.six
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.sixReady
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.stricter_program
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_costs
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twiceCounted
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_count_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.extraReady
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_underpriced
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_price
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twiceDelivered
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_delivery_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_exits
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_runs
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_code

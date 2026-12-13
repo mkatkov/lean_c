@@ -21,7 +21,7 @@ variable {Γ : Type u} [CContext Γ] {γ : Type} [IsCType γ] {sz : CIntSize} {s
     {id dst : ident} {s : StaticLiteral} {x z : Int} {n : Nat} {bindings : IntegerBindings}
 
 def consumeIndex (id dst : ident) (s : StaticLiteral) (v : expr) : statement :=
-  .Sset dst (indexed id s (.Ecast v (intType .u64)))
+  .Sset dst (indexed id s (intCastCode .u64 v))
 
 variable {ge : genv} {e : env} {le : temp_env} {m : mem} {b : block}
 
@@ -32,7 +32,7 @@ theorem computed_current (lit : CheckedStaticLiteral) {values : Fin lit.source.c
     (fresh : PTree.get id e = none) (i : Fin lit.source.count)
     {src : IntKind} {v : expr} (ty : typeof v = intType src) (fits : InRange src i.val)
     (eval : ExactValue ge e le m v (intValue src i.val)) :
-    let wide := expr.Ecast v (intType .u64)
+    let wide := intCastCode .u64 v
     let addr := Ptrofs.repr (zOfInt (offset lit.source i.val))
     typeof (indexed id lit.source wide) = intType lit.source.element.kind ∧
     Ptrofs.unsigned addr = zOfInt (offset lit.source i.val) ∧
@@ -48,7 +48,7 @@ theorem computed_load (lit : CheckedStaticLiteral) (ready : Initialized ge id li
     (fresh : PTree.get id e = none) (read : lookup lit.source x = some z)
     {src : IntKind} {v : expr} (ty : typeof v = intType src) (fits : InRange src x)
     (eval : ExactValue ge e le m v (intValue src x)) :
-    let wide := expr.Ecast v (intType .u64)
+    let wide := intCastCode .u64 v
     let addr := Ptrofs.repr (zOfInt (offset lit.source x.toNat))
     typeof (indexed id lit.source wide) = intType lit.source.element.kind ∧
     Ptrofs.unsigned addr = zOfInt (offset lit.source x.toNat) ∧
@@ -64,7 +64,7 @@ structure ComputedCorrect (base : CExpr Γ γ) (s : StaticLiteral) (same : resol
     (g : globvar Ctypes.type) (code : statement) : Prop extends StorageCorrect s id g where
   original : source = computedExpr base same ix
   lowering : code = p.emit (consumeIndex id dst s)
-  targetType : ∀ v, typeof (indexed id s (.Ecast v (intType .u64))) = intType s.element.kind
+  targetType : ∀ v, typeof (indexed id s (intCastCode .u64 v)) = intType s.element.kind
   execute : ∀ {bindings z n}, Reads s bindings p z n → Control.FreshFor dst bindings →
     ∀ {ge e le m b}, Initialized ge id s m b → PTree.get id e = none → IntegerMatches bindings le →
     let out := intValue s.element.kind z

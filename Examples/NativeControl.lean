@@ -299,6 +299,49 @@ theorem same_code :
 theorem registers : ready.fn.fn_temps =
     [(tempId 0,intType .s32),(tempId 1,intType .s32),(tempId 2,intType .s32)] := rfl
 
+/-- The entry contains two calls. Each use of the compound body runs its
+own frame, including its three calls. -/
+def twiceDelivered := sixReady.deliverInteger twiceReady
+
+/-- Existence and uniqueness of the delivered image have the same
+threshold as the source proof, including the enclosing return. -/
+theorem twice_delivery_iff (work : Nat) :
+    let tree := twice (budget work)
+    (∃ (admitted : tree.Prepared)
+      (registry : (five.addEntry (.withInteger tree admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      registry.ImplementsInteger admitted code ∧
+        ∀ other, registry.ImplementsInteger admitted other → other = code) ↔ 40 ≤ work := by
+  intro tree
+  have scope : ((programFuncs five).map CFunc.signature).length ≤ (programFuncs five).length :=
+    Nat.le_of_eq (List.length_map _)
+  refine (fiveReady.integerDelivery_iff tree scope).trans
+    ((fiveReady.integerAdmission tree scope).symm.trans ?_)
+  constructor
+  · rintro ⟨admitted,_⟩
+    exact (twice_iff work).mp admitted
+  · intro fits
+    have admitted := (twice_iff work).mpr fits
+    exact ⟨admitted,fiveReady.appendInteger _ admitted⟩
+
+theorem twice_exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state twiceDelivered.val s ∧
+      starN (step1 xi) (globalenv twiceDelivered.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 148 :=
+  twiceDelivered.property.returns_iff () xi tr r
+
+theorem twice_runs (xi : ExternalCalls) {s : state} (start : initial_state twiceDelivered.val s) :
+    Total xi (globalenv twiceDelivered.val) s fun xs last =>
+      final_state last (word 148) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
+      (∀ x ∈ xs, memoryOf x.2 = memoryOf s) ∧ Budget s xs last 66 0 0 := by
+  apply Total.weaken (twiceDelivered.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,same,unchanged,bounds,_⟩
+  exact ⟨done,quiet,same,unchanged,bounds⟩
+
+theorem twice_code :
+    (fiveReady.appendInteger _ extraReady).linked = twiceDelivered.val ∧
+    twiceReady.fn.fn_temps = [(tempId 0,intType .s32),(tempId 1,intType .s32)] := ⟨rfl,rfl⟩
+
 end Arithmetic
 
 end Stored

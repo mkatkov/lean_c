@@ -183,7 +183,7 @@ operation still contribute their own occurrences to exprCalls. -/
 theorem noNested (proof : ComputesInt ctx k x e) : exprNested e = [] := by
   induction proof with
   | pure a => exact exprNested_empty _ a.term.no_calls
-  | call => rfl
+  | call | stored => rfl
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => exact (unary_parts op wide _).2.1.trans ih
   | binary op _ _ _ l r => rw [(binary_parts op _ _).2.1,l,r,List.nil_append]
@@ -192,13 +192,17 @@ theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
     exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = 0 := by
   induction proof with
   | pure a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1⟩
-  | @call _ _ term body depth t m _ path _ _ _ _ _ =>
+  | @call _ _ _ _ _ term body depth t m _ path _ _ _ _ _ =>
     have costs (s : Nat) : t s = CFunc.returnWork term s + 2 * depth ∧ m s = 0 := by
       exact ⟨(congrFun path.contract.1 s).symm.trans (path.costs s).1,
         (congrFun path.contract.2.1 s).symm.trans ((path.costs s).2.trans (body.constant s).2)⟩
     change 0 + t size + 1 = 0 + t 0 + 1 ∧ m size = 0
     rw [(costs size).1,(costs 0).1,(body.constant size).1]
     exact ⟨rfl,(costs size).2⟩
+  | @stored _ _ _ _ _ _ _ _ term _ _ _ _ ih =>
+    change 0 + (exprTimeFn term size + 1) + 1 = 0 + (exprTimeFn term 0 + 1) + 1 ∧ exprMemFn term size = 0
+    rw [ih.1]
+    exact ⟨rfl,ih.2⟩
   | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
   | unary op wide _ _ ih =>
     rw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
@@ -226,13 +230,15 @@ private theorem binary_usage {j d : IntKind} (op : BinaryInteger k j d)
 
 /-- Follow the selected branch of each called body. A direct chain adds
 one return per activation and one dispatch per link, plus this invocation. -/
-def pathCost (proof : ComputesInt ctx k x e) (i : I) (size : Nat) : Usage := by
-  induction proof with
-  | pure a => exact a.term.expr.usage size
-  | @call _ _ _ body depth _ _ _ _ _ _ input _ _ =>
-    exact ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
-  | convert _ _ ih | unary _ _ _ _ ih => exact ih.seq .unit
-  | binary _ _ _ _ l r => exact (l.seq r).seq .unit
+def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e}
+    (proof : ComputesInt ctx k x e) (i : I) (size : Nat) : Usage :=
+  match proof with
+  | .pure a => a.term.expr.usage size
+  | @ComputesInt.call _ _ _ _ _ _ body depth _ _ _ _ _ _ input _ _ =>
+    ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
+  | .stored callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
+  | .convert _ a | .unary _ _ a _ => (a.pathCost i size).seq .unit
+  | .binary _ l r _ => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
 
 theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     ∃ work, ∀ size, proof.pathCost i size = Usage.exactCost work 0 ∧ e.usage size work 0 := by
@@ -241,7 +247,7 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     refine ⟨_,fun n => ⟨a.term.scalarCost.exact n,?_⟩⟩
     rw [a.term.scalarCost.exact n]
     exact ⟨rfl,rfl⟩
-  | @call _ _ _ body depth t m _ path _ _ input _ _ =>
+  | @call _ _ _ _ _ _ body depth t m _ path _ _ input _ _ =>
     obtain ⟨_,w,selected⟩ := path.selectedPath (input i)
     refine ⟨w+1+2*depth+1,fun size => ?_⟩
     obtain ⟨eq,run,bound,mem⟩ := selected size
@@ -251,13 +257,20 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     change ((body.pathCost _ _).seq _).seq _ = _
     rw [eq,Usage.unit,Usage.seq_exact,Usage.seq_exact,← Nat.add_assoc]
     rfl
+  | @stored _ _ _ _ _ _ _ _ term _ _ input _ ih =>
+    obtain ⟨w,selected⟩ := ih (input i)
+    refine ⟨w+1+1,fun n => ?_⟩
+    obtain ⟨eq,run⟩ := selected n
+    have bound : w + 1 ≤ CFunc.returnWork term n := Nat.succ_le_succ (((term.usage_fits n).2 run).1)
+    refine ⟨?_,w+1,0,1,0,⟨bound,Nat.zero_le _⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact]
+    rfl
   | convert _ _ ih | unary _ _ _ _ ih =>
-    obtain ⟨w,selected⟩ := ih
+    obtain ⟨w,selected⟩ := ih i
     refine ⟨w+1,fun size => ?_⟩
     obtain ⟨eq,run⟩ := selected size
     refine ⟨?_,?_⟩
     · change (Usage.seq _ .unit) = _
-      unfold pathCost at *
       rw [eq,Usage.unit,Usage.seq_exact]
       rfl
     · first
@@ -265,13 +278,12 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
       | rw [((unary_parts _ _ _).2.2.1 size).2.2]
         exact ⟨w,0,1,0,run,⟨rfl,rfl⟩,rfl,rfl⟩
   | binary op _ _ _ ihL ihR =>
-    obtain ⟨u,left⟩ := ihL
-    obtain ⟨v,right⟩ := ihR
+    obtain ⟨u,left⟩ := ihL i
+    obtain ⟨v,right⟩ := ihR i
     refine ⟨u+v+1,fun n => ⟨?_,binary_usage op (left n).2 (right n).2⟩⟩
     change (Usage.seq (Usage.seq _ _) .unit) = _
     have l := (left n).1
     have r := (right n).1
-    unfold pathCost at l r
     rw [l,r,Usage.unit,Usage.seq_exact,Usage.seq_exact]
     rfl
 

@@ -1,5 +1,7 @@
 import LeanC.BinaryInteger
-import LeanC.Native.Integer
+import LeanC.Native.IntegerBits
+import LeanC.Native.IntegerDivision
+import LeanC.Native.IntegerShift
 
 namespace LeanC.Native.Resource
 open LeanC.Clight LeanC.Clight.IntegerModel
@@ -19,7 +21,7 @@ def target (op : BinaryInteger k j d) : Cop.binary_operation :=
   | .compare a _ => compareOp a
   | .shift a _ => shiftOperator a
 
-/-- Assignment and return consumers share the operator and result type. -/
+/-- Pure trees, assignments and returns share the operator and result type. -/
 def node (op : BinaryInteger k j d) (left right : expr) : expr :=
   .Ebinop op.target left right (intType d)
 

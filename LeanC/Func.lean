@@ -384,13 +384,15 @@ def CFunc.Body.intAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
 /-- Source evidence for a return over global function slots. Each constructor
 determines the original CExpr and its mathematical value on the input family.
 No data slot or parameter is silently assumed to be initialized. -/
-inductive CExpr.ComputesInt {globals : List Type} (ctx : ScopedDraft globals) {I : Type v} :
+inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globals) → {I : Type v} →
     (k : IntKind) → (I → Int) → CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type →
       Type (max 2 (v+1)) where
-  | pure {k : IntKind} {x : I → Int}
+  | pure {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {k : IntKind} {x : I → Int}
       (a : CheckedInteger (ScopedDraft globals) (fun _ : I => fun _ => none) (.fixed k) x) :
       ComputesInt ctx k x a.term.expr
-  | call {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
+  | call {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{v} [] term}
       {n dt dm} {cost : SourceCosts} (path : body.Chain n dt dm (@cost))
       {k : IntKind} (kind : body.decl = .integer (.fixed k)) (input : I → body.inputs)
       (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
@@ -398,12 +400,24 @@ inductive CExpr.ComputesInt {globals : List Type} (ctx : ScopedDraft globals) {I
       (accounted : ctx.coversCall globals
         ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type,dt,dm⟩ cost) :
       ComputesInt ctx k (fun i => body.intAt kind (input i)) (.invoke ref (fun i => Fin.elim0 i) dt dm)
-  | convert {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
+  | stored {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {slots : List Type} {inner : ScopedDraft slots} {J : Type v} {k : IntKind} {y : J → Int}
+      {term : CExpr (ScopedDraft slots) (IntegerDecl.fixed k).type}
+      (callee : ComputesInt inner k y term) (resources : ResourceProof (inner.forActivation 0) term)
+      (input : I → J)
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
+        false (IntegerDecl.fixed k).type)) :
+      ComputesInt ctx k (fun i => y (input i))
+        (.invoke ref (fun i => Fin.elim0 i) (CFunc.returnWork term) (exprMemFn term))
+  | convert {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
       ComputesInt ctx dst (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
-  | unary {k} {x z : I → Int} {a} (op : UnaryIntOp) (wide : promoteInt k = k)
+  | unary {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {k} {x z : I → Int} {a} (op : UnaryIntOp) (wide : promoteInt k = k)
       (arg : ComputesInt ctx k x a) (defined : ∀ i, unaryAt op k (x i) = some (z i)) :
       ComputesInt ctx (unaryResultKind op k) z (IntegerTerm.unaryExpr op k wide a)
-  | binary {k j d} {x y z : I → Int} {a b} (op : BinaryInteger k j d)
+  | binary {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {k j d} {x y z : I → Int} {a b} (op : BinaryInteger k j d)
       (left : ComputesInt ctx k x a) (right : ComputesInt ctx j y b)
       (defined : ∀ i, op.Apply (x i) (y i) (z i)) :
       ComputesInt ctx d z (op.source a b)
@@ -415,10 +429,12 @@ variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : Int
 /-- A fresh model can price even a repeated use of the same callee.
 The agreement with the original expression under registry pricing is
 proved in Program. -/
-def charges {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : SourceCosts := fun prices =>
+def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : SourceCosts := fun prices =>
   match proof with
   | .pure a => a.term.expr.operationCharges none prices
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ cost _ _ _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
+  | .stored callee _ _ _ =>
+    CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
   | @ComputesInt.convert _ _ _ _ _ a dst arg =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
   | @ComputesInt.unary _ _ _ _ _ _ a op wide arg _ =>
@@ -426,13 +442,28 @@ def charges {k} {x : I → Int} {e} (proof : ComputesInt ctx k x e) : SourceCost
   | @ComputesInt.binary _ _ _ _ _ _ _ _ _ a b op l r _ =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices)) (localCharge prices (op.source a b))
 
-structure Prepared (_proof : ComputesInt ctx k x e) : Prop where
+/-- Every reference to a computed return must cover its activation under the
+caller’s resource models. Recurse in the callee's own context as well.
+Direct calls carry this evidence in their constructor. -/
+def Accounted (proof : ComputesInt ctx k x e) : Prop := by
+  induction proof with
+  | pure | call => exact True
+  | @stored scope caller _ _ _ _ j _ term callee _ _ ref paid =>
+    exact paid ∧ caller.coversCall scope
+      ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed j).type,
+        CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
+  | convert _ _ ih | unary _ _ _ _ ih => exact ih
+  | binary _ _ _ _ l r => exact l ∧ r
+
+structure Prepared (proof : ComputesInt ctx k x e) : Prop where
   domain : Nonempty I
   resources : ResourceProof (ctx.forActivation 0) e
+  accounted : proof.Accounted
 
 theorem prepare (proof : ComputesInt ctx k x e) (domain : Nonempty I := by infer_instance)
-    (resources : ResourceProof (ctx.forActivation 0) e := by exact sourceResources) :
-    proof.Prepared := ⟨domain,resources⟩
+    (resources : ResourceProof (ctx.forActivation 0) e := by exact sourceResources)
+    (accounted : proof.Accounted := by exact sourceCosts) :
+    proof.Prepared := ⟨domain,resources,accounted⟩
 
 end CExpr.ComputesInt
 

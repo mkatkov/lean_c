@@ -181,7 +181,6 @@ below require the operand type and value under the same entry condition. -/
 def floatNegCode (fmt : BinaryFloatFormat) (x : expr) := expr.Eunop .Oneg x (floatType fmt)
 def floatNotCode (x : expr) := expr.Eunop .Onotbool x (intType .s32)
 def floatCastCode (fmt : BinaryFloatFormat) (x : expr) := expr.Ecast x (floatType fmt)
-def intCastCode (k : IntKind) (x : expr) := expr.Ecast x (intType k)
 
 theorem ScalarRunIn.neg {P x v} (ty : typeof x = floatType fmt)
     (arg : ScalarRunIn P x (.floating fmt) (.floatResult v)) :

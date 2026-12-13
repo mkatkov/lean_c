@@ -31,7 +31,7 @@ variable {ge : genv} {e : env} {le : temp_env} {m after : mem}
 def voidPtr := Ctypes.type.Tpointer .Tvoid noattr
 
 def allocationSize (d : ScalarDecl) (a : expr) : expr :=
-  .Ebinop .Omul (.Ecast a (intType .u64)) (integerLiteral .u64 (stride d)) (intType .u64)
+  .Ebinop .Omul (intCastCode .u64 a) (integerLiteral .u64 (stride d)) (intType .u64)
 
 def mallocCode (dst id : ident) (d : ScalarDecl) (a : expr) :=
   callCode (some dst) id [intType .u64] voidPtr [allocationSize d a]

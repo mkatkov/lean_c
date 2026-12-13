@@ -133,7 +133,7 @@ def certifyStaticAfterIn {γ : Type} [IsCType γ] (base : CExpr (ScopedDraft sco
     (resources : CExpr.ResourceProof ctx (Static.computedExpr base same arg.source))
     (observe : Index.Observation I lit.source.count :=
       fun _ _ _ _ _ _ j z => z = Static.element lit.source j) :
-    let load := fun ix => Static.indexed id lit.source (.Ecast ix (intType .u64))
+    let load := fun ix => Static.indexed id lit.source (intCastCode .u64 ix)
     Certified (Index.context arg) extras (Static.computedExpr base same arg.source)
       (fun src stmt => src = Static.computedExpr base same arg.source ∧ arg.origin arg.source arg.code ∧
         Static.StorageCorrect lit.source id (Static.global lit.source) ∧

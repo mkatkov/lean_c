@@ -93,6 +93,8 @@ def Linked (proof : ComputesInt ctx k x e) (p : CProgram.{v}) : Prop := by
   induction proof with
   | pure => exact True
   | call path _ _ ref _ => exact programFindFunc p ref.toNat = some path.definition
+  | stored callee _ _ ref _ =>
+    exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withInteger callee ready)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ left right => exact left ∧ right
 
@@ -100,22 +102,31 @@ theorem linked_of_no_calls (proof : ComputesInt ctx k x e) {p : CProgram.{v}}
     (none : exprCalls e = []) : proof.Linked p := by
   induction proof with
   | pure => exact True.intro
-  | call => contradiction
+  | call | stored => contradiction
   | convert _ _ ih => exact ih none
   | unary op wide _ _ ih => exact ih ((unary_parts op wide _).1.symm.trans none)
   | binary op _ _ _ l r =>
     rw [(binary_parts op _ _).1,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
 
-theorem Linked.mono {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
+theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
     (ok : proof.Linked p)
-    (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
+    (keep : ∀ {j f}, j < globals.length → programFindFunc p j = some f → programFindFunc q j = some f) :
     proof.Linked q := by
   induction proof with
   | pure => exact True.intro
-  | call => exact keep ok
-  | convert _ _ ih | unary _ _ _ _ ih => exact ih ok
-  | binary _ _ _ _ l r => exact ⟨l ok.1,r ok.2⟩
+  | call _ _ _ ref _ => exact keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok
+  | stored _ _ _ ref _ =>
+    obtain ⟨ready,found⟩ := ok
+    exact ⟨ready,keep (List.getElem?_eq_some_iff.mp ref.declared).choose found⟩
+  | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
+  | binary _ _ _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
+
+theorem Linked.mono {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
+    (ok : proof.Linked p)
+    (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
+    proof.Linked q :=
+  ok.onSlots (fun _ found => keep found)
 
 theorem intSignature {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     {body : CFunc.Body.{v} [] term} {n dt dm} {cost : SourceCosts}
@@ -130,11 +141,18 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
     callResolves p s.slot s.signature s.declaredTime s.declaredMem := by
   induction proof with
   | pure a => rw [a.term.no_calls] at called; contradiction
-  | @call _ _ _ _ _ t m _ path j kind _ ref _ =>
+  | @call _ _ _ _ _ _ _ _ t m _ path j kind _ ref _ =>
     have eq : s = ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
         false (IntegerDecl.fixed j).type,t,m⟩ := List.mem_singleton.mp called
     subst s
     exact ⟨_,ok,intSignature path kind,path.contract.1,path.contract.2.1⟩
+  | @stored _ _ _ _ _ _ j _ term callee _ _ ref _ =>
+    obtain ⟨ready,found⟩ := ok
+    have eq : s = ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type))
+        false (IntegerDecl.fixed j).type,CFunc.returnWork term,exprMemFn term⟩ :=
+      List.mem_singleton.mp called
+    subst s
+    exact ⟨_,found,rfl,rfl,rfl⟩
   | convert _ _ ih => exact ih ok called
   | unary op wide _ _ ih => rw [(unary_parts op wide _).1] at called; exact ih ok called
   | binary op _ _ _ l r =>
@@ -374,19 +392,24 @@ theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
   induction proof with
   | pure a =>
     exact (a.term.expr.resource_no_calls base (spec.prices base).invoke a.term.no_calls).symm
-  | @call _ _ _ _ _ t m cost path j kind _ ref _ =>
-    have eq := spec.lookupPrice base (f := path.definition) (slot := ref.toNat) linked path.executable globals
+  | @call scope _ _ _ _ _ _ _ t m cost path j kind _ ref _ =>
+    have eq := spec.lookupPrice base (f := path.definition) (slot := ref.toNat) linked path.executable scope
     rw [intSignature path kind,path.contract.1,path.contract.2.1,
       CFunc.price_exact _ path.executable base path.contract.2.2.1] at eq
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
-  | @convert _ _ a dst _ ih =>
+  | @stored scope _ _ _ _ _ _ _ _ callee _ _ ref _ =>
+    obtain ⟨ready,found⟩ := linked
+    have eq := spec.lookupPrice base (f := .withInteger callee ready) (slot := ref.toNat)
+      found .computed scope
+    exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
+  | @convert _ _ _ _ _ a dst _ ih =>
     exact congrArg (fun x => CResource.seqCombine x
       (localCharge base (.cast a (.integer dst.size dst.signed)))) (ih linked)
-  | @unary _ _ _ a op wide _ _ ih =>
+  | @unary _ _ _ _ _ _ a op wide _ _ ih =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x
       (localCharge base (IntegerTerm.unaryExpr op _ wide a))) (ih linked)) ?_
     exact ((unary_parts op wide a).2.2.2 base (spec.prices base).invoke).symm
-  | @binary _ _ _ _ _ _ a b op _ _ _ l r =>
+  | @binary _ _ _ _ _ _ _ _ _ a b op _ _ _ l r =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
       (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_
     exact ((binary_parts op a b).2.2 base (spec.prices base).invoke).symm
@@ -407,6 +430,37 @@ def invokeAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
       (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type) dt dm :=
     ⟨_,found,intSignature path kind,path.contract.1,path.contract.2.1⟩
   ComputesInt.call (ctx := ctx) path kind input binding.ref accounted
+
+/-- The next caller gets its result, work, storage and typed reference from
+the admitted return at this position. The callee retains its own scope. -/
+def Prepared.invoke {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+    (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
+    (slot : Nat) {A : Type v} (input : A → I)
+    (found : programFindFunc p slot = some (.withInteger proof ready) := by rfl) :=
+  let binding : callResolves p slot
+      (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed k).type)
+      (CFunc.returnWork e) (exprMemFn e) := ⟨_,found,rfl,rfl,rfl⟩
+  stored (ctx := caller) proof ready.resources input binding.ref
+
+/-- Select the admission already present in the registry. -/
+theorem registered {proof : ComputesInt ctx k x e} {ready : proof.Prepared}
+    {slot : Nat} (found : programFindFunc p slot = some (.withInteger proof ready)) :
+    ∃ admitted : proof.Prepared, programFindFunc p slot = some (.withInteger proof admitted) :=
+  ⟨ready,found⟩
+
+theorem Prepared.invoke_linked {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+    (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
+    (slot : Nat) {A : Type v} (input : A → I)
+    (found : programFindFunc p slot = some (.withInteger proof ready)) :
+    (ready.invoke p caller slot input found).Linked p := registered found
+
+theorem Prepared.invoke_accounted_iff {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+    (p : CProgram.{v}) (caller : ScopedDraft ((programFuncs p).map CFunc.signature))
+    (slot : Nat) {A : Type v} (input : A → I)
+    (found : programFindFunc p slot = some (.withInteger proof ready)) :
+    (ready.invoke p caller slot input found).Accounted ↔
+      (CFunc.withInteger proof ready).Accounted caller slot :=
+  ⟨fun h => h.2,fun h => ⟨ready.accounted,h⟩⟩
 
 end CExpr.ComputesInt
 
@@ -564,11 +618,44 @@ theorem appendInteger (h : p.ScalarRegistry)
     {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {k : IntKind}
     {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
     (proof : CExpr.ComputesInt ctx k x e) (ready : proof.Prepared)
-    (link : proof.Linked p := by repeat' first | exact True.intro | apply And.intro | rfl)
+    (link : proof.Linked p := by
+      repeat' first | exact True.intro | apply And.intro | rfl | apply CExpr.ComputesInt.registered)
     (fits : p.requiresCost ⟨programWorstTime (p.addEntry (.withInteger proof ready))⟩
       ⟨programWorstMem (p.addEntry (.withInteger proof ready))⟩ := by exact sourceCosts) :
     (p.addEntry (.withInteger proof ready)).ScalarRegistry :=
   h.appendDefinition _ .computed True.intro link (fun _ site => link.resolves site) proof.noNested fits
+
+/-- The source registry has exactly these admission requirements. A
+reference from the old scope cannot point to the newly appended entry.
+The pointwise maximum includes every older definition. -/
+theorem integerAdmission (h : p.ScalarRegistry)
+    {globals : List Type} {ctx : ScopedDraft globals} {I : Type u} {k : IntKind}
+    {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+    (proof : CExpr.ComputesInt ctx k x e)
+    (scope : globals.length ≤ (programFuncs p).length) :
+    (∃ ready : proof.Prepared, (p.addEntry (.withInteger proof ready)).ScalarRegistry) ↔
+    Nonempty I ∧ CExpr.ResourceProof (ctx.forActivation 0) e ∧ proof.Accounted ∧ proof.Linked p ∧
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork e n)⟩
+        ⟨fun n => max (programWorstMem p n) (exprMemFn e n)⟩ := by
+  have budget (ready : proof.Prepared) :
+      p.requiresCost ⟨programWorstTime (p.addEntry (.withInteger proof ready))⟩
+        ⟨programWorstMem (p.addEntry (.withInteger proof ready))⟩ ↔
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork e n)⟩
+        ⟨fun n => max (programWorstMem p n) (exprMemFn e n)⟩ := by
+    unfold programWorstTime programWorstMem
+    simp only [extended,List.foldl_append,List.foldl_cons,List.foldl_nil]
+    rfl
+  constructor
+  · rintro ⟨ready,checked⟩
+    have linked : proof.Linked (p.addEntry (.withInteger proof ready)) :=
+      checked.spec.linked _ (List.mem_of_getElem? (installed _ _))
+    refine ⟨ready.domain,ready.resources,ready.accounted,linked.onSlots ?_,(budget ready).mp checked.spec.cost⟩
+    intro j f before found
+    unfold programFindFunc at *
+    rwa [extended,List.getElem?_append_left (Nat.lt_of_lt_of_le before scope)] at found
+  · rintro ⟨domain,resources,paid,link,cost⟩
+    let ready := proof.prepare domain resources paid
+    exact ⟨ready,h.appendInteger proof ready link ((budget ready).mpr cost)⟩
 
 end ScalarRegistry
 

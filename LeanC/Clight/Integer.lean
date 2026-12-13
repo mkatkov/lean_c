@@ -42,6 +42,9 @@ theorem integer_literal_range (k : IntKind) (z : Int) :
     cases k <;> rfl
   simp [intFits, bounds, InRange, Int.le_sub_one_iff]
 
+theorem promote_idem (a : IntKind) : promoteInt (promoteInt a) = promoteInt a := by
+  cases a <;> rfl
+
 theorem common_promoted (a b : IntKind) : promoteInt (commonInt a b) = commonInt a b := by
   cases a <;> cases b <;> rfl
 
@@ -362,7 +365,7 @@ def unary (op : UnaryIntOp) (a : CheckedInteger Γ env d f)
     CheckedInteger Γ env (.fixed (unaryResultKind op (promoteInt d.kind)))
       (fun x => unaryValue op (promoteInt d.kind) (f x)) := by
   let k := promoteInt d.kind
-  have wide : promoteInt k = k := by dsimp [k]; cases d.kind <;> rfl
+  have wide : promoteInt k = k := promote_idem d.kind
   refine ⟨.unary op k wide a.promote.term, fun x => .unary op wide (a.promote.evaluates x) ?_⟩
   cases op with
   | opposite => exact finish_result k _ (fun signed => safe rfl signed x)
@@ -392,7 +395,7 @@ def shift (op : ShiftOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ 
     (safe : ∀ x, ShiftSafe op (promoteInt l.kind) (f x) (g x) := by intro; decide) :
     CheckedInteger Γ env (.fixed (promoteInt l.kind)) (fun x => shiftValue op (promoteInt l.kind) (f x) (g x)) := by
   let k := promoteInt l.kind
-  have wide : promoteInt k = k := by dsimp [k]; cases l.kind <;> rfl
+  have wide : promoteInt k = k := promote_idem l.kind
   refine ⟨.shift op k _ wide a.promote.term b.promote.term, fun x =>
     .shift op wide (a.promote.evaluates x) (b.promote.evaluates x) ?_⟩
   obtain ⟨count, domain⟩ := safe x

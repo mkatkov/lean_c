@@ -549,6 +549,53 @@ theorem no_quotient (z : Int) :
       (entryBody.intAt (k := .s32) rfl ()) (safeBody.intAt (k := .s32) rfl ()) z :=
   fun h => h.1.1 rfl
 
+/-- Slot four is the previous compound return, in a registry with room
+for the larger entry. Both invocations reuse the original declaration. -/
+def five := ((bundle 2 40).addEntry middle.definition).addEntry entry
+
+theorem fiveReady : five.ScalarRegistry :=
+  (((bundle 2 40).prepareExpressions entryBody).registry.append middle).appendInteger (total 18) ready
+
+abbrev budget (work : Nat) :=
+  (ScopedDraft.empty ((programFuncs five).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ 0)
+
+def twice (ctx : ScopedDraft ((programFuncs five).map CFunc.signature)) :=
+  let t := ready.invoke five ctx 4 (fun _ : Unit => ())
+  binary (z := fun _ => 148) (.ring .sumOp rfl) t t
+    (fun _ => by change ringAt .sumOp .s32 74 74 = some 148; decide +kernel)
+
+theorem twice_iff (work : Nat) : (twice (budget work)).Prepared ↔ 40 ≤ work := by
+  refine ⟨fun h => (h.resources.accepted.2.2 0).1,fun ok => ?_⟩
+  exact (twice (budget work)).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 39 ≤ 40) ok,Nat.le_refl _⟩⟩,
+      trivial,fun _ => ⟨ok,Nat.le_refl _⟩⟩ ⟨trivial,trivial⟩)
+
+theorem twiceReady : (twice (budget 40)).Prepared := (twice (budget 40)).prepare
+def twiceEntry := CFunc.withInteger (twice (budget 40)) twiceReady
+def six := five.addEntry twiceEntry
+theorem sixReady : six.ScalarRegistry := fiveReady.appendInteger _ twiceReady
+
+/-- The same five definitions fit a program limit of 18. Resolving
+both calls cannot authorize a return costing 40 under that limit. -/
+theorem stricter_program : ¬ (program.addEntry twiceEntry).ScalarRegistry := by
+  intro checked
+  exact (by decide : ¬ (40 : Nat) ≤ 18) (checked.spec.cost 0).1
+
+theorem twice_costs (n : Nat) :
+    twiceEntry.calls.map CallSite.slot = [4,4] ∧ programWorstTime six n = 40 ∧
+    programWorstMem six n = 0 ∧ twiceEntry.usage n 38 0 := by
+  refine ⟨rfl,rfl,rfl,?_⟩
+  obtain ⟨work,run⟩ := twiceReady.activation ()
+  have eq := (run n).1
+  let each := (((total 18).pathCost () n).seq .unit).seq .unit
+  change ((each.seq each).seq .unit) = _ at eq
+  simp only [each,(selected_work n).1,CExpr.Usage.unit,CExpr.Usage.seq_exact] at eq
+  have chosen : work = 37 := (show CExpr.Usage.exactCost 37 0 work 0 from
+    eq.symm ▸ (show CExpr.Usage.exactCost work 0 work 0 from ⟨rfl,rfl⟩)).1
+  subst work
+  exact (run n).2.1
+
 end Arithmetic
 
 end Stored
