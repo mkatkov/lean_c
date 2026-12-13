@@ -33,6 +33,24 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)
   | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
 
+/-- The same input determines both the unique result and the selected
+charge. Every activation pays for the return and the live parameters,
+even when a branch of the expression is skipped. -/
+theorem CFunc.Body.activation {ts : List Type} {params : CVarScope ts} {α : Type} [IsCType α]
+    (prototype : CFunctionType params false α) {e : CExpr (ScopedDraft ts) α}
+    (b : CFunc.Body ts e) (i : b.inputs) :
+    let f := mkFuncWithBody prototype b
+    (∀ x, b.Evaluates (b.bindings i) x ↔ x = b.value i) ∧
+    ∃ w, ∀ n, b.pathCost (b.bindings i) n = Usage.exactCost w 0 ∧
+      f.usage n (w+1) ts.length ∧ w+1 ≤ f.declaredTime n ∧ f.declaredMem n = ts.length := by
+  intro f
+  obtain ⟨w,exactPath⟩ := (b.computes i).exactPath
+  refine ⟨b.evaluates_iff i,w,fun n => ?_⟩
+  have path : b.pathCost (b.bindings i) n w 0 := by rw [exactPath]; exact ⟨rfl,rfl⟩
+  have charge : f.usage n (w+1) ts.length :=
+    ⟨_,_,b.pathCost_subset path,rfl,(Nat.zero_add _).symm⟩
+  exact ⟨exactPath n,charge,((f.usage_fits n).2 charge).1,(b.constant n).2⟩
+
 private theorem charge_arguments {k : Nat} (args : Fin k → Usage) (times cells : Fin k → Nat)
     (actual : ∀ i, args i (times i) (cells i)) {t m dt dm : Nat} (work : t ≤ dt) (space : m ≤ dm) :
     ((List.ofFn args).foldr Usage.seq (.call dt dm))

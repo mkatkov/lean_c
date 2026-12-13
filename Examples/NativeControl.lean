@@ -43,6 +43,22 @@ theorem guarded_exact (n : Input) {le : temp_env}
   have run := cert.execute (guarded_source n) (fresh n) (inputs_match n init)
   exact (run.2.2.2 xi ge fn k e m).exact tr last
 
+/-- Extract the delivered assignment's result without reconstructing the
+guard or proving individual Clight instructions. -/
+theorem guarded_behavior (n : Input) (xi : ExternalCalls) (ge : genv)
+    (fn : function) (k : cont) (e : env) (m : CompCert4Lean.Common.Memory.mem) :
+    let le := (guardedBody.bindings n).temps 1
+    let start := state.State fn guardedDelivery.val k e le m
+    Resource.Total xi ge start fun xs last =>
+      last = .State fn .Sskip k e (PTree.set (tempId 1) (represent (result n)) le) m ∧
+      Resource.events xs = E0 ∧ Resource.Budget start xs last 3 0 0 := by
+  obtain ⟨_,_,init,all⟩ := guardedDelivery.property.behavior
+    (params := CVarScope.cons CInt32Type .nil) .mk n
+  apply Resource.Total.weaken (all init xi ge fn k e m)
+  rintro xs last ⟨⟨v,obs,done⟩,quiet,_,bounds,_⟩
+  rw [obs.2.1] at done
+  exact ⟨done,quiet,bounds⟩
+
 end Examples.NativeControl
 
 namespace Examples.NativeControl.Wide
@@ -123,10 +139,12 @@ theorem different_entry : firstImage.val.prog_main ≠ lastImage.val.prog_main :
   intro same
   exact (by decide : (0 : Nat) ≠ 2) (Static.poolId_injective (slots := 0) same)
 
-/-- The existing assignment for the guarded division is used verbatim. -/
+/-- The original control tree supplies both consumers. Only the standalone
+assignment needs the fresh temporary. -/
 theorem same_assignment :
-    safeBody.closedFunction.fn_body = .Ssequence delivered.val
-      (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) := rfl
+    delivered.val = skipped.emit (.Sset (tempId 0) ·) ∧
+    safeBody.closedFunction.fn_body = skipped.emit (fun a => .Sreturn (some a)) ∧
+    safeBody.closedFunction.fn_temps = [] := ⟨rfl,rfl,rfl⟩
 
 /-- The installed scalar is the complete function delivered to a caller.
 No assignment or temporary is added by the linker. -/
@@ -177,7 +195,7 @@ theorem calls (xi : ExternalCalls) (fn : function) (k : cont) (le : temp_env) (m
       Total xi (globalenv lastImage.val) start fun xs last =>
         last = .State fn .Sskip k empty_env (PTree.set (tempId 0) (represent z) le) m ∧
         events xs = E0 ∧ Budget start xs last steps 0 0
-    runs guardedStatement.val 0 9 ∧ runs scalarStatement.val 37 4 := by
+    runs guardedStatement.val 0 6 ∧ runs scalarStatement.val 37 4 := by
   constructor
   · apply Total.weaken (guarded_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
     rintro xs last ⟨⟨_,obs,done⟩,quiet,bounds,_⟩
@@ -193,7 +211,7 @@ theorem float_result (xi : ExternalCalls) (fn : function) (k : cont) (le : temp_
     Total xi (globalenv lastImage.val) start fun xs last =>
       (∃ v, ScalarResult floatBody.decl (floatBody.decl.observe (floatBody.value ())) v ∧
         last = .State fn .Sskip k empty_env (PTree.set (tempId 0) v le) m) ∧
-      events xs = E0 ∧ Budget start xs last 7 0 0 := by
+      events xs = E0 ∧ Budget start xs last 4 0 0 := by
   apply Total.weaken (float_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
   exact fun _ _ run => ⟨run.1,run.2.1,run.2.2.1⟩
 

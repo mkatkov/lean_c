@@ -199,4 +199,39 @@ def ScalarIntegerCode.ofScalar {k : IntegerDecl} {f : Input → Int}
     (a : CheckedScalarExpr Γ bindings (.integer k) f) : ScalarIntegerCode a :=
   ⟨lowerScalarExpr a.term, (scalar_expr_lowering a).type_correct, (scalar_expr_lowering a).evaluate⟩
 
+/-- A slot convention affects only positions with a typed reference.
+This includes characters and integer leaves under floating operations. -/
+theorem integer_slots_congr {j : IntegerDecl} (a : IntegerTerm Γ j)
+    {left right : Nat → IntKind → expr}
+    (same : ∀ (k : IntegerDecl) (ref : CVarRef Γ k.type),
+      left ref.toNat k.kind = right ref.toNat k.kind) :
+    lowerIntegerWith left a.tree = lowerIntegerWith right a.tree := by
+  induction a with
+  | temp ref => exact same _ ref
+  | literal | character => rfl
+  | cast _ _ ih | unary _ _ _ _ ih => simp only [IntegerTerm.tree,lowerIntegerWith,ih]
+  | ring _ _ _ _ _ l r | division _ _ _ _ _ l r | bitwise _ _ _ _ _ l r
+  | compare _ _ _ _ _ l r | shift _ _ _ _ _ _ l r =>
+    simp only [IntegerTerm.tree,lowerIntegerWith,l,r]
+
+theorem scalar_slots_congr (a : ScalarTerm Γ d)
+    {left right : Nat → IntKind → expr}
+    (same : ∀ (k : IntegerDecl) (ref : CVarRef Γ k.type),
+      left ref.toNat k.kind = right ref.toNat k.kind) :
+    lowerScalarExprWith left a = lowerScalarExprWith right a := by
+  induction a with
+  | integer t => exact integer_slots_congr t same
+  | floating t =>
+    cases t with
+    | literal => rfl
+    | fromInteger t => exact congrArg (floatCastCode _) (integer_slots_congr t same)
+  | floatNeg _ ih | floatNot _ ih | intCast _ _ ih | floatCast _ _ ih
+  | fromInteger _ _ ih | fromFloat _ _ ih => simp only [lowerScalarExprWith,ih]
+  | floatRing _ _ _ l r | floatDivide _ _ l r | floatCompare _ _ _ l r =>
+    simp only [lowerScalarExprWith,l,r]
+
+theorem closed_scalar_slots (a : ScalarTerm DraftCtx d) (slot : Nat → IntKind → expr) :
+    lowerScalarExprWith slot a = lowerScalarExpr a :=
+  scalar_slots_congr a fun _ ref => ref.no_empty.elim
+
 end LeanC.Native

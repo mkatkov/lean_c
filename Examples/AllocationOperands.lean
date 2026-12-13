@@ -117,6 +117,21 @@ def guardedFunction := mkFuncWithBody
 
 theorem guarded_executable : guardedFunction.Executable := .defined
 
+/-- The chosen path and its activation are fixed before code generation.
+The declared bound covers both inputs. -/
+theorem guarded_activation (i : Input) (n : Nat) :
+    (∀ x, guardedBody.Evaluates (guardedBody.bindings i) x ↔ x = result i) ∧
+    guardedFunction.usage n ((if i.val = 0 then 2 else 5)+1) 1 ∧
+    guardedFunction.declaredTime n = 6 ∧ guardedFunction.declaredMem n = 1 := by
+  obtain ⟨unique,w,charge⟩ := guardedBody.activation
+    (params := CVarScope.cons CInt32Type .nil) .mk i
+  have here : guardedBody.pathCost (guardedBody.bindings i) n w 0 := by
+    rw [(charge n).1]
+    exact ⟨rfl,rfl⟩
+  have eq := ((guarded_work i n w 0).mp here).1
+  rw [← eq]
+  exact ⟨unique,(charge n).2.1,rfl,(charge n).2.2.2⟩
+
 end Examples.NativeControl
 
 namespace Examples.BodyAdmission
@@ -325,6 +340,25 @@ theorem call_fits (work : Nat) :
 theorem wrong_callee (work : Nat) : ¬ admitted.PreparedCall (caller work) 0 entryBody := by
   intro c
   exact wrong_slot 3 { first with entry := c.found, signed := rfl }
+
+/-- The skipped division costs nothing on the selected path. The caller
+still needs the uniform four-unit bound established by call_fits. -/
+theorem guarded_path (n : Nat) :
+    let call := CProgram.ClosedExpressions.invocation guarded_call.found
+    call.usage n 3 0 ∧ exprTimeFn call n = 4 ∧ exprMemFn call n = 0 := by
+  obtain ⟨_,w,path⟩ := guarded_call.selectedPath ()
+  have skip : safeBody.pathCost (safeBody.bindings ()) n 1 0 := by
+    have test : Control.EvalIn (fun _ => none) (Control.ofI32 (.literal 0 rfl : I32 DraftCtx)) 0 0 :=
+      .i32 (src := I32Bindings.empty) (.literal rfl) (by intro _ _ h; cases h)
+    change Control.pathCost _ n (Control.land _ _) 1 0
+    erw [Control.pathCost,test.choice true,ite_eq_right (by decide)]
+    change (((CExpr.Usage.exactCost 0 0).seq (.exactCost 0 0)).seq .unit) 1 0
+    rw [CExpr.Usage.unit,CExpr.Usage.seq_exact,CExpr.Usage.seq_exact]
+    exact ⟨rfl,rfl⟩
+  rw [(path n).1] at skip
+  have one : 1 = w := skip.1
+  subst w
+  exact ⟨(path n).2.1,rfl,(path n).2.2.2⟩
 
 end Registry
 

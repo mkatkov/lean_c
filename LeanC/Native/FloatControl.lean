@@ -16,13 +16,15 @@ variable {scope : List Type} {fmt : BinaryFloatFormat}
     {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
     {tree : FloatControl fmt a} {b : IntegerBindings} {v : FloatObservation}
 
-private def emit {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
-    (p : FloatControl fmt a) : statement :=
+/-- Test the original guards. Only the selected expression reaches the
+consumer, which may assign it or return it directly. -/
+def emit {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+    (p : FloatControl fmt a) (use : expr → statement) : statement :=
   match a, p with
-  | _, .scalar term => .Sset (tempId scope.length) (lowerScalarExpr term)
-  | _, .tern guard y n => branchCode guard (emit y) (emit n)
+  | _, .scalar term => use (lowerScalarExpr term)
+  | _, .tern guard y n => branchCode guard (emit y use) (emit n use)
 
-/-- Upper bound on the number of Clight transitions before the assignment. -/
+/-- Upper bound on the number of Clight transitions before the consumer. -/
 def testBound {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
     (p : FloatControl fmt a) : Nat :=
   match a, p with
@@ -34,15 +36,15 @@ def bounds (p : FloatControl fmt a) : RStore [StepCost,Storage] :=
 
 /-- The selected code is well typed and must yield the specified value.
 All tests leading to it leave the initial environment and memory intact. -/
-private theorem selected (run : tree.Evaluates b v) :
+theorem selected (run : tree.Evaluates b v) (use : expr → statement) :
     ∃ value : val, ScalarResult (.floating fmt) (.floatResult v) value ∧
     ∃ code : expr, typeof code = floatType fmt ∧
     ∃ tests, tests ≤ tree.testBound ∧
     ∀ {le : temp_env}, IntegerMatches b le →
     ∀ (ge : genv) (e : env) (m : mem) (xi : ExternalCalls) (fn : function) (k : cont),
       ExactValue ge e le m code value ∧
-      Silent xi ge tests (.State fn tree.emit k e le m)
-        (.State fn (.Sset (tempId scope.length) code) k e le m) := by
+      Silent xi ge tests (.State fn (tree.emit use) k e le m)
+        (.State fn (use code) k e le m) := by
   induction run with
   | @scalar term _ eval =>
     obtain ⟨value,obs,exactVal⟩ := (scalar_expr_exact eval).result
@@ -54,7 +56,7 @@ private theorem selected (run : tree.Evaluates b v) :
     refine ⟨w,obs,code,ty,tests+1+t,Nat.add_le_add (Nat.succ_le_succ (maxTests_sound test))
       (Nat.le_trans cap (Nat.le_max_left _ _)),?_⟩
     intro le init ge e m xi fn k
-    have start := branch_steps test init y.emit n.emit xi ge fn k e m
+    have start := branch_steps test init (y.emit use) (n.emit use) xi ge fn k e m
     rw [ite_eq_left nz] at start
     obtain ⟨eval,steps⟩ := rest init ge e m xi fn k
     exact ⟨eval,Control.join start steps⟩
@@ -63,7 +65,7 @@ private theorem selected (run : tree.Evaluates b v) :
     refine ⟨w,obs,code,ty,tests+1+t,Nat.add_le_add (Nat.succ_le_succ (maxTests_sound test))
       (Nat.le_trans cap (Nat.le_max_right _ _)),?_⟩
     intro le init ge e m xi fn k
-    have start := branch_steps test init y.emit n.emit xi ge fn k e m
+    have start := branch_steps test init (y.emit use) (n.emit use) xi ge fn k e m
     rw [ite_eq_right (by simp)] at start
     obtain ⟨eval,steps⟩ := rest init ge e m xi fn k
     exact ⟨eval,Control.join start steps⟩
@@ -73,7 +75,8 @@ variable {I : Type u} {ctx : ScopedDraft scope}
     {bindings : I → IntegerBindings} {result : I → FloatObservation}
 
 /-- A single program for the full domain, with no input-specific specialization. -/
-def lower (_ : Prepared ctx tree bindings result) : statement := tree.emit
+def lower (_ : Prepared ctx tree bindings result) : statement :=
+  tree.emit (.Sset (tempId scope.length) ·)
 
 variable (h : Prepared ctx tree bindings result)
 
@@ -98,7 +101,7 @@ theorem implements (i : I) (size : Nat) :
         standard.Guarantees tree.bounds size xi ge start
           (Resource.Pure start (tests+1) (.State fn .Sskip k e last m)) := by
   have run := (h.defined i).inScope
-  obtain ⟨value,obs,code,ty,tests,cap,all⟩ := selected run
+  obtain ⟨value,obs,code,ty,tests,cap,all⟩ := selected run (.Sset (tempId scope.length) ·)
   refine ⟨IntegerBindings.initialized _ _,run.path_bounds size,value,obs,code,ty,tests,cap,?_⟩
   intro le init ge e m xi fn k
   obtain ⟨eval,steps⟩ := all init ge e m xi fn k

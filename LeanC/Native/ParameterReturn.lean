@@ -38,7 +38,7 @@ theorem norepet {ids : List ident} (h : ids.Nodup) :
 /-- The function depends on the declarations alone. Runtime values enter
 only through the frame proof. -/
 def returnExpr (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body : expr) : function :=
-  ⟨ty,cc_default,params,[],[],.Sreturn (some body)⟩
+  { Main.returning ty [] (.Sreturn (some body)) with fn_params := params }
 
 def returning (ps : List Binding) (ty : Ctypes.type) (body : expr) : function :=
   returnExpr (formals ps) ty body
@@ -64,7 +64,7 @@ theorem Frame.enter (h : Frame g ps initial e m next after)
   · rintro ⟨rfl,rfl⟩
     refine .step_internal_function _ _ _ _ _ _ _ (.intro m ?_ ?_ ((h.bound.exact _).mpr rfl) rfl)
     · apply norepet
-      simpa [var_names,f,returning,returnExpr,names] using h.unique
+      simpa [var_names,f,returning,returnExpr,Main.returning,names] using h.unique
     · change alloc_variables g empty_env initial (formals ps ++ []) e m
       rw [List.append_nil]
       exact h.alloc

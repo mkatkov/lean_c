@@ -2255,7 +2255,13 @@ end LeanCPortCheck
 #print axioms LeanC.Native.IntegerCall.scalarReturnAt
 #print axioms LeanC.CFunc.Body.closedScalar
 #print axioms LeanC.CFunc.Body.closedSignature
-#print axioms LeanC.CFunc.Body.returnSteps
+#print axioms LeanC.CFunc.Body.consume
+#print axioms LeanC.CFunc.Body.Evaluates.selected
+#print axioms LeanC.FloatControl.emit
+#print axioms LeanC.FloatControl.selected
+#print axioms LeanC.Native.integer_slots_congr
+#print axioms LeanC.Native.scalar_slots_congr
+#print axioms LeanC.Native.closed_scalar_slots
 #print axioms LeanC.CProgram.ClosedExpressions.binding
 #print axioms LeanC.CProgram.ClosedExpressions.invocation
 #print axioms LeanC.CProgram.ClosedExpressions.PreparedCall
@@ -2293,7 +2299,7 @@ open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 /-- The very same floating expression can be stored directly or as a
-control leaf. Both retain its context and result. Their frames differ. -/
+control leaf. Both consumer choices preserve the exact Clight syntax. -/
 theorem floating_body_routes {I : Type u} {ctx : DraftCtx} {fmt : BinaryFloatFormat}
     {env : I → IntegerBindings} {result : I → FloatObservation}
     (a : CheckedScalarExpr DraftCtx env (.floating fmt) result .x86_64)
@@ -2303,13 +2309,68 @@ theorem floating_body_routes {I : Type u} {ctx : DraftCtx} {fmt : BinaryFloatFor
       .floating (tree := FloatControl.scalar a.term)
         ⟨ready.resources,ready.domain,FloatControl.Computes.scalar a⟩
     direct.context = leaf.context ∧ (∀ i : I, direct.value i = leaf.value i) ∧
-      direct.returnSteps = 2 ∧ leaf.returnSteps = 5 ∧
-      direct.closedFunction ≠ leaf.closedFunction := by
-  intro direct leaf
-  refine ⟨rfl,fun _ => rfl,rfl,rfl,fun eq => ?_⟩
-  have impossible : (0 : Nat) = 1 := congrArg (fun f => f.fn_temps.length) eq
-  contradiction
+      (∀ use, direct.consume use = leaf.consume use) ∧
+      direct.closedFunction = leaf.closedFunction := by
+  exact ⟨rfl,fun _ => rfl,fun _ => rfl,rfl⟩
+
+open LeanC.Native LeanC.Clight.IntegerModel
+
+/-- Every fixed-width integer result has the same scalar and control
+return, including expressions containing mixed floating operations. -/
+theorem integer_body_routes {I : Type u} {ctx : DraftCtx} {k : IntKind}
+    {env : I → IntegerBindings} {result : I → Int}
+    (a : CheckedScalarExpr DraftCtx env (.integer (.fixed k)) result .x86_64)
+    (ready : a.Prepared ctx.forReturn) :
+    let direct := CFunc.Body.scalar ready
+    let leaf := CFunc.Body.integer (tree := Control.scalar a.term) (env := env)
+      (ctx := ctx) (result := result)
+      ⟨ready.resources,ready.domain,fun i => ⟨0,Control.Computes.scalar a i⟩⟩
+    direct.context = leaf.context ∧ (∀ i : I, direct.value i = leaf.value i) ∧
+      (∀ use, direct.consume use = leaf.consume use) ∧
+      direct.closedFunction = leaf.closedFunction := by
+  cases k <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl,rfl⟩
+
+/-- Integer trees embedded as scalar leaves still have their exact direct
+return and assignment, for all fixed-width integer declarations. -/
+theorem fixed_body_routes {I : Type u} {ctx : DraftCtx} {k : IntKind}
+    {env : I → IntegerBindings} {result : I → Int}
+    (a : CheckedInteger DraftCtx env (.fixed k) result)
+    (ready : a.scalar.Prepared ctx.forReturn) :
+    let direct := CFunc.Body.scalar ready
+    let leaf := CFunc.Body.integer (tree := Control.integer a.term) (env := env)
+      (ctx := ctx) (result := result)
+      ⟨ready.resources,ready.domain,fun i => ⟨0,Control.Computes.integer a i⟩⟩
+    (∀ use, direct.consume use = leaf.consume use) ∧
+      direct.closedFunction = leaf.closedFunction := by
+  cases k <;> exact ⟨fun _ => rfl,rfl⟩
+
+theorem signed_body_routes {I : Type u} {ctx : DraftCtx} {source : CExpr DraftCtx CInt32Type}
+    {bindings : I → I32Bindings DraftCtx} {result : I → Int}
+    (h : source.DefinedI32 ctx.forReturn bindings result) :
+    ∃ a : CheckedInteger DraftCtx (fun i => Control.signedBindings (bindings i)) (.fixed .s32) result,
+      a.term.expr = source ∧ ∃ ready : a.scalar.Prepared ctx.forReturn,
+        (CFunc.Body.scalar ready).closedFunction = (CFunc.Body.signed h).closedFunction := by
+  obtain ⟨a,same,ready,eq⟩ := signed_construction_in_integer h
+  exact ⟨a,same,ready,congrArg (Parameters.returnExpr [] (intType .s32)) eq⟩
 
 end LeanCPortCheck
 
 #print axioms LeanCPortCheck.floating_body_routes
+#print axioms LeanCPortCheck.integer_body_routes
+
+#print axioms LeanC.CFunc.Body.Evaluates
+#print axioms LeanC.CFunc.Body.pathCost
+#print axioms LeanC.CFunc.Body.computes
+#print axioms LeanC.CFunc.Body.Evaluates.unique
+#print axioms LeanC.CFunc.Body.evaluates_iff
+#print axioms LeanC.CFunc.Body.pathCost_subset
+#print axioms LeanC.CFunc.Body.Evaluates.exactPath
+#print axioms LeanC.CFunc.Body.constant
+#print axioms LeanC.CFunc.Body.activation
+#print axioms LeanC.CFunc.Body.Implements.behavior
+#print axioms LeanC.CProgram.ClosedExpressions.PreparedCall.selectedPath
+#print axioms Examples.NativeControl.guarded_activation
+#print axioms Examples.NativeControl.guarded_behavior
+#print axioms Examples.BodyAdmission.Registry.guarded_path
+#print axioms LeanCPortCheck.fixed_body_routes
+#print axioms LeanCPortCheck.signed_body_routes

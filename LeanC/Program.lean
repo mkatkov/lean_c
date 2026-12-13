@@ -367,6 +367,23 @@ theorem usage (c : h.PreparedCall ctx slot body) {n t m : Nat} (path : term.usag
   simp only [List.ofFn_zero,List.sum_nil,List.foldr_nil,Nat.zero_add] at run
   exact run
 
+/-- The selected evaluation fixes a single source charge at every
+size. The invocation bound may also cover other, more expensive arms. -/
+theorem selectedPath (c : h.PreparedCall ctx slot body) (i : body.inputs) :
+    let call := invocation c.found
+    (∀ x, body.Evaluates (body.bindings i) x ↔ x = body.value i) ∧
+    ∃ work, ∀ n, body.pathCost (body.bindings i) n = CExpr.Usage.exactCost work 0 ∧
+      call.usage n (work+2) 0 ∧ work+2 ≤ exprTimeFn call n ∧ exprMemFn call n = 0 := by
+  intro call
+  obtain ⟨result,w,path⟩ := body.activation (params := .nil) .mk i
+  refine ⟨result,w,fun n => ?_⟩
+  have selected : body.pathCost (body.bindings i) n w 0 := by
+    rw [(path n).1]
+    exact ⟨rfl,rfl⟩
+  have charged := c.usage (body.pathCost_subset selected)
+  exact ⟨(path n).1,charged,((call.usage_fits n).2 charged).1,
+    (c.costs n).2.trans (path n).2.2.2⟩
+
 /-- Repricing the registry is exact since each registered expression is
 call-free. The original caller obligations are preserved by limiting. -/
 theorem price (c : h.PreparedCall ctx slot body) (base : SourceCharges R) :

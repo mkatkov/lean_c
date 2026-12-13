@@ -251,6 +251,74 @@ theorem admitted (b : CFunc.Body scope e) :
   | integer h | floating h | scalar h =>
     exact ⟨h.domain,(CExpr.ResourceProof.return_iff _ _).mp h.resources⟩
 
+/-- Expose the existing source judgment independently of the promised
+value. The environment may be supplied by a caller. -/
+def Evaluates (b : CFunc.Body scope e) (env : IntegerBindings) : b.decl.Value → Prop :=
+  match b with
+  | .integer (tree := tree) _ => fun x => ∃ n, Native.Control.EvalIn env tree x n
+  | .floating (tree := tree) _ => fun x => tree.Evaluates env x
+  | .scalar (d := d) (a := a) _ => fun x => a.term.Evaluates .x86_64 env (d.observe x)
+
+/-- The selected path charges only evaluated operands. The original
+expression's resource bound still covers every possible path. -/
+def pathCost (b : CFunc.Body scope e) (env : IntegerBindings) (n : Nat) : CExpr.Usage :=
+  match b with
+  | .integer (tree := tree) _ => tree.pathCost env n
+  | .floating (tree := tree) _ => tree.pathCost env n
+  | .scalar (a := a) _ => a.term.expr.usage n
+
+theorem computes (b : CFunc.Body scope e) (i : b.inputs) :
+    b.Evaluates (b.bindings i) (b.value i) := by
+  cases b with
+  | integer h => exact h.defined i
+  | floating h => exact h.defined i
+  | @scalar _ _ _ _ _ a _ => exact a.evaluates i
+
+variable {b : CFunc.Body scope e} {env : IntegerBindings} {x y : b.decl.Value}
+
+theorem Evaluates.unique (run : b.Evaluates env x) (other : b.Evaluates env y) : x = y := by
+  cases b with
+  | integer =>
+    obtain ⟨_,left⟩ := run
+    obtain ⟨_,right⟩ := other
+    exact (left.unique right).1
+  | floating => exact FloatControl.Evaluates.unique run other
+  | @scalar _ _ d _ _ a _ =>
+    have eq : d.observe x = d.observe y := Option.some.inj
+      ((ScalarTerm.Evaluates.correct run).symm.trans (ScalarTerm.Evaluates.correct other))
+    cases d <;> cases eq <;> rfl
+
+theorem evaluates_iff (b : CFunc.Body scope e) (i : b.inputs) (v : b.decl.Value) :
+    b.Evaluates (b.bindings i) v ↔ v = b.value i :=
+  ⟨fun h => h.unique (b.computes i),by rintro rfl; exact b.computes i⟩
+
+theorem pathCost_subset (b : CFunc.Body scope e) {n t m : Nat} (path : b.pathCost env n t m) :
+    e.usage n t m := by
+  cases b with
+  | integer => exact Native.Control.pathCost_subset env n _ path
+  | floating => exact FloatControl.pathCost_subset env n _ path
+  | scalar => exact path
+
+theorem Evaluates.exactPath (run : b.Evaluates env x) :
+    ∃ work, ∀ n, b.pathCost env n = CExpr.Usage.exactCost work 0 := by
+  cases b with
+  | integer =>
+    obtain ⟨_,actual⟩ := run
+    exact actual.exactPath
+  | floating => exact FloatControl.Evaluates.exactPath run
+  | @scalar _ _ _ _ _ a _ => exact ⟨_,fun n => a.term.scalarCost.exact n⟩
+
+/-- In the pure body family, expression work has an input-independent
+upper bound and only parameters occupy source cells throughout a return. -/
+theorem constant (b : CFunc.Body scope e) (n : Nat) :
+    CFunc.returnWork e n = CFunc.returnWork e 0 ∧ CFunc.returnCells e n = scope.length := by
+  have fixed : exprTimeFn e n = exprTimeFn e 0 ∧ exprMemFn e n = 0 := by
+    cases b with
+    | @integer _ _ _ _ _ _ _ tree _ => exact tree.constant n
+    | @floating _ _ _ _ _ _ tree _ => exact tree.constant n
+    | @scalar _ _ _ _ _ a _ => exact ⟨(a.term.scalarCost n).1,(a.term.scalarCost n).2.1⟩
+  exact ⟨congrArg Nat.succ fixed.1,by rw [CFunc.returnCells,fixed.2,Nat.zero_add]⟩
+
 end CFunc.Body
 
 open Native.Static

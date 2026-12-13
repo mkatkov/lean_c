@@ -339,14 +339,16 @@ def deliver (b : CFunc.Body scope e) (size : b.inputs → Nat)
     let w := h.covered size extras
     exact ⟨w.deliver.val,w,rfl⟩
 
-/-- The code retained by a registry is the family's existing assignment.
-Its result is always in the first fresh temporary. -/
-def assignment (b : CFunc.Body scope e) : statement :=
+/-- A stored expression selects a typed value for its consumer. Changing
+the consumer preserves the original expression and its choice of arm. -/
+def consume (b : CFunc.Body scope e) (use : expr → statement) : statement :=
   match b with
-  | .integer h => h.lower
-  | .floating h => h.lower
-  | @CFunc.Body.scalar _ _ _ _ env _ a h =>
-    (scalarAssignment a.inScope h.resources (tempId scope.length) (fun i => (env i).fresh scope)).val
+  | .integer (tree := tree) _ => tree.emit use
+  | .floating (tree := tree) _ => tree.emit use
+  | .scalar (a := a) _ => use (lowerScalarExpr a.term)
+
+/-- Standalone delivery consumes the result in the first fresh temporary. -/
+def assignment (b : CFunc.Body scope e) := b.consume (.Sset (tempId scope.length) ·)
 
 theorem deliver_exact (b : CFunc.Body scope e) (size : b.inputs → Nat)
     (extras : Rules b.context.rs) [SupportsPure extras b.context.store] :
@@ -359,34 +361,82 @@ def tests (b : CFunc.Body scope e) : Nat :=
   | .floating (tree := p) _ => p.testBound
   | .scalar _ => 0
 
-/-- A common value and execution theorem for every registered expression
-body. It applies to the exact statement returned by delivery, regardless
-of which extra target resources are tracked there. -/
+/-- Any evaluation of the stored source term supplies the typed value
+to any consumer. Only selected tests precede it, preserving the entire
+environment and memory. No postcondition on the consumer is assumed. -/
+theorem Evaluates.selected {b : CFunc.Body scope e} {env : IntegerBindings} {x : b.decl.Value}
+    (run : b.Evaluates env x) (use : expr → statement) :
+    ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe x) v ∧
+      ∀ {le}, IntegerMatches (env.inScope scope) le →
+        ∀ xi ge fn k locals m, ∃ a, typeof a = scalarExprType b.decl ∧
+          ExactValue ge locals le m a v ∧
+          Silent xi ge n (.State fn (b.consume use) k locals le m)
+            (.State fn (use a) k locals le m) := by
+  cases b with
+  | @integer _ _ sz sg =>
+    obtain ⟨n,test⟩ := run
+    refine ⟨n,maxTests_sound test,intValue (.ofCType sz sg) x,
+      ⟨test.range,rfl,observe_int test.range⟩,?_⟩
+    intro le matched
+    exact Control.selected test.inScope matched use
+  | floating =>
+    obtain ⟨v,obs,code,ty,n,bound,all⟩ :=
+      FloatControl.selected (FloatControl.Evaluates.inScope run) use
+    refine ⟨n,bound,v,obs,?_⟩
+    intro le matched xi ge fn k locals m
+    exact ⟨code,ty,all matched ge locals m xi fn k⟩
+  | @scalar _ _ _ _ _ a _ =>
+    obtain ⟨v,obs,all⟩ := (scalar_expr_exact (ScalarTerm.Evaluates.inScope run)).result
+    refine ⟨0,Nat.le_refl _,v,obs,?_⟩
+    intro le matched xi ge fn k locals m
+    exact ⟨_,lowerScalarExpr_type a.term,all matched ge locals m,.done _⟩
+
+/-- The covered assignment follows by taking one step after selection. -/
 theorem execution (b : CFunc.Body scope e) (i : b.inputs) :
     ∃ n, n ≤ b.tests ∧ ∃ v : val, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
       ∀ {le}, IntegerMatches ((b.bindings i).inScope scope) le →
         ∀ xi ge fn k env m,
           Silent xi ge (n+1) (.State fn b.assignment k env le m)
             (.State fn .Sskip k env (PTree.set (tempId scope.length) v le) m) := by
-  cases b with
-  | @integer _ _ sz sg _ env result _ h =>
-    obtain ⟨n,run⟩ := h.defined i
-    refine ⟨n,maxTests_sound run,intValue (.ofCType sz sg) (result i),
-      ⟨run.range,rfl,observe_int run.range⟩,?_⟩
-    intro le matched
-    exact (h.correct.executeIn run.inScope ((env i).fresh scope) matched).2.2.2
-  | floating h =>
-    obtain ⟨_,_,v,obs,_,_,n,bound,all⟩ := h.implements i 0
-    refine ⟨n,bound,v,obs,?_⟩
-    intro le matched xi ge fn k env m
-    obtain ⟨eval,path,_⟩ := all matched ge env m xi fn k
-    exact Control.join path (.next (eval.step_set xi fn _ k) rfl (.done _))
-  | scalar h =>
-    obtain ⟨_,_,v,obs,all⟩ := h.implements i
-    refine ⟨0,Nat.le_refl _,v,obs,?_⟩
-    intro le matched xi ge fn k env m
-    exact .next ((all matched ge env m xi fn k 0).1.step_set xi fn _ k) rfl (.done _)
+  obtain ⟨n,bound,v,obs,all⟩ := (b.computes i).selected (.Sset (tempId scope.length) ·)
+  refine ⟨n,bound,v,obs,?_⟩
+  intro le matched xi ge fn k env m
+  obtain ⟨_,_,eval,path⟩ := all matched xi ge fn k env m
+  exact Control.join path (.next (eval.step_set xi fn _ k) rfl (.done _))
 
+/-- Extract the behavior of the actual delivered statement, including
+an initialized state for every input. Source work and cells come from
+the selected evaluation before any Clight execution is considered. -/
+theorem Implements.behavior {b : CFunc.Body scope e} {size : b.inputs → Nat}
+    {extras : Rules b.context.rs} {support : SupportsPure extras b.context.store}
+    {code : statement} (impl : b.Implements size extras support code)
+    {params : CVarScope scope} (prototype : CFunctionType params false α) (i : b.inputs) :
+    let f := mkFuncWithBody prototype b
+    let inputs := (b.bindings i).inScope scope
+    (∀ x, b.Evaluates (b.bindings i) x ↔ x = b.value i) ∧
+    (∃ w, ∀ n, b.pathCost (b.bindings i) n = CExpr.Usage.exactCost w 0 ∧
+      f.usage n (w+1) scope.length ∧ w+1 ≤ f.declaredTime n ∧ f.declaredMem n = scope.length) ∧
+    IntegerMatches inputs ((b.bindings i).temps scope.length) ∧
+    ∀ {le}, IntegerMatches inputs le → ∀ xi ge fn k locals m,
+      let start := state.State fn code k locals le m
+      Total xi ge start fun xs last =>
+        (∃ v, ScalarResult b.decl (b.decl.observe (b.value i)) v ∧
+          last = .State fn .Sskip k locals (PTree.set (tempId scope.length) v le) m) ∧
+        events xs = CompCert4Lean.Common.Events.E0 ∧
+        (∀ edge ∈ xs, memoryOf edge.2 = m) ∧ Budget start xs last (b.tests+1) 0 0 ∧
+        extras.Holds b.context.store (size i) start xs last := by
+  have same : code = b.assignment := by
+    cases b <;> obtain ⟨_,rfl⟩ := impl <;> rfl
+  subst code
+  obtain ⟨unique,path⟩ := b.activation prototype i
+  refine ⟨unique,path,IntegerBindings.initialized _ _,?_⟩
+  intro le init xi ge fn k locals m start
+  obtain ⟨n,cap,v,obs,steps⟩ := b.execution i
+  apply Total.weaken (Total.record (pure_steps (steps init xi ge fn k locals m)))
+  exact fun _ _ proof =>
+    ⟨⟨_,obs,proof.2.result⟩,proof.2.silent,proof.2.unchanged,
+      proof.2.budget.relax (Nat.succ_le_succ cap) (Nat.le_refl _) (Nat.le_refl _),
+      support.sound _ proof.1 ⟨_,_,proof.2⟩⟩
 
 end CFunc.Body
 
