@@ -157,13 +157,13 @@ theorem scalarReturnAt {g e le m} (b : ScalarBodyFor ks d vs out) (i : I)
 
 /-- Entry binds the converted arguments. Exit returns the exact scalar
 observation and releases the entire frame, preserving old blocks. -/
-private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+private theorem scalarFrame [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
     (b : ScalarBodyFor ks d vs out) (i : I) (xi : ExternalCalls) (g : genv) (m : mem)
-    (post : ReturnPost)
-    (finish : ∀ v after, ScalarResult d (d.observe (out i)) v →
-      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after → post E0 v after) :
-    Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
-      (.Internal (scalarFunction b)) (actuals (bindingsFor (vs i) 0)) m post := by
+    : ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      ∀ post : ReturnPost, post E0 v after →
+      Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
+        (.Internal (scalarFunction b)) (actuals (bindingsFor (vs i) 0)) m post := by
   let ps := bindingsFor (vs i) 0
   have distinct : (ps.map Binding.id).Nodup := by
     rw [← names,formal_types]
@@ -173,11 +173,22 @@ private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extra
     (fun _ _ _ found => local_read frame.bound (fun _ h => h) found)
   have amount : frameBytes g (formals ps) = parameterBytes ks := by
     rw [formal_types,local_bytes]
+  refine ⟨v,after,rep,frame.preserves,fun post finish => ?_⟩
   have ret := frame.returns (ctx := ctx) (extras := extras) (ty := scalarExprType d)
-    (out := v) (post := post) amount read cast (finish v _ rep frame.preserves) (size i) xi
+    (out := v) (post := post) amount read cast finish (size i) xi
   unfold returning at ret
   rw [formal_types] at ret
   exact ret
+
+private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    (b : ScalarBodyFor ks d vs out) (i : I) (xi : ExternalCalls) (g : genv) (m : mem)
+    (post : ReturnPost)
+    (finish : ∀ v after, ScalarResult d (d.observe (out i)) v →
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after → post E0 v after) :
+    Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
+      (.Internal (scalarFunction b)) (actuals (bindingsFor (vs i) 0)) m post := by
+  obtain ⟨v,after,rep,kept,execute⟩ := scalarFrame (ctx := ctx) size extras b i xi g m
+  exact execute post (finish v after rep kept)
 
 def functionFor (b : BodyFor ks r vs y) : function :=
   returningScalar ks (.integer (.fixed r)) (lowerIntegerWith slot b.term.tree)
@@ -615,6 +626,18 @@ def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.for
   · intro i xi g m n
     exact scalarReturns (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi g m _
       (fun _ _ rep kept => ⟨rfl,rep,scalar_stored (x := out i) rep,kept⟩)
+
+/-- The continuation after a call can use the very memory returned by the
+parameter frame. Every execution reaches this same value and memory. -/
+theorem delivered_frame (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      Returns standard (costsFor (parameterBytes ks)) 0 xi g (.Internal (deliverScalar b ready).val)
+        (actuals (bindingsFor (vs i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
+  obtain ⟨v,after,rep,kept,execute⟩ :=
+    scalarFrame (ctx := ScopedDraft.empty []) (fun _ => 0) .nil b i xi g m
+  exact ⟨v,after,rep,kept,execute _ ⟨rfl,rfl,rfl⟩⟩
 
 /-- Recover a parameterized function from the stored type witnesses.
 The proof of the exact source definition rules out a missing witness

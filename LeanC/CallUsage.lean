@@ -178,40 +178,62 @@ theorem unary_parts (op : UnaryIntOp) (wide : promoteInt k = k)
   cases k <;> try contradiction
   all_goals cases op <;> exact ⟨rfl,rfl,fun _ => ⟨rfl,rfl,rfl⟩,fun _ _ => rfl⟩
 
-/-- No invocation takes arguments in this family. Both sides of every
-operation still contribute their own occurrences to exprCalls. -/
-theorem noNested (proof : ComputesInt ctx k x e) : exprNested e = [] := by
-  induction proof with
-  | pure a => exact exprNested_empty _ a.term.no_calls
-  | call | stored => rfl
-  | convert _ _ ih => exact ih
-  | unary op wide _ _ ih => exact (unary_parts op wide _).2.1.trans ih
-  | binary op _ _ _ l r => rw [(binary_parts op _ _).2.1,l,r,List.nil_append]
-  | tern _ _ _ _ g t f => erw [exprNested,g,t,f]; rfl
-  | land _ _ l r | lor _ _ l r => erw [exprNested,l,r]; rfl
+/-- A nested occurrence already belongs to the traversal that checks the
+signature and price. A separate assumption that arguments are pure would
+exclude calls nested in the actual argument. -/
+theorem nested_call {Γ : Type u} [CContext Γ] {α : Type} [IsCType α]
+    (a : CExpr Γ α) {slot : Nat} (found : slot ∈ exprNested a) :
+    ∃ site ∈ exprCalls a, site.slot = slot := by
+  induction a <;> simp only [exprNested,exprCalls,List.mem_append,List.not_mem_nil] at found ⊢
+  case invoke =>
+    obtain ⟨s,h,rfl⟩ := List.mem_map.mp found
+    exact ⟨_,List.mem_cons_of_mem _ h,rfl⟩
+  case binop l r | shift l r | ptrAdd l r | indexAt l r =>
+    rcases found with one | two
+    · obtain ⟨s,h,rfl⟩ := l one
+      exact ⟨s,.inl h,rfl⟩
+    · obtain ⟨s,h,rfl⟩ := r two
+      exact ⟨s,.inr h,rfl⟩
+  case tern g t f =>
+    rcases found with (h|h)|h
+    · obtain ⟨s,part,rfl⟩ := g h
+      exact ⟨s,.inl (.inl part),rfl⟩
+    · obtain ⟨s,part,rfl⟩ := t h
+      exact ⟨s,.inl (.inr part),rfl⟩
+    · obtain ⟨s,part,rfl⟩ := f h
+      exact ⟨s,.inr part,rfl⟩
+  all_goals first | contradiction | solve_by_elim
 
 theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
-    exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = 0 := by
+    exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = exprMemFn e 0 := by
   induction proof with
-  | pure a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1⟩
+  | pure a => exact ⟨(a.term.scalarCost size).1,(a.term.scalarCost size).2.1.trans (a.term.scalarCost 0).2.1.symm⟩
   | @call _ _ _ _ _ term body depth t m _ path _ _ _ _ _ =>
     have costs (s : Nat) : t s = CFunc.returnWork term s + 2 * depth ∧ m s = 0 := by
       exact ⟨(congrFun path.contract.1 s).symm.trans (path.costs s).1,
         (congrFun path.contract.2.1 s).symm.trans ((path.costs s).2.trans (body.constant s).2)⟩
-    change 0 + t size + 1 = 0 + t 0 + 1 ∧ m size = 0
+    change 0 + t size + 1 = 0 + t 0 + 1 ∧ m size = m 0
     rw [(costs size).1,(costs 0).1,(body.constant size).1]
-    exact ⟨rfl,(costs size).2⟩
+    exact ⟨rfl,(costs size).2.trans (costs 0).2.symm⟩
   | @stored _ _ _ _ _ _ _ _ term _ _ _ _ ih =>
-    change 0 + (exprTimeFn term size + 1) + 1 = 0 + (exprTimeFn term 0 + 1) + 1 ∧ exprMemFn term size = 0
+    change 0 + (exprTimeFn term size + 1) + 1 = 0 + (exprTimeFn term 0 + 1) + 1 ∧ exprMemFn term size = exprMemFn term 0
     rw [ih.1]
     exact ⟨rfl,ih.2⟩
+  | @apply _ _ _ _ _ _ _ _ a _ _ _ _ b _ _ _ _ ih =>
+    let t := b.term.expr
+    change exprTimeFn a size + 1 + 0 + (exprTimeFn t size + 1) + 1 =
+      exprTimeFn a 0 + 1 + 0 + (exprTimeFn t 0 + 1) + 1 ∧
+      max (exprMemFn a size) (exprMemFn t size + 1) = max (exprMemFn a 0) (exprMemFn t 0 + 1)
+    dsimp only [t]
+    rw [ih.1,ih.2,(b.term.scalarCost size).1,(b.term.scalarCost size).2.1,(b.term.scalarCost 0).2.1]
+    exact ⟨rfl,rfl⟩
   | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
   | unary op wide _ _ ih =>
     rw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
-      ((unary_parts op wide _).2.2.1 size).2.1,ih.1,ih.2]
+      ((unary_parts op wide _).2.2.1 size).2.1,((unary_parts op wide _).2.2.1 0).2.1,ih.1,ih.2]
     exact ⟨rfl,rfl⟩
   | binary op _ _ _ l r =>
-    rw [(op.charges _ _ size).1,(op.charges _ _ 0).1,(op.charges _ _ size).2,l.1,r.1,l.2,r.2]
+    rw [(op.charges _ _ size).1,(op.charges _ _ 0).1,(op.charges _ _ size).2,(op.charges _ _ 0).2,l.1,r.1,l.2,r.2]
     exact ⟨rfl,rfl⟩
   | tern _ _ _ _ g t f =>
     simp only [exprTimeFn,exprMemFn]
@@ -224,19 +246,19 @@ theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
 
 private theorem binary_usage {j d : IntKind} (op : BinaryInteger k j d)
     {a : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
-    {b : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type} {n u v}
-    (l : a.usage n u 0) (r : b.usage n v 0) :
-    (op.source a b).usage n (u+v+1) 0 := by
+    {b : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type} {n u v m p}
+    (l : a.usage n u m) (r : b.usage n v p) :
+    (op.source a b).usage n (u+v+1) (max m p) := by
   cases op with
   | ring z _ | division z _ | bitwise z _ =>
     cases k <;> try contradiction
     all_goals cases z <;>
-      exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+      exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
   | compare z _ =>
-    cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
   | shift z _ =>
     cases k <;> try contradiction
-    all_goals cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    all_goals cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
 
 /-- Follow the selected branch of each called body. A direct chain adds
 one return per activation and one dispatch per link, plus this invocation. -/
@@ -247,6 +269,8 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → I
   | @ComputesInt.call _ _ _ _ _ _ body depth _ _ _ _ _ _ input _ _ =>
     ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
   | .stored callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
+  | .apply arg b _ _ _ _ =>
+    ((arg.pathCost i size).seq .unit).seq ((.exactCost (exprTimeFn b.term.expr 0 + 1) 1 : Usage).seq .unit)
   | .convert _ a | .unary _ _ a _ => (a.pathCost i size).seq .unit
   | .binary _ l r _ => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
   | @ComputesInt.tern _ _ _ _ _ x _ _ _ _ _ g t f _ =>
@@ -260,15 +284,15 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → I
     else (l.pathCost i size).seq .unit
 
 theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
-    ∃ work, ∀ size, proof.pathCost i size = Usage.exactCost work 0 ∧ e.usage size work 0 := by
+    ∃ work cells, ∀ size, proof.pathCost i size = Usage.exactCost work cells ∧ e.usage size work cells := by
   induction proof with
   | pure a =>
-    refine ⟨_,fun n => ⟨a.term.scalarCost.exact n,?_⟩⟩
+    refine ⟨_,0,fun n => ⟨a.term.scalarCost.exact n,?_⟩⟩
     rw [a.term.scalarCost.exact n]
     exact ⟨rfl,rfl⟩
   | @call _ _ _ _ _ _ body depth t m _ path _ _ input _ _ =>
     obtain ⟨_,w,selected⟩ := path.selectedPath (input i)
-    refine ⟨w+1+2*depth+1,fun size => ?_⟩
+    refine ⟨w+1+2*depth+1,0,fun size => ?_⟩
     obtain ⟨eq,run,bound,mem⟩ := selected size
     rw [path.contract.1] at bound
     rw [path.contract.2.1] at mem
@@ -277,83 +301,94 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     rw [eq,Usage.unit,Usage.seq_exact,Usage.seq_exact,← Nat.add_assoc]
     rfl
   | @stored _ _ _ _ _ _ _ _ term _ _ input _ ih =>
-    obtain ⟨w,selected⟩ := ih (input i)
-    refine ⟨w+1+1,fun n => ?_⟩
+    obtain ⟨w,cells,selected⟩ := ih (input i)
+    refine ⟨w+1+1,cells,fun n => ?_⟩
     obtain ⟨eq,run⟩ := selected n
     have bound : w + 1 ≤ CFunc.returnWork term n := Nat.succ_le_succ (((term.usage_fits n).2 run).1)
-    refine ⟨?_,w+1,0,1,0,⟨bound,Nat.zero_le _⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    refine ⟨?_,w+1,cells,1,0,⟨bound,((term.usage_fits n).2 run).2⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
     rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact]
-    rfl
+    simp only [Nat.max_zero] <;> rfl
+  | apply arg b _ _ _ _ ih =>
+    obtain ⟨w,cells,selected⟩ := ih i
+    let t := b.term.expr
+    refine ⟨w+1+(exprTimeFn t 0+1+1),max cells 1,fun n => ?_⟩
+    obtain ⟨eq,run⟩ := selected n
+    refine ⟨?_,w+1,cells,_,1,⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩,
+      ⟨exprTimeFn t 0+1,1,1,0,⟨?_,?_⟩,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩
+    · rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact,Usage.seq_exact]
+      simp only [Nat.max_zero] <;> rfl
+    · exact Nat.le_of_eq (congrArg Nat.succ (b.term.scalarCost n).1.symm)
+    · exact Nat.le_add_left _ _
   | convert _ _ ih | unary _ _ _ _ ih =>
-    obtain ⟨w,selected⟩ := ih i
-    refine ⟨w+1,fun size => ?_⟩
+    obtain ⟨w,cells,selected⟩ := ih i
+    refine ⟨w+1,cells,fun size => ?_⟩
     obtain ⟨eq,run⟩ := selected size
     refine ⟨?_,?_⟩
     · change (Usage.seq _ .unit) = _
       rw [eq,Usage.unit,Usage.seq_exact]
-      rfl
+      simp only [Nat.max_zero] <;> rfl
     · first
-      | exact ⟨w,0,1,0,run,⟨rfl,rfl⟩,rfl,rfl⟩
+      | exact ⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
       | rw [((unary_parts _ _ _).2.2.1 size).2.2]
-        exact ⟨w,0,1,0,run,⟨rfl,rfl⟩,rfl,rfl⟩
+        exact ⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
   | binary op _ _ _ ihL ihR =>
-    obtain ⟨u,left⟩ := ihL i
-    obtain ⟨v,right⟩ := ihR i
-    refine ⟨u+v+1,fun n => ⟨?_,binary_usage op (left n).2 (right n).2⟩⟩
+    obtain ⟨u,p,left⟩ := ihL i
+    obtain ⟨v,q,right⟩ := ihR i
+    refine ⟨u+v+1,max p q,fun n => ⟨?_,binary_usage op (left n).2 (right n).2⟩⟩
     change (Usage.seq (Usage.seq _ _) .unit) = _
     have l := (left n).1
     have r := (right n).1
     rw [l,r,Usage.unit,Usage.seq_exact,Usage.seq_exact]
-    rfl
+    simp only [Nat.max_zero] <;> rfl
   | @tern _ _ _ _ _ x _ _ _ _ _ _ _ _ _ guard yes no =>
-    obtain ⟨u,test⟩ := guard i
+    obtain ⟨u,p,test⟩ := guard i
     by_cases h : x i = 0
-    · obtain ⟨v,arm⟩ := no ⟨i,h⟩
-      refine ⟨u+(v+1),fun n => ⟨?_,u,0,v+1,0,(test n).2,
-        ⟨v,0,1,0,.inr (arm n).2,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩⟩
+    · obtain ⟨v,q,arm⟩ := no ⟨i,h⟩
+      refine ⟨u+(v+1),max p q,fun n => ⟨?_,u,p,v+1,q,(test n).2,
+        ⟨v,q,1,0,.inr (arm n).2,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩,rfl,rfl⟩⟩
       rw [pathCost,dite_eq_left h,(test n).1,(arm n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
-      rfl
-    · obtain ⟨v,arm⟩ := yes ⟨i,h⟩
-      refine ⟨u+(v+1),fun n => ⟨?_,u,0,v+1,0,(test n).2,
-        ⟨v,0,1,0,.inl (arm n).2,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩⟩
+      simp only [Nat.max_zero] <;> rfl
+    · obtain ⟨v,q,arm⟩ := yes ⟨i,h⟩
+      refine ⟨u+(v+1),max p q,fun n => ⟨?_,u,p,v+1,q,(test n).2,
+        ⟨v,q,1,0,.inl (arm n).2,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩,rfl,rfl⟩⟩
       rw [pathCost,dite_eq_right h,(test n).1,(arm n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
-      rfl
+      simp only [Nat.max_zero] <;> rfl
   | @land _ _ _ _ x _ _ _ _ _ l r | @lor _ _ _ _ x _ _ _ _ _ l r =>
-    obtain ⟨u,left⟩ := l i
+    obtain ⟨u,p,left⟩ := l i
     by_cases h : x i = 0
     all_goals
       first
-      | obtain ⟨v,right⟩ := r ⟨i,h⟩
-        refine ⟨u+v+1,fun n => ⟨?_,_,0,1,0,⟨u,0,v,0,(left n).2,.inl (right n).2,rfl,rfl⟩,
-          ⟨rfl,rfl⟩,rfl,rfl⟩⟩
+      | obtain ⟨v,q,right⟩ := r ⟨i,h⟩
+        refine ⟨u+v+1,max p q,fun n => ⟨?_,_,max p q,1,0,⟨u,p,v,q,(left n).2,.inl (right n).2,rfl,rfl⟩,
+          ⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩⟩
         rw [pathCost]
         first | rw [dite_eq_left h] | rw [dite_eq_right h]
         rw [(left n).1,(right n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
-        rfl
-      | refine ⟨u+1,fun n => ⟨?_,_,0,1,0,⟨u,0,0,0,(left n).2,.inr ⟨rfl,rfl,rfl⟩,rfl,rfl⟩,
-          ⟨rfl,rfl⟩,rfl,rfl⟩⟩
+        simp only [Nat.max_zero] <;> rfl
+      | refine ⟨u+1,p,fun n => ⟨?_,_,p,1,0,⟨u,p,0,0,(left n).2,.inr ⟨rfl,rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩,
+          ⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩⟩
         rw [pathCost]
         first | rw [dite_eq_left h] | rw [dite_eq_right h]
         rw [(left n).1,Usage.unit,Usage.seq_exact]
-        rfl
+        simp only [Nat.max_zero] <;> rfl
 
 theorem Prepared.activation {proof : ComputesInt ctx k x e} (ready : proof.Prepared) (i : I) :
     let f := CFunc.withInteger proof ready
-    ∃ work, ∀ n, proof.pathCost i n = Usage.exactCost work 0 ∧ f.usage n (work+1) 0 ∧
-      work+1 ≤ f.declaredTime n ∧ f.declaredMem n = 0 := by
+    ∃ work cells, ∀ n, proof.pathCost i n = Usage.exactCost work cells ∧ f.usage n (work+1) cells ∧
+      work+1 ≤ f.declaredTime n ∧ cells ≤ f.declaredMem n := by
   intro f
-  obtain ⟨w,selected⟩ := proof.selectedPath i
-  refine ⟨w,fun n => ?_⟩
-  have used : f.usage n (w+1) 0 := ⟨w,(selected n).2,rfl⟩
-  exact ⟨(selected n).1,used,((f.usage_fits n).2 used).1,(proof.fixed n).2⟩
+  obtain ⟨w,cells,selected⟩ := proof.selectedPath i
+  refine ⟨w,cells,fun n => ?_⟩
+  have used : f.usage n (w+1) cells := ⟨w,(selected n).2,rfl⟩
+  exact ⟨(selected n).1,used,(f.usage_fits n).2 used⟩
 
 /-- Include the return when using the cost of one selected path. -/
 theorem Prepared.usage_of_path {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
-    (i : I) {n work : Nat} (chosen : proof.pathCost i n work 0) :
-    (CFunc.withInteger proof ready).usage n (work+1) 0 := by
-  obtain ⟨w,run⟩ := ready.activation i
+    (i : I) {n work cells : Nat} (chosen : proof.pathCost i n work cells) :
+    (CFunc.withInteger proof ready).usage n (work+1) cells := by
+  obtain ⟨w,m,run⟩ := ready.activation i
   rw [(run n).1] at chosen
-  rw [show work = w from chosen.1]
+  rw [show work = w from chosen.1,show cells = m from chosen.2]
   exact (run n).2.1
 
 theorem Prepared.constant {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
@@ -361,7 +396,7 @@ theorem Prepared.constant {proof : ComputesInt ctx k x e} (ready : proof.Prepare
     SourceRequirement.time TimeComplexity_O1 ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ ∧
     SourceRequirement.memory MemoryComplexity_O1 ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ :=
   ⟨constant_work _ _ (fun n => Nat.le_of_eq (congrArg Nat.succ (proof.fixed n).1)),
-    constant_cells _ _ (fun n => Nat.le_of_eq ((proof.fixed n).2.trans (proof.fixed 0).2.symm))⟩
+    constant_cells _ _ (fun n => Nat.le_of_eq (proof.fixed n).2)⟩
 
 end CExpr.ComputesInt
 

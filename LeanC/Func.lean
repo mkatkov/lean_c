@@ -376,6 +376,46 @@ inductive CFunc.Body.Chain {α : Type} [IsCType α] {term : CExpr DraftCtx α}
 
 open Clight.IntegerModel Native.Resource
 
+namespace Native.IntegerCall
+variable {I : Type v} {scope : List Type} {sz : CIntSize} {sg : Bool}
+
+/-- Each argument is indexed by its existing declaration and carries the
+range proof for the converted value passed at that position. -/
+abbrev ParamValues (ks : List IntKind) :=
+  (j : Fin ks.length) → {v : Int // InRange (ks.get j) v}
+
+abbrev parameterTypes (ks : List IntKind) := ks.map fun k => (IntegerDecl.fixed k).type
+
+def parameters : (ks : List IntKind) → CVarScope (parameterTypes ks)
+  | [] => .nil
+  | k :: ks => .cons (IntegerDecl.fixed k).type (parameters ks)
+
+def lookup : {ks : List IntKind} → ParamValues ks → Nat → IntegerBindings
+  | [], _, _ => fun _ => none
+  | k :: ks, vs, start => fun j =>
+    if j = start then some (k,(vs ⟨0,by simp⟩).val)
+    else lookup (ks := ks) (fun i => vs i.succ) (start + 1) j
+
+/-- The existing scalar judgment, with the same parameter declarations
+and bindings as the integer fragment. The result may have any scalar type. -/
+abbrev ScalarBodyFor (ks : List IntKind) (d : ScalarDecl) (vs : I → ParamValues ks) (out : I → d.Value) :=
+  CheckedScalarExpr (ScopedDraft (parameterTypes ks)) (fun i => lookup (vs i) 0) d out .x86_64
+
+def singleton (k : IntKind) (z : Int) : ParamValues [k]
+  | ⟨0,_⟩ => ⟨convertInt k z,convert_range k z⟩
+
+abbrev params (k : IntKind) := CVarScope.cons (IntegerDecl.fixed k).type .nil
+
+def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))
+    (i : Fin [(IntegerDecl.fixed k).type].length) :
+    @CExpr (ScopedDraft scope) _ ([(IntegerDecl.fixed k).type].get i) ((params k).witnessAt i) :=
+  match i with
+  | ⟨0,_⟩ => (.cast a (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
+
+end Native.IntegerCall
+
+open Native.IntegerCall
+
 /-- Read the integer result of the original construction at its declared kind. -/
 def CFunc.Body.intAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     (b : CFunc.Body [] term) {k : IntKind} (kind : b.decl = .integer (.fixed k))
@@ -409,6 +449,17 @@ inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globa
         false (IntegerDecl.fixed k).type)) :
       ComputesInt ctx k (fun i => y (input i))
         (.invoke ref (fun i => Fin.elim0 i) (CFunc.returnWork term) (exprMemFn term))
+  /-- Evaluate the actual argument in the caller, convert it to the formal
+  type and use the stored scalar derivation at exactly those bindings. -/
+  | apply {globals : List Type} {ctx : ScopedDraft globals} {I J : Type v}
+      {k j r : IntKind} {x : I → Int} {a} {vs : J → ParamValues [j]} {y : J → Int}
+      {limits : ScopedDraft (parameterTypes [j])}
+      (arg : ComputesInt ctx k x a)
+      (b : ScalarBodyFor [j] (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+      (input : I → J) (actual : ∀ i, vs (input i) = singleton j (x i))
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (params j) false (IntegerDecl.fixed r).type)) :
+      ComputesInt ctx r (fun i => y (input i))
+        (.invoke ref (terms j a) (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr))
   | convert {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
       ComputesInt ctx dst (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
@@ -456,6 +507,10 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → In
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ cost _ _ _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
   | .stored callee _ _ _ =>
     CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
+  | @ComputesInt.apply _ _ _ _ _ j _ _ a _ _ _ arg b _ _ _ _ =>
+    CResource.seqCombine
+      (CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer j.size j.signed))))
+      (CResource.seqCombine (SourceCosts.activation (b.term.expr.operationCharges none) 1 prices) prices.dispatch)
   | @ComputesInt.convert _ _ _ _ _ a dst arg =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
   | @ComputesInt.unary _ _ _ _ _ _ a op wide arg _ =>
@@ -481,6 +536,11 @@ def Accounted (proof : ComputesInt ctx k x e) : Prop := by
     exact paid ∧ caller.coversCall scope
       ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed j).type,
         CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
+  | @apply scope caller _ _ _ j r _ _ _ _ _ _ b _ _ _ ref paid =>
+    exact paid ∧ caller.coversCall scope
+      ⟨ref.toNat,CFunctionType (params j) false (IntegerDecl.fixed r).type,
+        CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩
+      (SourceCosts.activation (b.term.expr.operationCharges none) 1)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f

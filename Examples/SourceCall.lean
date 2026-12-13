@@ -850,4 +850,111 @@ theorem underpriced (cap : Nat) :
       ((callerLimits 15 1).limiting leafCounts countLaw ⟨cap⟩) ref.toNat :=
   fun paid => (by decide : ¬ (1 : Nat) ≤ 0) paid.2
 
+
+namespace Frames
+open LeanC.Clight.IntegerModel CExpr.ComputesInt
+
+/-- The same declaration works for every input. The caller supplies
+the argument, including any conversion, at each use of the slot. -/
+def pass (j : IntKind) : Body j j (fun z : Int => z) (convertInt j) :=
+  argument (ks := [j]) (fun z => singleton j z) 0
+
+theorem passReady (j : IntKind) :
+    (pass j).scalar.Prepared (CExpr.constantLimits (parameterTypes [j])).forReturn :=
+  prepareScalarConstant _
+
+def prior :=
+  ((base 26 1).addFunction (definition (pass .u8) (passReady .u8))).addFunction
+    (definition (pass .s64) (passReady .s64))
+
+theorem installed : prior.ScalarRegistry :=
+  (((base 26 1).prepareExpressions entryBody).registry.appendScalar
+    (pass .u8).scalar (passReady .u8)).appendScalar (pass .s64).scalar (passReady .s64)
+
+abbrev limits (work cells cap : Nat) :=
+  ((ScopedDraft.empty ((programFuncs prior).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
+      (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+
+/-- Typed lookup fixes both the result and all charges. Each new frame
+starts after the previous argument has finished executing. -/
+def sum (work cells cap : Nat) :=
+  let ctx := limits work cells cap
+  let arg := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx) (.literal .s32 293)
+  let test := applyAt (p := prior) arg 1 (pass .u8).scalar (passReady .u8) arg.result
+  let seed := invokeAt (.base (body := entryBody)) prior ctx 0 .s32
+    (fun _ : { _i : Unit // convertInt .u8 293 ≠ 0 } => ())
+  let byte := applyAt (p := prior) seed 1 (pass .u8).scalar (passReady .u8) seed.result
+  let wide := applyAt (p := prior) byte 2 (pass .s64).scalar (passReady .s64) byte.result
+  let fallback := CExpr.ComputesInt.pure (I := { _i : Unit // convertInt .u8 293 = 0 })
+    (ctx := ctx) (.literal .s32 0)
+  let left := tern test (convert .s32 wide) fallback rfl
+  binary (z := fun _ => 74) (.ring .sumOp rfl) left (convert .s32 test)
+    (fun _ => by change ringAt .sumOp .s32 37 37 = some 74; decide +kernel)
+
+set_option maxHeartbeats 1200000 in
+theorem ready : (sum 23 1 11).Prepared := (sum 23 1 11).prepare
+
+theorem admission (work cells cap : Nat) :
+    (sum work cells cap).Prepared ↔ 23 ≤ work ∧ 1 ≤ cells ∧ 11 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,(h.resources.accepted.2.2 0).2,
+    h.resources.additional.2.2⟩,fun ⟨w,m,c⟩ => ?_⟩
+  exact (sum work cells cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 22 ≤ 23) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 10 ≤ 11) c⟩,trivial,c⟩)
+
+def entry := CFunc.withInteger _ ready
+def program := prior.addEntry entry
+theorem checked : program.ScalarRegistry := installed.appendInteger _ ready
+
+theorem selected (n : Nat) :
+    (sum 23 1 11).pathCost () n = CExpr.Usage.exactCost 22 1 := by
+  have seed : entryBody.pathCost (entryBody.bindings ()) n = CExpr.Usage.exactCost 0 0 := rfl
+  have literal {scope : List Type} (i : Int) (fit : InRange .s32 i) :
+      (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit).expr.usage n =
+        CExpr.Usage.exactCost 0 0 := rfl
+  have nonzero : convertInt .u8 293 ≠ 0 := by decide +kernel
+  simp only [sum,applyAt,invokeAt,pathCost,CExpr.ComputesInt.result,CheckedInteger.literal,
+    dite_eq_right nonzero,seed,literal,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+  rfl
+
+theorem costs (n : Nat) :
+    entry.calls.map CallSite.slot = [1,2,1,0,1] ∧ entry.nested = [1,0] ∧
+    programWorstTime program n = 23 ∧ programWorstMem program n = 1 ∧
+    (entry.price .computed leafCounts).val = 11 ∧ entry.usage n 23 1 := by
+  refine ⟨rfl,rfl,rfl,rfl,rfl,?_⟩
+  apply ready.usage_of_path () (work := 22)
+  rw [selected]
+  exact ⟨rfl,rfl⟩
+
+/-- The previous entry is now an operand. The branch can skip its
+entire frame history, including nested calls. -/
+def gated (enabled : Bool) :=
+  let ctx := ScopedDraft.empty ((programFuncs program).map CFunc.signature)
+  let left := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx)
+    (.literal .s32 (if enabled then 1 else 0) (by cases enabled <;> decide))
+  land left (ready.invoke program ctx 3 (fun _ => ()))
+
+theorem gateReady (enabled : Bool) : (gated enabled).Prepared := (gated enabled).prepare
+
+def gatedEntry (enabled : Bool) := CFunc.withInteger _ (gateReady enabled)
+def gatedProgram (enabled : Bool) := program.addEntry (gatedEntry enabled)
+
+theorem gateChecked (enabled : Bool) : (gatedProgram enabled).ScalarRegistry :=
+  checked.appendInteger _ (gateReady enabled)
+
+theorem gate_usage (n : Nat) :
+    (gatedEntry false).usage n 2 0 ∧ (gatedEntry true).usage n 26 1 ∧
+    programWorstTime (gatedProgram true) n = 26 ∧ programWorstMem (gatedProgram true) n = 1 := by
+  refine ⟨?_,?_,rfl,rfl⟩
+  · apply (gateReady false).usage_of_path () (work := 1)
+    exact ⟨0,0,1,0,⟨rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+  · apply (gateReady true).usage_of_path () (work := 25)
+    let sub := (sum 23 1 11).pathCost () n
+    change (((CExpr.Usage.exactCost 0 0).seq ((sub.seq .unit).seq .unit)).seq .unit) 25 1
+    simp only [sub,selected n,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    exact ⟨rfl,rfl⟩
+
+end Frames
+
 end Examples.NativeScalar.Registry

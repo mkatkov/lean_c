@@ -9,17 +9,6 @@ variable {I : Type u} {scope : List Type} {sz : CIntSize} {sg : Bool}
     {a : CExpr (ScopedDraft scope) (CIntType sz sg)} {tree : Control a}
     {k r : IntKind} {x y : I → Int} {bindings : I → IntegerBindings}
 
-/-- Each argument is indexed by its existing declaration and carries the
-range proof for the converted value passed at that position. -/
-abbrev ParamValues (ks : List IntKind) :=
-  (j : Fin ks.length) → {v : Int // InRange (ks.get j) v}
-
-abbrev parameterTypes (ks : List IntKind) := ks.map fun k => (IntegerDecl.fixed k).type
-
-def parameters : (ks : List IntKind) → CVarScope (parameterTypes ks)
-  | [] => .nil
-  | k :: ks => .cons (IntegerDecl.fixed k).type (parameters ks)
-
 /-- Recover the fixed-width representations from the existing parameter
 witnesses, including parameters never read in the body. A missing witness
 cannot be silently dropped from the signature. -/
@@ -51,12 +40,6 @@ theorem parameters_injective {ks js : List IntKind} (same : HEq (parameters ks) 
   exact Option.some.inj ((declared_parameters ks).symm.trans
     ((agree scope same).trans (declared_parameters js)))
 
-def lookup : {ks : List IntKind} → ParamValues ks → Nat → IntegerBindings
-  | [], _, _ => fun _ => none
-  | k :: ks, vs, start => fun j =>
-    if j = start then some (k,(vs ⟨0,by simp⟩).val)
-    else lookup (ks := ks) (fun i => vs i.succ) (start + 1) j
-
 /-- The checked expression in the prototype's own parameter scope. -/
 abbrev BodyFor (ks : List IntKind) (r : IntKind) (vs : I → ParamValues ks) (y : I → Int) :=
   CheckedInteger (ScopedDraft (parameterTypes ks)) (fun i => lookup (vs i) 0) (.fixed r) y
@@ -87,11 +70,6 @@ def argument (vs : I → ParamValues ks) (j : Fin ks.length) :
       rw [Nat.zero_add] at h
       exact h)
     (fun i => (vs i j).property)
-
-/-- The existing scalar judgment, with the same parameter declarations
-and bindings as the integer fragment. The result may have any scalar type. -/
-abbrev ScalarBodyFor (ks : List IntKind) (d : ScalarDecl) (vs : I → ParamValues ks) (out : I → d.Value) :=
-  CheckedScalarExpr (ScopedDraft (parameterTypes ks)) (fun i => lookup (vs i) 0) d out .x86_64
 
 variable {d : ScalarDecl} {out : I → d.Value}
 
@@ -176,15 +154,10 @@ theorem usage_exact (b : BodyFor ks r vs y)
       t = exprTimeFn b.term.expr 0 + 1 ∧ m = ks.length := by
   exact (scalar_costs b.scalar ready n).2.2 t m
 
-def singleton (k : IntKind) (z : Int) : ParamValues [k]
-  | ⟨0,_⟩ => ⟨convertInt k z,convert_range k z⟩
-
 /-- A single parameter, whose value is the conversion of the actual argument.
 The existing integer derivation establishes definedness on the caller's domain. -/
 abbrev Body (k r : IntKind) (x y : I → Int) :=
   BodyFor [k] r (fun i => singleton k (x i)) y
-
-abbrev params (k : IntKind) := CVarScope.cons (IntegerDecl.fixed k).type .nil
 
 abbrev Callee (scope : List Type) (k r : IntKind) :=
   CVarRef (ScopedDraft scope) (CFunctionType (params k) false (IntegerDecl.fixed r).type)
@@ -194,12 +167,6 @@ def prototype (k r : IntKind) : CFunctionType (params k) false (IntegerDecl.fixe
 def contract (body : Body k r x y) : CFunc :=
   measureFunc (prototype k r) body.term.expr (CFunc.returnWork body.term.expr)
     (CFunc.returnCells body.term.expr) ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_succ _⟩
-
-def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))
-    (i : Fin [(IntegerDecl.fixed k).type].length) :
-    @CExpr (ScopedDraft scope) _ ([(IntegerDecl.fixed k).type].get i) ((params k).witnessAt i) :=
-  match i with
-  | ⟨0,_⟩ => (.cast a (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
 
 def invoke (callee : IntegerCall.Callee scope k r) (a : CExpr (ScopedDraft scope) (CIntType sz sg)) (body : Body k r x y) :=
   (contract body).invoke callee rfl (terms k a)
