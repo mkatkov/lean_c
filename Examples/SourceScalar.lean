@@ -214,4 +214,61 @@ theorem body_fits_iff (work cells : Nat) :
 abbrev guardBody := CFunc.Body.floating (defined.prepare
   (CExpr.constantLimits _).forReturn)
 
+namespace MixedFrame
+
+/-- The last parameter is unused. Its position still contributes one
+source cell, a Clight parameter and two bytes to the allocated frame. -/
+abbrev decls : List ScalarDecl :=
+  [.floating .binary32,.integer (.fixed .u8),.floating .binary64,.integer (.fixed .u16)]
+
+abbrev Inputs := ScalarDecl.Arguments decls
+
+def tuple (x : BitVec 32) (n : UInt8) (limit : BitVec 64) (unused : UInt16) : Inputs
+  | ⟨0,_⟩ => x
+  | ⟨1,_⟩ => ⟨n.toNat,Int.natCast_nonneg _,Int.ofNat_lt.mpr n.toFin.isLt⟩
+  | ⟨2,_⟩ => limit
+  | ⟨3,_⟩ => ⟨unused.toNat,Int.natCast_nonneg _,Int.ofNat_lt.mpr unused.toFin.isLt⟩
+
+instance : Nonempty Inputs := ⟨tuple 0 0 0 0⟩
+
+def result (i : Inputs) : Int :=
+  compareFormats .lessThan .binary64 .binary64
+    (floatRingFormatsFor .x86_64 .sumOp .binary32 .binary64
+      (.bitPattern (BitVec.toNat (i 0))) (integerObservation .binary64 (show {z // InRange .u8 z} from i 1).val))
+    (.bitPattern (BitVec.toNat (i 2)))
+
+/-- Read the actual parameters and compare their mixed sum to a bound.
+The input family includes every bit pattern at both precisions. -/
+def body : ScalarDecl.Body decls (.integer (.fixed .s32)) id result :=
+  let x := CheckedScalarExpr.parameter (ds := decls) id 0
+  let n := CheckedScalarExpr.parameter (ds := decls) id 1
+  let limit := CheckedScalarExpr.parameter (ds := decls) id 2
+  (x.floatArithmetic .sumOp (n.toFloat .binary64)).floatCompare .lessThan limit
+
+abbrev limits (work cells : Nat) :=
+  (ScopedDraft.empty (decls.map ScalarDecl.type)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem ready : body.Prepared (limits 11 4).forReturn := body.prepare _
+
+theorem constant : body.Prepared (CExpr.constantLimits _).forReturn :=
+  body.prepareReturnConstant
+
+theorem admission (work cells : Nat) :
+    body.Prepared (limits work cells).forReturn ↔ 11 ≤ work ∧ 4 ≤ cells :=
+  (body.return_fits_iff work cells).trans
+    ⟨fun h => h.2,fun h => ⟨inferInstance,h⟩⟩
+
+theorem finite (unused : UInt16) :
+    result (tuple 0x3f000000 1 0x4000000000000000 unused) = 1 := by
+  change result (tuple 0x3f000000 1 0x4000000000000000 0) = 1
+  decide +kernel
+
+theorem unordered (unused : UInt16) :
+    result (tuple 0x7fc00001 1 0x4000000000000000 unused) = 0 := by
+  change result (tuple 0x7fc00001 1 0x4000000000000000 0) = 0
+  decide +kernel
+
+end MixedFrame
+
 end Examples.NativeScalar

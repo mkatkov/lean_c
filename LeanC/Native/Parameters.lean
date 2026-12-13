@@ -190,4 +190,117 @@ theorem Frame.preserves (h : Frame g ps initial e m next after) :
   obtain ⟨n,_,rfl⟩ := allocated_index h.alloc unique found
   exact frame_fresh initial n
 
+
+/-- A scalar parameter is initialized at its declared type. An integer
+uses the range proof supplied at construction. A float stores its bits
+without any arithmetic conversion. -/
+def Binding.input (id : ident) : (d : ScalarDecl) → d.Input → Binding
+  | .integer k, x => ⟨id,.integer k,x.val,x.property⟩
+  | .floating fmt, bits => ⟨id,.floating fmt,bits.toNat,by
+      cases fmt <;> exact ⟨Int.natCast_nonneg _,Int.ofNat_lt.mpr bits.isLt⟩⟩
+
+theorem Binding.input_formal (id : ident) (d : ScalarDecl) (v : d.Input) :
+    ((input id d v).id,(input id d v).type) = (id,scalarExprType d) := by
+  cases d <;> rfl
+
+section
+variable {K : Type} (decl : K → ScalarDecl) {ks : List K}
+
+/-- Both integer prototypes and heterogeneous scalar prototypes use
+the same position, declaration and initialization in the frame. -/
+def frameBindings : {ks : List K} →
+    ((j : Fin ks.length) → (decl (ks.get j)).Input) → Nat → List Binding
+  | [], _, _ => []
+  | k :: ks, vals, start =>
+    Binding.input (tempId start) (decl k) (vals 0) ::
+      frameBindings (ks := ks) (fun j => vals j.succ) (start+1)
+
+def frameLocals : List K → Nat → List (ident × Ctypes.type)
+  | [], _ => []
+  | k :: rest, start => (tempId start,scalarExprType (decl k)) :: frameLocals rest (start+1)
+
+def frameSize (ks : List K) := ks.foldr (fun k n => Heap.stride (decl k) + n) 0
+
+theorem frame_formals (vals : (j : Fin ks.length) → (decl (ks.get j)).Input) (start : Nat) :
+    formals (frameBindings decl vals start) = frameLocals decl ks start := by
+  induction ks generalizing start with
+  | nil => rfl
+  | cons k ks ih =>
+    exact congr (congrArg List.cons (Binding.input_formal (tempId start) (decl k) (vals 0)))
+      (ih (fun j => vals j.succ) (start+1))
+
+theorem frame_types (ks : List K) (start : Nat) :
+    (frameLocals decl ks start).map Prod.snd = ks.map (fun k => scalarExprType (decl k)) := by
+  induction ks generalizing start with
+  | nil => rfl
+  | cons k ks ih => exact congrArg (List.cons (scalarExprType (decl k))) (ih _)
+
+theorem frame_names (ks : List K) (start : Nat) :
+    ((frameLocals decl ks start).map Prod.fst).Nodup ∧
+    ∀ n, tempId n ∈ (frameLocals decl ks start).map Prod.fst → start ≤ n := by
+  induction ks generalizing start with
+  | nil => exact ⟨.nil,fun _ h => by cases h⟩
+  | cons k ks ih =>
+    obtain ⟨unique,later⟩ := ih (start+1)
+    refine ⟨List.nodup_cons.mpr ⟨fun h => Nat.not_succ_le_self _ (later _ h),unique⟩,?_⟩
+    intro n h
+    rcases List.mem_cons.mp h with eq|mem
+    · exact Nat.le_of_eq (tempId_injective eq).symm
+    exact Nat.le_of_succ_le (later _ mem)
+
+theorem frame_size (g : genv) (ks : List K) (start : Nat) :
+    frameBytes g (frameLocals decl ks start) = frameSize decl ks := by
+  induction ks generalizing start with
+  | nil => rfl
+  | cons k ks ih =>
+    simp only [frameLocals,frameBytes,List.map_cons,List.sum_cons]
+    have tail := ih (start+1)
+    unfold frameBytes at tail
+    rw [tail]
+    change _ + _ = Heap.stride (decl k) + frameSize decl ks
+    rw [(Heap.layout_exact g.genv_cenv (decl k)).1]
+    rfl
+
+theorem frame_member (vals : (j : Fin ks.length) → (decl (ks.get j)).Input)
+    (j : Fin ks.length) (start : Nat) :
+    Binding.input (tempId (start+j.val)) (decl (ks.get j)) (vals j) ∈ frameBindings decl vals start := by
+  induction ks generalizing start with
+  | nil => exact Fin.elim0 j
+  | cons k ks ih =>
+    cases j using Fin.cases with
+    | zero => exact .head _
+    | succ j =>
+      rw [show start + j.succ.val = start + 1 + j.val by simp [Nat.add_assoc,Nat.add_comm 1]]
+      exact .tail _ (ih (fun i => vals i.succ) j _)
+
+end
+
+private theorem input_run {P : genv → env → temp_env → mem → Prop}
+    (id : ident) (t : ScalarDecl) (v : t.Input)
+    (read : ∀ {g e le m}, P g e le m →
+      let b := Binding.input id t v
+      ExactValue g e le m (localPlace b.id b.type) b.datum) :
+    ScalarRunIn P (localPlace id (scalarExprType t)) t (t.observe (t.inputValue v)) := by
+  cases t with
+  | integer k => exact ⟨v.property,fun h => read h⟩
+  | floating fmt =>
+    refine ⟨v,rfl,fun h => ?_⟩
+    have exactBits := read h
+    change ExactValue _ _ _ _ _ (floatValue fmt (BitVec.ofInt fmt.width (v.toNat : Int))) at exactBits
+    erw [BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq] at exactBits
+    exact exactBits
+
+
+/-- Each parameter read uses the value bound at its original position.
+The same premise supplies all reads of that parameter in the expression. -/
+theorem read_input {ds : List ScalarDecl} (args : ScalarDecl.Arguments ds) (j : Fin ds.length) :
+    let d := ds.get j
+    ScalarRunIn (fun g e _ m => ∃ before, Bound g e (frameBindings id args 0) before m)
+      (localPlace (tempId j.val) (scalarExprType d)) d (d.observe (d.inputValue (args j))) := by
+  apply input_run
+  rintro _ _ _ _ ⟨_,bound⟩
+  have member := frame_member id args j 0
+  rw [Nat.zero_add] at member
+  exact bound.read member _
+
 end LeanC.Native.Parameters

@@ -16,7 +16,6 @@ def ExactLocation (ge : genv) (e : env) (le : temp_env) (m : mem) (place : expr)
     (b : block) (ofs : ptrofs) (bf : Ctypes.bitfield) : Prop :=
   ∀ loc offset field, eval_lvalue ge e le m place loc offset field ↔ loc = b ∧ offset = ofs ∧ field = bf
 
-def localPlace (id : ident) (ty : Ctypes.type) := expr.Evar id ty
 def addressOf (place : expr) := expr.Eaddrof place (.Tpointer (typeof place) Ctypes.noattr)
 
 theorem exact_local (ge : genv) (e : env) (le : temp_env) (m : mem)

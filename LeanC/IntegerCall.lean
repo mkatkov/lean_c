@@ -2,6 +2,90 @@ import LeanC.OperationSequence
 import LeanC.ControlConstruction
 import LeanC.CallUsage
 
+namespace LeanC.Clight
+
+/-- Parameter types are the existing declarations in positional order.
+Keep unused members in both the prototype and the live cell bound. -/
+def ScalarDecl.parameters (ds : List ScalarDecl) : CVarScope (ds.map ScalarDecl.type) :=
+  CVarScope.ofScalars id ds
+
+/-- A scalar return with the actual parameter list as its only source of
+inputs. No temporary bindings can be assumed in the caller's frame. -/
+abbrev ScalarDecl.Body {I : Type u} (ds : List ScalarDecl) (d : ScalarDecl)
+    (args : I → ScalarDecl.Arguments ds) (out : I → d.Value) :=
+  CheckedScalarExpr (ScopedDraft (ds.map ScalarDecl.type)) (fun _ => fun _ => none)
+    d out .x86_64 ds args
+
+def CheckedScalarExpr.parameter {I : Type u} {ds : List ScalarDecl}
+    (args : I → ScalarDecl.Arguments ds) (j : Fin ds.length) :
+    ScalarDecl.Body ds (ds.get j) args (fun i => (ds.get j).inputValue (args i j)) :=
+  ⟨.parameter j rfl (by
+    change (ds.map ScalarDecl.type)[j.val]? = some _
+    rw [List.getElem?_map,List.getElem?_eq_getElem j.isLt]
+    rfl),fun _ => .parameter j rfl⟩
+
+namespace CheckedScalarExpr
+variable {I : Type u} {ts : List Type} {env : I → IntegerBindings}
+    {ds : List ScalarDecl} {args : I → ScalarDecl.Arguments ds}
+    {d : ScalarDecl} {out : I → d.Value}
+    (b : CheckedScalarExpr (ScopedDraft ts) env d out .x86_64 ds args)
+
+theorem prepareReturnConstant [Nonempty I] :
+    b.Prepared (CExpr.constantLimits ts).forReturn :=
+  ⟨b.prepareConstant.resources.constantReturn,inferInstance⟩
+
+/-- Source admission for the complete activation, under any resource
+model selected in the parameter context. -/
+theorem return_iff (ctx : ScopedDraft ts) :
+    b.Prepared ctx.forReturn ↔ Nonempty I ∧ CExpr.ResourceProof ctx b.term.expr ∧
+      ctx.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ ∧
+      ctx.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none) ts.length) :=
+  ⟨fun h => ⟨h.domain,(CExpr.ResourceProof.return_iff _ _).mp h.resources⟩,
+    fun h => ⟨(CExpr.ResourceProof.return_iff _ _).mpr h.2,h.1⟩⟩
+
+/-- Exact thresholds for constructing the return, including the work of
+returning and the live slots, even if the expression alone is cheaper. -/
+theorem return_fits_iff (work cells : Nat) :
+    b.Prepared ((ScopedDraft.empty ts).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).forReturn ↔
+      Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ts.length ≤ cells := by
+  constructor
+  · intro ready
+    obtain ⟨_,_,⟨_,full⟩,_⟩ := (b.return_iff _).mp ready
+    have ⟨time,space⟩ := full 0
+    change exprMemFn b.term.expr 0 + ts.length ≤ cells at space
+    rw [(b.term.scalarCost 0).2.1,Nat.zero_add] at space
+    exact ⟨ready.domain,time,space⟩
+  · rintro ⟨domain,time,space⟩
+    refine ⟨.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨⟨trivial,?_⟩,trivial,?_⟩),domain⟩
+    · intro n
+      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1]
+      exact ⟨Nat.le_of_succ_le time,Nat.zero_le _⟩
+    · intro n
+      change exprTimeFn b.term.expr n + 1 ≤ work ∧ exprMemFn b.term.expr n + ts.length ≤ cells
+      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1,Nat.zero_add]
+      exact ⟨time,space⟩
+
+theorem return_costs (n : Nat) :
+    CFunc.returnWork b.term.expr n = exprTimeFn b.term.expr 0 + 1 ∧
+    CFunc.returnCells b.term.expr n = ts.length ∧
+    ∀ t m, (∃ x y, b.term.expr.usage n x y ∧ t = x + 1 ∧ m = y + ts.length) ↔
+      t = exprTimeFn b.term.expr 0 + 1 ∧ m = ts.length := by
+  refine ⟨congrArg Nat.succ (b.term.scalarCost n).1,?_,?_⟩
+  · change exprMemFn b.term.expr n + ts.length = _
+    rw [(b.term.scalarCost n).2.1,Nat.zero_add]
+  intro t m
+  simp only [(b.term.scalarCost n).2.2]
+  constructor
+  · rintro ⟨_,_,⟨rfl,rfl⟩,rfl,rfl⟩
+    exact ⟨rfl,Nat.zero_add _⟩
+  rintro ⟨rfl,rfl⟩
+  exact ⟨_,_,⟨rfl,rfl⟩,rfl,(Nat.zero_add _).symm⟩
+
+end CheckedScalarExpr
+end LeanC.Clight
+
 namespace LeanC.Native.IntegerCall
 open LeanC.Clight LeanC.Clight.IntegerModel
 
@@ -88,7 +172,7 @@ theorem scalar_admitted (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limi
 for any fixed parameter list. Neither witness needs a target program. -/
 theorem prepareScalarConstant [Nonempty I] (b : ScalarBodyFor ks d vs out) :
     b.Prepared (CExpr.constantLimits (parameterTypes ks)).forReturn :=
-  ⟨b.prepareConstant.resources.constantReturn,inferInstance⟩
+  b.prepareReturnConstant
 
 /-- Exact thresholds for constructing the return, including the work of
 returning and the live slots, even if the expression alone is cheaper. -/
@@ -96,40 +180,15 @@ theorem scalar_fits_iff (b : ScalarBodyFor ks d vs out) (work cells : Nat) :
     b.Prepared ((ScopedDraft.empty (parameterTypes ks)).requiring
       (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).forReturn ↔
       Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ks.length ≤ cells := by
-  constructor
-  · intro ready
-    obtain ⟨_,_,_,⟨_,full⟩,_⟩ := scalar_admitted b ready
-    have ⟨time,space⟩ := full 0
-    change exprMemFn b.term.expr 0 + (parameterTypes ks).length ≤ cells at space
-    rw [(b.term.scalarCost 0).2.1,Nat.zero_add,List.length_map] at space
-    exact ⟨ready.domain,time,space⟩
-  · rintro ⟨domain,time,space⟩
-    refine ⟨.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨⟨trivial,?_⟩,trivial,?_⟩),domain⟩
-    · intro n
-      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
-      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1]
-      exact ⟨Nat.le_of_succ_le time,Nat.zero_le _⟩
-    · intro n
-      change exprTimeFn b.term.expr n + 1 ≤ work ∧ exprMemFn b.term.expr n + (parameterTypes ks).length ≤ cells
-      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1,Nat.zero_add,List.length_map]
-      exact ⟨time,space⟩
+  rw [← show (parameterTypes ks).length = ks.length from List.length_map _]
+  exact b.return_fits_iff work cells
 
 theorem scalar_costs (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) (n : Nat) :
     let f := scalarDefinition b ready
     f.declaredTime n = exprTimeFn b.term.expr 0 + 1 ∧ f.declaredMem n = ks.length ∧
       ∀ t m, f.usage n t m ↔ t = exprTimeFn b.term.expr 0 + 1 ∧ m = ks.length := by
-  intro f
-  refine ⟨congrArg Nat.succ (b.term.scalarCost n).1,?_,?_⟩
-  · change exprMemFn b.term.expr n + (parameterTypes ks).length = _
-    rw [(b.term.scalarCost n).2.1,Nat.zero_add,List.length_map]
-  intro t m
-  change (∃ x y, b.term.expr.usage n x y ∧ t = x + 1 ∧ m = y + (parameterTypes ks).length) ↔ _
-  simp only [(b.term.scalarCost n).2.2,parameterTypes,List.length_map]
-  constructor
-  · rintro ⟨_,_,⟨rfl,rfl⟩,rfl,rfl⟩
-    exact ⟨rfl,Nat.zero_add _⟩
-  rintro ⟨rfl,rfl⟩
-  exact ⟨_,_,⟨rfl,rfl⟩,rfl,(Nat.zero_add _).symm⟩
+  rw [← show (parameterTypes ks).length = ks.length from List.length_map _]
+  exact b.return_costs n
 
 def definition (b : BodyFor ks r vs y)
     (ready : b.scalar.Prepared limits.forReturn) :=

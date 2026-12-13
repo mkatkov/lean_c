@@ -53,9 +53,14 @@ theorem ScalarRunIn.floatBinary {fmt P l r x y} (op : BinaryFloat fmt d)
     rw [lt,rt]
     exact float_division _ _ _ _ _
 
+open CompCert4Lean.Common.AST (ident)
+
+def localPlace (id : ident) (ty : Ctypes.type) := expr.Evar id ty
+
 /-- The slot convention is the only difference between scalar computations
 over caller temporaries and computations over parameters in a function frame. -/
-def lowerScalarExprWith (slot : Nat → IntKind → expr) : {d : ScalarDecl} → ScalarTerm Γ d → expr
+def lowerScalarExprWith {ds} (slot : Nat → IntKind → expr) : {d : ScalarDecl} → ScalarTerm Γ ds d → expr
+  | d, .parameter j _ _ => localPlace (tempId j.val) (scalarExprType d)
   | _, .integer a => lowerIntegerWith slot a.tree
   | _, .floating a => lowerFloatWith slot a
   | .floating fmt, .floatDivide l r =>
@@ -70,34 +75,40 @@ def lowerScalarExprWith (slot : Nat → IntKind → expr) : {d : ScalarDecl} →
   | _, .floatCast fmt a | _, .fromInteger fmt a => floatCastCode fmt (lowerScalarExprWith slot a)
 
 theorem lower_binary_float (slot : Nat → IntKind → expr) {fmt} (op : BinaryFloat fmt d)
-    (l r : ScalarTerm Γ (.floating fmt)) :
+    (l r : ScalarTerm Γ [] (.floating fmt)) :
     lowerScalarExprWith slot (op.term l r) =
       floatBinaryCode op (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) := by
   cases op <;> rfl
 
-def lowerScalarExpr (a : ScalarTerm Γ d) :=
+def lowerScalarExpr (a : ScalarTerm Γ [] d) :=
   lowerScalarExprWith (fun i k => .Etempvar (tempId i) (intType k)) a
 
-theorem lowerScalarExprWith_type {slot : Nat → IntKind → expr}
-    (typed : ∀ i k, typeof (slot i k) = intType k) (a : ScalarTerm Γ d) :
+theorem lowerScalarExprWith_type {ds} {slot : Nat → IntKind → expr}
+    (typed : ∀ i k, typeof (slot i k) = intType k) (a : ScalarTerm Γ ds d) :
     typeof (lowerScalarExprWith slot a) = scalarExprType d := by
   cases a with
   | integer a => rw [lowerScalarExprWith, lowerIntegerWith_type typed, a.tree_kind]; rfl
   | floating a => exact lowerFloatWith_type slot a
   | _ => rfl
 
-theorem lowerScalarExpr_type (a : ScalarTerm Γ d) : typeof (lowerScalarExpr a) = scalarExprType d :=
+theorem lowerScalarExpr_type (a : ScalarTerm Γ [] d) : typeof (lowerScalarExpr a) = scalarExprType d :=
   lowerScalarExprWith_type (fun _ _ => rfl) a
 
 /-- The entry condition can describe temporaries, parameters, or any other
 implementation that supplies the same declared slot values in every state. -/
-theorem scalar_expr_exact_with {lookup : IntegerBindings} {a : ScalarTerm Γ d} {v : ScalarObservation}
+theorem scalar_expr_exact_in {lookup : IntegerBindings} {ds} {args : ScalarDecl.Arguments ds}
+    {a : ScalarTerm Γ ds d} {v : ScalarObservation}
     {P : genv → env → temp_env → mem → Prop} {slot : Nat → IntKind → expr}
     (typed : ∀ i k, typeof (slot i k) = intType k)
     (matching : ∀ {ge e le m}, P ge e le m → ∀ i k x, lookup i = some (k,x) →
       ExactValue ge e le m (slot i k) (intValue k x))
-    (run : a.Evaluates .x86_64 lookup v) : ScalarRunIn P (lowerScalarExprWith slot a) d v := by
+    (read : ∀ j : Fin ds.length, ScalarRunIn P (localPlace (tempId j.val) (scalarExprType (ds.get j)))
+      (ds.get j) ((ds.get j).observe ((ds.get j).inputValue (args j))))
+    (run : a.EvaluatesIn .x86_64 lookup args v) : ScalarRunIn P (lowerScalarExprWith slot a) d v := by
   induction run with
+  | @parameter d j kind _ obs eq =>
+    subst d obs
+    exact read j
   | integer h => exact ScalarRunIn.integer typed matching h
   | floating h => exact float_exact_with typed matching h
   | floatRing op _ _ il ir =>
@@ -113,7 +124,15 @@ theorem scalar_expr_exact_with {lookup : IntegerBindings} {a : ScalarTerm Γ d} 
   | floatCast fmt _ ih => exact ScalarRunIn.castFloat fmt (lowerScalarExprWith_type typed _) ih
   | fromFloat k _ defined ih => exact ScalarRunIn.toInteger k (lowerScalarExprWith_type typed _) ih defined
 
-theorem scalar_expr_exact {lookup : IntegerBindings} {a : ScalarTerm Γ d} {v : ScalarObservation}
+theorem scalar_expr_exact_with {lookup : IntegerBindings} {a : ScalarTerm Γ [] d} {v : ScalarObservation}
+    {P : genv → env → temp_env → mem → Prop} {slot : Nat → IntKind → expr}
+    (typed : ∀ i k, typeof (slot i k) = intType k)
+    (matching : ∀ {ge e le m}, P ge e le m → ∀ i k x, lookup i = some (k,x) →
+      ExactValue ge e le m (slot i k) (intValue k x))
+    (run : a.Evaluates .x86_64 lookup v) : ScalarRunIn P (lowerScalarExprWith slot a) d v :=
+  scalar_expr_exact_in typed matching (fun j => Fin.elim0 j) run
+
+theorem scalar_expr_exact {lookup : IntegerBindings} {a : ScalarTerm Γ [] d} {v : ScalarObservation}
     (run : a.Evaluates .x86_64 lookup v) : ScalarRun lookup (lowerScalarExpr a) d v :=
   scalar_expr_exact_with (fun _ _ => rfl)
     (fun init i k x found => temp_exact _ (init i k x found)) run
@@ -139,7 +158,7 @@ theorem ScalarRunIn.observed {P code obs} (h : ScalarRunIn P code d obs) :
 
 /-- A concrete frame gives existence and uniqueness of the actual Clight
 result. The matching condition is witnessed here, even for an empty scope. -/
-theorem scalar_expr_at {lookup : IntegerBindings} {a : ScalarTerm Γ d} {obs}
+theorem scalar_expr_at {lookup : IntegerBindings} {a : ScalarTerm Γ [] d} {obs}
     {slot : Nat → IntKind → expr} {ge e le m}
     (run : a.Evaluates .x86_64 lookup obs)
     (typed : ∀ i k, typeof (slot i k) = intType k)
@@ -161,7 +180,7 @@ variable {Input : Type v} {bindings : Input → IntegerBindings} {value : Input 
 typed term. The declared domain and generated code are fixed across inputs. -/
 structure ScalarExprCorrect (d : ScalarDecl) (source : CExpr Γ d.type)
     (bindings : Input → IntegerBindings) (value : Input → d.Value) (code : expr) : Prop where
-  source_term : ∃ a : ScalarTerm Γ d, a.expr = source ∧ lowerScalarExpr a = code ∧
+  source_term : ∃ a : ScalarTerm Γ [] d, a.expr = source ∧ lowerScalarExpr a = code ∧
     ∀ i, a.Evaluates .x86_64 (bindings i) (d.observe (value i))
   type_correct : typeof code = scalarExprType d
   evaluate : ∀ i, ScalarRun (bindings i) code d (d.observe (value i))
@@ -243,12 +262,13 @@ theorem integer_slots_congr {j : IntegerDecl} (a : IntegerTerm Γ j)
   | compare _ _ _ _ _ l r | shift _ _ _ _ _ _ l r =>
     simp only [IntegerTerm.tree,lowerIntegerWith,l,r]
 
-theorem scalar_slots_congr (a : ScalarTerm Γ d)
+theorem scalar_slots_congr {ds} (a : ScalarTerm Γ ds d)
     {left right : Nat → IntKind → expr}
     (same : ∀ (k : IntegerDecl) (ref : CVarRef Γ k.type),
       left ref.toNat k.kind = right ref.toNat k.kind) :
     lowerScalarExprWith left a = lowerScalarExprWith right a := by
   induction a with
+  | parameter => rfl
   | integer t => exact integer_slots_congr t same
   | floating t =>
     cases t with
@@ -259,7 +279,7 @@ theorem scalar_slots_congr (a : ScalarTerm Γ d)
   | floatRing _ _ _ l r | floatDivide _ _ l r | floatCompare _ _ _ l r =>
     simp only [lowerScalarExprWith,l,r]
 
-theorem closed_scalar_slots (a : ScalarTerm DraftCtx d) (slot : Nat → IntKind → expr) :
+theorem closed_scalar_slots (a : ScalarTerm DraftCtx [] d) (slot : Nat → IntKind → expr) :
     lowerScalarExprWith slot a = lowerScalarExpr a :=
   scalar_slots_congr a fun _ ref => ref.no_empty.elim
 

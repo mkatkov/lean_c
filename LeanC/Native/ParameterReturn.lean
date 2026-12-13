@@ -1,4 +1,5 @@
 import LeanC.Native.Parameters
+import LeanC.Native.ScalarStorage
 import LeanC.Native.CallResources
 
 namespace LeanC.Native.Parameters
@@ -136,5 +137,52 @@ theorem Frame.returns {scope : List Type} {ctx : ScopedDraft scope} {extras : Ru
   apply Total.weaken (include_history (ctx := ctx) (extras := extras) (frameHistory bytes)
     run (fun _ _ h => h.2))
   exact fun _ _ h => ⟨h.1.1,h.2⟩
+
+
+theorem scalar_signature {K : Type} (decl : K → ScalarDecl) (ks : List K)
+    (d : ScalarDecl) (code : expr) :
+    type_of_fundef (.Internal (returnExpr (frameLocals decl ks 0) (scalarExprType d) code)) =
+      .Tfunction (ks.map fun k => scalarExprType (decl k)) (scalarExprType d) cc_default := by
+  change Ctypes.type.Tfunction ((frameLocals decl ks 0).map Prod.snd) _ _ = _
+  rw [frame_types]
+  rfl
+
+theorem return_cast {d : ScalarDecl} {x : d.Value} {v : val} {code : expr}
+    (ty : typeof code = scalarExprType d) (rep : ScalarResult d (d.observe x) v) (m : mem) :
+    Cop.sem_cast v (typeof code) (scalarExprType d) m = some v := by
+  rw [ty,scalar_stored (x := x) rep]
+  have h := scalar_cast d (d.stored_range x) m
+  rw [scalar_unqualified] at h
+  exact h
+
+/-- The frame reads are proved once from the formal arguments. Run the
+actual Clight entry and return in the memory left by the caller. -/
+theorem scalar_frame {K : Type} (decl : K → ScalarDecl) {ks : List K}
+    (vals : (j : Fin ks.length) → (decl (ks.get j)).Input)
+    {scope : List Type} {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
+    [Supports (frameHistory (frameSize decl ks)) extras ctx.store]
+    {d : ScalarDecl} {code : expr} {x : d.Value}
+    (typed : typeof code = scalarExprType d)
+    (run : ScalarRunIn (fun g e _ m => ∃ before, Bound g e (frameBindings decl vals 0) before m)
+      code d (d.observe x))
+    (size : Nat) (xi : ExternalCalls) (g : genv) (m : mem) :
+    ∃ v after, ScalarResult d (d.observe x) v ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      ∀ post : ReturnPost, post E0 v after →
+      Returns (required extras) (withExtras (costsFor (frameSize decl ks)) ctx.store) size xi g
+        (.Internal (returnExpr (frameLocals decl ks 0) (scalarExprType d) code)) (actuals (frameBindings decl vals 0)) m post := by
+  have distinct : ((frameBindings decl vals 0).map Binding.id).Nodup := by
+    rw [← names,frame_formals]
+    exact (frame_names _ _ _).1
+  obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m distinct
+  obtain ⟨v,rep,read⟩ := run.observed
+  have amount : frameBytes g (formals (frameBindings decl vals 0)) = frameSize decl ks := by
+    rw [frame_formals,frame_size]
+  refine ⟨v,after,rep,frame.preserves,fun post finish => ?_⟩
+  have ret := frame.returns (ctx := ctx) (extras := extras) (ty := scalarExprType d)
+    (out := v) (post := post) amount (read ⟨_,frame.bound⟩) (return_cast typed rep _) finish size xi
+  unfold returning at ret
+  rw [frame_formals] at ret
+  exact ret
 
 end LeanC.Native.Parameters

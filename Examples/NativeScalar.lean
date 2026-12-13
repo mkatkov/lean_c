@@ -105,6 +105,36 @@ theorem mixed_call (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.External
     (v := floatValue .binary64 (expected n)) ⟨expected n,rfl,observe_float.mpr rfl⟩
   exact ⟨⟨_,_,done,held.trans (congrArg some bits.symm),other,kept⟩,silent,cost⟩
 
+namespace MixedFrame
+
+def delivered := deliverParameters body ready
+
+theorem signature :
+    delivered.val.fn_params =
+      [(tempId 0,floatType .binary32),(tempId 1,intType .u8),
+       (tempId 2,floatType .binary64),(tempId 3,intType .u16)] ∧
+    delivered.val.fn_return = intType .s32 ∧ frameSize id decls = 15 :=
+  ⟨rfl,rfl,rfl⟩
+
+theorem delivery_iff (work cells : Nat) :
+    (∃ (h : body.Prepared (limits work cells).forReturn) (fn : function),
+      ParameterImplementation body h fn ∧ ∀ other, ParameterImplementation body h other → other = fn) ↔
+      11 ≤ work ∧ 4 ≤ cells :=
+  (parameter_delivery_iff body _).trans (admission work cells)
+
+/-- The library supplies the frame, expression and return proof for all
+tuples, including NaN inputs and every value of the unused parameter. -/
+theorem executes (i : Inputs) (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
+    (g : genv) (m : mem) (size : Nat) :
+    Returns standard (costsFor 15) size xi g (.Internal delivered.val)
+      (actuals (frameBindings id i 0)) m
+      (fun tr v after => tr = E0 ∧ ScalarResult (.integer (.fixed .s32)) (.integerResult (result i)) v ∧
+        v = intValue .s32 (convertInt .s32 (result i)) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) :=
+  delivered.property.returns i xi g m size
+
+end MixedFrame
+
 namespace Registry
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Common.Smallstep (starN)

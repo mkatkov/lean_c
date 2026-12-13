@@ -29,20 +29,15 @@ variable {ks : List IntKind} {vs : I → ParamValues ks} {limits : ScopedDraft (
 
 /-- Parameter position, type and value stay together when building the
 frame. The same positions index the checked body and its Clight variables. -/
-def bindingsFor : {ks : List IntKind} → ParamValues ks → Nat → List Binding
-  | [], _, _ => []
-  | k :: ks, vals, start =>
-    let head := vals ⟨0,by simp⟩
-    ⟨tempId start,.integer (.fixed k),head.val,head.property⟩ ::
-      bindingsFor (ks := ks) (fun i => vals i.succ) (start+1)
+private def fixedDecl (k : IntKind) := ScalarDecl.integer (.fixed k)
 
-def localsFor : List IntKind → Nat → List (ident × Ctypes.type)
-  | [], _ => []
-  | k :: rest, start => (tempId start, intType k) :: localsFor rest (start+1)
+def bindingsFor {ks : List IntKind} (vs : ParamValues ks) := frameBindings fixedDecl (ks := ks) vs
 
-def bytes (k : IntKind) := Heap.stride (.integer (.fixed k))
+def localsFor := frameLocals fixedDecl
 
-def parameterBytes (ks : List IntKind) := ks.foldr (fun k n => bytes k + n) 0
+def bytes (k : IntKind) := Heap.stride (fixedDecl k)
+
+abbrev parameterBytes := frameSize fixedDecl
 
 /-- Sequencing closed frames reuses the maximum of their peaks. -/
 theorem released (t u a b : Nat) :
@@ -63,49 +58,23 @@ theorem invokeBounds (k : IntKind) : invocationCost standard oneStepCosts (costs
 
 theorem formal_types (vals : ParamValues ks) (start : Nat) :
     formals (bindingsFor vals start) = localsFor ks start := by
-  induction ks generalizing start with
-  | nil => rfl
-  | cons k ks ih =>
-    exact congrArg (List.cons (tempId start,intType k))
-      (ih (fun i => vals i.succ) (start+1))
+  exact frame_formals fixedDecl (ks := ks) vals start
 
 theorem local_types (ks : List IntKind) (start : Nat) :
-    (localsFor ks start).map Prod.snd = ks.map intType := by
-  induction ks generalizing start with
-  | nil => rfl
-  | cons k ks ih => exact congrArg (List.cons (intType k)) (ih _)
-
-private theorem local_names (ks : List IntKind) (start : Nat) :
-    ((localsFor ks start).map Prod.fst).Nodup ∧
-    ∀ n, tempId n ∈ (localsFor ks start).map Prod.fst → start ≤ n := by
-  induction ks generalizing start with
-  | nil => exact ⟨.nil,fun _ h => by cases h⟩
-  | cons k ks ih =>
-    obtain ⟨unique,later⟩ := ih (start+1)
-    refine ⟨List.nodup_cons.mpr ⟨fun h => Nat.not_succ_le_self _ (later _ h),unique⟩,?_⟩
-    intro n h
-    rcases List.mem_cons.mp h with eq|mem
-    · exact Nat.le_of_eq (tempId_injective eq).symm
-    exact Nat.le_of_succ_le (later _ mem)
+    (localsFor ks start).map Prod.snd = ks.map intType :=
+  frame_types fixedDecl ks start
 
 theorem local_bytes (g : genv) (ks : List IntKind) (start : Nat) :
-    frameBytes g (localsFor ks start) = parameterBytes ks := by
-  induction ks generalizing start with
-  | nil => rfl
-  | cons k ks ih =>
-    simp only [localsFor,frameBytes,List.map_cons,List.sum_cons]
-    have tail := ih (start+1)
-    unfold frameBytes at tail
-    rw [tail]
-    cases k <;> rfl
+    frameBytes g (localsFor ks start) = parameterBytes ks :=
+  frame_size fixedDecl g ks start
 
 def slot (j : Nat) (t : IntKind) := localPlace (tempId j) (intType t)
 
-private theorem local_read {g : genv} {e : env} {m next : mem}
+private theorem local_read {g : genv} {e : env} {le : temp_env} {m next : mem}
     {start j : Nat} {t : IntKind} {z : Int} {vals : ParamValues ks} {ps : List Binding}
     (bound : Bound g e ps m next) (inside : ∀ b ∈ bindingsFor vals start, b ∈ ps)
     (found : lookup vals start j = some (t,z)) :
-    ExactValue g e (create_undef_temps []) next (slot j t) (intValue t z) := by
+    ExactValue g e le next (slot j t) (intValue t z) := by
   induction ks generalizing start with
   | nil => cases found
   | cons k ks ih =>
@@ -122,23 +91,21 @@ variable {d : ScalarDecl} {out : I → d.Value}
 
 /-- All scalar bodies use the same function layout. The only change from
 the caller's expression compiler is how it reads a declared parameter. -/
-private def returningScalar (ks : List IntKind) (d : ScalarDecl) (code : expr) : function :=
-  Parameters.returnExpr (localsFor ks 0) (scalarExprType d) code
+private def returningScalar {K : Type} (decl : K → ScalarDecl) (ks : List K) (d : ScalarDecl) (code : expr) :=
+  Parameters.returnExpr (frameLocals decl ks 0) (scalarExprType d) code
 
-/-- The same return builder is used when reading a stored prototype.
-The registry proves that its recovered kinds are the original ones. -/
-private def scalarCode {Γ : Type w} [CContext Γ] (ks : List IntKind) (term : ScalarTerm Γ d) :=
-  returningScalar ks d (lowerScalarExprWith slot term)
+/-- Both delivered parameter interfaces and the stored prototype use this builder. -/
+private def scalarCode {Γ : Type w} [CContext Γ] {K : Type} {ds : List ScalarDecl}
+    (decl : K → ScalarDecl) (ks : List K) (term : ScalarTerm Γ ds d) :=
+  returningScalar decl ks d (lowerScalarExprWith slot term)
 
 private def scalarFunction (b : ScalarBodyFor ks d vs out) :=
-  scalarCode ks b.term
+  scalarCode fixedDecl ks b.term
 
 private theorem scalarSignature (b : ScalarBodyFor ks d vs out) :
     type_of_fundef (.Internal (scalarFunction b)) =
       .Tfunction (ks.map intType) (scalarExprType d) cc_default := by
-  change Ctypes.type.Tfunction ((localsFor ks 0).map Prod.snd) _ _ = _
-  rw [local_types]
-  rfl
+  exact scalar_signature fixedDecl ks d _
 
 /-- The same result and return conversion hold in an arbitrary parameter
 frame, including the empty frame used by a registered nullary function. -/
@@ -149,11 +116,7 @@ theorem scalarReturnAt {g e le m} (b : ScalarBodyFor ks d vs out) (i : I)
       ExactValue g e le m (lowerScalarExprWith slot b.term) v ∧
       Cop.sem_cast v (typeof (lowerScalarExprWith slot b.term)) (scalarExprType d) m = some v := by
   obtain ⟨v,rep,eval⟩ := scalar_expr_at (slot := slot) (b.evaluates i) (by intros; rfl) read
-  refine ⟨v,rep,eval,?_⟩
-  rw [lowerScalarExprWith_type (by intros; rfl),scalar_stored (x := out i) rep]
-  have h := scalar_cast d (d.stored_range (out i)) m
-  rw [scalar_unqualified] at h
-  exact h
+  exact ⟨v,rep,eval,return_cast (lowerScalarExprWith_type (by intros; rfl) _) rep m⟩
 
 /-- Entry binds the converted arguments. Exit returns the exact scalar
 observation and releases the entire frame, preserving old blocks. -/
@@ -164,21 +127,12 @@ private theorem scalarFrame [Supports (frameHistory (parameterBytes ks)) extras 
       ∀ post : ReturnPost, post E0 v after →
       Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
         (.Internal (scalarFunction b)) (actuals (bindingsFor (vs i) 0)) m post := by
-  let ps := bindingsFor (vs i) 0
-  have distinct : (ps.map Binding.id).Nodup := by
-    rw [← names,formal_types]
-    exact (local_names _ _).1
-  obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m distinct
-  obtain ⟨v,rep,read,cast⟩ := scalarReturnAt b i
-    (fun _ _ _ found => local_read frame.bound (fun _ h => h) found)
-  have amount : frameBytes g (formals ps) = parameterBytes ks := by
-    rw [formal_types,local_bytes]
-  refine ⟨v,after,rep,frame.preserves,fun post finish => ?_⟩
-  have ret := frame.returns (ctx := ctx) (extras := extras) (ty := scalarExprType d)
-    (out := v) (post := post) amount read cast finish (size i) xi
-  unfold returning at ret
-  rw [formal_types] at ret
-  exact ret
+  refine scalar_frame (ctx := ctx) (extras := extras) fixedDecl (ks := ks) (vs i)
+    (code := lowerScalarExprWith slot b.term) (x := out i)
+    (lowerScalarExprWith_type (by intros; rfl) _) ?_ (size i) xi g m
+  refine scalar_expr_exact_with (by intros; rfl) ?_ (b.evaluates i)
+  rintro _ _ _ _ ⟨_,bound⟩ _ _ _ found
+  exact local_read bound (vals := vs i) (fun _ h => h) found
 
 private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
     (b : ScalarBodyFor ks d vs out) (i : I) (xi : ExternalCalls) (g : genv) (m : mem)
@@ -191,7 +145,7 @@ private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extra
   exact execute post (finish v after rep kept)
 
 def functionFor (b : BodyFor ks r vs y) : function :=
-  returningScalar ks (.integer (.fixed r)) (lowerIntegerWith slot b.term.tree)
+  returningScalar fixedDecl ks (.integer (.fixed r)) (lowerIntegerWith slot b.term.tree)
 
 theorem signature (b : BodyFor ks r vs y) :
     type_of_fundef (.Internal (functionFor b)) = .Tfunction (ks.map intType) (intType r) cc_default :=
@@ -204,7 +158,7 @@ theorem returnsFor [Supports (frameHistory (parameterBytes ks)) extras ctx.store
       post E0 (intValue r (y i)) after) :
     Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
       (.Internal (functionFor b)) (actuals (bindingsFor (vs i) 0)) m post := by
-  apply scalarReturns (ctx := ctx) size extras b.scalar i xi g m post
+  apply scalarReturns (ctx := ctx) (d := .integer (.fixed r)) (out := y) size extras b.scalar i xi g m post
   intro v after rep kept
   rw [rep.2.1]
   exact finish after kept
@@ -282,7 +236,7 @@ def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (original : as.source (d := .integer (.fixed r)) (definition b ready) callee rfl = source := by rfl)
     (agree : as.types = ks.map intType := by rfl) :=
-  frameCall size extras b.scalar ready out (fun j => (b.evaluates j).range)
+  frameCall (d := .integer (.fixed r)) (result := out) size extras b.scalar ready out (fun j => (b.evaluates j).range)
     (fun _ _ h => h.2.1) callee resources accounted as allowed id dst linked tick original agree
 
 def symbols (key : Nat) (id : ident) (other : Nat) :=
@@ -588,6 +542,83 @@ theorem initialized (body : BodyFor ks r vs y) (id : ident) (layouts : program) 
     ∃ m, Genv.init_mem (Static.image (linked body id layouts)) = some m :=
   function_initialized _ _ _
 
+section
+variable {ds : List ScalarDecl} {args : I → ScalarDecl.Arguments ds}
+    {budget : ScopedDraft (ds.map ScalarDecl.type)}
+
+/-- An admitted mixed prototype determines one function. The same
+function executes for every admitted parameter tuple and caller memory.
+A resource model for frame histories may add its own target claims. -/
+structure ParameterImplementation (b : ScalarDecl.Body ds d args out)
+    (_ready : b.Prepared budget.forReturn) (fn : function) : Prop where
+  code : fn = returnExpr (frameLocals id ds 0) (scalarExprType d) (lowerScalarExprWith slot b.term)
+  signature : type_of_fundef (.Internal fn) =
+    .Tfunction (ds.map scalarExprType) (scalarExprType d) cc_default
+  installed : ∀ sym layouts, let image := functionImage fn sym layouts
+    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
+    Resolves (globalenv image) empty_env sym (.Internal fn) (ds.map scalarExprType) (scalarExprType d)
+  runs : ∀ {caller : List Type} {ctx : ScopedDraft caller} (extras : Rules ctx.rs)
+      [Supports (frameHistory (frameSize id ds)) extras ctx.store] (i : I) (xi : ExternalCalls)
+      (g : genv) (m : mem) (n : Nat),
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      v = scalarDatum d.kind (d.stored (out i)) ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      Returns (required extras) (withExtras (costsFor (frameSize id ds)) ctx.store) n xi g
+        (.Internal fn) (actuals (frameBindings id (args i) 0)) m
+        (fun tr w last => tr = E0 ∧ w = v ∧ last = after)
+
+/-- Delivery needs only the LeanC admission proof. Both the old integer
+lookup and the direct scalar parameters use the same expression compiler,
+frame construction and Clight execution theorem. -/
+def deliverParameters (b : ScalarDecl.Body ds d args out) (ready : b.Prepared budget.forReturn) :
+    { fn : function // ParameterImplementation b ready fn } := by
+  let code := lowerScalarExprWith slot b.term
+  have sig := scalar_signature id ds d code
+  refine ⟨scalarCode id ds b.term,rfl,sig,
+    fun sym layouts => ⟨function_initialized _ _ _,function_resolves sig layouts (PTree.gempty _ _)⟩,?_⟩
+  intro caller ctx extras support i xi g m n
+  have evaluated := scalar_expr_exact_in (slot := slot)
+    (fun _ _ => rfl) (fun _ _ _ _ bad => by contradiction) (read_input (args i)) (b.evaluates i)
+  obtain ⟨v,after,rep,kept,run⟩ :=
+    scalar_frame (ctx := ctx) (extras := extras) id (ks := ds) (args i) (x := out i)
+      (lowerScalarExprWith_type (fun _ _ => rfl) b.term) evaluated n xi g m
+  exact ⟨v,after,rep,scalar_stored (x := out i) rep,kept,run _ ⟨rfl,rfl,rfl⟩⟩
+
+/-- Instantiate the general execution proof with the standard target
+model. The returned datum is fixed by the declared source observation. -/
+theorem ParameterImplementation.returns {b : ScalarDecl.Body ds d args out}
+    {ready : b.Prepared budget.forReturn} {fn : function} (checked : ParameterImplementation b ready fn)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) (n : Nat) :
+    Returns standard (costsFor (frameSize id ds)) n xi g (.Internal fn) (actuals (frameBindings id (args i) 0)) m
+      (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+        v = scalarDatum d.kind (d.stored (out i)) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
+  obtain ⟨v,after,rep,bits,kept,run⟩ := checked.runs (ctx := ScopedDraft.empty []) .nil i xi g m n
+  intro k hk
+  apply Total.weaken (run k hk)
+  rintro xs last ⟨⟨w,lastMem,done,quiet,rfl,rfl⟩,bound⟩
+  exact ⟨⟨w,lastMem,done,quiet,rep,bits,kept⟩,bound⟩
+
+theorem parameter_delivery_iff (b : ScalarDecl.Body ds d args out)
+    (ctx : ScopedDraft (ds.map ScalarDecl.type)) :
+    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
+      ∀ other, ParameterImplementation b h other → other = fn) ↔ b.Prepared ctx.forReturn := by
+  refine ⟨fun ⟨h,_⟩ => h,fun h => ?_⟩
+  let delivered := deliverParameters b h
+  exact ⟨h,delivered.val,delivered.property,fun _ k => k.code.trans delivered.property.code.symm⟩
+
+theorem parameter_limits (b : ScalarDecl.Body ds d args out) (work cells : Nat) :
+    let ctx := (ScopedDraft.empty (ds.map ScalarDecl.type)).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+    (∃ (h : b.Prepared ctx.forReturn) (fn : function), ParameterImplementation b h fn ∧
+      ∀ other, ParameterImplementation b h other → other = fn) ↔
+        Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ds.length ≤ cells := by
+  intro ctx
+  rw [parameter_delivery_iff]
+  simpa only [List.length_map] using b.return_fits_iff work cells
+
+end
+
 /-- Delivery fixes the exact return expression, activation costs, signature
 and initialization. Execution applies in every environment and memory,
 including the memory left by the last argument of a call. -/
@@ -644,12 +675,12 @@ The proof of the exact source definition rules out a missing witness
 or a body whose bindings do not describe those parameters. -/
 private def storedCode : CFunc → Option function
   | @CFunc.withBody _ _ _ ps _ _ (.scalar (a := a) _) =>
-    (declaredKinds ps).map (fun kinds => scalarCode kinds a.term)
+    (declaredKinds ps).map (fun kinds => scalarCode fixedDecl kinds a.term)
   | _ => none
 
 private theorem storedCode_eq (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
     storedCode (scalarDefinition b ready) = some (deliverScalar b ready).val := by
-  change (declaredKinds (parameters ks)).map (fun kinds => scalarCode kinds b.term) = _
+  change (declaredKinds (parameters ks)).map (fun kinds => scalarCode fixedDecl kinds b.term) = _
   rw [declared_parameters]
   rfl
 

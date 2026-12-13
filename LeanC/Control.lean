@@ -14,7 +14,7 @@ a lowering, even when one is undefined on the current input. -/
 inductive Control : {sz : CIntSize} → {sg : Bool} → CExpr Γ (CIntType sz sg) → Type (u+1) where
   | leaf {a : CExpr Γ CInt32Type} (member : I32.Admitted a) : Control a
   | integer {kind : IntKind} (a : IntegerTerm Γ (.fixed kind)) : Control a.expr
-  | scalar {kind : IntKind} (a : ScalarTerm Γ (.integer (.fixed kind))) : Control a.expr
+  | scalar {kind : IntKind} (a : ScalarTerm Γ [] (.integer (.fixed kind))) : Control a.expr
   | cast (dst : IntKind) {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) :
       Control (.cast a (.integer dst.size dst.signed))
   | tern {gs gb sz sg} {g : CExpr Γ (CIntType gs gb)} {l r : CExpr Γ (CIntType sz sg)}
@@ -54,7 +54,7 @@ inductive EvalIn (b : IntegerBindings) :
       EvalIn b (.leaf h : Control a) x 0
   | integer {kind : IntKind} {a : IntegerTerm Γ (.fixed kind)} {x} (run : a.Evaluates b x) :
       EvalIn b (.integer a) x 0
-  | scalar {kind : IntKind} {a : ScalarTerm Γ (.integer (.fixed kind))} {x}
+  | scalar {kind : IntKind} {a : ScalarTerm Γ [] (.integer (.fixed kind))} {x}
       (run : a.Evaluates .x86_64 b (.integerResult x)) : EvalIn b (.scalar a) x 0
   | cast (dst : IntKind) {sz sg} {a : CExpr Γ (CIntType sz sg)} {p : Control a} {x n}
       (run : EvalIn b p x n) : EvalIn b (.cast dst p) (convertInt dst x) n
@@ -84,9 +84,10 @@ theorem signed_range {x : Int} (fit : -2147483648 ≤ x ∧ x ≤ 2147483647) : 
   change -2147483648 ≤ x ∧ x < 2147483648
   omega
 
-private theorem scalar_range {k : IntKind} {t : ScalarTerm Γ (.integer (.fixed k))} {x : Int}
+private theorem scalar_range {k : IntKind} {t : ScalarTerm Γ [] (.integer (.fixed k))} {x : Int}
     (run : t.Evaluates .x86_64 b (.integerResult x)) : InRange k x := by
   cases run with
+  | parameter j => exact Fin.elim0 j
   | integer h => exact h.range
   | floatNot | floatCompare => exact truthInt_range _
   | intCast => exact convert_range _ _

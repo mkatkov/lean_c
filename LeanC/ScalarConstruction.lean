@@ -141,8 +141,9 @@ theorem FloatTerm.scalarCost (a : FloatTerm Γ fmt) : a.expr.scalarCost := by
   | literal => exact ScalarCost.leaf 0
   | fromInteger i => exact i.scalarCost.op
 
-theorem ScalarTerm.scalarCost (a : ScalarTerm Γ d) : a.expr.scalarCost := by
+theorem ScalarTerm.scalarCost {ds} (a : ScalarTerm Γ ds d) : a.expr.scalarCost := by
   induction a with
+  | parameter => exact ScalarCost.leaf 1
   | integer a => exact a.scalarCost
   | floating a => exact a.scalarCost
   | floatDivide _ _ l r => exact l.binary r
@@ -179,9 +180,10 @@ theorem FloatTerm.Evaluates.inScope {a : FloatTerm (ScopedDraft scope) fmt}
   | literal x => exact .literal x
   | fromInteger h => exact .fromInteger _ h.inScope
 
-theorem ScalarTerm.Evaluates.inScope {a : ScalarTerm (ScopedDraft scope) d}
+theorem ScalarTerm.Evaluates.inScope {a : ScalarTerm (ScopedDraft scope) [] d}
     (run : a.Evaluates target env v) : a.Evaluates target (env.inScope scope) v := by
   induction run with
+  | parameter j => exact Fin.elim0 j
   | integer h => exact .integer h.inScope
   | floating h => exact .floating h.inScope
   | floatDivide _ _ l r => exact .floatDivide l r
@@ -210,22 +212,25 @@ variable {I : Type v} {bindings : I → IntegerBindings} {d : ScalarDecl}
 /-- Keep the exact same term and results while ignoring unrelated slots. -/
 def inScope : CheckedScalarExpr (ScopedDraft scope)
     (fun i => (bindings i).inScope scope) d result target :=
-  ⟨a.term,fun i => (a.evaluates i).inScope⟩
+  ⟨a.term,fun i => ScalarTerm.Evaluates.inScope (a.evaluates i)⟩
+
+variable {ds : List ScalarDecl} {args : I → ScalarDecl.Arguments ds}
+    (term : CheckedScalarExpr (ScopedDraft scope) bindings d result target ds args)
 
 structure Prepared (ctx : ScopedDraft scope)
-    (term : CheckedScalarExpr (ScopedDraft scope) bindings d result target) : Prop where
+    (term : CheckedScalarExpr (ScopedDraft scope) bindings d result target ds args) : Prop where
   resources : CExpr.ResourceProof ctx term.term.expr
   domain : Nonempty I
 
 theorem prepare [Nonempty I] (ctx : ScopedDraft scope)
-    (resources : CExpr.ResourceProof ctx a.term.expr := by exact sourceResources) :
-    Prepared ctx a := ⟨resources,inferInstance⟩
+    (resources : CExpr.ResourceProof ctx term.term.expr := by exact sourceResources) :
+    Prepared ctx term := ⟨resources,inferInstance⟩
 
 theorem prepareConstant [Nonempty I] :
     Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
-      (.memory MemoryComplexity_O1)) a := by
-  exact a.prepare _ (CExpr.constantResources fun n =>
-    ⟨(a.term.scalarCost n).1,(a.term.scalarCost n).2.1⟩)
+      (.memory MemoryComplexity_O1)) term := by
+  exact term.prepare _ (CExpr.constantResources fun n =>
+    ⟨(term.term.scalarCost n).1,(term.term.scalarCost n).2.1⟩)
 
 end CheckedScalarExpr
 end Clight

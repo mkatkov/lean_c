@@ -209,7 +209,7 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
         ∃ h : (ready.assign size extras).Covered,
           h.deliver.val = .Sset (tempId scope.length) (certifyScalarExpr a ready).val) ↔
     Nonempty I ∧ ctx.admits source ∧
-      ∃ t : ScalarTerm (ScopedDraft scope) d, t.expr = source ∧
+      ∃ t : ScalarTerm (ScopedDraft scope) [] d, t.expr = source ∧
         ∀ i, t.Evaluates .x86_64 (env i) (d.observe (f i)) := by
   constructor
   · rintro ⟨a,h,rfl,_,_⟩

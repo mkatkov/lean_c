@@ -187,16 +187,18 @@ private theorem integer {d} {a : IntegerTerm (ScopedDraft scope) d}
   | @shift _ _ _ op k => cases k <;> cases op <;> contradiction
   | _ => contradiction
 
-private theorem float_literal {fmt} (a : ScalarTerm (ScopedDraft scope) (.floating fmt)) :
+private theorem float_literal {fmt} (a : ScalarTerm (ScopedDraft scope) [] (.floating fmt)) :
     integerLiteral a.expr ≠ some 0 := by
   cases a with
+  | parameter j => exact Fin.elim0 j
   | floating t => cases t <;> exact nofun
   | floatRing op => cases op <;> exact nofun
   | _ => exact nofun
 
-private theorem scalar {d obs} {a : ScalarTerm (ScopedDraft scope) d}
+private theorem scalar {d obs} {a : ScalarTerm (ScopedDraft scope) [] d}
     (h : a.Evaluates .x86_64 env obs) : divisor a.expr ≠ some 0 := by
   cases h with
+  | parameter j => exact Fin.elim0 j
   | integer h => exact integer h
   | @floating _ _ t _ => cases t <;> exact nofun
   | @floatDivide _ _ _ _ r => exact float_literal r

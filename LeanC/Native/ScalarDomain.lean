@@ -12,7 +12,8 @@ variable {Γ : Type u} [CContext Γ] {d : ScalarDecl} {lookup : IntegerBindings}
 
 /-- Only the integer and floating leaves must be defined. This condition
 places no assumption on any subsequent conversion, even nested casts. -/
-def ScalarInputsReady (lookup : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ d → Prop
+def ScalarInputsReady (lookup : IntegerBindings) : {d : ScalarDecl} → ScalarTerm Γ [] d → Prop
+  | _, .parameter j _ _ => Fin.elim0 j
   | _, .integer a => ∃ z, a.Evaluates lookup z
   | _, .floating a => ∃ v, a.Evaluates lookup v
   | _, .floatDivide l r | _, .floatRing _ l r | _, .floatCompare _ l r =>
@@ -20,9 +21,10 @@ def ScalarInputsReady (lookup : IntegerBindings) : {d : ScalarDecl} → ScalarTe
   | _, .floatNeg a | _, .floatNot a | _, .intCast _ a | _, .floatCast _ a
   | _, .fromInteger _ a | _, .fromFloat _ a => ScalarInputsReady lookup a
 
-theorem scalar_inputs_ready {a : ScalarTerm Γ d} {obs}
+theorem scalar_inputs_ready {a : ScalarTerm Γ [] d} {obs}
     (h : a.Evaluates .x86_64 lookup obs) : ScalarInputsReady lookup a := by
   induction h with
+  | parameter j => exact Fin.elim0 j
   | integer h | floating h => exact ⟨_, h⟩
   | floatDivide _ _ il ir | floatRing _ _ _ il ir | floatCompare _ _ _ il ir => exact ⟨il, ir⟩
   | floatNeg _ ih | floatNot _ ih | intCast _ _ ih | floatCast _ _ ih
@@ -43,11 +45,12 @@ variable {slot : Nat → IntKind → expr}
     (matching : ∀ i k x, lookup i = some (k,x) → ExactValue ge e le m (slot i k) (intValue k x))
 
 include typed matching in
-private theorem source_of_eval (a : ScalarTerm Γ d)
+private theorem source_of_eval (a : ScalarTerm Γ [] d)
     (ready : ScalarInputsReady lookup a) {v : val}
     (run : eval_expr ge e le m (lowerScalarExprWith slot a) v) :
     ∃ z : d.Value, a.Evaluates .x86_64 lookup (d.observe z) := by
   induction a generalizing v with
+  | parameter j => exact Fin.elim0 j
   | integer a =>
     obtain ⟨z, h⟩ := ready
     exact ⟨z, .integer h⟩
@@ -95,7 +98,7 @@ private theorem source_of_eval (a : ScalarTerm Γ d)
 include typed matching in
 /-- Under the same leaf assumptions, conversion failure anywhere in a
 strict scalar term precludes a result for either slot representation. -/
-theorem scalar_domain_exact_with (a : ScalarTerm Γ d)
+theorem scalar_domain_exact_with (a : ScalarTerm Γ [] d)
     (ready : ScalarInputsReady lookup a) (v : val) :
     eval_expr ge e le m (lowerScalarExprWith slot a) v ↔
       ∃ obs, a.Evaluates .x86_64 lookup obs ∧ ScalarResult d obs v := by
@@ -109,7 +112,7 @@ theorem scalar_domain_exact_with (a : ScalarTerm Γ d)
     obtain ⟨_, result, run⟩ := scalar_expr_at h typed matching
     exact (run v).mpr (same_result rep result)
 
-theorem scalar_domain_exact (init : IntegerMatches lookup le) (a : ScalarTerm Γ d)
+theorem scalar_domain_exact (init : IntegerMatches lookup le) (a : ScalarTerm Γ [] d)
     (ready : ScalarInputsReady lookup a) (ge : genv) (e : env) (m : mem) (v : val) :
     eval_expr ge e le m (lowerScalarExpr a) v ↔
       ∃ obs, a.Evaluates .x86_64 lookup obs ∧ ScalarResult d obs v :=

@@ -89,8 +89,9 @@ theorem Clight.IntegerTerm.no_calls (a : IntegerTerm Γ d) : exprCalls a.expr = 
     cases k <;> try contradiction
     all_goals cases op <;> exact ih
 
-theorem Clight.ScalarTerm.no_calls (a : ScalarTerm Γ d) : exprCalls a.expr = [] := by
+theorem Clight.ScalarTerm.no_calls {ds} (a : ScalarTerm Γ ds d) : exprCalls a.expr = [] := by
   induction a with
+  | parameter => rfl
   | integer a => exact a.no_calls
   | floating a =>
     cases a with
@@ -290,8 +291,7 @@ theorem Evaluates.unique (run : b.Evaluates env x) (other : b.Evaluates env y) :
     exact (left.unique right).1
   | floating => exact FloatControl.Evaluates.unique run other
   | @scalar _ _ d _ _ a _ =>
-    have eq : d.observe x = d.observe y := Option.some.inj
-      ((ScalarTerm.Evaluates.correct run).symm.trans (ScalarTerm.Evaluates.correct other))
+    have eq : d.observe x = d.observe y := ScalarTerm.EvaluatesIn.unique run other
     cases d <;> cases eq <;> rfl
 
 theorem evaluates_iff (b : CFunc.Body scope e) (i : b.inputs) (v : b.decl.Value) :
@@ -376,6 +376,13 @@ inductive CFunc.Body.Chain {α : Type} [IsCType α] {term : CExpr DraftCtx α}
 
 open Clight.IntegerModel Native.Resource
 
+/-- Recover the complete typed scope from the scalar declarations,
+including positions whose values the expression never reads. -/
+def CVarScope.ofScalars {K : Type} (decl : K → ScalarDecl) :
+    (ks : List K) → CVarScope (ks.map fun k => (decl k).type)
+  | [] => .nil
+  | k :: ks => .cons (decl k).type (ofScalars decl ks)
+
 namespace Native.IntegerCall
 variable {I : Type v} {scope : List Type} {sz : CIntSize} {sg : Bool}
 
@@ -386,9 +393,8 @@ abbrev ParamValues (ks : List IntKind) :=
 
 abbrev parameterTypes (ks : List IntKind) := ks.map fun k => (IntegerDecl.fixed k).type
 
-def parameters : (ks : List IntKind) → CVarScope (parameterTypes ks)
-  | [] => .nil
-  | k :: ks => .cons (IntegerDecl.fixed k).type (parameters ks)
+def parameters (ks : List IntKind) : CVarScope (parameterTypes ks) :=
+  CVarScope.ofScalars (fun k => .integer (.fixed k)) ks
 
 def lookup : {ks : List IntKind} → ParamValues ks → Nat → IntegerBindings
   | [], _, _ => fun _ => none

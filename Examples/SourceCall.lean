@@ -911,11 +911,11 @@ theorem selected (n : Nat) :
     (sum 23 1 11).pathCost () n = CExpr.Usage.exactCost 22 1 := by
   have seed : entryBody.pathCost (entryBody.bindings ()) n = CExpr.Usage.exactCost 0 0 := rfl
   have literal {scope : List Type} (i : Int) (fit : InRange .s32 i) :
-      (ScalarTerm.integer (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit)).expr.usage n =
+      (ScalarTerm.integer (ds := []) (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit)).expr.usage n =
         CExpr.Usage.exactCost 0 0 := rfl
   have nonzero : convertInt .u8 293 ≠ 0 := by decide +kernel
   simp only [sum,applyAt,← Fin.zero_eta,List.ofFn_succ,List.ofFn_zero,List.foldr_cons,List.foldr_nil,
-    invokeAt,pathCost,CExpr.ComputesScalar.result,CheckedInteger.literal,CheckedInteger.scalar,
+    invokeAt,pathCost,CExpr.ComputesScalar.result,CheckedInteger.literal,CheckedInteger.scalar,CheckedInteger.inFrame,
     dite_eq_right nonzero,seed,literal,CExpr.Usage.unit,CExpr.Usage.seq_exact]
   rfl
 

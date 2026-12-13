@@ -14,7 +14,7 @@ variable {scope : List Type}
 conversions. The index retains the complete original expression. -/
 inductive FloatControl (fmt : BinaryFloatFormat) :
     CExpr (ScopedDraft scope) (CFloatType fmt.size) → Type 2 where
-  | scalar (a : ScalarTerm (ScopedDraft scope) (.floating fmt)) : FloatControl fmt a.expr
+  | scalar (a : ScalarTerm (ScopedDraft scope) [] (.floating fmt)) : FloatControl fmt a.expr
   | tern {sz sg} {g : CExpr (ScopedDraft scope) (CIntType sz sg)}
       {l r : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
       (p : Control g) (yes : FloatControl fmt l) (no : FloatControl fmt r) :
@@ -27,30 +27,30 @@ variable {fmt : BinaryFloatFormat} {sz : CIntSize} {sg : Bool}
 
 /-- The conversions belong to the arms so the unselected one never executes. -/
 def select (p : Control g) {left right : BinaryFloatFormat}
-    (yes : ScalarTerm (ScopedDraft scope) (.floating left))
-    (no : ScalarTerm (ScopedDraft scope) (.floating right)) :=
+    (yes : ScalarTerm (ScopedDraft scope) [] (.floating left))
+    (no : ScalarTerm (ScopedDraft scope) [] (.floating right)) :=
   let dst := commonFloatFormat left right
   tern p (scalar (fmt := dst) (.floatCast dst yes)) (scalar (.floatCast dst no))
 
 def selectIntegerLeft (p : Control g) {d : IntegerDecl}
-    (yes : ScalarTerm (ScopedDraft scope) (.integer d))
-    (no : ScalarTerm (ScopedDraft scope) (.floating fmt)) :=
+    (yes : ScalarTerm (ScopedDraft scope) [] (.integer d))
+    (no : ScalarTerm (ScopedDraft scope) [] (.floating fmt)) :=
   tern p (scalar (fmt := fmt) (.fromInteger fmt yes)) (scalar no)
 
 def selectIntegerRight (p : Control g) {d : IntegerDecl}
-    (yes : ScalarTerm (ScopedDraft scope) (.floating fmt))
-    (no : ScalarTerm (ScopedDraft scope) (.integer d)) :=
+    (yes : ScalarTerm (ScopedDraft scope) [] (.floating fmt))
+    (no : ScalarTerm (ScopedDraft scope) [] (.integer d)) :=
   tern p (scalar (fmt := fmt) yes) (scalar (.fromInteger fmt no))
 
 /-- LeanC's ternary guard has integer type. !x tests for either signed zero.
 Exchange the arms to recover the truth value of x, including NaNs. -/
-def ifFloat {src : BinaryFloatFormat} (test : ScalarTerm (ScopedDraft scope) (.floating src))
+def ifFloat {src : BinaryFloatFormat} (test : ScalarTerm (ScopedDraft scope) [] (.floating src))
     (yes : FloatControl fmt l) (no : FloatControl fmt r) :=
   tern (.scalar (kind := .s32) (.floatNot test)) no yes
 
 inductive Evaluates (b : IntegerBindings) :
     {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)} → FloatControl fmt a → FloatObservation → Prop
-  | scalar {term : ScalarTerm (ScopedDraft scope) (.floating fmt)} {v}
+  | scalar {term : ScalarTerm (ScopedDraft scope) [] (.floating fmt)} {v}
       (run : term.Evaluates .x86_64 b (.floatResult v)) :
       Evaluates b (.scalar term) v
   | yes {gs gb} {guard : CExpr (ScopedDraft scope) (CIntType gs gb)} {p : Control guard}
@@ -67,7 +67,7 @@ inductive Evaluates (b : IntegerBindings) :
 variable {b : IntegerBindings} {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
     {tree : FloatControl fmt a} {v : FloatObservation}
 
-variable {src : BinaryFloatFormat} {test : ScalarTerm (ScopedDraft scope) (.floating src)}
+variable {src : BinaryFloatFormat} {test : ScalarTerm (ScopedDraft scope) [] (.floating src)}
   {x : FloatObservation} {yes : FloatControl fmt l} {no : FloatControl fmt r}
 
 theorem Evaluates.ifFloatYes (guard : test.Evaluates .x86_64 b (.floatResult x))

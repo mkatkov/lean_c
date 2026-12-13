@@ -2308,10 +2308,10 @@ theorem floating_body_routes {I : Type u} {ctx : DraftCtx} {fmt : BinaryFloatFor
     let leaf : CFunc.Body [] a.term.expr :=
       .floating (tree := FloatControl.scalar a.term)
         ⟨ready.resources,ready.domain,FloatControl.Computes.scalar a⟩
-    direct.context = leaf.context ∧ (∀ i : I, direct.value i = leaf.value i) ∧
+    direct.context = leaf.context ∧ HEq direct.value result ∧ HEq leaf.value result ∧
       (∀ use, direct.consume use = leaf.consume use) ∧
       direct.closedFunction = leaf.closedFunction := by
-  exact ⟨rfl,fun _ => rfl,fun _ => rfl,rfl⟩
+  exact ⟨rfl,HEq.rfl,HEq.rfl,fun _ => rfl,rfl⟩
 
 open LeanC.Native LeanC.Clight.IntegerModel
 
@@ -2325,10 +2325,10 @@ theorem integer_body_routes {I : Type u} {ctx : DraftCtx} {k : IntKind}
     let leaf := CFunc.Body.integer (tree := Control.scalar a.term) (env := env)
       (ctx := ctx) (result := result)
       ⟨ready.resources,ready.domain,fun i => ⟨0,Control.Computes.scalar a i⟩⟩
-    direct.context = leaf.context ∧ (∀ i : I, direct.value i = leaf.value i) ∧
+    direct.context = leaf.context ∧ HEq direct.value result ∧ HEq leaf.value result ∧
       (∀ use, direct.consume use = leaf.consume use) ∧
       direct.closedFunction = leaf.closedFunction := by
-  cases k <;> exact ⟨rfl,fun _ => rfl,fun _ => rfl,rfl⟩
+  cases k <;> exact ⟨rfl,HEq.rfl,HEq.rfl,fun _ => rfl,rfl⟩
 
 /-- Integer trees embedded as scalar leaves still have their exact direct
 return and assignment, for all fixed-width integer declarations. -/
@@ -3158,3 +3158,109 @@ end LeanCPortCheck
 #print axioms LeanCPortCheck.direct_float_pair
 #print axioms LeanCPortCheck.direct_integer_cast
 #print axioms LeanCPortCheck.direct_integer_leaf
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Native LeanC.Native.IntegerCall LeanC.Native.Parameters
+open LeanC.Clight.IntegerModel LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Memory
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- For every integer kind, reading one parameter through either
+interface fixes the same prototype, original expression, admission
+and complete Clight function, including its parameter frame. -/
+theorem same_integer_parameter {I : Type u} (k : IntKind) (vs : I → ParamValues [k])
+    (ctx : ScopedDraft (parameterTypes [k])) :
+    let ds := [ScalarDecl.integer (.fixed k)]
+    let vals : I → ScalarDecl.Arguments ds := fun i j =>
+      match j with | ⟨0,_⟩ => vs i 0
+    let original := (argument vs 0).scalar
+    let mixed := CheckedScalarExpr.parameter (ds := ds) vals 0
+    parameters [k] = ScalarDecl.parameters ds ∧ original.term.expr = mixed.term.expr ∧
+      (original.Prepared ctx.forReturn ↔ mixed.Prepared ctx.forReturn) ∧
+      ∀ h : original.Prepared ctx.forReturn, ∀ p : mixed.Prepared ctx.forReturn,
+        (deliverScalar original h).val = (deliverParameters mixed p).val :=
+  ⟨rfl,rfl,⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.resources,h.domain⟩⟩,fun _ _ => rfl⟩
+
+/-- A parameter can be returned unchanged at either precision. The proof
+includes every payload, signed zero and subnormal. -/
+theorem float_parameter_bits (fmt : BinaryFloatFormat) (bits : BitVec fmt.width)
+    (xi : ExternalCalls) (g : genv) (m : mem) (n : Nat) :
+    let ds := [ScalarDecl.floating fmt]
+    let inputs : BitVec fmt.width → ScalarDecl.Arguments ds := fun b j =>
+      match j with | ⟨0,_⟩ => b
+    let b := CheckedScalarExpr.parameter (ds := ds) inputs 0
+    let fn := (deliverParameters b b.prepareReturnConstant).val
+    Returns standard (costsFor (Heap.stride (.floating fmt))) n xi g (.Internal fn)
+      [floatValue fmt bits] m (fun tr v after => tr = E0 ∧ v = floatValue fmt bits ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
+  intro ds inputs b fn k hk
+  have run := (deliverParameters b b.prepareReturnConstant).property.returns bits xi g m n k hk
+  have actual : actuals (frameBindings id (inputs bits) 0) = [floatValue fmt bits] := by
+    change [floatValue fmt (BitVec.ofInt fmt.width (bits.toNat : Int))] = _
+    rw [BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq]
+  rw [actual] at run
+  apply Total.weaken run
+  rintro xs last ⟨⟨v,after,done,quiet,⟨value,rep,read⟩,_,same⟩,bound⟩
+  have eq : bits = value := BitVec.eq_of_toNat_eq (Int.ofNat_inj.mp rep)
+  exact ⟨⟨v,after,done,quiet,by rw [eq]; exact observe_float.mp read,same⟩,bound⟩
+
+end LeanCPortCheck
+#print axioms LeanC.Clight.ScalarDecl.Input
+#print axioms LeanC.Clight.ScalarDecl.inputValue
+#print axioms LeanC.Clight.ScalarDecl.Arguments
+#print axioms LeanC.Clight.ScalarTerm.parameter
+#print axioms LeanC.Clight.ScalarTerm.EvaluatesIn.parameter
+#print axioms LeanC.Clight.ScalarTerm.EvaluatesIn.unique
+#print axioms LeanC.Clight.CheckedInteger.inFrame
+#print axioms LeanC.Clight.CheckedFloat.inFrame
+#print axioms LeanC.Clight.CheckedScalarExpr.evaluates_iff
+#print axioms LeanC.Clight.ScalarDecl.parameters
+#print axioms LeanC.Clight.ScalarDecl.Body
+#print axioms LeanC.Clight.CheckedScalarExpr.parameter
+#print axioms LeanC.Clight.CheckedScalarExpr.prepareReturnConstant
+#print axioms LeanC.Clight.CheckedScalarExpr.return_iff
+#print axioms LeanC.Clight.CheckedScalarExpr.return_fits_iff
+#print axioms LeanC.Clight.CheckedScalarExpr.return_costs
+#print axioms LeanC.CVarScope.ofScalars
+#print axioms LeanC.Native.scalar_expr_exact_in
+#print axioms LeanC.Native.localPlace
+#print axioms LeanC.Native.Parameters.Binding.input
+#print axioms LeanC.Native.Parameters.Binding.input_formal
+#print axioms LeanC.Native.Parameters.frameBindings
+#print axioms LeanC.Native.Parameters.frameLocals
+#print axioms LeanC.Native.Parameters.frameSize
+#print axioms LeanC.Native.Parameters.frame_formals
+#print axioms LeanC.Native.Parameters.frame_types
+#print axioms LeanC.Native.Parameters.frame_names
+#print axioms LeanC.Native.Parameters.frame_size
+#print axioms LeanC.Native.Parameters.frame_member
+#print axioms LeanC.Native.Parameters.read_input
+#print axioms LeanC.Native.Parameters.scalar_signature
+#print axioms LeanC.Native.Parameters.return_cast
+#print axioms LeanC.Native.Parameters.scalar_frame
+#print axioms LeanC.Native.IntegerCall.ParameterImplementation
+#print axioms LeanC.Native.IntegerCall.deliverParameters
+#print axioms LeanC.Native.IntegerCall.ParameterImplementation.returns
+#print axioms LeanC.Native.IntegerCall.parameter_delivery_iff
+#print axioms LeanC.Native.IntegerCall.parameter_limits
+#print axioms Examples.NativeScalar.MixedFrame.decls
+#print axioms Examples.NativeScalar.MixedFrame.Inputs
+#print axioms Examples.NativeScalar.MixedFrame.tuple
+#print axioms Examples.NativeScalar.MixedFrame.result
+#print axioms Examples.NativeScalar.MixedFrame.body
+#print axioms Examples.NativeScalar.MixedFrame.limits
+#print axioms Examples.NativeScalar.MixedFrame.ready
+#print axioms Examples.NativeScalar.MixedFrame.constant
+#print axioms Examples.NativeScalar.MixedFrame.admission
+#print axioms Examples.NativeScalar.MixedFrame.finite
+#print axioms Examples.NativeScalar.MixedFrame.unordered
+#print axioms Examples.NativeScalar.MixedFrame.delivered
+#print axioms Examples.NativeScalar.MixedFrame.signature
+#print axioms Examples.NativeScalar.MixedFrame.delivery_iff
+#print axioms Examples.NativeScalar.MixedFrame.executes
+#print axioms LeanCPortCheck.same_integer_parameter
+#print axioms LeanCPortCheck.float_parameter_bits
