@@ -421,10 +421,31 @@ inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globa
       (left : ComputesInt ctx k x a) (right : ComputesInt ctx j y b)
       (defined : ∀ i, op.Apply (x i) (y i) (z i)) :
       ComputesInt ctx d z (op.source a b)
+  | tern {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {j k}
+      {x : I → Int} {y : {i // x i ≠ 0} → Int} {z : {i // x i = 0} → Int} {g a b}
+      (guard : ComputesInt ctx j x g) (yes : ComputesInt ctx k y a) (no : ComputesInt ctx k z b)
+      (wide : promoteInt k = k) :
+      ComputesInt ctx k (fun i => if h : x i = 0 then z ⟨i,h⟩ else y ⟨i,h⟩) (.tern g a b)
+  | land {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k}
+      {x : I → Int} {y : {i // x i ≠ 0} → Int} {a b}
+      (left : ComputesInt ctx k x a) (right : ComputesInt ctx k y b) :
+      ComputesInt ctx .s32 (fun i => if h : x i = 0 then 0 else if y ⟨i,h⟩ ≠ 0 then 1 else 0)
+        (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLandOp.land a b)
+  | lor {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k}
+      {x : I → Int} {y : {i // x i = 0} → Int} {a b}
+      (left : ComputesInt ctx k x a) (right : ComputesInt ctx k y b) :
+      ComputesInt ctx .s32 (fun i => if h : x i = 0 then (if y ⟨i,h⟩ ≠ 0 then 1 else 0) else 1)
+        (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLorOp.lor a b)
 
 namespace CExpr.ComputesInt
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
     {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
+
+/-- Apply the usual arithmetic conversions in the arms, so only the
+selected conversion executes. The result has the promoted common kind. -/
+def select {l r} {y : {i // x i ≠ 0} → Int} {z : {i // x i = 0} → Int} {a b}
+    (guard : ComputesInt ctx k x e) (yes : ComputesInt ctx l y a) (no : ComputesInt ctx r z b) :=
+  tern guard (convert (commonInt l r) yes) (convert (commonInt l r) no) (common_promoted l r)
 
 /-- A fresh model can price even a repeated use of the same callee.
 The agreement with the original expression under registry pricing is
@@ -441,6 +462,14 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → In
     CResource.seqCombine (arg.charges prices) (localCharge prices (IntegerTerm.unaryExpr op _ wide a))
   | @ComputesInt.binary _ _ _ _ _ _ _ _ _ a b op l r _ =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices)) (localCharge prices (op.source a b))
+  | .tern guard yes no _ =>
+    CResource.seqCombine (guard.charges prices) (CResource.branchCombine (yes.charges prices) (no.charges prices))
+  | @ComputesInt.land _ _ _ k _ _ a b l r =>
+    CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices))
+      (localCharge prices (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLandOp.land a b))
+  | @ComputesInt.lor _ _ _ k _ _ a b l r =>
+    CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices))
+      (localCharge prices (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLorOp.lor a b))
 
 /-- Every reference to a computed return must cover its activation under the
 caller’s resource models. Recurse in the callee's own context as well.
@@ -453,7 +482,8 @@ def Accounted (proof : ComputesInt ctx k x e) : Prop := by
       ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed j).type,
         CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
-  | binary _ _ _ _ l r => exact l ∧ r
+  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
+  | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
 structure Prepared (proof : ComputesInt ctx k x e) : Prop where
   domain : Nonempty I

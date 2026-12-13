@@ -342,6 +342,32 @@ theorem twice_code :
     (fiveReady.appendInteger _ extraReady).linked = twiceDelivered.val ∧
     twiceReady.fn.fn_temps = [(tempId 0,intType .s32),(tempId 1,intType .s32)] := ⟨rfl,rfl⟩
 
+/-- The same library theorem covers calls inside the test and both
+branches, including the unreachable division. -/
+def controlled := controlChecked.deliverInteger controlReady
+
+theorem control_exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state controlled.val s ∧
+      starN (step1 xi) (globalenv controlled.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 74 :=
+  controlled.property.returns_iff () xi tr r
+
+/-- Both arms are present in the function. The last call appears once.
+The three remaining temporaries store the results of the decisions. -/
+theorem control_sites :
+    CExpr.ComputesInt.directCalls controlReady.fn.fn_body =
+      some ([0,2,0,2,2,4,2].map (Static.poolId 0)) ∧
+    (guardedSum 40 21).decisions = 3 ∧ controlReady.fn.fn_temps.length = 10 :=
+  ⟨controlReady.call_sites,rfl,rfl⟩
+
+theorem control_runs (xi : ExternalCalls) {s : state} (start : initial_state controlled.val s) :
+    Total xi (globalenv controlled.val) s fun xs last =>
+      final_state last (word 74) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
+      (∀ x ∈ xs, memoryOf x.2 = memoryOf s) ∧ Budget s xs last 82 0 0 := by
+  apply Total.weaken (controlled.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,same,unchanged,bounds,_⟩
+  exact ⟨done,quiet,same,unchanged,bounds⟩
+
 end Arithmetic
 
 end Stored

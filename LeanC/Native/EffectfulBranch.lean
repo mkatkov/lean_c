@@ -28,7 +28,7 @@ def Delivers (post : I → temp_env → mem → Post) (dst : ident) (kind : IntK
   ∀ i le m tr le' m', post i le m tr le' m' → ∃ x, HoldsInt le' dst kind x
 
 def conditionalCode (guard yes no : statement) (slot : ident) (k : IntKind) :=
-  statement.Ssequence guard (.Sifthenelse (.Etempvar slot (intType k)) yes no)
+  statement.Ssequence guard (Control.choose yes no (.Etempvar slot (intType k)))
 
 def conditionalBounds (g y n : RStore [StepCost, Storage]) :=
   sequenceCost standard oneStepCosts g (selectedBounds 1 y n)

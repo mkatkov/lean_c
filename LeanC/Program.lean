@@ -96,7 +96,8 @@ def Linked (proof : ComputesInt ctx k x e) (p : CProgram.{v}) : Prop := by
   | stored callee _ _ ref _ =>
     exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withInteger callee ready)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
-  | binary _ _ _ _ left right => exact left ∧ right
+  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
+  | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
 theorem linked_of_no_calls (proof : ComputesInt ctx k x e) {p : CProgram.{v}}
     (none : exprCalls e = []) : proof.Linked p := by
@@ -107,6 +108,12 @@ theorem linked_of_no_calls (proof : ComputesInt ctx k x e) {p : CProgram.{v}}
   | unary op wide _ _ ih => exact ih ((unary_parts op wide _).1.symm.trans none)
   | binary op _ _ _ l r =>
     rw [(binary_parts op _ _).1,List.append_eq_nil_iff] at none
+    exact ⟨l none.1,r none.2⟩
+  | tern _ _ _ _ g t f =>
+    simp only [exprCalls,List.append_eq_nil_iff] at none
+    exact ⟨g none.1.1,t none.1.2,f none.2⟩
+  | land _ _ l r | lor _ _ l r =>
+    simp only [exprCalls,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
 
 theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
@@ -120,7 +127,8 @@ theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
     obtain ⟨ready,found⟩ := ok
     exact ⟨ready,keep (List.getElem?_eq_some_iff.mp ref.declared).choose found⟩
   | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
-  | binary _ _ _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
+  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
+  | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
 
 theorem Linked.mono {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
     (ok : proof.Linked p)
@@ -157,6 +165,12 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
   | unary op wide _ _ ih => rw [(unary_parts op wide _).1] at called; exact ih ok called
   | binary op _ _ _ l r =>
     rw [(binary_parts op _ _).1,List.mem_append] at called
+    exact called.elim (l ok.1) (r ok.2)
+  | tern _ _ _ _ g t f =>
+    simp only [exprCalls,List.mem_append] at called
+    exact called.elim (fun h => h.elim (g ok.1) (t ok.2.1)) (f ok.2.2)
+  | land _ _ l r | lor _ _ l r =>
+    simp only [exprCalls,List.mem_append] at called
     exact called.elim (l ok.1) (r ok.2)
 
 end CExpr.ComputesInt
@@ -413,6 +427,12 @@ theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
       (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_
     exact ((binary_parts op a b).2.2 base (spec.prices base).invoke).symm
+  | tern _ _ _ _ g t f =>
+    rw [charges,g linked.1,t linked.2.1,f linked.2.2]
+    rfl
+  | land _ _ l r | lor _ _ l r =>
+    rw [charges,l linked.1,r linked.2]
+    rfl
 
 /-- Obtain the typed slot and all contractual costs from a registered
 definition. Only source obligations can be required of a client. -/

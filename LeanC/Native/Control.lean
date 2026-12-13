@@ -16,9 +16,22 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {Γ : Type u} [CContext Γ]
 
 namespace Control
-private def num (x : Int) := lower (.literal x)
-private def normalize (use : expr → statement) (v : expr) :=
-  statement.Sifthenelse v (use (num 1)) (use (num 0))
+def num (x : Int) := lower (.literal x)
+
+/-- Integer guards and logical normalization use the same Clight test
+whether the guard is pure or reached after executing call statements. -/
+def choose (yes no : statement) (v : expr) := statement.Sifthenelse v yes no
+
+def normalize (use : expr → statement) :=
+  choose (use (num 1)) (use (num 0))
+
+/-- The right operand can itself emit statements. Both integer traversals
+use these rules to place it on precisely the path where it is needed. -/
+def andCode (rhs : (expr → statement) → statement) (use : expr → statement) :=
+  choose (rhs (normalize use)) (use (num 0))
+
+def orCode (rhs : (expr → statement) → statement) (use : expr → statement) :=
+  choose (use (num 1)) (rhs (normalize use))
 
 /-- Pass the selected result directly to the continuation. Only the final
 assignment needs a temporary. Clight evaluates each tested expression once. -/
@@ -28,9 +41,9 @@ def emit {sz sg} {a : CExpr Γ (CIntType sz sg)} (p : Control a) (use : expr →
   | _, _, _, @Control.integer _ _ kind t => use (lowerInteger t.tree)
   | _, _, _, @Control.scalar _ _ kind t => use (lowerScalarExpr t)
   | _, _, _, .cast dst p => p.emit (fun v => use (intCastCode dst v))
-  | _, _, _, .tern c t f _ => c.emit (fun v => .Sifthenelse v (t.emit use) (f.emit use))
-  | _, _, _, .land l r => l.emit (fun v => .Sifthenelse v (r.emit (normalize use)) (use (num 0)))
-  | _, _, _, .lor l r => l.emit (fun v => .Sifthenelse v (use (num 1)) (r.emit (normalize use)))
+  | _, _, _, .tern c t f _ => c.emit (choose (t.emit use) (f.emit use))
+  | _, _, _, .land l r => l.emit (andCode r.emit use)
+  | _, _, _, .lor l r => l.emit (orCode r.emit use)
 
 variable {b : IntegerBindings} {sz : CIntSize} {sg : Bool} {a : CExpr Γ (CIntType sz sg)} {p : Control a}
   {xi : ExternalCalls} {ge : genv} {e : env} {le : temp_env} {mem₀ : mem}

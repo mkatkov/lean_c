@@ -2802,3 +2802,37 @@ end LeanCPortCheck
 #print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_exits
 #print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_runs
 #print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.twice_code
+
+-- Control-dependent integer calls and preservation of direct call sites.
+#print axioms LeanC.Native.Control.num
+#print axioms LeanC.Native.Control.choose
+#print axioms LeanC.Native.Control.normalize
+#print axioms LeanC.Native.Control.andCode
+#print axioms LeanC.Native.Control.orCode
+#print axioms LeanC.CExpr.ComputesInt.tern
+#print axioms LeanC.CExpr.ComputesInt.land
+#print axioms LeanC.CExpr.ComputesInt.lor
+#print axioms LeanC.CExpr.ComputesInt.select
+#print axioms LeanC.CExpr.ComputesInt.Prepared.usage_of_path
+#print axioms LeanC.CExpr.ComputesInt.decisions
+#print axioms LeanC.CExpr.ComputesInt.slots_length
+#print axioms LeanC.CExpr.ComputesInt.directCalls
+#print axioms LeanC.CExpr.ComputesInt.callId
+#print axioms LeanC.CExpr.ComputesInt.Prepared.call_sites
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.safe_path
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlBudget
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.positive
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.zeroCall
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.unreachableQuotient
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.unreachable_alone
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.guardedSum
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.guarded_iff
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlReady
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlEntry
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlProgram
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlChecked
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.guarded_costs
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.controlled
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.control_exits
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.control_sites
+#print axioms Examples.BodyAdmission.Registry.Stored.Arithmetic.control_runs

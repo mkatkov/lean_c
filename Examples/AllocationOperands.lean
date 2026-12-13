@@ -508,27 +508,28 @@ theorem costs (n : Nat) :
     (entry.calls.map CallSite.slot = [2,3,2]) ∧ programWorstTime program n = 18 ∧
       programWorstMem program n = 0 := ⟨rfl,rfl,rfl⟩
 
-theorem selected_work (n : Nat) :
-    (total 18).pathCost () n = CExpr.Usage.exactCost 16 0 ∧ entry.usage n 17 0 := by
+theorem safe_path (n : Nat) :
+    safeBody.pathCost (safeBody.bindings ()) n = CExpr.Usage.exactCost 1 0 := by
   obtain ⟨_,w,path⟩ := middle.selectedPath ()
   have actual := selected n
   rw [(path n).1] at actual
   have one : 1 = w := actual.1
   subst w
+  exact (path n).1
+
+theorem selected_work (n : Nat) :
+    (total 18).pathCost () n = CExpr.Usage.exactCost 16 0 ∧ entry.usage n 17 0 := by
   let a := ((entryBody.pathCost (entryBody.bindings ()) n).seq (.exactCost 1 0)).seq .unit
   let b := ((safeBody.pathCost (safeBody.bindings ()) n).seq (.exactCost 3 0)).seq .unit
   have chosen : (total 18).pathCost () n = CExpr.Usage.exactCost 16 0 := by
     change ((((a.seq .unit).seq (((b.seq .unit).seq ((a.seq .unit).seq .unit)).seq .unit)).seq
       .unit).seq .unit) = _
     have literal : entryBody.pathCost (entryBody.bindings ()) n = CExpr.Usage.exactCost 0 0 := rfl
-    simp only [a,b,literal,(path n).1,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    simp only [a,b,literal,safe_path n,CExpr.Usage.unit,CExpr.Usage.seq_exact]
     rfl
-  obtain ⟨work,run⟩ := ready.activation ()
-  have eq := (run n).1.symm.trans chosen
-  have same : work = 16 := (show CExpr.Usage.exactCost 16 0 work 0 from
-    eq ▸ (show CExpr.Usage.exactCost work 0 work 0 from ⟨rfl,rfl⟩)).1
-  subst work
-  exact ⟨chosen,(run n).2.1⟩
+  refine ⟨chosen,ready.usage_of_path () ?_⟩
+  rw [chosen]
+  exact ⟨rfl,rfl⟩
 
 /-- Both signatures and costs still match after changing slot 2. The
 new program fails because its result specification needs the original 37. -/
@@ -586,15 +587,11 @@ theorem twice_costs (n : Nat) :
     twiceEntry.calls.map CallSite.slot = [4,4] ∧ programWorstTime six n = 40 ∧
     programWorstMem six n = 0 ∧ twiceEntry.usage n 38 0 := by
   refine ⟨rfl,rfl,rfl,?_⟩
-  obtain ⟨work,run⟩ := twiceReady.activation ()
-  have eq := (run n).1
+  apply twiceReady.usage_of_path () (work := 37)
   let each := (((total 18).pathCost () n).seq .unit).seq .unit
-  change ((each.seq each).seq .unit) = _ at eq
-  simp only [each,(selected_work n).1,CExpr.Usage.unit,CExpr.Usage.seq_exact] at eq
-  have chosen : work = 37 := (show CExpr.Usage.exactCost 37 0 work 0 from
-    eq.symm ▸ (show CExpr.Usage.exactCost work 0 work 0 from ⟨rfl,rfl⟩)).1
-  subst work
-  exact (run n).2.1
+  change ((each.seq each).seq .unit) 37 0
+  simp only [each,(selected_work n).1,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+  exact ⟨rfl,rfl⟩
 
 end Arithmetic
 

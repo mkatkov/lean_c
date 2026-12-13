@@ -187,6 +187,8 @@ theorem noNested (proof : ComputesInt ctx k x e) : exprNested e = [] := by
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => exact (unary_parts op wide _).2.1.trans ih
   | binary op _ _ _ l r => rw [(binary_parts op _ _).2.1,l,r,List.nil_append]
+  | tern _ _ _ _ g t f => erw [exprNested,g,t,f]; rfl
+  | land _ _ l r | lor _ _ l r => erw [exprNested,l,r]; rfl
 
 theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
     exprTimeFn e size = exprTimeFn e 0 ∧ exprMemFn e size = 0 := by
@@ -210,6 +212,14 @@ theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
     exact ⟨rfl,rfl⟩
   | binary op _ _ _ l r =>
     rw [(op.charges _ _ size).1,(op.charges _ _ 0).1,(op.charges _ _ size).2,l.1,r.1,l.2,r.2]
+    exact ⟨rfl,rfl⟩
+  | tern _ _ _ _ g t f =>
+    simp only [exprTimeFn,exprMemFn]
+    erw [g.1,t.1,f.1,g.2,t.2,f.2]
+    exact ⟨rfl,rfl⟩
+  | land _ _ l r | lor _ _ l r =>
+    simp only [exprTimeFn,exprMemFn]
+    erw [l.1,r.1,l.2,r.2]
     exact ⟨rfl,rfl⟩
 
 private theorem binary_usage {j d : IntKind} (op : BinaryInteger k j d)
@@ -239,6 +249,15 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → I
   | .stored callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
   | .convert _ a | .unary _ _ a _ => (a.pathCost i size).seq .unit
   | .binary _ l r _ => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
+  | @ComputesInt.tern _ _ _ _ _ x _ _ _ _ _ g t f _ =>
+    (g.pathCost i size).seq
+      ((if h : x i = 0 then f.pathCost ⟨i,h⟩ size else t.pathCost ⟨i,h⟩ size).seq .unit)
+  | @ComputesInt.land _ _ _ _ x _ _ _ l r =>
+    if h : x i = 0 then (l.pathCost i size).seq .unit
+    else ((l.pathCost i size).seq (r.pathCost ⟨i,h⟩ size)).seq .unit
+  | @ComputesInt.lor _ _ _ _ x _ _ _ l r =>
+    if h : x i = 0 then ((l.pathCost i size).seq (r.pathCost ⟨i,h⟩ size)).seq .unit
+    else (l.pathCost i size).seq .unit
 
 theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     ∃ work, ∀ size, proof.pathCost i size = Usage.exactCost work 0 ∧ e.usage size work 0 := by
@@ -286,6 +305,37 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     have r := (right n).1
     rw [l,r,Usage.unit,Usage.seq_exact,Usage.seq_exact]
     rfl
+  | @tern _ _ _ _ _ x _ _ _ _ _ _ _ _ _ guard yes no =>
+    obtain ⟨u,test⟩ := guard i
+    by_cases h : x i = 0
+    · obtain ⟨v,arm⟩ := no ⟨i,h⟩
+      refine ⟨u+(v+1),fun n => ⟨?_,u,0,v+1,0,(test n).2,
+        ⟨v,0,1,0,.inr (arm n).2,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩⟩
+      rw [pathCost,dite_eq_left h,(test n).1,(arm n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
+      rfl
+    · obtain ⟨v,arm⟩ := yes ⟨i,h⟩
+      refine ⟨u+(v+1),fun n => ⟨?_,u,0,v+1,0,(test n).2,
+        ⟨v,0,1,0,.inl (arm n).2,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩⟩
+      rw [pathCost,dite_eq_right h,(test n).1,(arm n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
+      rfl
+  | @land _ _ _ _ x _ _ _ _ _ l r | @lor _ _ _ _ x _ _ _ _ _ l r =>
+    obtain ⟨u,left⟩ := l i
+    by_cases h : x i = 0
+    all_goals
+      first
+      | obtain ⟨v,right⟩ := r ⟨i,h⟩
+        refine ⟨u+v+1,fun n => ⟨?_,_,0,1,0,⟨u,0,v,0,(left n).2,.inl (right n).2,rfl,rfl⟩,
+          ⟨rfl,rfl⟩,rfl,rfl⟩⟩
+        rw [pathCost]
+        first | rw [dite_eq_left h] | rw [dite_eq_right h]
+        rw [(left n).1,(right n).1,Usage.unit,Usage.seq_exact,Usage.seq_exact]
+        rfl
+      | refine ⟨u+1,fun n => ⟨?_,_,0,1,0,⟨u,0,0,0,(left n).2,.inr ⟨rfl,rfl,rfl⟩,rfl,rfl⟩,
+          ⟨rfl,rfl⟩,rfl,rfl⟩⟩
+        rw [pathCost]
+        first | rw [dite_eq_left h] | rw [dite_eq_right h]
+        rw [(left n).1,Usage.unit,Usage.seq_exact]
+        rfl
 
 theorem Prepared.activation {proof : ComputesInt ctx k x e} (ready : proof.Prepared) (i : I) :
     let f := CFunc.withInteger proof ready
@@ -296,6 +346,15 @@ theorem Prepared.activation {proof : ComputesInt ctx k x e} (ready : proof.Prepa
   refine ⟨w,fun n => ?_⟩
   have used : f.usage n (w+1) 0 := ⟨w,(selected n).2,rfl⟩
   exact ⟨(selected n).1,used,((f.usage_fits n).2 used).1,(proof.fixed n).2⟩
+
+/-- Include the return when using the cost of one selected path. -/
+theorem Prepared.usage_of_path {proof : ComputesInt ctx k x e} (ready : proof.Prepared)
+    (i : I) {n work : Nat} (chosen : proof.pathCost i n work 0) :
+    (CFunc.withInteger proof ready).usage n (work+1) 0 := by
+  obtain ⟨w,run⟩ := ready.activation i
+  rw [(run n).1] at chosen
+  rw [show work = w from chosen.1]
+  exact (run n).2.1
 
 theorem Prepared.constant {proof : ComputesInt ctx k x e} (ready : proof.Prepared) :
     let f := CFunc.withInteger proof ready

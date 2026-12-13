@@ -708,6 +708,66 @@ theorem twice_price :
     (twiceEntry.price .computed leafCounts).val = 21 ∧
     ((CFunc.withInteger _ extraReady).price .computed leafCounts).val = 21 := ⟨rfl,rfl⟩
 
+open LeanC.Clight.IntegerModel
+
+abbrev controlBudget (work cap : Nat) :=
+  (budget work).limiting (fiveReady.spec.prices leafCounts) countLaw ⟨cap⟩
+
+def positive (work cap : Nat) (A : Type) :=
+  invokeAt (.base (body := entryBody)) five (controlBudget work cap) 2 .s32 (fun _ : A => ())
+
+def zeroCall (work cap : Nat) (A : Type) :=
+  invokeAt (.base (body := safeBody)) five (controlBudget work cap) 0 .s32 (fun _ : A => ())
+
+/-- The left operand returns zero. Its nonzero domain is empty, so even
+the proof of division by zero here cannot be used as a standalone body. -/
+def unreachableQuotient (work cap : Nat) :=
+  let A := { _i : Unit // (0 : Int) ≠ 0 }
+  binary (z := fun _ => 0) (.division (k := .s32) .quotient rfl)
+    (positive work cap A) (zeroCall work cap A) (fun i => (i.property rfl).elim)
+
+theorem unreachable_alone (work cap : Nat) : ¬ (unreachableQuotient work cap).Prepared := by
+  rintro ⟨⟨i⟩,_⟩
+  exact i.property rfl
+
+/-- The guard skips the quotient, then calls slot 2. The conditional
+promotes U8 to I32 and skips slot 4. A final call follows the join. -/
+def guardedSum (work cap : Nat) :=
+  let test := lor (land (zeroCall work cap Unit) (unreachableQuotient work cap))
+    (positive work cap { _i : Unit // (0 : Int) = 0 })
+  let yes := convert .u8 (positive work cap { _i : Unit // (1 : Int) ≠ 0 })
+  let no := ready.invoke five (controlBudget work cap) 4 (fun _ : { _i : Unit // (1 : Int) = 0 } => ())
+  binary (z := fun _ => 74) (.ring .sumOp rfl) (select test yes no) (positive work cap Unit)
+    (fun _ => by change ringAt .sumOp .s32 37 37 = some 74; decide +kernel)
+
+theorem guarded_iff (work cap : Nat) : (guardedSum work cap).Prepared ↔ 40 ≤ work ∧ 21 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,h.resources.additional.2.2⟩,fun ⟨w,c⟩ => ?_⟩
+  exact (guardedSum work cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 39 ≤ 40) w,Nat.le_refl _⟩⟩,
+      trivial,fun _ => ⟨w,Nat.le_refl _⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 20 ≤ 21) c⟩,trivial,c⟩)
+
+theorem controlReady : (guardedSum 40 21).Prepared := (guardedSum 40 21).prepare
+def controlEntry := CFunc.withInteger _ controlReady
+def controlProgram := five.addEntry controlEntry
+theorem controlChecked : controlProgram.ScalarRegistry := fiveReady.appendInteger _ controlReady
+
+/-- Seven static references, four executed dispatches in this frame.
+The selected work includes the enclosing return. -/
+theorem guarded_costs (n : Nat) :
+    controlEntry.calls.map CallSite.slot = [0,2,0,2,2,4,2] ∧
+    programWorstTime controlProgram n = 40 ∧ programWorstMem controlProgram n = 0 ∧
+    (controlEntry.price .computed leafCounts).val = 21 ∧ controlEntry.usage n 16 0 := by
+  refine ⟨rfl,rfl,rfl,rfl,?_⟩
+  apply controlReady.usage_of_path () (work := 15)
+  let z := ((safeBody.pathCost (safeBody.bindings ()) n).seq (.exactCost 1 0)).seq .unit
+  let p := ((CExpr.Usage.exactCost 0 0).seq (.exactCost 1 0)).seq .unit
+  let guard := ((z.seq .unit).seq p).seq .unit
+  let arm := ((p.seq .unit).seq .unit).seq .unit
+  change (((guard.seq arm).seq p).seq .unit) 15 0
+  simp only [guard,arm,z,p,safe_path n,CExpr.Usage.unit,CExpr.Usage.seq_exact]
+  exact ⟨rfl,rfl⟩
+
 end Arithmetic
 
 end Stored

@@ -20,14 +20,14 @@ variable {Rs : List Type} {extras : Rules Rs}
 /-- A pure integer test followed by one of two computations. The guard
 may itself short-circuit. Only its selected result is tested. -/
 def branchCode (p : Control g) (yes no : statement) :=
-  p.emit (fun v => .Sifthenelse v yes no)
+  p.emit (Control.choose yes no)
 
 theorem branch_steps (run : Control.EvalIn b p x tests) (init : IntegerMatches b le)
     (yes no : statement) (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) (m : mem) :
     Silent xi ge (tests+1) (.State fn (branchCode p yes no) k e le m)
       (.State fn (if x ≠ 0 then yes else no) k e le m) := by
   obtain ⟨v, ty, eval, prefixSteps⟩ :=
-    Control.selected run init (fun v => .Sifthenelse v yes no) xi ge fn k e m
+    Control.selected run init (Control.choose yes no) xi ge fn k e m
   exact Control.join prefixSteps (.next (eval.step_if ty run.range xi fn yes no k) rfl (.done _))
 
 /-- The last guard transition is the decision. The chosen arm may have
