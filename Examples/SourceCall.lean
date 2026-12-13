@@ -617,4 +617,26 @@ theorem underpriced (limit : Nat) :
   have impossible : 1 ≤ 0 := c.accounted.2
   omega
 
+namespace Stored
+
+abbrev counting (limit : Nat) :=
+  (caller 5).limiting (registry.prices leafCounts) countLaw ⟨limit⟩
+
+/-- One dispatch and two returns. Even pricing the stored function
+directly with a zero default for callees recovers all three charges. -/
+theorem price : ((guardCall.store guardEntry.ready).price .caller leafCounts).val = 3 := rfl
+
+theorem count_iff (limit : Nat) :
+    (∃ c : registry.PreparedCall (counting limit) 0 safeBody, c.Entry) ↔ 3 ≤ limit := by
+  refine (guardEntry.limiting_iff leafCounts countLaw ⟨limit⟩).trans ?_
+  change (2 ≤ limit ∧ 3 ≤ limit) ↔ _
+  omega
+
+theorem undercharged (limit : Nat) :
+    ¬ ∃ c : registry.PreparedCall ((caller 5).limiting leafCounts countLaw ⟨limit⟩) 0 safeBody, c.Entry := by
+  rintro ⟨c,_⟩
+  exact (by decide : ¬ (1 : Nat) ≤ 0) c.accounted.2
+
+end Stored
+
 end Examples.BodyAdmission.Registry

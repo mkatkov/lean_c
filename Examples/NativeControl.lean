@@ -215,6 +215,50 @@ theorem float_result (xi : ExternalCalls) (fn : function) (k : cont) (le : temp_
   apply Total.weaken (float_call.execution (fun _ => 0) .nil standard_tick () xi fn k le m)
   exact fun _ _ run => ⟨run.1,run.2.1,run.2.2.1⟩
 
+namespace Stored
+
+def byGuard := guardEntry.deliver
+def byScalar := scalarEntry.deliver
+
+/-- Instantiating the uniform result theorem requires no execution
+argument from either client. The new main keeps the old slot numbers. -/
+theorem exits (xi : ExternalCalls) (tr r) :
+    ((∃ s n last, initial_state byGuard.val s ∧
+      starN (step1 xi) (globalenv byGuard.val) n s tr last ∧ final_state last r) ↔
+        tr = E0 ∧ r = word 0) ∧
+    ((∃ s n last, initial_state byScalar.val s ∧
+      starN (step1 xi) (globalenv byScalar.val) n s tr last ∧ final_state last r) ↔
+        tr = E0 ∧ r = word 37) :=
+  ⟨byGuard.property.returns_iff () xi tr r,byScalar.property.returns_iff () xi tr r⟩
+
+theorem same_call :
+    guardEntry.fn.fn_body = .Ssequence guardedStatement.val
+      (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) ∧
+    scalarEntry.fn.fn_body = .Ssequence scalarStatement.val
+      (.Sreturn (some (.Etempvar (tempId 0) (intType .s32)))) :=
+  ⟨guardEntry.statement_eq (fun _ => 0) .nil, scalarEntry.statement_eq (fun _ => 0) .nil⟩
+
+def byFloat := floatCall.returning float_storable
+
+theorem float_returns (xi : ExternalCalls) (k : cont) (m : mem) :
+    ∃ v, ScalarResult floatBody.decl (floatBody.decl.observe (floatBody.value ())) v ∧
+      Silent xi (globalenv registry.linked) 8 (.Callstate (.Internal byFloat.val) [] k m)
+        (.Returnstate v (call_cont k) m) := by
+  obtain ⟨n,bound,v,result,run⟩ := byFloat.property.2.2.2 () xi k m
+  have eq : n = 0 := Nat.eq_zero_of_le_zero bound
+  subst n
+  exact ⟨v,result,run⟩
+
+theorem preserves (xi : ExternalCalls) {s : state} (start : initial_state byGuard.val s) :
+    Total xi (globalenv byGuard.val) s fun xs last =>
+      final_state last (word 0) ∧ events xs = E0 ∧ memoryOf last = memoryOf s ∧
+      (∀ x ∈ xs, memoryOf x.2 = memoryOf s) ∧ Budget s xs last 10 0 0 := by
+  apply Total.weaken (byGuard.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,same,unchanged,bounds,_⟩
+  exact ⟨done,quiet,same,unchanged,bounds⟩
+
+end Stored
+
 end Registry
 
 

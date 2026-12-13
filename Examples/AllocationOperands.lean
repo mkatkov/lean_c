@@ -360,6 +360,81 @@ theorem guarded_path (n : Nat) :
   subst w
   exact ⟨(path n).2.1,rfl,(path n).2.2.2⟩
 
+namespace Stored
+
+/-- The old entry and both other functions stay in place. The new
+entry calls slot zero, whose control tree skips a division by zero. -/
+theorem registry : (bundle 2 5).ClosedExpressions entryBody :=
+  (bundle 2 5).prepareExpressions entryBody
+
+theorem guardCall : registry.PreparedCall (caller 5) 0 safeBody :=
+  registry.prepareCall (caller 5) 0 safeBody
+
+theorem guardEntry : guardCall.Entry := guardCall.enter
+
+theorem scalarCall : admitted.PreparedCall (caller 3) 2 entryBody :=
+  admitted.prepareCall (caller 3) 2 entryBody
+
+theorem scalarEntry : scalarCall.Entry := scalarCall.enter
+
+theorem costs (n : Nat) :
+    let fn := guardCall.store guardEntry.ready
+    let src := guardCall.extend guardEntry.ready
+    fn.parameters = [] ∧ fn.declaredTime n = 5 ∧ fn.declaredMem n = 0 ∧
+    fn.usage n 4 0 ∧ src.main = 3 ∧ programWorstTime src n = 5 ∧ programWorstMem src n = 0 :=
+  ⟨rfl,rfl,rfl,⟨_,(guarded_path n).1,rfl⟩,rfl,rfl,rfl⟩
+
+/-- The standalone call fits. The return still needs its own unit. -/
+theorem return_denied : ¬ guarded_call.Returning := by
+  intro h
+  exact (by decide : ¬ (5 : Nat) ≤ 4) (h.accepted.2.2 0).1
+
+theorem tightProgram : admitted.PreparedCall (caller 5) 0 safeBody :=
+  admitted.prepareCall (caller 5) 0 safeBody
+
+theorem caller_fits : tightProgram.Returning := sourceResources
+
+theorem program_denied : ¬ tightProgram.Entry := by
+  intro h
+  exact (by decide : ¬ (5 : Nat) ≤ 3) (h.cost 0).1
+
+theorem floatCall : registry.PreparedCall (caller 4) 1 floatBody :=
+  registry.prepareCall (caller 4) 1 floatBody
+
+theorem float_storable : floatCall.Returning := sourceResources
+
+theorem float_not_entry : ¬ floatCall.Entry := by
+  intro h
+  have impossible : ScalarDecl.floating .binary64 = .integer (.fixed .s32) := h.signed
+  contradiction
+
+/-- A replacement body with exactly the same type and standard costs.
+Its return value is 42 instead of 37. -/
+def replacement : CheckedInteger DraftCtx (fun _ : Unit => fun _ => none) (.fixed .s32) (fun _ => 42) :=
+  .literal .s32 42
+
+def other := mkFuncWithBody prototype
+  (.scalar ((replacement.scalar .x86_64).prepare limits.forReturn))
+
+def wrong : CProgram.{0} :=
+  { (scalarCall.extend scalarEntry.ready) with
+    mods := [⟨[safeFunction,floatFunction,other,scalarCall.store scalarEntry.ready],[]⟩] }
+
+theorem prices_match : ProgramCallsResolve wrong := by
+  intro site used
+  have eq : site = ⟨2,entryFunction.signature,entryFunction.declaredTime,entryFunction.declaredMem⟩ :=
+    List.mem_singleton.mp used
+  subst site
+  exact ⟨other,rfl,rfl,rfl,rfl⟩
+
+theorem substitution_denied : ¬ ProgramMeetsSpec wrong := by
+  intro spec
+  have found : programFindFunc wrong 3 = some (scalarCall.store scalarEntry.ready) := rfl
+  have eq : some other = some entryFunction := spec.linked _ (List.mem_of_getElem? found)
+  cases eq
+
+end Stored
+
 end Registry
 
 end Examples.BodyAdmission

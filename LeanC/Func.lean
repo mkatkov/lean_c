@@ -131,12 +131,17 @@ def CFunc.returnWork {ts : List Type} {α : Type} [IsCType α]
 def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
     (body : CExpr (ScopedDraft ts) α) (n : Nat) := exprMemFn body n + ts.length
 
-/-- Check the expression in the original context and the complete return
-in that same context. The parameters stay live until the return. -/
-@[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) : ScopedDraft ts :=
-  {ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + ts.length⟩) with
+/-- A return keeps its parameters live. Global declarations in scope
+are not parameter cells. The enclosing constructor fixes the arity. -/
+@[instance_reducible] def ScopedDraft.forActivation {ts : List Type} (ctx : ScopedDraft ts)
+    (arity : Nat) : ScopedDraft ts :=
+  {ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + arity⟩) with
     requiresResources := fun costs =>
-      ctx.requiresResources costs ∧ ctx.requiresResources (SourceCosts.activation costs ts.length)}
+      ctx.requiresResources costs ∧ ctx.requiresResources (SourceCosts.activation costs arity)}
+
+/-- In a parameter-only body the scope determines the arity. -/
+@[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) : ScopedDraft ts :=
+  ctx.forActivation ts.length
 
 theorem CExpr.ResourceProof.return_iff {ts : List Type} {α : Type} [IsCType α]
     (ctx : ScopedDraft ts) (body : CExpr (ScopedDraft ts) α) :
@@ -337,12 +342,27 @@ def collect {A : Type u}
 
 end Native.Static
 
+/-- Return the result of calling this closed body through a typed global
+slot. The callee fixes the return type and both standard bounds. -/
+def CFunc.Body.callAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+    (body : CFunc.Body [] term) {globals : List Type}
+    (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type)) :
+    CExpr (ScopedDraft globals) body.decl.type :=
+  .invoke ref (fun i => Fin.elim0 i) (CFunc.returnWork term) (CFunc.returnCells term)
+
 /-- Cost analysis can refer to measured expressions and external contracts.
 Only a definition with a prepared source body is executable. -/
 inductive CFunc where
 | withBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
     (definition : CFunc.Body.{v} ts body) : CFunc
+| withCall {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+    (body : CFunc.Body.{v} [] term) {globals : List Type} (ctx : ScopedDraft globals)
+    (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type))
+    (resources : CExpr.ResourceProof (ctx.forActivation 0) (body.callAt ref))
+    (accounted : ctx.coversCall globals
+      ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α,CFunc.returnWork term,CFunc.returnCells term⟩
+      (SourceCosts.activation (term.operationCharges none) 0)) : CFunc
 | withSteps {lit : CheckedStaticLiteral} {update observe}
     (body : Returning lit update observe) {need : SourceRequirement}
     (ready : Admitted body need) : CFunc
@@ -361,31 +381,38 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
       {prototype : CFunctionType params false α} {body : CExpr (ScopedDraft ts) α}
       {definition : CFunc.Body.{v} ts body} : Executable (.withBody prototype definition)
 
+  | caller {α : Type} [IsCType α] {term : CExpr DraftCtx α}
+      {body : CFunc.Body.{v} [] term} {globals : List Type} {ctx : ScopedDraft globals}
+      {ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type)}
+      {resources accounted} : Executable (.withCall body ctx ref resources accounted)
   | steps {lit : CheckedStaticLiteral} {update observe} {body : Returning lit update observe}
       {need : SourceRequirement} {ready : Admitted body need} :
       Executable (.withSteps body ready)
 
 def CFunc.parameters : CFunc → List Type
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
-  | .withSteps _ _ => []
+  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | .withSteps _ _ => []
   | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
   | @CFunc.leaf _ _ ts _ _ _ _ => ts
 
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
+| @CFunc.withCall _ _ _ body _ _ _ _ _ => CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type
 | .withSteps _ _ => Copy.Signature
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => returnWork (body.callAt ref)
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => exprMemFn (body.callAt ref)
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
@@ -396,6 +423,13 @@ A leaf has no body from which to derive prices and remains an assumption. -/
 def CFunc.sourceCharges : CFunc → Option SourceCosts
   | @CFunc.withBody _ _ ts _ _ body _ =>
     some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
+  | @CFunc.withCall _ _ term body _ _ ref _ _ =>
+    -- The only invocation in this body has no arguments. Its linked
+    -- definition determines the charge even in a model with free leaves.
+    some (α := SourceCosts) (fun prices =>
+      let callee := SourceCosts.activation (term.operationCharges none) 0 prices
+      SourceCosts.activation ((body.callAt ref).operationCharges none) 0
+        { prices with invoke := fun _ _ => callee })
   | @CFunc.withSteps lit _ _ body _ _ =>
     some (α := SourceCosts) (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
       (prices.store lit.source.element.type) (prices.returning 0))
@@ -438,24 +472,28 @@ theorem CFunc.accounted_iff {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot 
 
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => exprTimeBound (body.callAt ref)
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprTimeBound body
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => exprMemBound (body.callAt ref)
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprMemBound body
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.calls : CFunc → List CallSite
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => exprCalls (body.callAt ref)
 | .withSteps body _ => Native.Static.collect exprCalls body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprCalls body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 def CFunc.nested : CFunc → List Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
+| @CFunc.withCall _ _ _ body _ _ ref _ _ => exprNested (body.callAt ref)
 | .withSteps body _ => Native.Static.collect exprNested body
 | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => exprNested body
 | @CFunc.leaf _ _ _ _ _ _ _ => []
@@ -494,7 +532,7 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withSteps | measured | leaf => exact False.elim h
+  | withCall | withSteps | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
@@ -502,6 +540,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyMem n ≤ f.declaredMem n) :=
   match f with
   | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
+  | @CFunc.withCall _ _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩

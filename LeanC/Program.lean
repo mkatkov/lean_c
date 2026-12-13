@@ -81,6 +81,29 @@ def ProgramCallsResolve (p : CProgram) : Prop :=
 def ProgramNestedResolve (p : CProgram) : Prop :=
   ∀ slot ∈ programNestedComputed p, ∃ f, programFindFunc p slot = some f
 
+/-- A stored call returns the value of a particular checked definition.
+Equal signatures and equal costs alone cannot identify that value. -/
+def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
+  | @CFunc.withCall _ _ _ body _ _ ref _ _ =>
+    programFindFunc p ref.toNat = some (mkFuncWithBody (params := .nil) .mk body)
+  | _ => True
+
+theorem CFunc.linkedIn_of_no_calls {p : CProgram.{u}} {f : CFunc.{u}}
+    (none : f.calls = []) : f.linkedIn p := by
+  cases f with
+  | withCall => contradiction
+  | _ => trivial
+
+theorem programLinksOfNoCalls {p : CProgram} (none : programCallsComputed p = []) :
+    ∀ f ∈ programFuncs p, f.linkedIn p := by
+  intro f member
+  apply CFunc.linkedIn_of_no_calls
+  apply List.eq_nil_iff_forall_not_mem.mpr
+  intro site used
+  have present : site ∈ programCallsComputed p := List.mem_flatMap.mpr ⟨f,member,used⟩
+  rw [none] at present
+  contradiction
+
 /-- Every position carries a source definition. A registry used only for
 cost analysis cannot become an executable program by resolving its calls. -/
 structure ProgramMeetsSpec (p : CProgram) : Prop where
@@ -89,6 +112,7 @@ structure ProgramMeetsSpec (p : CProgram) : Prop where
   mainExists : ∃ f, programFindFunc p p.main = some f
   allBodiesFit : ∀ f ∈ programFuncs p,
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧ (∀ n, f.bodyMem n ≤ f.declaredMem n)
+  linked : ∀ f ∈ programFuncs p, f.linkedIn p
   callsResolve : ProgramCallsResolve p
   nestedResolve : ProgramNestedResolve p
   worstCovers : ∀ f ∈ programFuncs p, ∀ n,
@@ -170,9 +194,10 @@ theorem mkProgramMeetsSpec (p : CProgram)
     (definitions : ∀ f ∈ programFuncs p, f.Executable)
     (hcalls : ProgramCallsResolve p)
     (hnested : ProgramNestedResolve p)
-    (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts) :
+    (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts)
+    (linked : ∀ f ∈ programFuncs p, f.linkedIn p := by exact programLinksOfNoCalls rfl) :
     ProgramMeetsSpec p :=
-  { defined := definitions, cost := cost, mainExists := hmain,
+  { defined := definitions, cost := cost, mainExists := hmain, linked := linked,
     allBodiesFit := fun f _ => f.bodyLeDeclared, callsResolve := hcalls,
     nestedResolve := hnested, worstCovers := programWorstCovers p }
 
@@ -275,6 +300,7 @@ theorem prepareExpressions (p : CProgram.{u}) (b : CFunc.Body.{u} [] e)
 
 theorem ClosedExpressions.spec (h : p.ClosedExpressions b) : ProgramMeetsSpec p := by
   refine mkProgramMeetsSpec p ⟨_,h.entry⟩ (fun f member => (h.bodies f member).facts.1) ?_ ?_ h.cost
+    (fun f member => CFunc.linkedIn_of_no_calls (h.bodies f member).facts.2.1)
   · intro s used
     obtain ⟨f,member,call⟩ := List.mem_flatMap.mp used
     rw [(h.bodies f member).facts.2.1] at call
@@ -404,6 +430,143 @@ theorem limiting_iff (c : h.PreparedCall ctx slot body) (base : SourceCharges R)
     .derive c.resources.accepted ⟨c.resources.additional,fits⟩,c.accounted,?_⟩⟩
   rw [c.price base]
   exact law.refl _
+
+/-- Only the registered function is called. The scope contains globals
+and contributes zero parameter cells to the caller's own return. -/
+abbrev Returning (c : h.PreparedCall ctx slot body) :=
+  CExpr.ResourceProof (ctx.forActivation 0) (invocation c.found)
+
+def store (c : h.PreparedCall ctx slot body) (ready : c.Returning) : CFunc.{u} :=
+  .withCall body ctx (binding c.found).ref ready c.accounted
+
+theorem stored_cost (c : h.PreparedCall ctx slot body) (ready : c.Returning) (n : Nat) :
+    (c.store ready).declaredTime n = exprTimeFn term n + 3 ∧
+    (c.store ready).declaredMem n = exprMemFn term n :=
+  ⟨congrArg Nat.succ (c.costs n).1,(c.costs n).2⟩
+
+/-- Price the caller in a fresh model without trusting its default
+price for an invocation. The result agrees with the registry lookup. -/
+theorem stored_price (c : h.PreparedCall ctx slot body) (ready : c.Returning)
+    (base : SourceCharges R) :
+    (c.store ready).price .caller base =
+      SourceCosts.activation ((invocation c.found).operationCharges none) 0 (h.prices base) := by
+  let f := mkFuncWithBody (params := .nil) .mk body
+  have eq := lookupPrice h base c.found .defined ((programFuncs p).map CFunc.signature)
+  have sig : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false
+      body.decl.type := (binding c.found).signature_eq c.found
+  change (h.prices base).invoke _ ⟨slot,f.signature,_,_⟩ = f.price .defined base at eq
+  rw [sig] at eq
+  exact congrArg (fun x => CResource.seqCombine
+    (CResource.seqCombine x base.dispatch) (base.returning 0)) eq.symm
+
+theorem stored_path (c : h.PreparedCall ctx slot body) (ready : c.Returning) (i : body.inputs) :
+    ∃ work, ∀ n, body.pathCost (body.bindings i) n = CExpr.Usage.exactCost work 0 ∧
+      (c.store ready).usage n (work+3) 0 ∧ work+3 ≤ (c.store ready).declaredTime n := by
+  obtain ⟨_,w,path⟩ := c.selectedPath i
+  exact ⟨w,fun n => ⟨(path n).1,⟨_,(path n).2.1,rfl⟩,Nat.succ_le_succ (path n).2.2.1⟩⟩
+
+/-- Keep the declaration order in all earlier modules. The caller
+gets a fresh position following every declaration it can reference. -/
+def extend (c : h.PreparedCall ctx slot body) (ready : c.Returning) : CProgram.{u} :=
+  { p with mods := p.mods ++ [⟨[c.store ready],[]⟩], main := (programFuncs p).length }
+
+theorem extended (c : h.PreparedCall ctx slot body) (ready : c.Returning) :
+    programFuncs (c.extend ready) = programFuncs p ++ [c.store ready] := by
+  simp [programFuncs,extend]
+
+theorem envelope (c : h.PreparedCall ctx slot body) (ready : c.Returning) :
+    programWorstTime (c.extend ready) = (fun n => max (programWorstTime p n) (exprTimeFn term n + 3)) ∧
+    programWorstMem (c.extend ready) = (fun n => max (programWorstMem p n) (exprMemFn term n)) := by
+  constructor <;> funext n
+  · rw [programWorstTime,extended,List.foldl_append,List.foldl_cons,List.foldl_nil,(c.stored_cost ready n).1]
+    rfl
+  · rw [programWorstMem,extended,List.foldl_append,List.foldl_cons,List.foldl_nil,(c.stored_cost ready n).2]
+    rfl
+
+theorem preserved (c : h.PreparedCall ctx slot body) (ready : c.Returning)
+    {j : Nat} {f : CFunc.{u}} (atSlot : programFindFunc p j = some f) :
+    programFindFunc (c.extend ready) j = some f := by
+  unfold programFindFunc at *
+  rw [extended,List.getElem?_append_left (List.getElem?_eq_some_iff.mp atSlot).choose]
+  exact atSlot
+
+theorem installed (c : h.PreparedCall ctx slot body) (ready : c.Returning) :
+    programFindFunc (c.extend ready) (c.extend ready).main = some (c.store ready) := by
+  unfold programFindFunc
+  rw [extended]
+  change (programFuncs p ++ _)[(programFuncs p).length]? = _
+  rw [List.getElem?_append_right (Nat.le_refl _),Nat.sub_self]
+  rfl
+
+/-- Admission as the program entry additionally checks the return
+type and the full program's original requirements after insertion. -/
+structure Entry (c : h.PreparedCall ctx slot body) : Prop where
+  ready : c.Returning
+  signed : body.decl = .integer (.fixed .s32)
+  cost : p.requiresCost ⟨programWorstTime (c.extend ready)⟩ ⟨programWorstMem (c.extend ready)⟩
+
+variable {c : h.PreparedCall ctx slot body}
+
+theorem enter (c : h.PreparedCall ctx slot body)
+    (ready : c.Returning := by exact sourceResources)
+    (signed : body.decl = .integer (.fixed .s32) := by rfl)
+    (cost : p.requiresCost ⟨programWorstTime (c.extend ready)⟩ ⟨programWorstMem (c.extend ready)⟩ :=
+      by exact sourceCosts) : c.Entry :=
+  ⟨ready,signed,cost⟩
+
+/-- Adding a resource checks both the invocation and the complete
+activation. No monotonicity of a user-defined sequence is assumed. -/
+theorem Entry.limiting_iff (a : c.Entry) (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    (∃ next : h.PreparedCall (ctx.limiting (h.prices base) law limit) slot body, next.Entry) ↔
+      law.covers ((invocation c.found).operationCharges none (h.prices base)) limit ∧
+      law.covers ((c.store a.ready).price .caller base) limit := by
+  rw [c.stored_price a.ready base]
+  constructor
+  · rintro ⟨next,ok⟩
+    exact ⟨next.resources.additional.2,ok.ready.additional.2.2⟩
+  · rintro ⟨call,full⟩
+    have next := (c.limiting_iff base law limit).mpr call
+    have ready : next.Returning := .derive a.ready.accepted
+      ⟨⟨a.ready.additional.1,call⟩,a.ready.additional.2,full⟩
+    refine ⟨next,ready,a.signed,?_⟩
+    have cost := a.cost
+    rw [(c.envelope a.ready).1,(c.envelope a.ready).2] at cost
+    rw [(next.envelope ready).1,(next.envelope ready).2]
+    exact cost
+
+theorem Entry.spec (a : c.Entry) : ProgramMeetsSpec (c.extend a.ready) := by
+  refine mkProgramMeetsSpec _ ⟨_,c.installed a.ready⟩ ?_ ?_ ?_ a.cost ?_
+  · intro f member
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    rcases member with old | rfl
+    · exact h.spec.defined _ old
+    · exact .caller
+  · intro site used
+    obtain ⟨f,member,called⟩ := List.mem_flatMap.mp used
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    rcases member with old | rfl
+    · rw [(h.bodies _ old).facts.2.1] at called
+      contradiction
+    · have eq : site = ⟨slot, CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type,
+          CFunc.returnWork term,CFunc.returnCells term⟩ := List.mem_singleton.mp called
+      subst site
+      obtain ⟨g,found,signature⟩ := binding c.found
+      exact ⟨g,c.preserved a.ready found,signature⟩
+  · intro j used
+    obtain ⟨f,member,nested⟩ := List.mem_flatMap.mp used
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    rcases member with old | rfl
+    · rw [(h.bodies _ old).facts.2.2] at nested
+      contradiction
+    · exact (List.not_mem_nil nested).elim
+  · intro f member
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    rcases member with old | rfl
+    · exact CFunc.linkedIn_of_no_calls (h.bodies _ old).facts.2.1
+    · exact c.preserved a.ready c.found
+
+def Entry.result (a : c.Entry) (i : body.inputs) : Int :=
+  cast (congrArg ScalarDecl.Value a.signed) (body.value i)
 
 end PreparedCall
 end ClosedExpressions
