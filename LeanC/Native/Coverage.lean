@@ -80,9 +80,29 @@ variable {c : Certified ctx extras source correct size pre post write}
 abbrev entry (_c : Certified ctx extras source correct size pre post write) : Entry I := pre
 
 def Covered.deliver (h : c.Covered) :=
+  letI := h.domain
   c.deliver pre h.initialized (fun _ _ _ _ _ _ ready => ready)
 
 theorem Covered.exact (h : c.Covered) : h.deliver.val = c.code := rfl
+
+/-- Every delivery, including deliveries under stronger caller limits,
+gives matching states for the original contract on a nonempty domain. -/
+theorem Delivered.covered {domain : Entry I} {steps : StepCost} {space : Storage}
+    {limits : RStore ctx.rs} {work : StepCost} {cells : CellCost} {code : statement}
+    (h : c.Delivered domain steps space limits work cells code) : c.Covered := by
+  refine ⟨h.inputs,fun i => ?_⟩
+  obtain ⟨xi,g,e,le,m,start⟩ := h.initialized i
+  exact ⟨xi,g,e,le,m,h.matchesEntry i xi g e le m start⟩
+
+theorem delivery_iff :
+    (∃ code, c.Delivered pre c.steps c.space ctx.store c.time c.cells code) ↔ c.Covered :=
+  ⟨fun ⟨_,h⟩ => h.covered, fun h => ⟨_,h.deliver.property⟩⟩
+
+theorem no_empty_delivery (empty : ¬ Nonempty I) (domain : Entry I) (steps : StepCost) (space : Storage)
+    (limits : RStore ctx.rs) (work : StepCost) (cells : CellCost) :
+    ¬ ∃ code, c.Delivered domain steps space limits work cells code := by
+  rintro ⟨_,h⟩
+  exact empty h.inputs
 
 end Native.Resource.Certified
 
@@ -200,6 +220,94 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
     exact ⟨a,ready,rfl,(certifyScalarExpr a ready).property.2.2,
       fun i => (env i).initialized scope,
       fun size extras _ => ⟨ready.covered size extras,ready.assign_exact size extras⟩⟩
+
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.Values (val)
+
+/-- A single delivered statement for an integer control expression. The
+source witness fixes the result, test count and path charge for each input.
+The resulting assignment is exact in every matching Clight state. -/
+theorem Native.control_coverage {sz sg} (ctx : ScopedDraft scope)
+    (src : CExpr (ScopedDraft scope) (CIntType sz sg)) (env : I → IntegerBindings)
+    (f : I → Int) :
+    (∃ (p : Control src) (h : Control.Prepared ctx p env f) (code : statement),
+      (∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
+        ∃ w : (h.assign size extras).Covered, w.deliver.val = code) ∧
+      ∀ i, ∃ n work,
+        (∀ y m, Control.EvalIn (env i) p y m ↔ y = f i ∧ m = n) ∧
+        (∀ size, p.pathCost (env i) size = CExpr.Usage.exactCost work 0 ∧
+          work ≤ exprTimeFn src size) ∧
+        ∀ {le}, IntegerMatches ((env i).inScope scope) le →
+          Control.Result ((env i).inScope scope) (.ofCType sz sg) (f i) n
+            (tempId scope.length) code le ∧
+          ∀ (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont)
+            (e : CompCert4Lean.Cfrontend.Clight.env) (m : mem),
+            ∃ selected, typeof selected = intType (.ofCType sz sg) ∧
+              ExactValue ge e le m selected (intValue (.ofCType sz sg) (f i)) ∧
+              Silent xi ge n (.State fn code k e le m)
+                (.State fn (.Sset (tempId scope.length) selected) k e le m)) ↔
+    Nonempty I ∧ ctx.admits src ∧
+      ∃ p : Control src, ∀ i, ∃ n, Control.EvalIn (env i) p (f i) n := by
+  constructor
+  · rintro ⟨p,h,_⟩
+    exact ⟨h.domain,h.resources.admission,p,h.defined⟩
+  · rintro ⟨dom,ok,p,run⟩
+    have h : Control.Prepared ctx p env f := ⟨.ofAdmission ok,dom,run⟩
+    refine ⟨p,h,h.lower,fun size extras _ =>
+      ⟨h.covered size extras,h.assign_exact size extras⟩,?_⟩
+    intro i
+    obtain ⟨n,r⟩ := run i
+    obtain ⟨work,path⟩ := r.exactPath
+    refine ⟨n,work,?_,?_,?_⟩
+    · intro y m
+      exact ⟨fun other => other.unique r,by rintro ⟨rfl,rfl⟩; exact r⟩
+    · intro size
+      have here : p.pathCost (env i) size work 0 := by rw [path]; exact ⟨rfl,rfl⟩
+      exact ⟨path size,((src.usage_fits size).2 (p.pathCost_subset _ _ here)).1⟩
+    · intro le init
+      exact ⟨h.correct.executeIn r.inScope ((env i).fresh scope) init,
+        Control.selected r.inScope init (.Sset (tempId scope.length) ·)⟩
+
+/-- Floating leaves can have different types before the selected casts.
+The delivered statement reaches a typed assignment, with a value matching
+the requested observation, silent execution and unchanged memory. -/
+theorem Native.float_control_coverage {fmt : BinaryFloatFormat} (ctx : ScopedDraft scope)
+    (src : CExpr (ScopedDraft scope) (CFloatType fmt.size)) (env : I → IntegerBindings)
+    (f : I → FloatModel.FloatObservation) :
+    (∃ (p : FloatControl fmt src) (h : FloatControl.Prepared ctx p env f) (code : statement),
+      (∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
+        ∃ w : (h.assign size extras).Covered, w.deliver.val = code) ∧
+      ∀ i, ∃ work,
+        (∀ y, p.Evaluates (env i) y ↔ y = f i) ∧
+        (∀ size, p.pathCost (env i) size = CExpr.Usage.exactCost work 0 ∧
+          work ≤ exprTimeFn src size) ∧
+        ∃ v : val, ScalarResult (.floating fmt) (.floatResult (f i)) v ∧
+        ∃ selected : expr, typeof selected = floatType fmt ∧
+        ∃ n, n ≤ p.testBound ∧ ∀ {le}, IntegerMatches ((env i).inScope scope) le →
+          ∀ (ge : genv) (e : CompCert4Lean.Cfrontend.Clight.env) (m : mem) (xi : ExternalCalls) (fn : function) (k : cont),
+            ExactValue ge e le m selected v ∧
+            Silent xi ge (n+1) (.State fn code k e le m)
+              (.State fn .Sskip k e (PTree.set (tempId scope.length) v le) m)) ↔
+    Nonempty I ∧ ctx.admits src ∧
+      ∃ p : FloatControl fmt src, ∀ i, p.Evaluates (env i) (f i) := by
+  constructor
+  · rintro ⟨p,h,_⟩
+    exact ⟨h.domain,h.resources.admission,p,h.defined⟩
+  · rintro ⟨dom,ok,p,run⟩
+    have h : FloatControl.Prepared ctx p env f := ⟨.ofAdmission ok,dom,run⟩
+    refine ⟨p,h,h.lower,fun size extras _ =>
+      ⟨h.covered size extras,h.assign_exact size extras⟩,?_⟩
+    intro i
+    obtain ⟨work,path⟩ := (run i).exactPath
+    obtain ⟨_,_,v,obs,selected,ty,n,cap,all⟩ := h.implements i 0
+    refine ⟨work,?_,?_,v,obs,selected,ty,n,cap,?_⟩
+    · exact fun y => ⟨fun other => other.unique (run i),by rintro rfl; exact run i⟩
+    · intro size
+      have here : p.pathCost (env i) size work 0 := by rw [path]; exact ⟨rfl,rfl⟩
+      exact ⟨path size,((src.usage_fits size).2 (p.pathCost_subset _ _ here)).1⟩
+    · intro le init ge e m xi fn k
+      obtain ⟨eval,steps,_⟩ := all init ge e m xi fn k
+      exact ⟨eval,Control.join steps (.next (eval.step_set xi fn _ k) rfl (.done _))⟩
 
 namespace CFunc.Body
 variable {scope : List Type} {α : Type} [IsCType α] {e : CExpr (ScopedDraft scope) α}

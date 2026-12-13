@@ -154,3 +154,145 @@ theorem prepareConstant [Nonempty I] (p : FloatControl fmt a)
 
 end FloatControl
 end LeanC
+
+namespace LeanC.FloatControl
+open Clight Clight.FloatModel Clight.ScalarModel Native
+variable {scope : List Type} {I : Type u} {env : I → IntegerBindings}
+  {fmt : BinaryFloatFormat} {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+  {tree : FloatControl fmt a} {v : I → FloatObservation}
+
+/-- A selected branch carries its ordinary evaluation proof on precisely
+the inputs on which it is used. The enclosing domain must be inhabited. -/
+abbrev Computes (tree : FloatControl fmt a) (env : I → IntegerBindings)
+    (v : I → FloatObservation) : Prop :=
+  ∀ i, tree.Evaluates (env i) (v i)
+
+namespace Computes
+
+def control (_ : Computes tree env v) : FloatControl fmt a := tree
+
+theorem scalar (p : CheckedScalarExpr (ScopedDraft scope) env (.floating fmt) v .x86_64) :
+    Computes (FloatControl.scalar p.term) env v :=
+  fun i => .scalar (p.evaluates i)
+
+theorem atInputs {J : Type w} (h : Computes tree env v) (inputs : J → I) :
+    Computes tree (fun j => env (inputs j)) (fun j => v (inputs j)) :=
+  fun j => h (inputs j)
+
+theorem result {w : I → FloatObservation} (h : Computes tree env v) (same : ∀ i, v i = w i) :
+    Computes tree env w :=
+  fun i => same i ▸ h i
+
+theorem prepare [Nonempty I] (h : Computes tree env v) (ctx : ScopedDraft scope)
+    (resources : CExpr.ResourceProof ctx a := by exact sourceResources) :
+    Prepared ctx tree env v :=
+  tree.prepare ctx h resources
+
+theorem prepareConstant [Nonempty I] (h : Computes tree env v) :
+    Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) tree env v :=
+  tree.prepareConstant h
+
+variable {l r : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+  {t : FloatControl fmt l} {f : FloatControl fmt r}
+
+theorem tern {gs gb} {g : CExpr (ScopedDraft scope) (CIntType gs gb)} {c : Control g}
+    {x : I → Int} {n : I → Nat} {yes : {i // x i ≠ 0} → FloatObservation}
+    {no : {i // x i = 0} → FloatObservation}
+    (guard : Control.Computes c env x n)
+    (positive : Computes t (fun i => env i.val) yes)
+    (zero : Computes f (fun i => env i.val) no) :
+    Computes (.tern c t f) env
+      (fun i => if h : x i = 0 then no ⟨i,h⟩ else yes ⟨i,h⟩) := by
+  intro i
+  have test := guard i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact .no test (zero ⟨i,h⟩)
+  · simp only [dite_eq_right h]
+    exact .yes test h (positive ⟨i,h⟩)
+
+/-- Signed zeros select the false arm. NaNs, infinities and finite nonzero
+values select the true arm, just as in the existing floating guard. -/
+theorem ifFloat {src : BinaryFloatFormat}
+    (guard : CheckedScalarExpr (ScopedDraft scope) env (.floating src) v .x86_64)
+    {yes : {i // classIsZero (observationClass src (v i)) = false} → FloatObservation}
+    {no : {i // classIsZero (observationClass src (v i)) = true} → FloatObservation}
+    (positive : Computes t (fun i => env i.val) yes)
+    (zero : Computes f (fun i => env i.val) no) :
+    Computes (FloatControl.ifFloat guard.term t f) env
+      (fun i => if h : classIsZero (observationClass src (v i)) = true then no ⟨i,h⟩
+        else yes ⟨i,Bool.eq_false_iff.mpr h⟩) := by
+  intro i
+  by_cases h : classIsZero (observationClass src (v i)) = true
+  · simp only [dite_eq_left h]
+    exact .ifFloatNo (guard.evaluates i) h (zero ⟨i,h⟩)
+  · simp only [dite_eq_right h]
+    have nz := Bool.eq_false_iff.mpr h
+    exact .ifFloatYes (guard.evaluates i) nz (positive ⟨i,nz⟩)
+
+end Computes
+end LeanC.FloatControl
+
+namespace LeanC.FloatControl
+open Clight Clight.FloatModel Native
+open CExpr (Usage)
+variable {scope : List Type} {fmt : BinaryFloatFormat}
+  {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)}
+
+theorem eval_iff (p : FloatControl fmt a) (env : IntegerBindings) (value : FloatObservation) :
+    p.Evaluates env value ↔ match a, p with
+    | _, .scalar t => t.Evaluates .x86_64 env (.floatResult value)
+    | _, .tern c t f => ∃ x n, Control.EvalIn env c x n ∧
+        (if x = 0 then f.Evaluates env value else t.Evaluates env value) := by
+  constructor
+  · intro h
+    cases h with
+    | scalar run => exact run
+    | yes g nz t => exact ⟨_,_,g,by simpa only [ite_eq_right nz] using t⟩
+    | no g f => exact ⟨_,_,g,f⟩
+  · cases p with
+    | scalar => exact .scalar
+    | tern =>
+      rintro ⟨x,_,g,r⟩
+      by_cases h : x = 0
+      · subst x; exact .no g r
+      · rw [ite_eq_right h] at r; exact .yes g h r
+
+variable {tree : FloatControl fmt a} {v w : FloatObservation} {b : IntegerBindings}
+
+theorem Evaluates.unique (run : tree.Evaluates b v) (other : tree.Evaluates b w) : v = w := by
+  induction run generalizing w with
+  | scalar h =>
+    have eq := Option.some.inj (h.correct.symm.trans ((eval_iff _ _ _).mp other).correct)
+    cases eq
+    rfl
+  | yes test nz _ ih =>
+    obtain ⟨_,_,g,arm⟩ := (eval_iff _ _ _).mp other
+    obtain ⟨rfl,_⟩ := test.unique g
+    rw [ite_eq_right nz] at arm
+    exact ih arm
+  | no test _ ih =>
+    obtain ⟨_,_,g,arm⟩ := (eval_iff _ _ _).mp other
+    obtain ⟨rfl,_⟩ := test.unique g
+    exact ih arm
+
+theorem Evaluates.exactPath (run : tree.Evaluates b v) :
+    ∃ work, ∀ size, tree.pathCost b size = Usage.exactCost work 0 := by
+  induction run with
+  | @scalar t => exact ⟨_,fun size => t.scalarCost.exact size⟩
+  | yes test nz _ arm =>
+    obtain ⟨w,h⟩ := test.exactPath
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+(u+1),fun size => ?_⟩
+    erw [pathCost,Usage.branch,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | no test _ arm =>
+    obtain ⟨w,h⟩ := test.exactPath
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+(u+1),fun size => ?_⟩
+    erw [pathCost,Usage.branch,test.choice true,ite_eq_right (by decide),h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+
+end LeanC.FloatControl

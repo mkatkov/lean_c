@@ -313,6 +313,21 @@ def ring (op : RingOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ en
   simp only [ringAt, convert_idem]
   exact finish_result k _ (safe x)
 
+/-- Restrict the input family without changing the declaration, operand or value. -/
+def atInputs {J : Type w} (a : CheckedInteger Γ env d f) (inputs : J → Input) :
+    CheckedInteger Γ (fun j => env (inputs j)) d (fun j => f (inputs j)) :=
+  ⟨a.term,fun j => a.evaluates (inputs j)⟩
+
+/-- Division when both operands already have the promoted type. The domain
+may be restricted by a surrounding guard. No additional cast is needed. -/
+def dividePromoted {k : IntKind} (op : DivOp) (a : CheckedInteger Γ env (.fixed k) f)
+    (b : CheckedInteger Γ env (.fixed k) g)
+    (safe : ∀ i, DivisionSafe k (f i) (g i))
+    (wide : promoteInt k = k := by rfl) :
+    CheckedInteger Γ env (.fixed k) (fun i => divValue op (f i) (g i)) :=
+  ⟨.division op k wide a.term b.term,
+    fun i => .division op wide (a.evaluates i) (b.evaluates i) (safe i)⟩
+
 /-- Division and remainder truncate toward zero. Clients discharge the domain
 condition on the converted operands for every input. -/
 def division (op : DivOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g)
@@ -322,9 +337,7 @@ def division (op : DivOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ
       let k := commonInt l.kind r.kind
       divValue op (convertInt k (f x)) (convertInt k (g x))) := by
   let k := commonInt l.kind r.kind
-  let wide := common_promoted l.kind r.kind
-  exact ⟨.division op k wide (a.cast k).term (b.cast k).term,
-    fun x => .division op wide ((a.cast k).evaluates x) ((b.cast k).evaluates x) (safe x)⟩
+  exact dividePromoted op (a.cast k) (b.cast k) safe (common_promoted _ _)
 
 def bitwise (op : BitOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ env r g) :
     CheckedInteger Γ env (.fixed (commonInt l.kind r.kind)) (fun x =>
@@ -388,7 +401,7 @@ def shift (op : ShiftOp) (a : CheckedInteger Γ env l f) (b : CheckedInteger Γ 
   | shiftLeft =>
     obtain ⟨nonneg, fits⟩ := domain rfl
     change (if decide (0 ≤ f x) then finishInt k (f x * shiftScale (g x)) else none) = _
-    rw [if_pos (decide_eq_true nonneg)]
+    rw [ite_eq_left (decide_eq_true nonneg)]
     exact finish_result k _ fits
   | shiftRight =>
     exact congrArg some (Int.fdiv_eq_ediv_of_nonneg (f x) (Int.le_of_lt (scale_pos (g x))))

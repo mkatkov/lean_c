@@ -196,3 +196,156 @@ theorem EvalIn.leaf {x h} (run : I32EvaluatesIn src exp x) :
 end Signed
 end Control
 end LeanC.Native
+
+namespace LeanC.Native.Control
+open LeanC.Clight LeanC.Clight.IntegerModel
+variable {Γ : Type u} [CContext Γ] {b : IntegerBindings}
+    {sz : CIntSize} {sg : Bool} {a : CExpr Γ (CIntType sz sg)}
+    {x y : Int} {n m : Nat}
+
+private theorem extend {a : CExpr Γ CInt32Type} {src dst : I32Bindings Γ}
+    (run : I32EvaluatesIn src a x)
+    (incl : ∀ i z, src.lookup i = some z → dst.lookup i = some z) :
+    I32EvaluatesIn dst a x := by
+  induction run with
+  | var ref h => exact .var ref (incl _ _ h)
+  | literal h => exact .literal h
+  | neg _ h arg => exact .neg arg h
+  | add _ _ h l r => exact .add l r h
+  | sub _ _ h l r => exact .sub l r h
+  | mul _ _ h l r => exact .mul l r h
+  | div _ _ h l r => exact .div l r h
+  | rem _ _ h fit l r => exact .rem l r h fit
+
+/-- Two I32 leaves may use different subsets of the inputs. They agree
+on every common slot because both embed into the same environment. -/
+private theorem same_leaf {a : CExpr Γ CInt32Type} {s t : I32Bindings Γ}
+    (left : I32EvaluatesIn s a x) (right : I32EvaluatesIn t a y)
+    (ls : ∀ i z, s.lookup i = some z → b i = some (.s32,z))
+    (rt : ∀ i z, t.lookup i = some z → b i = some (.s32,z)) : x = y := by
+  let both : I32Bindings Γ := {
+    lookup := fun i => (s.lookup i).or (t.lookup i)
+    valid := by
+      intro i z h
+      cases h₁ : s.lookup i with
+      | none => rw [h₁] at h; exact t.valid i z h
+      | some w =>
+        rw [h₁] at h
+        cases h
+        exact s.valid _ _ h₁ }
+  apply I32EvaluatesIn.unique (env := both) (extend left ?_) (extend right ?_)
+  · intro i z h
+    change (s.lookup i).or _ = _
+    rw [h]
+    rfl
+  · intro i z h
+    change (s.lookup i).or _ = _
+    cases hs : s.lookup i with
+    | none => exact h
+    | some w =>
+      have same := (Prod.mk.inj (Option.some.inj ((ls i w hs).symm.trans (rt i z h)))).2
+      rw [same]
+      rfl
+
+/-- Recover exactly the active premises. This also characterizes the
+absence of a value when a selected operand is undefined. -/
+theorem eval_iff (p : Control a) (b : IntegerBindings) (x : Int) (n : Nat) :
+    EvalIn b p x n ↔ match sz, sg, a, p with
+    | _, _, _, @Control.leaf _ _ e _ =>
+      n = 0 ∧ ∃ src : I32Bindings Γ, I32EvaluatesIn src e x ∧
+        ∀ i y, src.lookup i = some y → b i = some (.s32,y)
+    | _, _, _, @Control.integer _ _ kind t => n = 0 ∧ t.Evaluates b x
+    | _, _, _, @Control.scalar _ _ kind t => n = 0 ∧ t.Evaluates .x86_64 b (.integerResult x)
+    | _, _, _, .cast dst arg => ∃ y, EvalIn b arg y n ∧ x = convertInt dst y
+    | _, _, _, .tern c t f _ => ∃ y s k, EvalIn b c y s ∧
+        (if y = 0 then EvalIn b f x k else EvalIn b t x k) ∧ n = s + (k + 1)
+    | _, _, _, .land l r =>
+      (∃ s, EvalIn b l 0 s ∧ x = 0 ∧ n = s + 1) ∨
+      (∃ y z s k, EvalIn b l y s ∧ y ≠ 0 ∧ EvalIn b r z k ∧
+        x = (if z ≠ 0 then 1 else 0) ∧ n = s + (k + 2))
+    | _, _, _, .lor l r =>
+      (∃ y s, EvalIn b l y s ∧ y ≠ 0 ∧ x = 1 ∧ n = s + 1) ∨
+      (∃ z s k, EvalIn b l 0 s ∧ EvalIn b r z k ∧
+        x = (if z ≠ 0 then 1 else 0) ∧ n = s + (k + 2)) := by
+  constructor
+  · intro h
+    cases h with
+    | i32 run incl => exact ⟨rfl,_,run,incl⟩
+    | integer run | scalar run => exact ⟨rfl,run⟩
+    | cast dst run => exact ⟨_,run,rfl⟩
+    | yes g nz t => exact ⟨_,_,_,g,by simpa only [ite_eq_right nz] using t,rfl⟩
+    | no g f => exact ⟨_,_,_,g,f,rfl⟩
+    | andSkip l => exact .inl ⟨_,l,rfl,rfl⟩
+    | andRight l nz r => exact .inr ⟨_,_,_,_,l,nz,r,rfl,rfl⟩
+    | orSkip l nz => exact .inl ⟨_,_,l,nz,rfl,rfl⟩
+    | orRight l r => exact .inr ⟨_,_,_,l,r,rfl,rfl⟩
+  · cases p with
+    | leaf => rintro ⟨rfl,_,run,incl⟩; exact .i32 run incl
+    | integer => rintro ⟨rfl,h⟩; exact .integer h
+    | scalar => rintro ⟨rfl,h⟩; exact .scalar h
+    | cast => rintro ⟨_,h,rfl⟩; exact .cast _ h
+    | tern =>
+      rintro ⟨y,_,_,g,arm,rfl⟩
+      by_cases h : y = 0
+      · subst y; exact .no g arm
+      · rw [ite_eq_right h] at arm; exact .yes g h arm
+    | land =>
+      rintro (⟨_,l,rfl,rfl⟩ | ⟨_,_,_,_,l,nz,r,rfl,rfl⟩)
+      · exact .andSkip l
+      · exact .andRight l nz r
+    | lor =>
+      rintro (⟨_,_,l,nz,rfl,rfl⟩ | ⟨_,_,_,l,r,rfl,rfl⟩)
+      · exact .orSkip l nz
+      · exact .orRight l r
+
+/-- Source determinism fixes both the value and the number of tests.
+In particular, the resource proof cannot follow a different guard. -/
+theorem EvalIn.unique {p : Control a} (h : EvalIn b p x n) (other : EvalIn b p y m) :
+    x = y ∧ n = m := by
+  induction h generalizing y m with
+  | i32 run incl =>
+    obtain ⟨rfl,_,run',incl'⟩ := (eval_iff _ _ _ _).mp other
+    exact ⟨same_leaf run run' incl incl',rfl⟩
+  | integer run =>
+    obtain ⟨rfl,run'⟩ := (eval_iff _ _ _ _).mp other
+    exact ⟨Option.some.inj (run.correct.symm.trans run'.correct),rfl⟩
+  | scalar run =>
+    obtain ⟨rfl,run'⟩ := (eval_iff _ _ _ _).mp other
+    have eq := Option.some.inj (run.correct.symm.trans run'.correct)
+    cases eq
+    exact ⟨rfl,rfl⟩
+  | cast dst _ ih =>
+    obtain ⟨_,arg,rfl⟩ := (eval_iff _ _ _ _).mp other
+    obtain ⟨rfl,rfl⟩ := ih arg
+    exact ⟨rfl,rfl⟩
+  | yes _ nz _ guard arm =>
+    obtain ⟨_,_,_,g,r,rfl⟩ := (eval_iff _ _ _ _).mp other
+    obtain ⟨rfl,rfl⟩ := guard g
+    rw [ite_eq_right nz] at r
+    obtain ⟨rfl,rfl⟩ := arm r
+    exact ⟨rfl,rfl⟩
+  | no _ _ guard arm =>
+    obtain ⟨_,_,_,g,r,rfl⟩ := (eval_iff _ _ _ _).mp other
+    obtain ⟨rfl,rfl⟩ := guard g
+    obtain ⟨rfl,rfl⟩ := arm r
+    exact ⟨rfl,rfl⟩
+  | andSkip _ guard =>
+    rcases (eval_iff _ _ _ _).mp other with ⟨_,g,rfl,rfl⟩ | ⟨_,_,_,_,g,nz,_⟩
+    · rw [(guard g).2]; exact ⟨rfl,rfl⟩
+    · exact (nz (guard g).1.symm).elim
+  | andRight _ nz _ guard arm =>
+    rcases (eval_iff _ _ _ _).mp other with ⟨_,g,_⟩ | ⟨_,_,_,_,g,_,r,rfl,rfl⟩
+    · exact (nz (guard g).1).elim
+    · obtain ⟨rfl,rfl⟩ := arm r
+      rw [(guard g).2]; exact ⟨rfl,rfl⟩
+  | orSkip _ nz guard =>
+    rcases (eval_iff _ _ _ _).mp other with ⟨_,_,g,_,rfl,rfl⟩ | ⟨_,_,_,g,_⟩
+    · rw [(guard g).2]; exact ⟨rfl,rfl⟩
+    · exact (nz (guard g).1).elim
+  | orRight _ _ guard arm =>
+    rcases (eval_iff _ _ _ _).mp other with ⟨_,_,g,nz,_⟩ | ⟨_,_,_,g,r,rfl,rfl⟩
+    · exact (nz (guard g).1.symm).elim
+    · obtain ⟨rfl,rfl⟩ := arm r
+      rw [(guard g).2]; exact ⟨rfl,rfl⟩
+
+end LeanC.Native.Control

@@ -45,6 +45,36 @@ The repository pins Lean 4.37.0-rc2 and the full CompCert4Lean revision in [Lake
 
 The [assumption check](../Clight/CompCert4LeanProbe.lean) reports only `propext`, `Classical.choice` and `Quot.sound` for the native certificates, their coverage and execution theorems and their example clients. The normalization certificates used by the port’s Clight relation are supplied by proved instances. All the native proofs above build without the Rocq sources. No proof in this chain assumes that an external evaluator interprets a serialized word correctly.
 
+### What a guarded expression proves
+
+In `n && (n / n)`, the denominator must be nonzero exactly when the division runs. The [U64 construction](../Examples/SourceObjects.lean#L17) uses the existing checked variable, restricted to the inputs selected by the guard.
+
+```lean
+def nonzero := input.atInputs (fun i : {i : Input // i.val ≠ 0} => i.val)
+def quotient := nonzero.dividePromoted .quotient nonzero
+  (fun i => ⟨i.property,fun eq => (i.property eq).elim⟩)
+
+abbrev division := (Control.Computes.integer input).land (.integer quotient)
+```
+
+The first mathematical premise follows from the subtype. The second excludes the exceptional division at the lower bound, which is zero for U64. [`dividePromoted`](../LeanC/Clight/Integer.lean#L323) also checks that the operands already have a promoted type. General division calls that same constructor after performing the usual conversions.
+
+[`Control.Computes`](../LeanC/ControlConstruction.lean#L112) abbreviates the existing evaluation judgment over the input family. Its indices determine the original expression, control term, result and test count. [`land`](../LeanC/ControlConstruction.lean#L206) restricts the right operand to nonzero inputs. [`lor`](../LeanC/ControlConstruction.lean#L220) requires that operand at zero. [`select`](../LeanC/ControlConstruction.lean#L184) puts the common-type conversions inside the selected arms. [The floating rule](../LeanC/FloatControl.lean#L218) uses the source classification of the guard, including the two signed zeros and NaNs.
+
+The [integer](../LeanC/Control.lean#L303) and [floating](../LeanC/FloatControl.lean#L265) determinism proofs apply to a fixed control term and environment. Each defined input selects one result. Its [integer](../LeanC/ControlConstruction.lean#L282) or [floating](../LeanC/FloatControl.lean#L281) path has one work charge at all sizes and uses zero scratch cells in this pure fragment. The worked [signed example](../Examples/AllocationOperands.lean#L88) costs two units when the guard skips the division and five when it executes. A requested limit still applies to the source bound for the complete expression.
+
+**When delivery exists.** For any original expression of the appropriate result type, [`control_coverage`](../LeanC/Native/Coverage.lean#L230) and [`float_control_coverage`](../LeanC/Native/Coverage.lean#L274) characterize this route by three source conditions.
+
+1. The whole input type is inhabited.
+2. The source context admits the original expression, including its additional requirements.
+3. One structural witness for that expression evaluates to the specified result for every input. A branch needs a value only when selected.
+
+For every supported target resource context the library supplies matching states and the same Clight statement. For every matching state the proof identifies the selected expression and its Clight type, proves its value and follows the silent steps to the assignment. The result is stored beyond the input scope, with input slots and memory preserved. The returned [`Delivered`](../LeanC/Native/CertifiedLimits.lean#L147) proof carries the original admission, state witnesses, source bounds and execution guarantees under the requested target limits.
+
+**Failures checked in Lean.** [Changing `&&` to `||`](../Examples/SourceObjects.lean#L81) makes the quotient run at zero. No result function or resource allowance admits that construction on all U64 inputs. In [a second example](../Examples/SourceObjects.lean#L39), a constant high word always skips the division by zero. The enclosing [Clight statement succeeds](../Examples/NativeControl.lean#L87). The unreachable operand [cannot be prepared on its own](../Examples/SourceObjects.lean#L53). [Restricting a valid certificate to the empty branch](../Examples/NativeControl.lean#L81) cannot yield a delivery either.
+
+These theorems concern pure integer and floating results in temporary slots. Calls, volatile effects and memory updates require their respective effect and state proofs. The result concerns the actual Clight statement and makes no claim about subsequent printing.
+
 ### Floating arithmetic on the selected architecture
 
 [`FloatTarget`](../LeanC/Clight/ScalarModel.lean) indexes the source evaluator and [checked scalar expressions](../LeanC/Clight/ScalarExpr.lean). The default is `.x86_64`. A legacy client selects `.aarch64` when lifting integer or floating leaves through `.scalar .aarch64`. Every subsequent constructor preserves that index, so two targets cannot mix in a proof. The legacy [equation checks](../LeanC/Clight/SharedFloat.lean) specialize the same source definitions to AArch64.
@@ -464,9 +494,9 @@ A [checked scalar expression](../LeanC/IntegerCall.lean#L62) can be the return e
 3. [`deliverScalar`](../LeanC/Native/IntegerCall.lean#L446) returns the Clight function with its [implementation proof](../LeanC/Native/IntegerCall.lean#L425). A one-function image initializes and resolves the exact body and prototype. For any matching tuple the rule allocates, binds and frees the parameter frame. The result matches the requested scalar observation, including the floating-point bits. The callee preserves previously valid memory and is silent. This is a call contract. Starting a complete program at `main` has additional requirements.
 4. [`scalarCall`](../LeanC/Native/IntegerCall.lean#L210) and `callFor` both use the typed argument list and its ordered evaluation. Every argument outcome must meet the callee’s input relation, including after effects. [`scalar_covered`](../LeanC/Native/IntegerCall.lean#L505) supplies matching states automatically for one pure integer argument, including conditionals. [`scalar_implements`](../LeanC/Native/IntegerCall.lean#L515) uses the same function as `deliverScalar` and proves the saved result in every matching caller state.
 
-**Storing a return.** All [`CFunc.Body`](../LeanC/Func.lean#L129) constructors, including integer and floating control, require preparation under `ctx.forReturn`. The signed I32 adapter takes `DefinedI32` in that same context. [`constantReturn`](../LeanC/Func.lean#L114) derives the standard constant bounds from an existing expression proof. Exact caps and further predicates still require proof for the original expression and complete return. The [registry result](../LeanC/Native/Coverage.lean#L238) preserves both checks and gives a covered assignment. A callable Clight function also needs the parameter and return rules above.
+**Storing a return.** All [`CFunc.Body`](../LeanC/Func.lean#L129) constructors, including integer and floating control, require preparation under `ctx.forReturn`. The signed I32 adapter takes `DefinedI32` in that same context. [`constantReturn`](../LeanC/Func.lean#L114) derives the standard constant bounds from an existing expression proof. Exact caps and further predicates still require proof for the original expression and complete return. The [registry result](../LeanC/Native/Coverage.lean#L346) preserves both checks and gives a covered assignment. A callable Clight function also needs the parameter and return rules above.
 
-The [source example](../Examples/SourceScalar.lean#L147) and [call proof](../Examples/NativeScalar.lean#L89) reuse the same mixed U64/F32/F64 computation as a standalone expression, a function body and a call. Even inputs return the binary64 bits for 0.5 and odd inputs those for 1.0. The [audit](program_as_proof_audit.md#does-a-mixed-scalar-return-need-another-compiler) gives the charges for each use. The family still takes integer parameters. Floating-point parameters, aggregate results, arbitrary caller linkage and general effectful bodies remain open.
+The [source example](../Examples/SourceScalar.lean#L161) and [call proof](../Examples/NativeScalar.lean#L89) reuse the same mixed U64/F32/F64 computation as a standalone expression, a function body and a call. Even inputs return the binary64 bits for 0.5 and odd inputs those for 1.0. The [audit](program_as_proof_audit.md#does-a-mixed-scalar-return-need-another-compiler) gives the charges for each use. The family still takes integer parameters. Floating-point parameters, aggregate results, arbitrary caller linkage and general effectful bodies remain open.
 
 #### Deriving an integer callee from its source body
 

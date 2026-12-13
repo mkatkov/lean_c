@@ -141,10 +141,30 @@ theorem fitsAt_sound [Rules.Check extras] {stepLimit : StepCost} {space : Storag
   obtain ⟨steps,bytes,additional⟩ := Rules.Check.sound (rules := required extras) ok h.2
   exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩
 
+/-- The delivered statement retains the source admission and a realizable
+input domain. A branch with no selected inputs can still be an operand,
+but vacuous evaluation cannot justify delivery on its own. -/
+structure Delivered (domain : Entry I) (stepLimit : StepCost) (space : Storage)
+    (limits : RStore ctx.rs) (work : StepCost) (cells : CellCost) (code : statement) : Prop where
+  exactCode : code = c.code
+  original : correct source code
+  resources : CExpr.ResourceProof ctx source write
+  inputs : Nonempty I
+  initialized : ∀ i, ∃ xi g e le m, domain i xi g e le m
+  matchesEntry : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m
+  sourceFits : ∀ i, (c.usage (size i)).Fits (work.val (size i)) (cells.val (size i))
+  execute : ∀ i xi g fn k e le m, domain i xi g e le m →
+    let start := state.State fn code k e le m
+    Total xi g start fun xs last =>
+      (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
+      Budget start xs last (stepLimit.val (size i)) (space.peak.val (size i))
+        (space.retained.val (size i)) ∧
+      extras.Holds limits (size i) start xs last
+
 /-- Delivery with a proof of the caller's limits. The implication
 covers every slot for the same execution, even for resource laws
 with no decidable comparison. -/
-def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
+def deliverBy [Nonempty I] (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)
     (transfer : ∀ i s xs t,
@@ -154,17 +174,8 @@ def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limit
     (work : StepCost := c.time) (cells : CellCost := c.cells)
     (sourceFits : ∀ i, (c.usage (size i)).Fits (work.val (size i)) (cells.val (size i)) :=
       by intro i; exact LeanC.Native.Resource.Certified.source_bounds _ _) :
-    { code : statement // code = c.code ∧ correct source code ∧
-      (∀ i, ∃ xi g e le m, domain i xi g e le m) ∧
-      (∀ i, (c.usage (size i)).Fits (work.val (size i)) (cells.val (size i))) ∧
-      ∀ i xi g fn k e le m, domain i xi g e le m →
-        let start := state.State fn code k e le m
-        Total xi g start fun xs last =>
-          (∃ le' m', last = .State fn .Sskip k e le' m' ∧ post i le m (events xs) le' m') ∧
-          Budget start xs last (stepLimit.val (size i)) (space.peak.val (size i))
-            (space.retained.val (size i)) ∧
-          extras.Holds limits (size i) start xs last } :=
-  ⟨c.code,rfl,c.original,inhabited,sourceFits,by
+    {code : statement // c.Delivered domain stepLimit space limits work cells code} :=
+  ⟨c.code,rfl,c.original,c.resources,inferInstance,inhabited,covers,sourceFits,by
     intro i xi g fn k e le m init
     apply Total.weaken (c.execute i xi g fn k e le m (covers i xi g e le m init))
     intro xs last h
@@ -172,13 +183,13 @@ def deliverBy (domain : Entry I) (stepLimit : StepCost) (space : Storage) (limit
     exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩⟩
 
 /-- Deliver the code with all derived bounds and no comparison. -/
-def deliver (domain : Entry I)
+def deliver [Nonempty I] (domain : Entry I)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m) :=
   c.deliverBy domain c.steps c.space ctx.store inhabited covers (fun _ _ _ _ h => h)
 
 /-- Check all limits for every input size and apply the same proof rule. -/
-def deliverWithin [Rules.Check extras] (domain : Entry I)
+def deliverWithin [Nonempty I] [Rules.Check extras] (domain : Entry I)
     (stepLimit : StepCost) (space : Storage) (limits : RStore ctx.rs)
     (inhabited : ∀ i, ∃ xi g e le m, domain i xi g e le m)
     (covers : ∀ i xi g e le m, domain i xi g e le m → pre i xi g e le m)

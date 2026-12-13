@@ -119,3 +119,44 @@ theorem EvalIn.leaf_input (h : EvalIn b p x n) :
   | _ => trivial
 
 end LeanC.Native.Control
+
+namespace LeanC.CExpr.Usage
+
+theorem seq_exact (a b c d : Nat) :
+    (exactCost a b).seq (exactCost c d) = exactCost (a+c) (max b d) := by
+  funext t m
+  apply propext
+  constructor
+  · rintro ⟨_,_,_,_,⟨rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+    exact ⟨rfl,rfl⟩
+  · rintro ⟨rfl,rfl⟩
+    exact ⟨_,_,_,_,⟨rfl,rfl⟩,⟨rfl,rfl⟩,rfl,rfl⟩
+
+end LeanC.CExpr.Usage
+
+namespace LeanC.Native.Control
+open LeanC.Clight
+open CExpr (Usage)
+
+variable {Γ : Type u} [CContext Γ] {sz sg} {a : CExpr Γ (CIntType sz sg)}
+    {p : Control a} {b : IntegerBindings} {x : Int} {n : Nat}
+
+theorem EvalIn.takes_iff (h : EvalIn b p x n) (v : Bool) :
+    takes b p v ↔ decide (x ≠ 0) = v := by
+  constructor
+  · rintro ⟨_,_,run,eq⟩
+    rw [(h.unique run).1]
+    exact eq
+  exact fun eq => ⟨_,_,h,eq⟩
+
+/-- The cost relation can use exactly the arm selected by evaluation.
+The other relation may even be empty. -/
+theorem EvalIn.choice (h : EvalIn b p x n) (v : Bool) (yes no : Usage) :
+    (whenTaken b p v yes).choice (whenTaken b p (!v) no) =
+      if decide (x ≠ 0) = v then yes else no := by
+  funext t m
+  unfold Usage.choice whenTaken
+  rw [h.takes_iff,h.takes_iff]
+  cases v <;> cases decide (x ≠ 0) <;> simp
+
+end LeanC.Native.Control

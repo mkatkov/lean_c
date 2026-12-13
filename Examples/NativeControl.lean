@@ -74,27 +74,19 @@ theorem selected_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindi
 
 def guardedCode := (wideDivisionReady.covered (fun _ => 64) .nil).deliver
 
-/-- The high word alone controls the branch. The short-circuited operand
-is a signed 64-bit division with a zero denominator. -/
-def high : CheckedInteger Scope bindings (.fixed .s64) (fun _ => 4294967296) := .literal _ _
-def skipped := Control.lor (.integer high.term)
-  (.integer (.division .quotient .s64 rfl high.term (.literal .s64 0 (by decide))))
-theorem skipped_source (n : Input) : Control.EvalIn (bindings n) skipped 1 1 :=
-  .orSkip (.checked high n) (by decide)
+/-- The unreachable operand is legal in the disjunction. Even restricting
+a valid certificate to its empty input family cannot yield a delivery. -/
+def skippedCode := (skippedReady.covered (fun _ => 64) .nil).deliver
 
-def byte : CheckedInteger Scope bindings (.fixed .u8) (fun _ => 255) := .literal _ _
-def promoted := Control.select (.integer input.term) (.integer byte.term) (.integer byte.term)
+theorem no_dead_export :
+    let c := (skippedReady.assign (fun _ => 64) .nil).atInputs (fun i : Unreachable => i.val)
+    ¬ ∃ code, c.Delivered c.entry c.steps c.space .nil c.time c.cells code := by
+  intro c
+  exact c.no_empty_delivery unreachable _ _ _ _ _ _
 
-theorem byte_result (n : Input) : Control.EvalIn (bindings n) promoted 255 1 := by
-  have arg := Control.EvalIn.checked input n
-  by_cases zero : n.val = 0
-  · rw [zero] at arg
-    exact .selectNo arg (.checked byte n)
-  · exact .selectYes arg zero (.checked byte n)
-
-theorem promotedReady : Control.Prepared (CExpr.constantLimits [CUInt64Type])
-    promoted bindings (fun _ => 255) :=
-  promoted.prepareConstant fun i => ⟨1,byte_result i⟩
+theorem skipped_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindings n) le) :
+    Control.Result (bindings n) .s32 1 1 (tempId 1) skippedCode.val le :=
+  skippedReady.correct.executeIn (skipped_source n) (fresh n) init
 
 theorem promoted_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindings n) le) :
     Control.Result (bindings n) .s32 255 1 (tempId 1) promotedReady.lower le :=

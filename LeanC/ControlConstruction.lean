@@ -92,3 +92,234 @@ theorem control : Control.Prepared ctx (.leaf h.admitted : Control source)
   ⟨h.resources,h.domain,fun i => ⟨0,Control.EvalIn.leaf (h.value i)⟩⟩
 
 end LeanC.CExpr.DefinedI32
+
+namespace LeanC.Clight
+def CheckedI32.atInputs {Γ : Type u} [CContext Γ] {I : Type v} {J : Type w}
+    {env : I → I32Bindings Γ} {x : I → Int} (a : CheckedI32 env x) (inputs : J → I) :
+    CheckedI32 (fun j => env (inputs j)) (fun j => x (inputs j)) :=
+  ⟨a.term,fun j => a.evaluates (inputs j)⟩
+end LeanC.Clight
+
+namespace LeanC.Native.Control
+open LeanC.Clight LeanC.Clight.IntegerModel
+variable {scope : List Type} {I : Type u} {env : I → IntegerBindings}
+    {sz : CIntSize} {sg : Bool} {e : CExpr (ScopedDraft scope) (CIntType sz sg)}
+    {tree : Control e} {x : I → Int} {n : I → Nat}
+
+/-- The original evaluation judgment, uniformly over an input family.
+The constructors infer the expression, value and number of tests together.
+A branch may have no inputs. Only a complete preparation admits delivery. -/
+abbrev Computes (tree : Control e) (env : I → IntegerBindings)
+    (x : I → Int) (n : I → Nat) : Prop :=
+  ∀ i, EvalIn (env i) tree (x i) (n i)
+
+namespace Computes
+
+/-- The control term is already an index of the proof. -/
+def control (_ : Computes tree env x n) : Control e := tree
+
+theorem signed {b : I → I32Bindings (ScopedDraft scope)} (a : CheckedI32 b x) :
+    Computes (ofI32 a.term) (fun i => signedBindings (b i)) x (fun _ => 0) :=
+  fun i => .leaf (a.evaluates i)
+
+theorem integer {k : IntKind} (a : CheckedInteger (ScopedDraft scope) env (.fixed k) x) :
+    Computes (.integer a.term) env x (fun _ => 0) :=
+  EvalIn.checked a
+
+theorem scalar {k : IntKind}
+    (a : CheckedScalarExpr (ScopedDraft scope) env (.integer (.fixed k)) x .x86_64) :
+    Computes (.scalar a.term) env x (fun _ => 0) :=
+  EvalIn.checkedScalar a
+
+theorem atInputs {J : Type v} (h : Computes tree env x n) (inputs : J → I) :
+    Computes tree (fun j => env (inputs j)) (fun j => x (inputs j)) (fun j => n (inputs j)) :=
+  fun j => h (inputs j)
+
+theorem cast (dst : IntKind) (h : Computes tree env x n) :
+    Computes (.cast dst tree) env (fun i => convertInt dst (x i)) n :=
+  fun i => .cast dst (h i)
+
+/-- Change the mathematical presentation of the output without changing the program. -/
+theorem result {y : I → Int} (h : Computes tree env x n) (same : ∀ i, x i = y i) :
+    Computes tree env y n :=
+  fun i => same i ▸ h i
+
+/-- Source admission for the complete expression. A proof for a smaller
+domain or for just one operand cannot discharge this obligation. -/
+theorem prepare [Nonempty I] (h : Computes tree env x n) (ctx : ScopedDraft scope)
+    (resources : CExpr.ResourceProof ctx e := by exact sourceResources) :
+    Prepared ctx tree env x :=
+  tree.prepare ctx (fun i => ⟨_,h i⟩) resources
+
+theorem prepareConstant [Nonempty I] (h : Computes tree env x n) :
+    Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)) tree env x :=
+  tree.prepareConstant fun i => ⟨_,h i⟩
+
+section Selection
+variable {gs ls rs : CIntSize} {gb lb rb : Bool}
+    {g : CExpr (ScopedDraft scope) (CIntType gs gb)} {c : Control g}
+    {yes : {i // x i ≠ 0} → Int} {no : {i // x i = 0} → Int}
+    {nt : {i // x i ≠ 0} → Nat} {nf : {i // x i = 0} → Nat}
+
+/-- The arms have independent domains. Neither needs a dummy value on
+the other path. The condition need only be evaluated once. -/
+theorem tern {l r : CExpr (ScopedDraft scope) (CIntType sz sg)} {t : Control l} {f : Control r}
+    (guard : Computes c env x n)
+    (positive : Computes t (fun i => env i.val) yes nt)
+    (zero : Computes f (fun i => env i.val) no nf)
+    (wide : promoteInt (.ofCType sz sg) = .ofCType sz sg := by rfl) :
+    Computes (.tern c t f wide) env
+      (fun i => if h : x i = 0 then no ⟨i,h⟩ else yes ⟨i,h⟩)
+      (fun i => n i + ((if h : x i = 0 then nf ⟨i,h⟩ else nt ⟨i,h⟩) + 1)) := by
+  intro i
+  have test := guard i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact .no test (zero ⟨i,h⟩)
+  · simp only [dite_eq_right h]
+    exact .yes test h (positive ⟨i,h⟩)
+
+theorem select {l : CExpr (ScopedDraft scope) (CIntType ls lb)} {t : Control l}
+    {r : CExpr (ScopedDraft scope) (CIntType rs rb)} {f : Control r}
+    (guard : Computes c env x n)
+    (positive : Computes t (fun i => env i.val) yes nt)
+    (zero : Computes f (fun i => env i.val) no nf) :
+    let dst := commonInt (.ofCType ls lb) (.ofCType rs rb)
+    Computes (Control.select c t f) env
+      (fun i => if h : x i = 0 then convertInt dst (no ⟨i,h⟩) else convertInt dst (yes ⟨i,h⟩))
+      (fun i => n i + ((if h : x i = 0 then nf ⟨i,h⟩ else nt ⟨i,h⟩) + 1)) := by
+  intro dst
+  exact guard.tern (positive.cast dst) (zero.cast dst) (by
+    rw [ofCType_size]
+    exact common_promoted _ _)
+
+end Selection
+
+section Logical
+variable {rs : CIntSize} {rb : Bool}
+    {r : CExpr (ScopedDraft scope) (CIntType rs rb)} {q : Control r}
+    {y : {i // x i ≠ 0} → Int} {m : {i // x i ≠ 0} → Nat}
+    {z : {i // x i = 0} → Int} {k : {i // x i = 0} → Nat}
+
+theorem land {a : CExpr (ScopedDraft scope) (CIntType sz sg)} {p : Control a}
+    (left : Computes tree env x n) (right : Computes p (fun i => env i.val) y m) :
+    Computes (.land tree p) env
+      (fun i => if h : x i = 0 then 0 else if y ⟨i,h⟩ ≠ 0 then 1 else 0)
+      (fun i => if h : x i = 0 then n i + 1 else n i + (m ⟨i,h⟩ + 2)) := by
+  intro i
+  have test := left i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact .andSkip test
+  · simp only [dite_eq_right h]
+    exact .andRight test h (right ⟨i,h⟩)
+
+theorem lor {a : CExpr (ScopedDraft scope) (CIntType sz sg)} {p : Control a}
+    (left : Computes tree env x n) (right : Computes p (fun i => env i.val) z k) :
+    Computes (.lor tree p) env
+      (fun i => if h : x i = 0 then (if z ⟨i,h⟩ ≠ 0 then 1 else 0) else 1)
+      (fun i => if h : x i = 0 then n i + (k ⟨i,h⟩ + 2) else n i + 1) := by
+  intro i
+  have test := left i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact .orRight test (right ⟨i,h⟩)
+  · simp only [dite_eq_right h]
+    exact .orSkip test h
+
+/-- Mixed integer operands use the existing truth-preserving casts. -/
+theorem logicalAnd (left : Computes tree env x n) (right : Computes q (fun i => env i.val) y m) :
+    Computes (Control.logicalAnd tree q) env
+      (fun i => if h : x i = 0 then 0 else if y ⟨i,h⟩ ≠ 0 then 1 else 0)
+      (fun i => if h : x i = 0 then n i + 1 else n i + (m ⟨i,h⟩ + 2)) := by
+  intro i
+  have test := left i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact test.logicalAndSkip
+  · simp only [dite_eq_right h]
+    exact test.logicalAndRight h (right ⟨i,h⟩)
+
+theorem logicalOr (left : Computes tree env x n) (right : Computes q (fun i => env i.val) z k) :
+    Computes (Control.logicalOr tree q) env
+      (fun i => if h : x i = 0 then (if z ⟨i,h⟩ ≠ 0 then 1 else 0) else 1)
+      (fun i => if h : x i = 0 then n i + (k ⟨i,h⟩ + 2) else n i + 1) := by
+  intro i
+  have test := left i
+  by_cases h : x i = 0
+  · rw [h] at test
+    simp only [dite_eq_left h]
+    exact test.logicalOrRight (right ⟨i,h⟩)
+  · simp only [dite_eq_right h]
+    exact test.logicalOrSkip h
+
+end Logical
+end Computes
+end LeanC.Native.Control
+
+namespace LeanC.CExpr
+
+theorem ScalarCost.exact {time cells : Nat → Nat} {paths : Nat → Usage}
+    (h : ScalarCost time cells paths) (size : Nat) :
+    paths size = Usage.exactCost (time 0) 0 :=
+  funext fun t => funext fun m => propext ((h size).2.2 t m)
+
+end LeanC.CExpr
+
+namespace LeanC.Native.Control
+open LeanC.Clight
+open CExpr (Usage)
+variable {scope : List Type} {sz sg} {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
+    {p : Control a} {b : IntegerBindings} {x : Int} {n : Nat}
+
+/-- For a fixed input, every permitted source path has the same work and
+zero scratch cells. Its charge may differ from the worst case. -/
+theorem EvalIn.exactPath (run : EvalIn b p x n) :
+    ∃ w, ∀ size, p.pathCost b size = Usage.exactCost w 0 := by
+  induction run with
+  | @i32 a member => exact ⟨_,fun size => (leaf_cost member).exact size⟩
+  | @integer _ a | @scalar _ a => exact ⟨_,fun size => a.scalarCost.exact size⟩
+  | cast _ _ ih =>
+    obtain ⟨w,h⟩ := ih
+    refine ⟨w+1,fun size => ?_⟩
+    erw [Control.pathCost,h,Usage.unit,Usage.seq_exact] <;> rfl
+  | yes test nz _ guard arm =>
+    obtain ⟨w,h⟩ := guard
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+(u+1),fun size => ?_⟩
+    erw [Control.pathCost,Usage.branch,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | no test _ guard arm =>
+    obtain ⟨w,h⟩ := guard
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+(u+1),fun size => ?_⟩
+    erw [Control.pathCost,Usage.branch,test.choice true,ite_eq_right (by decide),h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | andSkip test guard =>
+    obtain ⟨w,h⟩ := guard
+    refine ⟨w+0+1,fun size => ?_⟩
+    erw [Control.pathCost,test.choice true,ite_eq_right (by decide),h,Usage.unit,Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | andRight test nz _ guard arm =>
+    obtain ⟨w,h⟩ := guard
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+u+1,fun size => ?_⟩
+    erw [Control.pathCost,test.choice true,decide_eq_true nz,ite_eq_left rfl,h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | orSkip test nz guard =>
+    obtain ⟨w,h⟩ := guard
+    refine ⟨w+0+1,fun size => ?_⟩
+    erw [Control.pathCost,test.choice false,decide_eq_true nz,ite_eq_right (by decide),h,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+  | orRight test _ guard arm =>
+    obtain ⟨w,h⟩ := guard
+    obtain ⟨u,f⟩ := arm
+    refine ⟨w+u+1,fun size => ?_⟩
+    erw [Control.pathCost,test.choice false,ite_eq_left (by decide),h,f,Usage.unit,
+      Usage.seq_exact,Usage.seq_exact] <;> rfl
+
+end LeanC.Native.Control

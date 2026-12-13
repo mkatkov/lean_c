@@ -116,7 +116,7 @@ theorem PreparedRead.implements (h : PreparedRead ctx base lit tree env value)
   intro i inputs
   refine ⟨(env i).initialized scope,?_⟩
   intro xi fn k le matched start
-  apply Total.weaken (c.property.2.2.2.2 i xi ge fn k e le entered ⟨⟨live,visible⟩,matched⟩)
+  apply Total.weaken (c.property.execute i xi ge fn k e le entered ⟨⟨live,visible⟩,matched⟩)
   intro xs last run
   obtain ⟨⟨le',m',finish,silent,rfl,preserved,rfl,read⟩,budget,extra⟩ := run
   exact ⟨finish,read,preserved,silent,budget,extra⟩

@@ -71,9 +71,9 @@ def deliver (op : RingOp) := (calculation op).deliverWithin domain
 
 theorem delivered_usage (op : RingOp) :
     ((calculation op).usage 32).Fits 45 2 :=
-  (deliver op).property.2.2.2.1 ()
+  (deliver op).property.sourceFits ()
 
 theorem exact_code (op : RingOp) : (deliver op).val = (calculation op).code :=
-  (deliver op).property.1
+  (deliver op).property.exactCode
 
 end Examples.NativeLimits

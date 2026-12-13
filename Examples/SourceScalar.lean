@@ -20,24 +20,27 @@ instance : Nonempty Input := ⟨⟨0,by decide⟩⟩
 
 /-- n ? n : (int64_t)-1. The common type is U64, even on the zero path. -/
 def fallback : CheckedInteger Scope bindings (.fixed .s64) (fun _ => -1) := .literal _ _
-def selectWide := Control.select (.integer input.term) (.integer input.term) (.integer fallback.term)
+abbrev selection := (Control.Computes.integer input).select
+  ((Control.Computes.integer input).atInputs (fun i : {i : Input // i.val ≠ 0} => i.val))
+  ((Control.Computes.integer fallback).atInputs (fun i : {i : Input // i.val = 0} => i.val))
+def selectWide := selection.control
 def result (n : Input) : Int := if n.val = 0 then 18446744073709551615 else n.val
 
-theorem selected (n : Input) : Control.EvalIn (bindings n) selectWide (result n) 1 := by
-  have arg := Control.EvalIn.checked input n
-  unfold result selectWide
-  split
-  next zero =>
-    rw [zero] at arg
-    exact .selectNo arg (.checked fallback n)
-  next nz =>
+theorem selected : Control.Computes selectWide bindings result (fun _ => 1) := by
+  intro n
+  have h := selection n
+  unfold result
+  by_cases zero : n.val = 0
+  · simp only [dite_eq_left zero,ite_eq_left zero] at h ⊢
+    exact h
+  · simp only [dite_eq_right zero,ite_eq_right zero] at h ⊢
     rw [← convert_preserves n.property]
-    exact .selectYes arg nz arg
+    exact h
 
 theorem prepared : Control.Prepared
     (((ScopedDraft.empty [CUInt64Type]).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) selectWide bindings result :=
-  selectWide.prepareConstant (fun i => ⟨_,selected i⟩)
+  selected.prepareConstant
 
 end Examples.NativeControl.Wide
 
@@ -84,35 +87,46 @@ theorem source (n : Input) :
 def checked : CheckedScalarExpr Scope bindings (.floating .binary64)
     (fun n => .bitPattern (expected n).toNat) := ⟨mixed.term, source⟩
 
+open LeanC.Clight.ScalarModel
 /-- p = n % 2. For every even n the division p / p must be skipped. -/
-def guardedFloat :=
-  FloatControl.ifFloat (parity.scalar.toFloat .binary32).term
-    (.scalar (.floatCast .binary64 (.fromInteger .binary32
-      (.integer (.division .quotient .u64 rfl parity.term parity.term)))))
-    (.scalar (.floatCast .binary64 two.scalar.term))
+def testParity := parity.scalar.toFloat .binary32
+abbrev isZero (n : Input) := classIsZero (observationClass .binary32 (integerObservation .binary32 (n.val % 2)))
+
+theorem nonzero (i : {n // isZero n = false}) : i.val.val % 2 ≠ 0 := by
+  intro eq
+  have h := i.property
+  unfold isZero at h
+  rw [eq] at h
+  contradiction
+
+def oddParity := parity.atInputs (fun i : {n // isZero n = false} => i.val)
+def ratio := oddParity.dividePromoted .quotient oddParity
+  (fun i => ⟨nonzero i,fun eq => (nonzero i eq).elim⟩)
+
+abbrev chosen := FloatControl.Computes.ifFloat testParity
+  (.scalar ((ratio.scalar.toFloat .binary32).floatCast .binary64))
+  ((FloatControl.Computes.scalar (two.scalar.floatCast .binary64)).atInputs
+    (fun i : {n // isZero n = true} => i.val))
+def guardedFloat := chosen.control
 
 def guardedValue (n : Input) : FloatObservation :=
   if n.val % 2 = 0 then .bitPattern 0x4000000000000000 else .bitPattern 0x3ff0000000000000
 
-theorem defined (n : Input) : guardedFloat.Evaluates (bindings n) (guardedValue n) := by
-  have test := (parity.scalar.toFloat .binary32).evaluates n
-  change ScalarTerm.Evaluates _ _ _ (.floatResult (integerObservation .binary32 (n.val % 2))) at test
-  unfold guardedValue guardedFloat
-  split
-  · next even =>
-      rw [even] at test
-      exact .ifFloatNo test (by decide) (.scalar (.floatCast _ (two.scalar.evaluates n)))
+theorem defined : FloatControl.Computes guardedFloat bindings guardedValue := by
+  refine chosen.result ?_
+  intro n
+  dsimp only [guardedValue]
+  by_cases even : n.val % 2 = 0
+  · rw [even]
+    rfl
   · have odd : n.val % 2 = 1 := by omega
-    have arg := parity.evaluates n
-    rw [odd] at test arg
-    have safe : DivisionSafe .u64 1 1 := ⟨by decide, fun _ => by decide⟩
-    exact .ifFloatYes test (by decide) (.scalar (.floatCast .binary64 (.fromInteger .binary32
-      (.integer (.division .quotient rfl arg arg safe)))))
+    rw [odd]
+    rfl
 
 theorem guardReady : FloatControl.Prepared
     (((ScopedDraft.empty [CUInt64Type]).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) guardedFloat bindings guardedValue :=
-  guardedFloat.prepareConstant defined
+  defined.prepareConstant
 
 /-- The two mixed operations include all operand conversions. The source
 derivation fixes the charge before any target is selected. -/
@@ -182,8 +196,7 @@ theorem call_ready : CExpr.ResourceProof (callerLimits 15 1) invocation :=
 
 theorem actual_ready : Native.Control.Prepared (callerLimits 15 1) (.integer actual.term)
     bindings Subtype.val :=
-  .mk (.derive ⟨trivial,fun _ => ⟨(by decide : 1 ≤ 15),Nat.zero_le _⟩⟩) inferInstance
-    (fun i => ⟨0,.checked actual i⟩)
+  (Native.Control.Computes.integer actual).prepare (callerLimits 15 1)
 
 /-- Every way of storing this expression in this context has the same
 threshold. The exclusion direction covers all body constructors. -/
@@ -198,7 +211,7 @@ theorem body_fits_iff (work cells : Nat) :
   exact fun h => ⟨.scalar h,rfl⟩
 
 /-- Storing a guarded expression retains its evaluation proof. -/
-abbrev guardBody := CFunc.Body.floating (guardedFloat.prepare
-  (CExpr.constantLimits _).forReturn guardReady.defined guardReady.resources.constantReturn)
+abbrev guardBody := CFunc.Body.floating (defined.prepare
+  (CExpr.constantLimits _).forReturn)
 
 end Examples.NativeScalar

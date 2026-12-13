@@ -93,7 +93,7 @@ theorem implements (h : Prepared ctx r) (extras : Rules ctx.rs) [SupportsPure ex
   · exact Mem.unchanged_on_trans _ _ _ _ (Static.preserves_entry alloc _)
       (frame_release_unchanged alloc unique freed)
   intro xi fn k le start
-  apply Total.weaken ((h.covered extras).deliver.property.2.2.2.2 initial xi ge fn k e le m alloc)
+  apply Total.weaken ((h.covered extras).deliver.property.execute initial xi ge fn k e le m alloc)
   intro xs last run
   obtain ⟨⟨_,_,finish,silent,rfl,rfl⟩,budget,extra⟩ := run
   exact ⟨finish,silent,budget,extra⟩

@@ -13,29 +13,82 @@ open LeanC LeanC.Clight LeanC.Native LeanC.Native.Static
 namespace Examples.NativeControl.Wide
 open LeanC.Clight.IntegerModel
 
-def guarded := Control.land (.integer input.term)
-  (.integer (.division .quotient .u64 rfl input.term input.term))
+/-- The denominator is available only on the selected inputs. -/
+def nonzero := input.atInputs (fun i : {i : Input // i.val ≠ 0} => i.val)
+def quotient := nonzero.dividePromoted .quotient nonzero
+  (fun i => ⟨i.property,fun eq => (i.property eq).elim⟩)
 
-theorem guarded_source (n : Input) : Control.EvalIn (bindings n) guarded
-    (if n.val = 0 then 0 else 1) (if n.val = 0 then 1 else 2) := by
-  have arg := Control.EvalIn.checked input n
-  unfold guarded
-  by_cases zero : n.val = 0
-  · rw [ite_eq_left zero, ite_eq_left zero]
-    rw [zero] at arg
-    exact .andSkip arg
-  · rw [ite_eq_right zero, ite_eq_right zero]
-    have safe : DivisionSafe .u64 n.val n.val := ⟨zero, fun eq => zero eq |>.elim⟩
-    have div := IntegerTerm.Evaluates.division .quotient rfl (input.evaluates n) (input.evaluates n) safe
-    change IntegerTerm.Evaluates _ _ (n.val.tdiv n.val) at div
-    rw [Int.tdiv_self zero] at div
-    exact .andRight arg zero (.integer div)
+abbrev division := (Control.Computes.integer input).land (.integer quotient)
+def guarded := division.control
+
+theorem guarded_source : Control.Computes guarded bindings
+    (fun n => if n.val = 0 then 0 else 1) (fun n => if n.val = 0 then 1 else 2) := by
+  refine division.result ?_
+  intro i
+  by_cases zero : i.val = 0
+  · simp only [dite_eq_left zero,ite_eq_left zero]
+  · have one : divValue .quotient i.val i.val = 1 := Int.tdiv_self zero
+    simp only [dite_eq_right zero,ite_eq_right zero,one,ite_eq_left (show (1 : Int) ≠ 0 by decide)]
 
 theorem wideDivisionReady : Control.Prepared
     (((ScopedDraft.empty [CUInt64Type]).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) guarded bindings (fun n => if n.val = 0 then 0 else 1) :=
-  guarded.prepareConstant fun n => ⟨_,guarded_source n⟩
+  guarded_source.prepareConstant
 
+/-- The high word is nonzero. No input ever selects the division. -/
+def high : CheckedInteger Scope bindings (.fixed .s64) (fun _ => 4294967296) := .literal _ _
+abbrev Unreachable := { _i : Input // (4294967296 : Int) = 0 }
+theorem unreachable : ¬ Nonempty Unreachable := by
+  rintro ⟨⟨_,bad⟩⟩
+  contradiction
+
+def unused := high.atInputs (fun i : Unreachable => i.val)
+def dead := unused.dividePromoted .quotient (.literal .s64 0)
+  (fun i => (unreachable ⟨i⟩).elim)
+abbrev disjunction := (Control.Computes.integer high).lor (.integer dead)
+def skipped := disjunction.control
+theorem skipped_source : Control.Computes skipped bindings (fun _ => 1) (fun _ => 1) :=
+  disjunction
+
+theorem dead_denied (ctx : Scope) : ¬ dead.scalar.Prepared ctx :=
+  fun h => unreachable h.domain
+
+theorem skippedReady : Control.Prepared (CExpr.constantLimits [CUInt64Type])
+    skipped bindings (fun _ => 1) :=
+  skipped_source.prepareConstant
+
+def byte : CheckedInteger Scope bindings (.fixed .u8) (fun _ => 255) := .literal _ _
+abbrev promotion := (Control.Computes.integer input).select
+  ((Control.Computes.integer byte).atInputs (fun i : {i : Input // i.val ≠ 0} => i.val))
+  ((Control.Computes.integer byte).atInputs (fun i : {i : Input // i.val = 0} => i.val))
+def promoted := promotion.control
+
+theorem byte_result : Control.Computes promoted bindings (fun _ => 255) (fun _ => 1) := by
+  intro i
+  have h := promotion i
+  by_cases zero : i.val = 0
+  · simp only [dite_eq_left zero] at h
+    exact h
+  · simp only [dite_eq_right zero] at h
+    exact h
+
+theorem promotedReady : Control.Prepared (CExpr.constantLimits [CUInt64Type])
+    promoted bindings (fun _ => 255) :=
+  byte_result.prepareConstant
+
+/-- Switching the operator changes which inputs evaluate the quotient. -/
+def wrongGuard := Control.lor (.integer input.term) (.integer quotient.term)
+theorem wrong_guard_denied (ctx : Scope) (spec : Input → Int) :
+    ¬ Control.Prepared ctx wrongGuard bindings spec := by
+  intro ready
+  let i : Input := ⟨0,by decide⟩
+  obtain ⟨_,h⟩ := ready.defined i
+  rcases (Control.eval_iff _ _ _ _).mp h with ⟨_,_,left,nz,_⟩ | ⟨_,_,_,_,right,_⟩
+  · exact nz (left.unique (.checked input i)).1
+  · obtain ⟨_,run⟩ := (Control.eval_iff _ _ _ _).mp right
+    have bad := run.correct
+    change (none : Option Int) = some _ at bad
+    contradiction
 end Examples.NativeControl.Wide
 
 namespace Examples.NativeStatic
