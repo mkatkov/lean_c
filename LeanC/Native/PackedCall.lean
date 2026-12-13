@@ -454,3 +454,274 @@ def ReadCall.afterUpdate (h : field.ReadCall ctx raw y (storeRhs rhs.term.expr) 
 end
 
 end LeanC.Native.Aggregate.FieldAccess
+
+namespace LeanC.Native.Aggregate.Packed.Writer.Prepared
+open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel LeanC.Native.Resource
+open LeanC.Native.Parameters LeanC.Native.IntegerCall
+open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend CompCert4Lean.Cfrontend.Ctypes
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values CompCert4Lean.Common.Globalenvs
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
+    {S : Type} [IsCType S] {src k : IntKind} {w : Nat}
+    {source : CExpr (ScopedDraft (slots S src)) (IntTy (bitResultKind k w))}
+    {path : List Nat} {fs : List Type} {u' v : Bool} {tag : Nat} {ds : MemberEncodings fs}
+    {writer : Writer S src k w source path u' tag v ds}
+    {fn : FunctionRef scope S src k w} {obj : CVarRef (ScopedDraft scope) S}
+    {arg : CVarRef (ScopedDraft scope) (IntTy src)} {raw x : I → Int}
+variable (h : Prepared ctx writer fn obj arg raw x)
+
+def place (_h : Prepared ctx writer fn obj arg raw x) :=
+  writer.rooted.compile writer.original _ writer.agrees
+
+private def pointerTy (first : Selection) := type.Tpointer (annotation first) noattr
+
+private def formalsFor (first : Selection) (src : IntKind) : List (ident × Ctypes.type) :=
+  [(tempId 0,pointerTy first),(tempId 1,intType src)]
+
+def definition (_h : Prepared ctx writer fn obj arg raw x) :=
+  storeAndReturn (formalsFor (root u' tag v ds) src) (intType (bitResultKind k w))
+    _h.place.val.2 (localPlace (tempId 1) (intType src))
+
+def frameSize (src : IntKind) := 8 + IntegerCall.bytes src
+
+private theorem amount (g : genv) (first : Selection) (src : IntKind) :
+    frameBytes g (formalsFor first src) = frameSize src := by
+  simp only [formalsFor,frameBytes,List.map_cons,List.sum_cons,List.map_nil,List.sum_nil,Nat.add_zero]
+  have eq := (Heap.layout_exact g.genv_cenv (fixedDecl src)).1
+  change intOfZ (sizeof g.genv_cenv (intType src)) = _ at eq
+  rw [eq]
+  rfl
+
+/-- The byte and bit positions follow from the callee's expression.
+Only the root address is supplied by the caller. -/
+theorem location {g : genv} (built : Built (declarations u' tag ds) g.genv_cenv) :
+    let first := root u' tag v ds
+    let start := indirectPlace (localPlace (tempId 0) (pointerTy first)) (annotation first)
+    ∃ bf, Slice h.place.val.1.2.2.spec bf ∧ SliceFits bf ∧
+      readable h.place.val.1 = some (.sliceRead k w) ∧ writer.point.2 = positionOf bf ∧
+      Ptrofs.unsigned (Ptrofs.repr (zOfInt writer.point.1)) = zOfInt writer.point.1 ∧
+      ∀ {e le m b}, ExactLocation g e le m start b Ptrofs.zero .Full →
+        ExactLocation g e le m h.place.val.2 b (Ptrofs.repr (zOfInt writer.point.1)) bf := by
+  intro first start
+  have present : ∀ r ∈ first.2.2.collect row, r ∈ declarations u' tag ds :=
+    fun _ h => List.mem_eraseDups.mpr h
+  have lowered : lowerPath first source = some (h.place.val.1,h.place.val.2) := h.place.property.1
+  obtain ⟨_,off,bf,slice,fits,inside,coord,loc⟩ := writer.rooted.location writer.original
+    (start := start) rfl built present rfl writer.agrees lowered
+  obtain ⟨_,_,_,_,same,xy⟩ := FieldLayout.locate_from writer.rooted writer.original
+    built present rfl writer.agrees lowered
+  obtain ⟨rfl,rfl⟩ := Prod.mk.inj (Option.some.inj (same.symm.trans coord))
+  have point := writer.point_eq
+  rw [FieldLayout.table_eq (declarations_ordered _ _ _) built] at point
+  have eq := Prod.mk.inj (Option.some.inj (point.symm.trans xy))
+  have read := writer.kind
+  rw [readKind,h.place.property.2.1] at read
+  have small := writer.fits
+  rw [FieldLayout.root_eq built v] at small
+  erw [eq.1]
+  exact ⟨_,slice,fits,read,eq.2,inside.unsigned small,loc⟩
+
+/-- Caller-side evidence uses the existing local-field invariant. The
+local view never contributes an instruction to the callee. -/
+def Ready (_h : Prepared ctx writer fn obj arg raw x) (i : I) (g : genv) (e : env) (m : mem)
+    (b : block) :=
+  ∃ view : CExpr (ScopedDraft scope) (IntTy (bitResultKind k w)),
+    ∃ field : FieldAccess obj view path u' tag v ds (.sliceRead k w),
+      field.point = writer.point ∧ field.Writable (raw i) g e m b
+
+def Effect (_h : Prepared ctx writer fn obj arg raw x) (i : I) (b : block) (m final : mem) : Prop :=
+  let chunk := readChunk (.sliceRead k w)
+  let off := zOfInt writer.point.1
+  let word := carrier (.sliceRead k w) (replace writer.point.2 w (raw i) (x i))
+  (∃ entered changed, Mem.unchanged_on (fun p _ => Mem.valid_block m p) m entered ∧
+    Mem.store chunk entered b off word = some changed ∧
+    Mem.unchanged_on (fun p _ => Mem.valid_block m p) changed final) ∧
+    Mem.load chunk final b off = some word ∧ Mem.valid_access final chunk b off .Writable
+
+private theorem identityCast {k : IntKind} {z : Int} (ok : InRange k z) (m : mem) :
+    Cop.sem_cast (intValue k z) (intType k) (intType k) m = some (intValue k z) := by
+  rw [int_cast _ _ ok,convert_preserves ok]
+
+variable (extras : Rules ctx.rs) [Supports (storeFrameHistory (frameSize src)) extras ctx.store]
+
+/-- The pointer parameter is reloaded after the store. Both frame
+transitions preserve the caller's live block, including write access. -/
+theorem calleeReturns {g e m b} {i : I} (ready : h.Ready i g e m b)
+    (size : Nat) (xi : ExternalCalls) :
+    Returns (required extras) (withExtras (storeFrameCosts (frameSize src)) ctx.store) size xi g
+      (.Internal h.definition) [.Vptr b Ptrofs.zero,intValue src (x i)] m
+      (fun tr out final => tr = E0 ∧ out = intValue (bitResultKind k w) (windowValue k.signed w (x i)) ∧
+        InRange (bitResultKind k w) (windowValue k.signed w (x i)) ∧ h.Effect i b m final) := by
+  let first := root u' tag v ds
+  let ptr := Binding.address (tempId 0) (annotation first) b Ptrofs.zero
+  let input := Binding.mk (tempId 1) (fixedDecl src) (x i) (h.range i)
+  let ps := [ptr,input]
+  have distinct : (ps.map Binding.id).Nodup := by
+    change [tempId 0,tempId 1].Nodup
+    decide
+  obtain ⟨localEnv,allocated,entered,_,frame⟩ := frame_exists g m distinct
+  have entry := frame.entry_preserves
+  obtain ⟨view,field,same,writable⟩ := ready
+  obtain ⟨off,_,init,access⟩ := FieldAccess.Writable.unchanged writable entry
+  obtain ⟨ce,_,_,coord,loaded⟩ := init
+  have atByte := congrArg Prod.fst (Option.some.inj ((field.located coord).symm.trans field.point_eq))
+  rw [show off = field.point.1 from atByte,same] at access loaded
+  have built : Built (declarations u' tag ds) g.genv_cenv := ce.symm ▸ field.lower.property.registration
+  obtain ⟨bf,slice,fits,readable,position,repr,loc⟩ := h.location built
+  have ptrIn : ptr ∈ ps := .head _
+  have inputIn : input ∈ ps := .tail _ (.head _)
+  let le := create_undef_temps []
+  have dest := loc (Static.deref_exact (annotation first) (frame.bound.read ptrIn le))
+  let rhs := localPlace (tempId 1) (intType src)
+  obtain ⟨changed,written,step⟩ := update_at (rhs := rhs) slice fits dest h.place.property.2.2.2
+    readable (h.initialized i) (by rw [Mem.loadv,repr]; exact loaded) (by rw [repr]; exact access)
+    rfl (h.range i) (frame.bound.read inputIn le)
+  have ok := writer.admits (h.initialized i)
+  rw [position] at ok
+  have stored := written.exactStore ok (by rw [repr]; exact loaded)
+  rw [repr,← position] at stored
+  have valid : Mem.valid_block m b := by
+    have load := FieldAccess.Writable.loaded writable
+    apply Mem.perm_valid_block _ _ _ _ _ ((Mem.load_valid_access _ _ _ _ _ load).1 (zOfInt field.point.1) ?_)
+    change intOfZ _ ≤ intOfZ _ ∧ intOfZ _ < intOfZ (ZArith.BinInt.Z.add _ _)
+    rw [Layout.plus]
+    exact ⟨Int.le_refl _,Int.lt_add_of_pos_right _ (CompCert4Lean.Common.Memdata.size_chunk_pos _)⟩
+  have reload := written.read (loc (Static.deref_exact (annotation first)
+    (frame.read_after_store valid stored ptrIn le)))
+  refine frame.storeReturns (ctx := ctx) (extras := extras) (action := .Sassign h.place.val.2 rhs)
+    (ty := intType (bitResultKind k w)) (body := h.place.val.2)
+    (out := intValue (bitResultKind k w) (windowValue k.signed w (x i)))
+    (amount g first src) stored reload ?_ ?_ size xi (step xi)
+  · have ty : typeof h.place.val.2 = intType (bitResultKind k w) := by
+      rw [h.place.property.2.2.2,(read_layout readable slice).1,resultOfRead]
+      cases bitResultKind k w <;> rfl
+    rw [ty]
+    exact identityCast written.1 changed
+  · intro final saved
+    have perm := Mem.store_valid_access_1 _ _ _ _ _ _ stored _ _ _ _ access
+    refine ⟨rfl,rfl,written.1,⟨_,_,entry,stored,saved⟩,Mem.load_unchanged_on _ _ _ _ _ _ _ saved
+      (fun _ _ => valid) ?_,?_,perm.2⟩
+    · exact (Mem.load_store_same _ _ _ _ _ _ stored).trans (congrArg some
+        (carrier_roundtrip (read_layout readable slice).2 (Packed.range (writer.admits (h.initialized i)) _)))
+    · intro byte within
+      have p := perm.1 byte within
+      exact (saved.unchanged_on_perm _ _ _ _ valid (Mem.perm_valid_block _ _ _ _ _ p)).mp p
+
+
+def symbol (_h : Prepared ctx writer fn obj arg raw x) : ident := tempId (scope.length+1)
+
+def layouts (_h : Prepared ctx writer fn obj arg raw x) :=
+  DeclaredPath.layoutProgram u' tag ds writer.unique
+
+def image := functionImage h.definition h.symbol h.layouts
+
+def initial :=
+  (Genv.init_mem (Static.image h.image)).get
+    (Option.isSome_iff_exists.mpr (function_initialized h.definition h.symbol h.layouts))
+
+def code :=
+  let first := root u' tag v ds
+  callCode (some (tempId scope.length)) h.symbol [pointerTy first,intType src] (intType (bitResultKind k w))
+    [addressOf (localPlace (tempId obj.toNat) (annotation first)),.Etempvar (tempId arg.toNat) (intType src)]
+
+omit [Supports (storeFrameHistory (frameSize src)) extras ctx.store] in
+theorem single_call : CExpr.ComputesScalar.directCalls h.code = some [h.symbol] ∧
+    CExpr.ComputesScalar.directCalls h.definition.fn_body = some [] := ⟨rfl,rfl⟩
+
+def entry (b : block) : Entry I := fun i _ ge e le m =>
+  Resolves ge e h.symbol (.Internal h.definition)
+    [pointerTy (root u' tag v ds),intType src] (intType (bitResultKind k w)) ∧
+  h.Ready i ge e m b ∧ PTree.get (tempId arg.toNat) le = some (intValue src (x i))
+
+def result (b : block) (i : I) (le : temp_env) (m : mem) : Post := fun tr last after =>
+  let z := windowValue k.signed w (x i)
+  tr = E0 ∧ last = PTree.set (tempId scope.length) (intValue (bitResultKind k w) z) le ∧
+    (PTree.get (tempId scope.length) last).bind (observeInt (bitResultKind k w)) = some z ∧
+    h.Effect i b m after ∧ ∀ j, j < scope.length → PTree.get (tempId j) last = PTree.get (tempId j) le
+
+def Limits (ctx : ScopedDraft scope) (extras : Rules ctx.rs) :=
+  ∀ n s xs t, extras.Holds (invocationCost extras ctx.store ctx.store) n s xs t →
+    extras.Holds ctx.store n s xs t
+
+variable (size : I → Nat)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (keeps : Limits ctx extras := by intro _ _ _ _ ok; exact ok)
+
+def assign (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
+      by exact standard_tick) (keeps : Limits ctx extras := by intro _ _ _ _ ok; exact ok) :
+    Certified ctx extras (writer.invoke fn obj arg)
+      (fun term stmt => term = writer.invoke fn obj arg ∧ MapsSlot (symbols fn.toNat h.symbol) fn.toNat h.symbol ∧
+        ctx.coversCall scope (writer.site fn) writer.charges ∧
+        type_of_fundef (.Internal h.definition) = .Tfunction
+          [pointerTy (root u' tag v ds),intType src] (intType (bitResultKind k w))
+          CompCert4Lean.Common.AST.cc_default ∧ stmt = h.code)
+      size (h.entry b) (h.result b) := by
+  let bound := invocationCost standard oneStepCosts (storeFrameCosts (frameSize src))
+  refine ⟨h.resources,h.code,bound,⟨rfl,named _ _,h.accounted,rfl,rfl⟩,?_⟩
+  rintro i xi g f c e le m ⟨linked,ready,input⟩
+  have witness := ready
+  obtain ⟨_,_,_,_,_,init,_⟩ := witness
+  have run : Executes (required extras) (withExtras bound (invocationCost extras ctx.store ctx.store))
+      (size i) xi g f c e le m h.code (h.result b i le m) := by
+    unfold bound
+    rw [invocation_split]
+    apply Executes.call (tick _) linked
+      (.cons (exact_local g e le m init.2.2.1).address rfl
+        (.cons (temp_exact _ input) (identityCast (h.range i) m) .nil))
+      (h.calleeReturns extras ready _ xi)
+    rintro _ _ _ ⟨rfl,rfl,range,effect⟩
+    refine ⟨rfl,rfl,?_,effect,?_⟩
+    · simp only [set_opttemp]
+      erw [PTree.gss,Option.bind_some]
+      exact observe_int range
+    · intro j lt
+      exact PTree.gso _ _ (fun eq => Nat.ne_of_lt lt (tempId_injective eq))
+  apply Total.weaken run
+  rintro xs t ⟨done,steps,space,more⟩
+  exact ⟨done,steps,space,keeps _ _ _ _ more⟩
+
+/-- Link the writer and realize a caller-owned aggregate with the
+specified initial bytes for every input in the source domain. -/
+theorem covered : (h.assign extras size h.initial.nextblock tick keeps).Covered := by
+  refine ⟨h.domain,fun i => ?_⟩
+  obtain ⟨view,field,same⟩ := writer.view obj
+  let g := globalenv h.image
+  let vars := [(tempId obj.toNat,annotation (root u' tag v ds))]
+  obtain ⟨e,m,alloc⟩ := allocate_frame g empty_env h.initial vars
+  have visible := DeclaredPath.visible (base := obj) alloc (i := scope.length+1) (Nat.le_succ _)
+  obtain ⟨off,bf,after,_,_,init,perm⟩ := initialize_writable_field field.lower.property field.small
+    field.readable_field rfl alloc (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl (h.initialized i)
+  let le := PTree.set (tempId arg.toNat) (intValue src (x i)) (PTree.empty _)
+  exact ⟨Main.noProviders,g,e,le,after,function_resolves (fn := h.definition) rfl h.layouts visible,
+    ⟨view,field,same,off,bf,init,perm⟩,PTree.gss _ _ _⟩
+
+def deliver (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
+      by exact standard_tick) (keeps : Limits ctx extras := by intro _ _ _ _ ok; exact ok) :=
+  (h.covered extras size tick keeps).deliver
+
+/-- Every execution of the delivered call returns the source result.
+The complete updated carrier remains readable and writable. -/
+theorem implements {i xi g f c e le m}
+    (start : h.entry h.initial.nextblock i xi g e le m) :
+    let stmt := (h.deliver extras size tick keeps).val
+    let s := state.State f stmt c e le m
+    Total xi g s fun xs last =>
+      (∃ out final, last = .State f .Sskip c e out final ∧ h.result h.initial.nextblock i le m (events xs) out final) ∧
+      Budget s xs last 7 (frameSize src) 0 ∧ extras.Holds ctx.store (size i) s xs last := by
+  let op := h.assign extras size h.initial.nextblock tick keeps
+  have eq : op.bounds = Resource.costs ⟨fun _ => 7⟩ ⟨fun _ => frameSize src⟩ CResource.zero :=
+    invocationReleased 5 (frameSize src)
+  apply Total.weaken (op.guarantees i xi g f c e le m start)
+  rintro xs last ⟨post,budget,extra⟩
+  unfold Certified.steps Certified.space at budget
+  rw [eq] at budget
+  exact ⟨post,budget,extra⟩
+
+end LeanC.Native.Aggregate.Packed.Writer.Prepared

@@ -265,6 +265,12 @@ In [the example](../Examples/SourceCallStore.lean#L500), the first call needs at
 
 For [the binary32 sum](../Examples/SourceCallStore.lean#L551), the consumer adds nine units. A singleton takes 36 work units. Longer arrays take 38. [A cap of 37 or a single cell fails](../Examples/SourceCallStore.lean#L580) for the full domain even though the two writes alone fit in 29 work units and two cells. [The counting model](../Examples/SourceCallStore.lean#L589) requires eight units for two stores, three returns and three dispatches. Omitting the consumer price fails at every outer limit. [The delivery equivalences](../Examples/NativeCallStore.lean#L334) show that meeting either set of requirements preserves the actual statement.
 
+#### The cost of a packed writer
+
+For a [field path through a pointer parameter](clight.md#a-packed-field-reached-through-a-pointer-parameter), let `p` be the work LeanC derives for one evaluation of the selected location. [The sequence](../LeanC/PackedCall.lean#L241) charges `p + 2` for that location, the integer argument read and the store. Reloading costs another `p`. The return, the caller’s two arguments and dispatch add four units. [The call therefore costs](../LeanC/PackedCall.lean#L278) `2p + 6` and uses two additional parameter cells. The caller already owns the aggregate.
+
+[Three selections](../Examples/SourcePackedCall.lean#L601) after reading and dereferencing a pointer give `p = 5`. [Admission is equivalent](../Examples/SourcePackedCall.lean#L618) to allowing at least 16 work units and two cells. A [context extension](../Examples/SourcePackedCall.lean#L626) counts six selections, two dereferences, a store, a return and a dispatch. A cap of ten rejects this construction. Eleven suffices. The [general theorem](../LeanC/PackedCall.lean#L354) derives the charge for the selected function slot under the context’s own prices.
+
 ### Charging a load inside a call
 
 [`SequenceProof.admission`](../LeanC/OperationSequence.lean#L41) exposes `time`, `cells` and `charges` for the original two operations. A client can inspect these directly. For a store followed by a call on a read, the first charge includes the destination, the right operand and the store. The second charge includes the read as the argument. A separate charge for an intermediate reload would count it twice.

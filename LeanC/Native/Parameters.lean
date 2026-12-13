@@ -20,28 +20,31 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 retains block identity and offset, including when stored in a local. -/
 inductive Binding where
   | mk (id : ident) (decl : ScalarDecl) (value : Int) (valid : scalarRange decl.kind value)
-  | pointer (id : ident) (decl : ScalarDecl) (b : block) (ofs : ptrofs)
+  | address (id : ident) (pointee : Ctypes.type) (b : block) (ofs : ptrofs)
+
+def Binding.pointer (id : ident) (d : ScalarDecl) (b : block) (ofs : ptrofs) :=
+  Binding.address id (scalarExprType d) b ofs
 
 def Binding.id : Binding → ident
-  | .mk i .. | .pointer i .. => i
+  | .mk i .. | .address i .. => i
 
 def Binding.type : Binding → Ctypes.type
   | .mk _ d .. => scalarExprType d
-  | .pointer _ d .. => Heap.ptrType d
+  | .address _ ty .. => .Tpointer ty Ctypes.noattr
 
 def Binding.datum : Binding → val
   | .mk _ d z _ => scalarDatum d.kind z
-  | .pointer _ _ b ofs => .Vptr b ofs
+  | .address _ _ b ofs => .Vptr b ofs
 
 def Binding.chunk : Binding → CompCert4Lean.Common.AST.memory_chunk
   | .mk _ d .. => scalarChunk d.kind
-  | .pointer .. => Mptr
+  | .address .. => Mptr
 
 theorem Binding.mode (a : Binding) (g : genv) :
     Ctypes.access_mode a.type = .By_value a.chunk := by
   cases a with
   | mk _ d => exact (Heap.layout_exact g.genv_cenv d).2.2.2.1
-  | pointer => rfl
+  | address => rfl
 
 theorem Binding.size (a : Binding) (g : genv) :
     intOfZ (Ctypes.sizeof g.genv_cenv a.type) = intOfZ (size_chunk a.chunk) := by
@@ -49,12 +52,12 @@ theorem Binding.size (a : Binding) (g : genv) :
   | mk _ d =>
     have layout := Heap.layout_exact g.genv_cenv d
     exact layout.1.trans layout.2.2.1.symm
-  | pointer => rfl
+  | address => rfl
 
 theorem Binding.roundtrip (a : Binding) : Val.load_result a.chunk a.datum = a.datum := by
   cases a with
   | mk _ _ _ h => exact scalar_roundtrip h
-  | pointer => rfl
+  | address => rfl
 
 def formals (ps : List Binding) := ps.map fun p => (p.id,p.type)
 def actuals (ps : List Binding) := ps.map Binding.datum

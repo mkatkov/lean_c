@@ -13,7 +13,7 @@ variable {scope : List Type} {S α : Type} [IsCType S] [IsCType α]
     {path : List Nat} {fs : List Type} {u' v : Bool} {tag : Nat} {ds : MemberEncodings fs}
     {I : Type u} {k r : IntKind} {x y : I → Int}
 
-private theorem visible {ge initial e m} {i : Nat}
+theorem visible {ge initial e m} {i : Nat}
     (alloc : alloc_variables ge empty_env initial
       [(tempId base.toNat,annotation (root u' tag v ds))] e m) (high : scope.length ≤ i) :
     PTree.get (tempId i) e = none := by

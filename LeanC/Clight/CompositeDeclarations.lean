@@ -318,15 +318,27 @@ def localSelection? {Γ : Type u} [CContext Γ] {α : Type} [IsCType α] :
   | @CExpr.field _ _ _ _ _ _ _ base i _ _ _ => (localSelection? base).map fun (slot, path) => (slot, path ++ [i])
   | _ => none
 
-/-- The path starts at this scoped variable, and every step uses the original
-    field constructor and its declaration and result witnesses. -/
-inductive LocalSelection {Γ : Type u} [CContext Γ] {S : Type} [IsCType S] (root : CVarRef Γ S) :
+/-- The same declaration and result witnesses apply to a field chain
+regardless of how the containing object is reached. -/
+inductive SelectionFrom {Γ : Type u} [CContext Γ] {S : Type} [IsCType S] (origin : CExpr Γ S) :
     {α : Type} → [IsCType α] → CExpr Γ α → List Nat → Prop where
-  | here : LocalSelection root (.var root) []
+  | here : SelectionFrom origin origin []
   | field {β α : Type} [IsCType β] [IsCType α] [CFieldTypes β] {base : CExpr Γ β} {path : List Nat}
-      (previous : LocalSelection root base path) (i : Nat) (member : Type)
+      (previous : SelectionFrom origin base path) (i : Nat) (member : Type)
       [HasStructField β i member] [CFieldResult member α] :
-      LocalSelection root (.field base i member : CExpr Γ α) (path ++ [i])
+      SelectionFrom origin (.field base i member : CExpr Γ α) (path ++ [i])
+
+/-- A path starting at a local keeps the original local slot. -/
+abbrev LocalSelection {Γ : Type u} [CContext Γ] {S : Type} [IsCType S] (root : CVarRef Γ S)
+    {α : Type} [IsCType α] (e : CExpr Γ α) (path : List Nat) :=
+  SelectionFrom (.var root) e path
+
+theorem LocalSelection.field {Γ : Type u} [CContext Γ] {S : Type} [IsCType S] {root : CVarRef Γ S}
+    {β α : Type} [IsCType β] [IsCType α] [CFieldTypes β] {base : CExpr Γ β} {path : List Nat}
+    (previous : LocalSelection root base path) (i : Nat) (member : Type)
+    [HasStructField β i member] [CFieldResult member α] :
+    LocalSelection root (.field base i member : CExpr Γ α) (path ++ [i]) :=
+  SelectionFrom.field previous i member
 
 theorem LocalSelection.exact {Γ : Type u} [CContext Γ] {S α : Type} [IsCType S] [IsCType α]
     {root : CVarRef Γ S} {e : CExpr Γ α} {path : List Nat} (p : LocalSelection root e path) :

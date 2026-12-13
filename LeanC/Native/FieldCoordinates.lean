@@ -100,7 +100,8 @@ private theorem child_location {parent : Selection} {x : Int} {bf : bitfield} {i
       eq.trans (congrArg (fun p => some (x + p,b)) (congrArg Prod.fst whereAt).symm),
       congrArg Prod.snd whereAt⟩
 
-theorem locate_eq (p : LocalSelection base source path) (built : Built rows ce)
+theorem locate_from {origin : CExpr Γ S} (rooted : FieldRoot origin)
+    (p : SelectionFrom origin source path) (built : Built rows ce)
     (present : ∀ r ∈ first.2.2.collect row, r ∈ rows) (whole : Slice first.2.2.spec .Full)
     (ok : Agrees first source) (lowered : lowerPath first source = some (s,code)) :
     (∀ r ∈ s.2.2.collect row, r ∈ rows) ∧
@@ -108,17 +109,24 @@ theorem locate_eq (p : LocalSelection base source path) (built : Built rows ce)
         locate (target ce) first source = some (x,positionOf bf) := by
   induction p generalizing s code with
   | here =>
-    cases lowered
-    exact ⟨present,0,.Full,whole,rfl,rfl⟩
+    cases rooted <;> cases lowered <;> exact ⟨present,0,.Full,whole,rfl,rfl⟩
   | field prior i member ih =>
     obtain ⟨parent,cur,found,_,_,named⟩ := ok
-    obtain ⟨prev,a,h,input,_,ty⟩ := lowerPath_ok prior first parent
+    obtain ⟨prev,a,h,input,_,ty⟩ := rooted.lowered prior first parent
     rw [input,Option.bind_some] at found
     obtain ⟨deps,x,bf,slice,coord,src⟩ := ih parent h
     simp [lowerPath,h,found] at lowered
     obtain ⟨rfl,rfl⟩ := lowered
     obtain ⟨next,b,shape,eq,pos⟩ := child_location built coord slice ty deps found named
     exact ⟨next,_,b,shape,eq, by simp [locate,src,input,found,pos]⟩
+
+theorem locate_eq (p : LocalSelection base source path) (built : Built rows ce)
+    (present : ∀ r ∈ first.2.2.collect row, r ∈ rows) (whole : Slice first.2.2.spec .Full)
+    (ok : Agrees first source) (lowered : lowerPath first source = some (s,code)) :
+    (∀ r ∈ s.2.2.collect row, r ∈ rows) ∧
+      ∃ x bf, Slice s.2.2.spec bf ∧ coordinates ce code = some (x,bf) ∧
+        locate (target ce) first source = some (x,positionOf bf) :=
+  locate_from (.direct base) p built present whole ok lowered
 
 variable {fs : List Type} {u' v : Bool} {tag : Nat} {members : MemberEncodings fs}
     {out : Selection × expr}

@@ -61,6 +61,12 @@ def functionBody (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body
 def returnExpr (params : List (ident × Ctypes.type)) (ty : Ctypes.type) (body : expr) : function :=
   functionBody params ty (.Sreturn (some body))
 
+/-- The scalar and aggregate writers store into the selected place and
+evaluate that same place again after the store. -/
+def storeAndReturn (params : List (ident × Ctypes.type)) (ty : Ctypes.type)
+    (place rhs : expr) : function :=
+  functionBody params ty (.Ssequence (.Sassign place rhs) (.Sreturn (some place)))
+
 def returning (ps : List Binding) (ty : Ctypes.type) (body : expr) : function :=
   returnExpr (formals ps) ty body
 

@@ -20,18 +20,24 @@ def base : CVarRef (ScopedDraft slots) Container := ⟨0, rfl⟩
 /-- The same record occurs directly and through a union. -/
 example : (declarations false 6 table).map Prod.fst = [4,5,6] := by decide
 
-def term : CExpr (ScopedDraft slots) CInt16Type :=
+def selectFrom {scope : List Type} (start : CExpr (ScopedDraft scope) Container) :
+    CExpr (ScopedDraft scope) CInt16Type :=
   let container : Container := (CStructType.cons Record (.cons Alternatives .nil)).named 6
   let union : Alternatives := .mk (.cons Record (.cons CUInt64Type .nil))
-  let nested := union.field (container.field (.var base) 1 (α := Alternatives)) 0 (α := Record)
+  let nested := union.field (container.field start 1 (α := Alternatives)) 0 (α := Record)
   CExpr.bitfield nested 2 (α := CUInt16Type) (n := 5) (valid := by decide) rfl
 
-theorem selection : LocalSelection base term [1,0,2] := by
+theorem selectionFrom {scope : List Type} (start : CExpr (ScopedDraft scope) Container) :
+    SelectionFrom start (selectFrom start) [1,0,2] := by
   letI : HasStructField Container 1 Alternatives := ⟨rfl⟩
   letI : HasStructField Alternatives 0 Record := ⟨rfl⟩
   letI : HasStructField Record 2 Packed := ⟨rfl⟩
   letI : CFieldResult Packed CInt16Type := .bitfield (inferInstance : CBitfieldCarrier CUInt16Type) 5 (by decide)
   exact .field (.field (.field .here 1 Alternatives) 0 Record) 2 Packed
+
+def term := selectFrom (.var base)
+
+theorem selection : LocalSelection base term [1,0,2] := selectionFrom (.var base)
 
 theorem selectedField : FieldAccess base term [1,0,2] false 6 false table (.sliceRead .u16 5) :=
   accessField false 6 false table selection

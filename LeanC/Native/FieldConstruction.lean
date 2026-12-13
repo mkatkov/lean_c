@@ -31,9 +31,13 @@ theorem small (a : DeclaredPath base source path u' tag v ds) :
   rw [FieldLayout.root_eq a.lower.property.registration v] at fits
   exact fits
 
+def layoutProgram (u' : Bool) (tag : Nat) (ds : MemberEncodings fs)
+    (unique : UniqueTags (declarations u' tag ds)) : program :=
+  let ce := register u' tag ds unique
+  ⟨[],[],tempId 0,(declarations u' tag ds).map lowerRow,ce.val,ce.property⟩
+
 def layouts (a : DeclaredPath base source path u' tag v ds) : program :=
-  ⟨[],[],tempId 0,(declarations u' tag ds).map lowerRow,
-    a.lower.val.1,a.lower.property.registration⟩
+  layoutProgram u' tag ds a.unique
 
 def globals (a : DeclaredPath base source path u' tag v ds) : genv :=
   globalenv a.layouts

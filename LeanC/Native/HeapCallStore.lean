@@ -400,7 +400,7 @@ private def action (d : ScalarDecl) :=
   statement.Sassign (place d) (localPlace (tempId 1) (scalarExprType d))
 
 private def implementation (d : ScalarDecl) :=
-  functionBody (signatureOf d) (scalarExprType d) (.Ssequence (action d) (.Sreturn (some (place d))))
+  storeAndReturn (signatureOf d) (scalarExprType d) (place d) (localPlace (tempId 1) (scalarExprType d))
 
 def bytes (d : ScalarDecl) := 8 + stride d
 

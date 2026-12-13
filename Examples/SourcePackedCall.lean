@@ -590,3 +590,51 @@ theorem no_stale_word : ¬ high.CarrierAfter whole changed carrierBefore := by
     exact (by decide : (0 : Fin 256) ≠ 112) agree
 
 end Examples.PackedCall.Overlap.Bytes
+
+namespace Examples.PackedWriter
+open LeanC LeanC.Clight LeanC.Clight.ObjectModel LeanC.Native.Aggregate
+open Examples.NativeComposite Examples.NativeUpdates Examples.NativeResources.Field
+open Examples.CopyIndex (leafCounts countLaw)
+
+/-- Reuse the very same struct, union and member selection as the local
+example. Only the expression supplied to the first selector changes. -/
+def body := selectFrom (Packed.origin Container .u64)
+
+theorem writer : Packed.Writer Container .u64 .u16 5 body [1,0,2] false 6 false table :=
+  ⟨⟨selectionFrom _,⟨⟨⟨⟨rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩,
+    selectedField.unique,selectedField.fits⟩,rfl⟩
+
+abbrev scope := [Container,CUInt64Type,CFunctionType (Packed.params Container .u64) false CInt16Type]
+def fn : Packed.FunctionRef scope Container .u64 .u16 5 := ⟨2,rfl⟩
+def obj : CVarRef (ScopedDraft scope) Container := ⟨0,rfl⟩
+def arg : CVarRef (ScopedDraft scope) CUInt64Type := ⟨1,rfl⟩
+abbrev before (i : Input) := raw i.1
+abbrev input (i : Input) := i.2.val
+abbrev Call (ctx : ScopedDraft scope) := writer.Prepared ctx fn obj arg before input
+
+theorem admitted : Call (CExpr.constantLimits scope) :=
+  writer.prepareConstant fn obj arg (fun i => initialized i.1) (fun i => i.2.property)
+
+theorem limits_iff (work cells : Nat) :
+    Call ((ScopedDraft.empty scope).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) ↔
+      16 ≤ work ∧ 2 ≤ cells := admitted.fits_iff work cells
+
+/-- Six field selections, two dereferences, one store, one return and
+one dispatch. The model supplies the prices, never the total. -/
+def observations := {leafCounts with load := fun _ => ⟨1⟩, field := fun _ _ _ => ⟨1⟩}
+
+theorem observation_limit (limit : Nat) :
+    Call ((CExpr.constantLimits scope).limiting (writer.prices fn observations) countLaw ⟨limit⟩) ↔
+      11 ≤ limit := admitted.limiting_iff observations countLaw ⟨limit⟩
+
+theorem position : writer.point = (10,0) := by decide
+
+theorem answer (i : Input) : windowValue false 5 (input i) = input i % 32 := by
+  change (input i - 0).fmod 32 + 0 = _
+  rw [Int.sub_zero,Int.fmod_eq_emod_of_nonneg _ (by decide),Int.add_zero]
+
+theorem neighbor (i : Input) (j : Nat) (outside : 5 ≤ j) :
+    (Packed.replace 0 5 (before i) (input i)).toNat.testBit j = (before i).toNat.testBit j := by
+  rw [Packed.bit,ite_eq_right (fun h => Nat.not_lt_of_le outside h.2)]
+
+end Examples.PackedWriter

@@ -46,8 +46,20 @@ def resultType : Selection → Type
 
 variable {Γ : Type u} [CContext Γ]
 
+/-- Either the object itself occupies a slot, or the slot holds the
+address of the object. The same field chain follows both roots. -/
+inductive FieldRoot {Γ : Type u} [CContext Γ] : {S : Type} → [IsCType S] → CExpr Γ S → Prop where
+  | direct {S : Type} [IsCType S] (r : CVarRef Γ S) : FieldRoot (.var r)
+  | indirect {S : Type} [IsCType S] (p : CVarRef Γ (CPointerType S)) :
+      FieldRoot (.deref (.var p) : CExpr Γ S)
+
+def variableSlot {α : Type} [IsCType α] : CExpr Γ α → Option Nat
+  | .var r => some r.toNat
+  | _ => none
+
 def inspect (first : Selection) {α : Type} [IsCType α] : CExpr Γ α → Option Selection
   | .var _ => some first
+  | @CExpr.deref _ _ _ _ _ p => (variableSlot p).map (fun _ => first)
   | @CExpr.field _ _ _ _ _ _ _ e i _ _ _ => (inspect first e).bind (fun s => child s i)
   | _ => none
 
@@ -56,6 +68,7 @@ original declaration. This guards against custom field tables giving a
 different meaning to the same index. No Clight premise occurs here. -/
 def Agrees (first : Selection) {α : Type} [IsCType α] : CExpr Γ α → Prop
   | .var _ => resultType first = α
+  | @CExpr.deref _ _ _ _ _ p => (variableSlot p).isSome ∧ resultType first = α
   | @CExpr.field _ _ _ _ _ _ _ e i member _ _ =>
     Agrees first e ∧ ∃ s, (inspect first e).bind (fun p => child p i) = some s ∧
       declared s = member ∧ resultType s = α ∧ padding s.2.2.spec = false

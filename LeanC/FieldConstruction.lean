@@ -15,21 +15,39 @@ def readKind (first : Selection) (e : CExpr (ScopedDraft scope) α) : Option Fie
 
 /-- All inputs come from the declaration and original expression.
 In particular, the root size is computed by LeanC. -/
-structure DeclaredPath (base : CVarRef (ScopedDraft scope) S)
+structure DeclaredFrom (origin : CExpr (ScopedDraft scope) S)
     (source : CExpr (ScopedDraft scope) α) (path : List Nat)
     (u' : Bool) (tag : Nat) (v : Bool) (ds : MemberEncodings fs) : Prop where
-  original : LocalSelection base source path
+  original : SelectionFrom origin source path
   agrees : Agrees (root u' tag v ds) source
   unique : UniqueTags (declarations u' tag ds)
   fits : (FieldLayout.table (declarations u' tag ds) tag).1 ≤ 18446744073709551615
 
-theorem DeclaredPath.constant (h : DeclaredPath base source path u' tag v ds) (n : Nat) :
+structure DeclaredPath (base : CVarRef (ScopedDraft scope) S)
+    (source : CExpr (ScopedDraft scope) α) (path : List Nat)
+    (u' : Bool) (tag : Nat) (v : Bool) (ds : MemberEncodings fs) : Prop
+    extends DeclaredFrom (.var base) source path u' tag v ds
+
+variable {origin : CExpr (ScopedDraft scope) S}
+
+theorem FieldRoot.constant (rooted : FieldRoot origin) (p : SelectionFrom origin source path) (n : Nat) :
     exprTimeFn source n = exprTimeFn source 0 ∧ exprMemFn source n = 0 := by
-  have p := h.original
-  clear h
   induction p with
-  | here => exact ⟨rfl,rfl⟩
+  | here => cases rooted <;> exact ⟨rfl,rfl⟩
   | field _ _ _ ih => exact ⟨congrArg Nat.succ ih.1, ih.2⟩
+
+theorem FieldRoot.reprice {R : Type} [CResourceType R] [CResource R]
+    (rooted : FieldRoot origin) (p : SelectionFrom origin source path)
+    (base : SourceCharges R) (calls : List Type → CallSite → R) :
+    source.resource (CExpr.localCharge {base with invoke := calls}) =
+      source.resource (CExpr.localCharge base) := by
+  induction p with
+  | here => cases rooted <;> rfl
+  | field _ _ _ ih => simp only [CExpr.resource,ih]; rfl
+
+theorem DeclaredPath.constant (h : DeclaredPath base source path u' tag v ds) (n : Nat) :
+    exprTimeFn source n = exprTimeFn source 0 ∧ exprMemFn source n = 0 :=
+  (FieldRoot.direct base).constant h.original n
 
 private theorem placed {t : FieldLayout.Table} {m : ObjectModel.NativeMember} {x : Int}
     (kind : fieldReadOf m = some r) (range : rawRange r x) (pos : Int) :
@@ -73,14 +91,14 @@ private theorem step_admits {parent s : Selection} {i : Nat} {x : Int}
 
 /-- The source cursor always reaches the selected carrier, including
 a bit slice that must move to a fresh storage unit. -/
-theorem DeclaredPath.resolves (h : DeclaredPath base source path u' tag v ds)
+theorem FieldRoot.resolves (rooted : FieldRoot origin) (p : SelectionFrom origin source path)
+    (agree : Agrees (root u' tag v ds) source)
     (t : FieldLayout.Table) :
     let first := root u' tag v ds
     ∃ s xy, inspect first source = some s ∧ FieldLayout.locate t first source = some xy ∧
       ∀ {r x}, readable s = some r → rawRange r x → r.Admits xy.2 x := by
-  obtain ⟨p,agree,_,_⟩ := h
   induction p with
-  | here => exact ⟨_,_,rfl,rfl,fun {_ _} kind => by cases kind⟩
+  | here => cases rooted <;> exact ⟨_,_,rfl,rfl,fun {_ _} kind => by cases kind⟩
   | field prior i member ih =>
     obtain ⟨prev,s,childAt,_⟩ := agree
     obtain ⟨parent,⟨off,bit⟩,found,xy,_⟩ := ih prev
@@ -89,6 +107,35 @@ theorem DeclaredPath.resolves (h : DeclaredPath base source path u' tag v ds)
       ?_,?_,fun kind range => step_admits childAt kind range t⟩
     · simp [inspect,found,childAt]
     · simp [FieldLayout.locate,xy,found,childAt]
+
+theorem DeclaredPath.resolves (h : DeclaredPath base source path u' tag v ds)
+    (t : FieldLayout.Table) :
+    let first := root u' tag v ds
+    ∃ s xy, inspect first source = some s ∧ FieldLayout.locate t first source = some xy ∧
+      ∀ {r x}, readable s = some r → rawRange r x → r.Admits xy.2 x :=
+  (FieldRoot.direct base).resolves h.original h.agrees t
+
+/-- Recover the corresponding local view solely for reasoning about
+the caller's bytes. The actual callee expression is unchanged. -/
+theorem FieldRoot.localView {caller : List Type} (rooted : FieldRoot origin)
+    (p : SelectionFrom origin source path) (first : Selection)
+    (agree : Agrees first source) (obj : CVarRef (ScopedDraft caller) S) :
+    ∃ view : CExpr (ScopedDraft caller) α, LocalSelection obj view path ∧ Agrees first view ∧
+      inspect first view = inspect first source ∧
+      ∀ t, FieldLayout.locate t first view = FieldLayout.locate t first source := by
+  induction p with
+  | here =>
+    cases rooted with
+    | direct => exact ⟨.var obj,.here,agree,rfl,fun _ => rfl⟩
+    | indirect => exact ⟨.var obj,.here,agree.2,rfl,fun _ => rfl⟩
+  | field prior i member ih =>
+    obtain ⟨view,chain,ok,same,loc⟩ := ih agree.1
+    refine ⟨.field view i member,.field chain i member,⟨ok,?_⟩,?_,?_⟩
+    · rw [same]
+      exact agree.2
+    · simp only [inspect,same]
+    · intro t
+      simp only [FieldLayout.locate,loc,same]
 
 structure FieldAccess (base : CVarRef (ScopedDraft scope) S)
     (source : CExpr (ScopedDraft scope) α) (path : List Nat)

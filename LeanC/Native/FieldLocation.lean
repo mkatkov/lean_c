@@ -73,7 +73,7 @@ theorem field_location (base : ExactLocation ge e le m a b ofs .Full)
 /-- Compute byte and bit coordinates from the actual Clight field nodes
 and the registered layout. No memory state or execution is required. -/
 def coordinates (ce : composite_env) : expr → Option (Int × bitfield)
-  | .Evar .. => some (0, .Full)
+  | .Evar .. | .Ederef (.Evar ..) _ => some (0, .Full)
   | .Efield a id _ => do
     let (x, .Full) ← coordinates ce a | none
     let (u, tag) ← match typeof a with

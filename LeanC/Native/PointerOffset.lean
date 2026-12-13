@@ -74,7 +74,7 @@ def emit : {a : CExpr Γ (CPointerType d.type)} → Pointer d a → (expr → st
   | _, .add base delta, use => base.emit (fun p => delta.emit (fun v => use (addCode d p v)))
   | _, .tern guard y n, use => branchCode guard (y.emit use) (n.emit use)
 
-def loadCode (d : ScalarDecl) (p : expr) := expr.Ederef p (scalarExprType d)
+def loadCode (d : ScalarDecl) (p : expr) := indirectPlace p (scalarExprType d)
 
 def readCode (path : Pointer d a) (dst : ident) : statement :=
   path.emit (fun p => .Sset dst (loadCode d p))

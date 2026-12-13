@@ -57,6 +57,8 @@ open CompCert4Lean.Common.AST (ident)
 
 def localPlace (id : ident) (ty : Ctypes.type) := expr.Evar id ty
 
+def indirectPlace (p : expr) (ty : Ctypes.type) := expr.Ederef p ty
+
 /-- The slot convention is the only difference between scalar computations
 over caller temporaries and computations over parameters in a function frame. -/
 def lowerScalarExprWith {ds} (slot : Nat → IntKind → expr) : {d : ScalarDecl} → ScalarTerm Γ ds d → expr

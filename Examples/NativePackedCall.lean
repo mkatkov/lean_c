@@ -283,3 +283,52 @@ theorem both_words (i : Input) :
 end Separate
 
 end Examples.PackedCall
+
+namespace Examples.PackedWriter
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+open LeanC.Native LeanC.Native.Aggregate LeanC.Native.Resource Examples.NativeUpdates
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def delivered := admitted.deliver .nil Examples.PackedCall.size
+
+theorem calls : CExpr.ComputesScalar.directCalls delivered.val = some [admitted.symbol] ∧
+    CExpr.ComputesScalar.directCalls admitted.definition.fn_body = some [] := admitted.single_call
+
+/-- A caller supplies the original carrier and an independent U64.
+The linked writer returns the low five bits and leaves all sixteen
+carrier bits available to the caller after releasing its frame. -/
+theorem run (i : Input) :
+    let slice := FieldRead.sliceRead .u16 5
+    let b := admitted.initial.nextblock
+    let next := Packed.replace 0 5 (before i) (input i)
+    ∃ ge e le m, Mem.load (readChunk slice) m b (zOfInt 10) = some (carrier slice (before i)) ∧
+      ∀ (xi : ExternalCalls) (f : function) (c : cont),
+        let s := state.State f delivered.val c e le m
+        Total xi ge s fun xs last =>
+          (∃ out final, last = .State f .Sskip c e out final ∧
+            (PTree.get (tempId scope.length) out).bind (observeInt .s16) = some (input i % 32) ∧
+            Mem.load (readChunk slice) final b (zOfInt 10) = some (carrier slice next) ∧
+            Mem.valid_access final (readChunk slice) b (zOfInt 10) .Writable ∧
+            ∀ j, 5 ≤ j → next.toNat.testBit j = (before i).toNat.testBit j) ∧
+          events xs = E0 ∧ Budget s xs last 7 16 0 := by
+  intro slice b next
+  obtain ⟨_,ge,e,le,m,ready⟩ := (admitted.covered .nil Examples.PackedCall.size).initialized i
+  obtain ⟨_,field,same,writable⟩ := ready.2.1
+  have loaded := FieldAccess.Writable.loaded writable
+  rw [same,position] at loaded
+  refine ⟨ge,e,le,m,loaded,fun xi f c => ?_⟩
+  have start : admitted.entry b i xi ge e le m := ready
+  apply Total.weaken (admitted.implements .nil Examples.PackedCall.size (f := f) (c := c) (start := start))
+  rintro xs last ⟨⟨out,final,done,silent,_,returned,⟨_,post,perm⟩,_⟩,budget,_⟩
+  rw [position] at post perm
+  rw [← answer]
+  exact ⟨⟨out,final,done,returned,post,perm,neighbor i⟩,silent,budget⟩
+
+end Examples.PackedWriter

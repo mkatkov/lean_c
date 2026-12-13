@@ -82,6 +82,7 @@ variable {Γ : Type u} [CContext Γ]
 def locate (t : Table) (first : Selection) {α : Type} [IsCType α] :
     CExpr Γ α → Option (Int × Int)
   | .var _ => some (0,0)
+  | @CExpr.deref _ _ _ _ _ p => (variableSlot p).map (fun _ => (0,0))
   | @CExpr.field _ _ _ _ _ _ _ e i _ _ _ => do
     let (x,_) ← locate t first e
     match inspect first e with
