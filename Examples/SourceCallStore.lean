@@ -132,7 +132,7 @@ theorem pair_fits_iff (work cells : Nat) :
         (fun n => n.val) negateRef negate :=
       ⟨⟨.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,Nat.zero_le _⟩⟩,
           call.arg.domain,call.arg.defined⟩,
-        .derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩⟩
+        .derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩,True.intro⟩
     have destination := CallOffset.prepare pastReady.defined allowed backToStart.step backToStart.inside
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩)
     have stored := destination.prepareStore writeFirst.valid narrow

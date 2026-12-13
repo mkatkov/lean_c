@@ -1,4 +1,6 @@
 import LeanC.TypeClasses
+import LeanC.Ops
+import LeanC.Literals
 
 namespace LeanC
 universe u v
@@ -122,6 +124,50 @@ structure LiteralPoolEntry where
   [h : IsCType ty]
   (cells : Nat)
 
+/-- Program traversal keeps the declaration index and both obligations. -/
+structure CallSite where
+  (slot : Nat)
+  (signature : Type)
+  (declaredTime : Nat → Nat)
+  (declaredMem : Nat → Nat)
+
+/-- Local prices for the existing source operations. Operands are charged
+by CExpr.resource. A call pays the callee contract and dispatch separately.
+The scope distinguishes the same slot number in different declarations. -/
+structure SourceCharges (R : Type) where
+  literal : {α : Type} → [IsCType α] → CLiteral α → R
+  variableAt : List Type → Nat → R
+  address : List Type → Nat → R
+  unary : UnaryOperation → Type → Type → R
+  binary : BinaryOperation → Type → Type → Type → R
+  conversion : {α β : Type} → ValidCast α β → R
+  pointerAdd : Type → Type → R
+  load : Type → R
+  index : Type → Nat → Option Nat → R
+  field : Type → Nat → Type → R
+  invoke : List Type → CallSite → R
+  dispatch : R
+  store : Type → R
+  returning : Nat → R
+
+/-- A resource author proves these laws once. A smaller path charge is
+covered by a larger bound. A skipped operand costs zero and the selected
+branch pays for its decision through the model's choice rule. -/
+structure SourceLaw (R : Type) [CResourceType R] [CResource R] where
+  covers : R → R → Prop
+  selected : R → R
+  refl : ∀ a, covers a a
+  trans : ∀ {a b c}, covers a b → covers b c → covers a c
+  empty : ∀ a, covers CResource.zero a
+  seq : ∀ {a b c d}, covers a b → covers c d →
+    covers (CResource.seqCombine a c) (CResource.seqCombine b d)
+  yes : ∀ {a b} c, covers a b → covers (selected a) (CResource.branchCombine b c)
+  no : ∀ {a c} b, covers a c → covers (selected a) (CResource.branchCombine b c)
+
+/-- One computation can be priced under each model requested by its
+context. This value contains no target code or target cost estimates. -/
+abbrev SourceCosts := {R : Type} → [CResourceType R] → [CResource R] → SourceCharges R → R
+
 /-- The scope is part of the context type. Updating the pool or resources
 preserves all variable references in that scope. -/
 structure ScopedDraft (bindings : List Type) where
@@ -129,11 +175,24 @@ structure ScopedDraft (bindings : List Type) where
   rs : List Type
   store : RStore rs
   requiresCost : SourceRequirement := fun _ _ => True
+  requiresResources : SourceCosts → Prop := fun _ => True
+  coversCall : List Type → CallSite → SourceCosts → Prop := fun _ _ _ => True
 
 /-- Adding an obligation preserves those already requested. -/
 @[instance_reducible] def ScopedDraft.requiring {scope} (ctx : ScopedDraft scope) (need : SourceRequirement) :
     ScopedDraft scope :=
   { ctx with requiresCost := fun t m => ctx.requiresCost t m ∧ need t m }
+
+/-- Add a source limit without changing slots or target history estimates.
+Every earlier requirement still applies to the very same operation. -/
+@[instance_reducible] def ScopedDraft.limiting {scope} (ctx : ScopedDraft scope)
+    {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+    (law : SourceLaw R) (limit : R) : ScopedDraft scope :=
+  {ctx with
+    requiresResources := fun costs =>
+      ctx.requiresResources costs ∧ law.covers (costs prices) limit
+    coversCall := fun slots site body =>
+      ctx.coversCall slots site body ∧ law.covers (body prices) (prices.invoke slots site)}
 
 abbrev DraftCtx := ScopedDraft []
 

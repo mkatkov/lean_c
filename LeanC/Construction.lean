@@ -15,8 +15,8 @@ theorem constant_cells (t : StepCost) (m : CellCost) (h : ∀ n, m.val n ≤ m.v
     SourceRequirement.memory MemoryComplexity_O1 t m :=
   BigO.const_le_one m.val h
 
-/-- Discharge the class of a constant charge. Checking the inequality
-for every n precludes treating a measurement at zero as a bound. -/
+/-- Prove constant growth or a concrete numeric cap by reduction.
+Introduce size variables so a calculation at zero alone cannot suffice. -/
 macro "sourceCosts" : term => `(by
   repeat' first
     | assumption
@@ -24,6 +24,8 @@ macro "sourceCosts" : term => `(by
     | apply And.intro
     | exact constant_work _ _ (fun _ => Nat.le_refl _)
     | exact constant_cells _ _ (fun _ => Nat.le_refl _)
+    | exact Nat.le_of_ble_eq_true rfl
+    | intro
   done)
 
 /-- Infer the standard bounds and check any additional requirements.
@@ -31,7 +33,7 @@ A supplied proof can also cover a nonconstant cost. -/
 macro "sourceResources" : term => `(by
   first
   | assumption
-  | exact CExpr.ResourceProof.derive sourceCosts)
+  | exact CExpr.ResourceProof.derive sourceCosts sourceCosts)
 
 variable {scope : List Type} {I : Type u}
 
@@ -73,8 +75,8 @@ theorem CExpr.constructConstantI32 [Nonempty I] (e : CExpr (ScopedDraft scope) C
       (.memory MemoryComplexity_O1)) bindings result := by
   obtain ⟨i⟩ := (inferInstance : Nonempty I)
   obtain ⟨time,mem⟩ := (defined i).constant
-  exact e.constructI32 _ defined (.derive
-    (ScopedDraft.admits_requiring (ScopedDraft.constant_time True.intro time)
+  exact e.constructI32 _ defined (.ofAdmission
+    (ScopedDraft.admits_requiring (ScopedDraft.constant_time ⟨trivial,trivial⟩ time)
       (exprMemSpec e mem).toCostInClass))
 
 end LeanC

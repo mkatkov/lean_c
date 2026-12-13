@@ -24,11 +24,15 @@ structure SequenceProof (ctx : ScopedDraft scope)
   second : ResourceProof ctx b right
   accepted : ctx.requiresCost (sequenceCost a left b right work ⟨fun _ => 1⟩)
     (sequenceCost a left b right scratch CResource.zero)
+  additional : ctx.requiresResources
+    (SourceCosts.seq (a.operationCharges left) (b.operationCharges right))
 
 theorem ResourceProof.seq (p : ResourceProof ctx a left) (q : ResourceProof ctx b right)
     (ok : ctx.requiresCost (sequenceCost a left b right work ⟨fun _ => 1⟩)
-      (sequenceCost a left b right scratch CResource.zero) := by exact sourceCosts) :
-    SequenceProof ctx a left b right := ⟨p,q,ok⟩
+      (sequenceCost a left b right scratch CResource.zero) := by exact sourceCosts)
+    (extra : ctx.requiresResources (SourceCosts.seq (a.operationCharges left) (b.operationCharges right))
+      := by exact sourceCosts) :
+    SequenceProof ctx a left b right := ⟨p,q,ok,extra⟩
 
 theorem SequenceProof.bounds (h : SequenceProof ctx a left b right) (n : Nat) :
     ((a.operationUsage left n).seq (b.operationUsage right n)).Fits
@@ -36,14 +40,23 @@ theorem SequenceProof.bounds (h : SequenceProof ctx a left b right) (n : Nat) :
       ((sequenceCost a left b right scratch CResource.zero).val n) :=
   (h.first.bounds n).seq (h.second.bounds n)
 
+theorem SequenceProof.paths {R : Type} [CResourceType R] [CResource R]
+    {prices : SourceCharges R} {law : SourceLaw R} {limit : R}
+    (h : SequenceProof (ctx.limiting prices law limit) a left b right) :
+    (CResource.seqCombine (operationPaths law prices a left)
+      (operationPaths law prices b right)).Fits limit :=
+  ((operationPaths_fits law prices).seq (operationPaths_fits law prices)).weaken h.additional.2
+
 /-- A reload repeats the address computation from the original expression. -/
 abbrev ResourceProof.ThenRead (_h : ResourceProof ctx a left) :=
   SequenceProof ctx a left a none
 
 theorem SequenceProof.transfer {next : ScopedDraft scope}
-    (h : SequenceProof ctx a left b right) (same : next.requiresCost = ctx.requiresCost) :
+    (h : SequenceProof ctx a left b right) (same : next.requiresCost = ctx.requiresCost)
+    (ext : next.requiresResources = ctx.requiresResources := by rfl)
+    (calls : next.coversCall = ctx.coversCall := by rfl) :
     SequenceProof next a left b right := by
-  refine ⟨h.first.transfer same,h.second.transfer same,?_⟩
+  refine ⟨h.first.transfer same ext calls,h.second.transfer same ext calls,?_,ext.symm ▸ h.additional⟩
   rw [same]
   exact h.accepted
 
@@ -53,7 +66,7 @@ abbrev constantLimits (scope : List Type) :=
 theorem ResourceProof.seqConstant (p : ResourceProof (constantLimits scope) a left)
     (q : ResourceProof (constantLimits scope) b right) :
     SequenceProof (constantLimits scope) a left b right := by
-  refine ⟨p,q,⟨⟨True.intro,?_⟩,?_⟩⟩
+  refine ⟨p,q,⟨⟨True.intro,?_⟩,?_⟩,trivial⟩
   · obtain ⟨c,n,h⟩ := p.accepted.1.2
     obtain ⟨d,m,k⟩ := q.accepted.1.2
     refine ⟨c+d,max n m,fun x ok => ?_⟩

@@ -14,13 +14,6 @@ function body recursively in its own expression syntax.
 namespace LeanC
 universe v
 
-/-- Program traversal keeps the declaration index and both obligations. -/
-structure CallSite where
-  (slot : Nat)
-  (signature : Type)
-  (declaredTime : Nat → Nat)
-  (declaredMem : Nat → Nat)
-
 /-- Collect explicit call nodes and their declared cost functions from a
 stored body. Typed invocations retain every argument. -/
 def exprCalls {Γ : Type v} [CContext Γ] {α : Type} [IsCType α] :
@@ -89,19 +82,31 @@ def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
 
 /-- Check the expression in the original context and the complete return
 in that same context. The parameters stay live until the return. -/
-@[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) :=
-  ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + ts.length⟩)
+@[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) : ScopedDraft ts :=
+  {ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + ts.length⟩) with
+    requiresResources := fun costs =>
+      ctx.requiresResources costs ∧ ctx.requiresResources (SourceCosts.activation costs ts.length)}
 
 theorem CExpr.ResourceProof.return_iff {ts : List Type} {α : Type} [IsCType α]
     (ctx : ScopedDraft ts) (body : CExpr (ScopedDraft ts) α) :
     ResourceProof ctx.forReturn body ↔ ResourceProof ctx body ∧
-      ctx.requiresCost ⟨CFunc.returnWork body⟩ ⟨CFunc.returnCells body⟩ := by
+      ctx.requiresCost ⟨CFunc.returnWork body⟩ ⟨CFunc.returnCells body⟩ ∧
+      ctx.requiresResources (SourceCosts.activation (body.operationCharges none) ts.length) := by
   constructor
   · intro h
-    obtain ⟨base,full⟩ := (ScopedDraft.admits_iff _ _).mp h.accepted
-    exact ⟨.derive ((ScopedDraft.admits_iff _ _).mpr base),full⟩
-  · rintro ⟨h,full⟩
-    exact .derive ((ScopedDraft.admits_iff _ _).mpr ⟨(ScopedDraft.admits_iff _ _).mp h.accepted,full⟩)
+    obtain ⟨base,full⟩ := (ScopedDraft.standardAdmits_iff _ _).mp h.accepted
+    exact ⟨.derive ((ScopedDraft.standardAdmits_iff _ _).mpr base) h.additional.1,full,h.additional.2⟩
+  · rintro ⟨h,full,ext⟩
+    exact .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨(ScopedDraft.standardAdmits_iff _ _).mp h.accepted,full⟩) ⟨h.additional,ext⟩
+
+theorem CExpr.ResourceProof.return_paths {ts : List Type} {α : Type} [IsCType α]
+    {e : CExpr (ScopedDraft ts) α} {ctx : ScopedDraft ts}
+    {R : Type} [CResourceType R] [CResource R]
+    {prices : SourceCharges R} {law : SourceLaw R} {limit : R}
+    (h : ResourceProof (ctx.limiting prices law limit).forReturn e) :
+    (CResource.seqCombine (operationPaths law prices e none)
+      (.single (prices.returning ts.length))).Fits limit :=
+  ((operationPaths_fits law prices).seq (Paths.single_fits _)).weaken h.additional.2.2
 
 /-- A constant work and memory bound already covers the expression.
 The return adds one unit and a fixed number of live parameters.
@@ -109,9 +114,9 @@ This rule applies only to the standard constant limits. -/
 theorem CExpr.ResourceProof.constantReturn {ts : List Type} {α : Type} [IsCType α]
     {e : CExpr (ScopedDraft ts) α} (h : ResourceProof (constantLimits ts) e) :
     ResourceProof (constantLimits ts).forReturn e := by
-  have base := (ScopedDraft.admits_iff _ _).mp h.accepted
+  have base := (ScopedDraft.standardAdmits_iff _ _).mp h.accepted
   apply (return_iff _ _).mpr
-  refine ⟨h,⟨trivial,returnTime_in_o1 (e := exprTimeCost e) base.1.2⟩,?_⟩
+  refine ⟨h,⟨⟨trivial,returnTime_in_o1 (e := exprTimeCost e) base.1.2⟩,?_⟩,trivial⟩
   obtain ⟨c,n,bound⟩ : BigO (exprMemFn e) g1 := base.2
   refine ⟨c + ts.length,n,fun x large => ?_⟩
   change exprMemFn e x + ts.length ≤ (c + ts.length) * Nat.max (g1 x) 1
@@ -162,7 +167,8 @@ def inputs (b : CFunc.Body.{v} scope e) : Type v :=
 activation, regardless of which constructor introduced the body. -/
 theorem admitted (b : CFunc.Body scope e) :
     Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
-      b.context.requiresCost ⟨CFunc.returnWork e⟩ ⟨CFunc.returnCells e⟩ := by
+      b.context.requiresCost ⟨CFunc.returnWork e⟩ ⟨CFunc.returnCells e⟩ ∧
+      b.context.requiresResources (SourceCosts.activation (e.operationCharges none) scope.length) := by
   cases b with
   | integer h | floating h | scalar h =>
     exact ⟨h.domain,(CExpr.ResourceProof.return_iff _ _).mp h.resources⟩
@@ -237,6 +243,52 @@ def CFunc.declaredMem : CFunc → Nat → Nat
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
+
+/-- Price the body in the caller's model. Parameter bindings stay live
+through the return. The parameterless sequence writes one declared table.
+A leaf has no body from which to derive prices and remains an assumption. -/
+def CFunc.sourceCharges : CFunc → Option SourceCosts
+  | @CFunc.withBody _ _ ts _ _ body _ =>
+    some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
+  | @CFunc.withSteps lit _ _ body _ _ =>
+    some (α := SourceCosts) (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
+      (prices.store lit.source.element.type) (prices.returning 0))
+  | @CFunc.measured _ _ _ _ ts _ _ body _ _ _ =>
+    some (α := SourceCosts) (SourceCosts.activation (fun prices => body.resource (CExpr.localCharge prices)) ts.length)
+  | @CFunc.leaf _ _ _ _ _ _ _ => none
+
+/-- For executable definitions the body is available. Price it directly
+under the model for its own scope. An external leaf cannot supply this proof. -/
+def CFunc.price {R : Type} [CResourceType R] [CResource R]
+    (f : CFunc) (implemented : f.Executable) (prices : SourceCharges R) : R :=
+  let has : f.sourceCharges.isSome := by cases implemented <;> rfl
+  (f.sourceCharges.get has) prices
+
+theorem CFunc.price_exact {R : Type} [CResourceType R] [CResource R]
+    (f : CFunc) (implemented : f.Executable) (prices : SourceCharges R)
+    {body : SourceCosts} (eq : f.sourceCharges = some (α := SourceCosts) body) :
+    f.price implemented prices = body prices := by
+  have has : f.sourceCharges.isSome := by cases implemented <;> rfl
+  exact congrArg (fun costs : SourceCosts => costs prices)
+    (Option.some.inj ((Option.some_get has).trans eq))
+
+/-- An internal function cannot be priced below its derived body cost.
+The signature and both declared costs are the ones carried by invoke. -/
+def CFunc.Accounted {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot : Nat) : Prop :=
+  match f.sourceCharges with
+  | some body =>
+    ctx.coversCall scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ body
+  | none => True
+
+theorem CFunc.accounted_iff {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot : Nat)
+    {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+    (law : SourceLaw R) (limit : R) {body : SourceCosts} (defined : f.sourceCharges = some (α := SourceCosts) body) :
+    f.Accounted (ctx.limiting prices law limit) slot ↔ f.Accounted ctx slot ∧
+      law.covers (body prices)
+        (prices.invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩) := by
+  unfold Accounted
+  rw [defined]
+  rfl
 
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body

@@ -70,7 +70,9 @@ def scalarDefinition (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.
 theorem scalar_admitted (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
     (scalarDefinition b ready).Executable ∧ Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
     limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
-      ⟨(scalarDefinition b ready).declaredMem⟩ :=
+      ⟨(scalarDefinition b ready).declaredMem⟩ ∧
+    limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+      (parameterTypes ks).length) :=
   ⟨.defined,(CFunc.Body.scalar ready).admitted⟩
 
 /-- A single return of a fixed scalar tree has constant work and storage
@@ -87,13 +89,13 @@ theorem scalar_fits_iff (b : ScalarBodyFor ks d vs out) (work cells : Nat) :
       Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ks.length ≤ cells := by
   constructor
   · intro ready
-    obtain ⟨_,_,_,_,full⟩ := scalar_admitted b ready
+    obtain ⟨_,_,_,⟨_,full⟩,_⟩ := scalar_admitted b ready
     have ⟨time,space⟩ := full 0
     change exprMemFn b.term.expr 0 + (parameterTypes ks).length ≤ cells at space
     rw [(b.term.scalarCost 0).2.1,Nat.zero_add,List.length_map] at space
     exact ⟨ready.domain,time,space⟩
   · rintro ⟨domain,time,space⟩
-    refine ⟨.derive ((ScopedDraft.admits_iff _ _).mpr ⟨⟨trivial,?_⟩,trivial,?_⟩),domain⟩
+    refine ⟨.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨⟨trivial,?_⟩,trivial,?_⟩),domain⟩
     · intro n
       change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
       rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1]
@@ -187,6 +189,7 @@ structure Prepared (ctx : ScopedDraft scope) (tree : Control a)
     (bindings : I → IntegerBindings) (x : I → Int) (callee : IntegerCall.Callee scope k r) (body : Body k r x y) : Prop where
   arg : Control.Prepared ctx tree bindings x
   resources : CExpr.ResourceProof ctx (invoke callee a body)
+  accounted : (contract body).Accounted ctx callee.toNat
 
 namespace Prepared
 variable {ctx : ScopedDraft scope} {callee : IntegerCall.Callee scope k r} {body : Body k r x y}
@@ -211,15 +214,16 @@ end Prepared
 
 theorem prepare {ctx : ScopedDraft scope} (arg : Control.Prepared ctx tree bindings x)
     (callee : IntegerCall.Callee scope k r) (body : Body k r x y)
-    (resources : CExpr.ResourceProof ctx (invoke callee a body) := by exact sourceResources) :
-    Prepared ctx tree bindings x callee body := ⟨arg,resources⟩
+    (resources : CExpr.ResourceProof ctx (invoke callee a body) := by exact sourceResources)
+    (accounted : (contract body).Accounted ctx callee.toNat := by exact sourceCosts) :
+    Prepared ctx tree bindings x callee body := ⟨arg,resources,accounted⟩
 
 theorem prepareConstant [Nonempty I] (tree : Control a)
     (run : ∀ i, ∃ tests, Control.EvalIn (bindings i) tree (x i) tests)
     (callee : IntegerCall.Callee scope k r) (body : Body k r x y) :
     Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) tree bindings x callee body := by
-  refine ⟨tree.prepareConstant run,CExpr.fixedResources fun n => ?_⟩
+  refine ⟨tree.prepareConstant run,CExpr.fixedResources fun n => ?_,True.intro⟩
   rw [(charges tree callee body n 0).1,(charges tree callee body 0 0).1,(tree.constant n).1,
     (charges tree callee body n 0).2,(charges tree callee body 0 0).2]
   exact ⟨rfl,rfl⟩

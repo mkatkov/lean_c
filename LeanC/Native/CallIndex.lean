@@ -86,11 +86,12 @@ def invokeAt (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory e
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     {body : Returning lit update observe} {callee : Callee scope}
     (values : I → Contents lit) (admitted : Admitted body ctx.requiresCost)
-    (permit : CExpr.ResourceProof ctx (call body admitted callee))
+    (permit : CExpr.ResourceProof ctx (call body admitted callee) ∧
+      (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat)
     (table id dst : ident) {symbols : Nat → Option ident}
     (mapped : MapsSlot symbols callee.toNat id) :=
   certifyNullaryIn ctx extras size symbols
-    (CFunc.withSteps.{0} body admitted) id dst callee rfl permit
+    (CFunc.withSteps.{0} body admitted) id dst callee rfl permit.1 permit.2
     (.Internal (fn admitted table)) mapped rfl
     (bodyCost body standard oneStepCosts) (bodyCost body extras ctx.store)
     (fun i _ ge m => Initialized ge table lit.source m b (values i))
@@ -106,7 +107,7 @@ variable (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extra
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
 
 def invoke (h : Prepared body callee values index ctx) :=
-  invokeAt size extras b tick values h.admitted h.invocation
+  invokeAt size extras b tick values h.admitted ⟨h.invocation,h.accounted⟩
     (poolId scope.length 0) (poolId scope.length 1) (tempId scope.length) (IntegerCall.named _ _)
 
 def operand (h : Prepared body callee values index ctx) :=
@@ -195,7 +196,8 @@ variable (size : I → Nat) (extras : Rules ctx.rs) [Supports storeHistory extra
     (b : block) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     {body : Returning lit update observe} {callee : Copy.Callee scope}
     (admitted : Admitted body ctx.requiresCost)
-    (permit : CExpr.ResourceProof ctx (call body admitted callee))
+    (permit : CExpr.ResourceProof ctx (call body admitted callee) ∧
+      (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat)
     {table id : ident} {symbols : Nat → Option ident}
     (mapped : MapsSlot symbols callee.toNat id)
 
@@ -330,18 +332,18 @@ theorem names (h : Applied body callee vs consumer ref ctx) :
     contradiction)⟩
 
 def operands (h : Applied body callee vs consumer ref ctx) :=
-  arguments size extras b tick h.admitted h.invocation (poolId (scope.length + ks.length) 0)
+  arguments size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ (poolId (scope.length + ks.length) 0)
     h.names.1 ks vs (scope.length+1)
 
 variable [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
 
 def assign (h : Applied body callee vs consumer ref ctx) :=
-  scalarCall (ctx := ctx) size extras consumer h.ready ref h.resources
+  scalarCall (ctx := ctx) size extras consumer h.ready ref h.resources h.consumerAccounted
     (h.operands size extras b tick) Eq (poolId (scope.length + ks.length) 2) (tempId scope.length)
     h.names.2 (fun _ => tick _)
     (congrArg ((scalarDefinition consumer h.ready).invoke ref rfl)
-      (argument_terms size extras b tick h.admitted h.invocation h.names.1 _ _ _ _))
-    (argument_types size extras b tick h.admitted h.invocation h.names.1 _ _ _ _)
+      (argument_terms size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _))
+    (argument_types size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _)
 
 def Links (h : Applied body callee vs consumer ref ctx) (ge : genv) (e : env) :=
   let slots := scope.length + ks.length
@@ -353,12 +355,12 @@ theorem entry {i xi ge e le m} (links : h.Links ge e)
     (init : Initialized ge (poolId (scope.length + ks.length) 0) lit.source m b (vs i)) :
     (h.assign size extras b tick).entry i xi ge e le m := by
   have ty : (h.operands size extras b tick).types = ks.map intType :=
-    argument_types size extras b tick h.admitted h.invocation h.names.1 _ _ _ _
-  refine ⟨?_,argument_entry size extras b tick h.admitted h.invocation h.names.1 ks vs _ links.1 init,?_⟩
+    argument_types size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 _ _ _ _
+  refine ⟨?_,argument_entry size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1 ks vs _ links.1 init,?_⟩
   · rw [ty]
     exact links.2
   intro tr last after vals run
-  exact ⟨i,rfl,(argument_results size extras b tick h.admitted h.invocation h.names.1
+  exact ⟨i,rfl,(argument_results size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
     (ks := ks) (vs := vs) (start := scope.length+1) run).2.2.1 0⟩
 
 /-- Extend the producer's image with the exact function delivered for
@@ -417,7 +419,7 @@ theorem bounds :
   change (h.operands size extras b tick).bounds (Resource.costs ⟨fun _ => 4⟩
     ⟨fun _ => max 0 (0 + max (parameterBytes ks) 0)⟩ CResource.zero) = _
   simp only [Nat.zero_add,Nat.max_zero,Nat.zero_max]
-  exact argument_bounds size extras b tick h.admitted h.invocation h.names.1
+  exact argument_bounds size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
     (table := poolId (scope.length + ks.length) 0) ks vs (scope.length+1) 4 (parameterBytes ks)
 
 /-- Execute the delivered assignment from any matching state. The effect
@@ -441,7 +443,7 @@ theorem implements {i : I} {ge e m} (xi : ExternalCalls) (f : function) (c : con
   intro op start
   apply Total.weaken (op.guarantees i xi ge f c e le m (h.entry size extras b tick links init))
   rintro xs last ⟨⟨_,after,done,first,mid,changed,vals,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost,extra⟩
-  obtain ⟨rfl,written,_,kept⟩ := argument_results size extras b tick h.admitted h.invocation h.names.1
+  obtain ⟨rfl,written,_,kept⟩ := argument_results size extras b tick h.admitted ⟨h.invocation,h.accounted⟩ h.names.1
     (table := poolId (scope.length + ks.length) 0) (ks := ks) (vs := vs) (start := scope.length+1) ev
   have current := written.initialized h.admitted.writable init
   have live := current.preserve (Mem.unchanged_on_implies _ _ _ _ same

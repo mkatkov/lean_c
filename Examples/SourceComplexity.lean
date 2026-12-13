@@ -134,14 +134,14 @@ theorem wrapper_path {n k t m : Nat} (size : k ≤ n) (body : linear.usage k t m
 abbrev fast := (ScopedDraft.empty slots).requiring (.time TimeComplexity_O1)
 
 theorem addition_accepted : fast.admits (.binop CAddOp.add a x) :=
-  ScopedDraft.constant_time True.intro ⟨True.intro,True.intro⟩
+  ScopedDraft.constant_time ⟨trivial,trivial⟩ ⟨True.intro,True.intro⟩
 
 /-- There is no loop in this syntax. The nested callee's contract
 prevents producing code under a constant-time requirement. -/
 theorem nested_rejected :
     ¬ fast.admits (applyOne linearRef linear rfl (applyOne linearRef linear rfl x)) := by
   intro h
-  obtain ⟨k,bound⟩ := BigO.uniform ((ScopedDraft.admits_iff _ _).mp h).2
+  obtain ⟨k,bound⟩ := BigO.uniform ((ScopedDraft.admits_iff _ _).mp h).1.2
   apply no_constant_budget k
   intro n
   have work : exprTimeFn (applyOne linearRef linear rfl (applyOne linearRef linear rfl x)) n ≤ k * 1 := bound n
@@ -150,7 +150,7 @@ theorem nested_rejected :
 
 theorem linear_accepted :
     ((ScopedDraft.empty slots).requiring (.time TimeComplexity_linear)).admits (sum linear rfl) :=
-  ScopedDraft.admits_requiring True.intro timeSpec.toCostInClass
+  ScopedDraft.admits_requiring ⟨trivial,trivial⟩ timeSpec.toCostInClass
 
 /-- All signed inputs for which the increment fits. -/
 abbrev Input := {z : Int // intFits .I32 true z = true ∧ intFits .I32 true (z + 1) = true}

@@ -60,7 +60,7 @@ theorem fits_iff (vs : Values) (work cells : Nat) :
     exact h.resources.accepted.2 0
   · rintro ⟨w,c⟩
     refine ⟨⟨⟨.derive ⟨trivial,fun _ => ⟨?_,?_⟩⟩,inferInstance,fun i => ⟨_,selected i⟩⟩,
-      .derive ⟨trivial,fun _ => ⟨?_,c⟩⟩⟩,fun _ => rfl,(ready vs).read,
+      .derive ⟨trivial,fun _ => ⟨?_,c⟩⟩,True.intro⟩,fun _ => rfl,(ready vs).read,
       .derive ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
     · exact Nat.le_trans (by exact Nat.le_of_ble_eq_true rfl) w
     · exact Nat.zero_le _
@@ -150,7 +150,7 @@ theorem identityIndex (vs : Values) :
     (index := index) (fun i => convert_preserves (show InRange .s32 (clipped i) from (selected i).range))
     (Aggregate.ArrayAccess.reads (fun _ => data_valid vs))
   exact ⟨⟨⟨h.call.arg.resources.transfer rfl,h.call.arg.domain,h.call.arg.defined⟩,
-    h.call.resources.transfer rfl⟩,h.selected,h.read,h.resources.transfer rfl⟩
+    h.call.resources.transfer rfl,True.intro⟩,h.selected,h.read,h.resources.transfer rfl⟩
 
 end Examples.SourceCall
 
@@ -208,19 +208,46 @@ private def readCharge {α β : Type} : ValidCast α β → EventLimit
   | .readInteger .. | .readChar | .readFloat _ => ⟨1⟩
   | _ => CResource.zero
 
-def readEvents {α : Type} [IsCType α] : CExpr Scope α → EventLimit
-  | @CExpr.cast _ _ _ _ _ _ _ op => readCharge op
-  | _ => CResource.zero
+/-- Charge only the branch that runs. Sequential event counts add,
+including when a call occurs inside a converted argument. -/
+def eventLaw : SourceLaw EventLimit where
+  covers a b := a.count ≤ b.count
+  selected := id
+  refl _ := Nat.le_refl _
+  trans := Nat.le_trans
+  empty _ := Nat.zero_le _
+  seq := Nat.add_le_add
+  yes _ h := Nat.le_trans h (Nat.le_max_left _ _)
+  no _ h := Nat.le_trans h (Nat.le_max_right _ _)
+
+/-- Prices for this example's volatile reads, its one kind of store and
+its declared callees. Pure arithmetic and return are silent. -/
+def prices (calls : List Type → CallSite → EventLimit) : SourceCharges EventLimit where
+  literal _ := ⟨0⟩
+  variableAt _ _ := ⟨0⟩
+  address _ _ := ⟨0⟩
+  unary _ _ _ := ⟨0⟩
+  binary _ _ _ _ := ⟨0⟩
+  conversion := readCharge
+  pointerAdd _ _ := ⟨0⟩
+  load _ := ⟨0⟩
+  index _ _ _ := ⟨0⟩
+  field _ _ _ := ⟨0⟩
+  invoke := calls
+  dispatch := ⟨0⟩
+  store _ := ⟨1⟩
+  returning _ := ⟨0⟩
 
 def sampleEvents : EventLimit :=
-  choice.sequenceCost none destination (storeRhs selected.term.expr) readEvents ⟨1⟩
+  SourceCosts.seq (choice.operationCharges none)
+    (destination.operationCharges (storeRhs selected.term.expr)) (prices fun _ _ => ⟨0⟩)
 
 end Examples.NativeVolatile
 
 namespace Examples.IntegerSum
 open LeanC LeanC.Native
 open Examples.NativeResources (EventLimit)
-open Examples.NativeVolatile (Scope slots sampleRef reading sampleEvents ctx)
+open Examples.NativeVolatile (Scope slots sampleRef reading sampleEvents ctx prices eventLaw)
 
 abbrev params := IntegerCall.parameters Kinds
 def ref : CVarRef Scope (CFunctionType params false CInt32Type) := ⟨6,rfl⟩
@@ -232,13 +259,12 @@ def operands (j : Fin (IntegerCall.parameterTypes Kinds).length) :
 
 def invocation := callee.invoke ref rfl operands
 
-/-- This example has two callees. The addition is pure and the sample
-contract is charged at each nested invocation, including converted operands. -/
-def eventCharge {α : Type} [IsCType α] : CExpr Scope α → EventLimit
-  | .invoke r .. => if r.toNat = sampleRef.toNat then sampleEvents else CResource.zero
-  | _ => CResource.zero
+/-- This scope has a sampler and a pure addition. The linked example
+proves the projected counts bound the actual histories of these calls. -/
+def model := prices fun _ site =>
+  if site.slot = sampleRef.toNat then sampleEvents else ⟨0⟩
 
-def eventBound := invocation.resource eventCharge
+def eventBound := invocation.operationCharges none model
 
 theorem source_cost (n : Nat) : exprTimeFn invocation n = 31 ∧ exprMemFn invocation n = 2 ∧
     sampleEvents.count = 3 ∧ eventBound.count = 6 := ⟨rfl,rfl,rfl,rfl⟩
@@ -246,29 +272,36 @@ theorem source_cost (n : Nat) : exprTimeFn invocation n = 31 ∧ exprMemFn invoc
 abbrev budget (work cells : Nat) :=
   (ctx 0).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
 
-def Admitted (c : Scope) (cap : Nat) :=
-  CExpr.ResourceProof c invocation ∧ eventBound.count ≤ cap
+abbrev limited (c : Scope) (cap : Nat) := c.limiting model eventLaw ⟨cap⟩
+
+abbrev Admitted (c : Scope) (cap : Nat) :=
+  CExpr.ResourceProof (limited c cap) invocation
 
 theorem fits_iff (work cells cap : Nat) :
     Admitted (budget work cells) cap ↔ 31 ≤ work ∧ 2 ≤ cells ∧ 6 ≤ cap := by
   constructor
-  · rintro ⟨cost,h⟩
+  · intro cost
     have fits := cost.accepted.2 0
-    exact ⟨fits.1,fits.2,h⟩
+    exact ⟨fits.1,fits.2,cost.additional.2⟩
   rintro ⟨w,c,e⟩
-  exact ⟨.derive ⟨trivial,fun _ => ⟨w,c⟩⟩,e⟩
+  exact .derive ⟨trivial,fun _ => ⟨w,c⟩⟩ ⟨trivial,e⟩
 
 theorem admitted : Admitted (budget 31 2) 6 :=
-  (fits_iff _ _ _).mpr ⟨Nat.le_refl _,Nat.le_refl _,Nat.le_refl _⟩
+  sourceResources
+
+theorem accounted (work cells cap : Nat) :
+    callee.Accounted (limited (budget work cells) cap) ref.toNat :=
+  sourceCosts
 
 variable {work cells cap : Nat}
 
-/-- The same requested work and memory limits hold on either inner call. -/
+/-- The same three requested bounds hold on either inner call. -/
 theorem Admitted.sample (permit : Admitted (budget work cells) cap) :
-    CExpr.ResourceProof (budget work cells) reading := by
-  refine .derive ⟨trivial,fun n => ?_⟩
-  obtain ⟨t,m⟩ := permit.1.accepted.2 n
-  exact ⟨Nat.le_trans (by exact Nat.le_of_ble_eq_true rfl) t,Nat.le_trans (by exact Nat.le_of_ble_eq_true rfl) m⟩
+    CExpr.ResourceProof (limited (budget work cells) cap) reading := by
+  obtain ⟨t,m,e⟩ := (fits_iff _ _ _).mp permit
+  exact .derive ⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 11 ≤ 31) t,
+      Nat.le_trans (by decide : 0 ≤ 2) m⟩⟩
+    ⟨trivial,Nat.le_trans (by decide : 3 ≤ 6) e⟩
 
 open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native.Resource
 
@@ -278,8 +311,8 @@ def binary (op : RingOp) :=
   (BinaryInteger.ring (k := .u32) op rfl).source
     (.cast reading (.integer .I32 false)) (.cast invocation (.integer .I32 false))
 
-def BinaryAdmitted (op : RingOp) (c : Scope) (cap : Nat) :=
-  CExpr.ResourceProof c (binary op) ∧ ((binary op).resource eventCharge).count ≤ cap
+abbrev BinaryAdmitted (op : RingOp) (c : Scope) (cap : Nat) :=
+  CExpr.ResourceProof (limited c cap) (binary op)
 
 theorem binary_fits_iff (op : RingOp) (work cells cap : Nat) :
     BinaryAdmitted op (budget work cells) cap ↔ 45 ≤ work ∧ 2 ≤ cells ∧ 9 ≤ cap := by
@@ -287,9 +320,9 @@ theorem binary_fits_iff (op : RingOp) (work cells cap : Nat) :
   all_goals
     first
     | intro h
-      exact ⟨(h.1.accepted.2 0).1,(h.1.accepted.2 0).2,h.2⟩
+      exact ⟨(h.accepted.2 0).1,(h.accepted.2 0).2,h.additional.2⟩
     | rintro ⟨w,c,e⟩
-      exact ⟨.derive ⟨trivial,fun _ => ⟨w,c⟩⟩,e⟩
+      exact .derive ⟨trivial,fun _ => ⟨w,c⟩⟩ ⟨trivial,e⟩
 
 theorem BinaryAdmitted.inner {op : RingOp} (permit : BinaryAdmitted op (budget work cells) cap) :
     Admitted (budget work cells) cap := by
@@ -347,4 +380,115 @@ theorem limits (work cells : Nat) :
 theorem allowed : Copy.Applied advance shiftRef data consume.scalar sumRef (limited 39 3) :=
   (limits 39 3).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
 
+/-- A second source resource counts writes, returns and dispatches.
+Its rules do not depend on the target frame or instruction sequence. -/
+def countLaw : SourceLaw ExactCount where
+  covers a b := a.val ≤ b.val
+  selected := id
+  refl _ := Nat.le_refl _
+  trans := Nat.le_trans
+  empty _ := Nat.zero_le _
+  seq := Nat.add_le_add
+  yes _ h := Nat.le_trans h (Nat.le_max_left _ _)
+  no _ h := Nat.le_trans h (Nat.le_max_right _ _)
+
+def counts (calls : List Type → CallSite → ExactCount) : SourceCharges ExactCount where
+  literal _ := ⟨0⟩
+  variableAt _ _ := ⟨0⟩
+  address _ _ := ⟨0⟩
+  unary _ _ _ := ⟨0⟩
+  binary _ _ _ _ := ⟨0⟩
+  conversion _ := ⟨0⟩
+  pointerAdd _ _ := ⟨0⟩
+  load _ := ⟨0⟩
+  index _ _ _ := ⟨0⟩
+  field _ _ _ := ⟨0⟩
+  invoke := calls
+  dispatch := ⟨1⟩
+  store _ := ⟨1⟩
+  returning _ := ⟨1⟩
+
+/-- Both bodies are call-free. Derive the call prices from the existing
+executable definitions. No operation counts are inputs to the model. -/
+def leafCounts := counts (fun _ _ => ⟨0⟩)
+
+def callerCounts := counts fun _ site =>
+  if site.slot = shiftRef.toNat then
+    (CFunc.withSteps.{0} advance allowed.admitted).price .steps leafCounts
+  else
+    (scalarDefinition consume.scalar allowed.ready).price .defined leafCounts
+
+abbrev counting (cap : Nat) :=
+  (limited 39 3).limiting callerCounts countLaw ⟨cap⟩
+
+theorem counted_iff (cap : Nat) :
+    Copy.Applied advance shiftRef data consume.scalar sumRef (counting cap) ↔ 10 ≤ cap := by
+  constructor
+  · exact fun h => h.resources.additional.2
+  intro bound
+  have inner := Nat.le_trans (by decide : 4 ≤ 10) bound
+  have returned := Nat.le_trans (by decide : 1 ≤ 10) bound
+  refine ⟨allowed.distinct,allowed.admitted,allowed.valid,?_,
+    .derive allowed.invocation.accepted ⟨trivial,inner⟩,
+    ⟨trivial,Nat.le_refl 3⟩,⟨trivial,Nat.le_refl 1⟩,?_⟩
+  · exact ⟨.derive allowed.ready.resources.accepted
+      ⟨⟨trivial,Nat.zero_le _⟩,⟨trivial,returned⟩⟩,allowed.ready.domain⟩
+  · exact .derive allowed.resources.accepted ⟨trivial,bound⟩
+
+theorem counted : Copy.Applied advance shiftRef data consume.scalar sumRef (counting 10) :=
+  ⟨allowed.distinct,allowed.admitted,allowed.valid,⟨sourceResources,allowed.ready.domain⟩,
+    sourceResources,sourceCosts,sourceCosts,sourceResources⟩
+
+/-- Increasing the outer cap cannot fix a model that silently prices
+the table-writing function at zero. -/
+theorem underpriced (cap : Nat) :
+    ¬ Copy.Applied advance shiftRef data consume.scalar sumRef
+      ((limited 39 3).limiting leafCounts countLaw ⟨cap⟩) := by
+  intro h
+  have bad : 3 ≤ 0 := h.accounted.2
+  omega
+
 end Examples.CopyIndex
+
+namespace Examples.IntegerSum
+open LeanC LeanC.Native
+open Examples.CopyIndex (countLaw leafCounts)
+open Examples.NativeVolatile (reading eventLaw)
+
+/-- The same invocation under two source models. One counts observable
+events and the other counts dispatches in this call tree. -/
+def dispatches : SourceCharges ExactCount :=
+  {leafCounts with store := fun _ => ⟨0⟩, returning := fun _ => ⟨0⟩}
+
+theorem stacked_iff (work cells events calls : Nat) :
+    CExpr.ResourceProof ((limited (budget work cells) events).limiting dispatches countLaw ⟨calls⟩)
+      invocation ↔ (31 ≤ work ∧ 2 ≤ cells ∧ 6 ≤ events) ∧ 3 ≤ calls := by
+  exact (CExpr.ResourceProof.limiting_iff countLaw dispatches).trans
+    (and_congr_left' (fits_iff _ _ _))
+
+theorem stacked :
+    CExpr.ResourceProof ((limited (budget 31 2) 6).limiting dispatches countLaw ⟨3⟩)
+      invocation := sourceResources
+
+theorem repeated :
+    let c := limited (budget 31 2) 3
+    CExpr.ResourceProof c reading ∧
+      ¬ CExpr.SequenceProof c reading none reading none := by
+  intro c
+  refine ⟨.derive ⟨trivial,fun _ => ⟨Nat.le_of_ble_eq_true rfl,Nat.zero_le _⟩⟩ ⟨trivial,Nat.le_refl _⟩,?_⟩
+  intro h
+  have bad : 6 ≤ 3 := h.additional.2
+  omega
+
+/-- The consumer has no calls and no writes, but it still returns.
+A zero cap accepts its expression and excludes its activation. -/
+theorem return_required :
+    let c := (ScopedDraft.empty (IntegerCall.parameterTypes Kinds)).limiting leafCounts countLaw ⟨0⟩
+    CExpr.ResourceProof c body.term.expr ∧ ¬ CExpr.ResourceProof c.forReturn body.term.expr := by
+  intro c
+  refine ⟨.derive trivial ⟨trivial,Nat.le_refl _⟩,?_⟩
+  intro h
+  have bad : 1 ≤ 0 := h.additional.2.2
+  omega
+
+end Examples.IntegerSum

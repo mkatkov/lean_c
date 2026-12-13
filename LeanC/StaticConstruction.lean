@@ -222,15 +222,17 @@ structure Prepared (ctx : ScopedDraft scope) : Prop where
   valid : ∀ i, Valid lit (values i)
   selected : ∀ i, (body.run (values i)).2 = (index i).val
   invocation : CExpr.ResourceProof ctx (call body admitted callee)
+  accounted : (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat
   resources : CExpr.ResourceProof ctx (read body admitted callee)
 
 theorem prepare [Nonempty I] (admitted : Admitted body ctx.requiresCost)
     (valid : ∀ i, Valid lit (values i))
     (selected : ∀ i, (body.run (values i)).2 = (index i).val)
     (invocation : CExpr.ResourceProof ctx (call body admitted callee) := by exact sourceResources)
-    (resources : CExpr.ResourceProof ctx (read body admitted callee) := by exact sourceResources) :
+    (resources : CExpr.ResourceProof ctx (read body admitted callee) := by exact sourceResources)
+    (accounted : (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat := by exact sourceCosts) :
     Prepared body callee values index ctx :=
-  ⟨admitted,inferInstance,valid,selected,invocation,resources⟩
+  ⟨admitted,inferInstance,valid,selected,invocation,accounted,resources⟩
 
 def writes (action : SequentialProcess (Write lit) update) :=
   action.fold (fun _ => 1) Nat.add
@@ -311,7 +313,7 @@ theorem prepareConstant [Nonempty I]
     Prepared body callee values index (constantContext scope) := by
   have admitted := admitConstant body scope writable
   have all := fun n => (costs body admitted callee n).2.2
-  refine ⟨admitted,inferInstance,valid,selected,CExpr.fixedResources ?_,CExpr.fixedResources ?_⟩
+  refine ⟨admitted,inferInstance,valid,selected,CExpr.fixedResources ?_,True.intro,CExpr.fixedResources ?_⟩
   · exact fun n => ⟨(all n).1.trans (all 0).1.symm,(all n).2.1.trans (all 0).2.1.symm⟩
   · exact fun n => ⟨(all n).2.2.1.trans (all 0).2.2.1.symm,(all n).2.2.2.trans (all 0).2.2.2.symm⟩
 
@@ -328,7 +330,7 @@ theorem fits_iff (work cells : Nat) :
   constructor
   · intro h
     refine ⟨h.admitted.writable,h.domain,h.valid,h.selected,?_⟩
-    have bound := ((ctx.admits_iff _).mp h.resources.accepted).2 0
+    have bound := ((ctx.standardAdmits_iff _).mp h.resources.accepted).2 0
     obtain ⟨t,m⟩ := (costs body h.admitted callee 0).2.2.2.2
     rw [← t,← m]
     exact bound
@@ -337,8 +339,8 @@ theorem fits_iff (work cells : Nat) :
       refine ⟨writable,trivial,fun n => ?_⟩
       rw [(body_costs body n).1,(body_costs body n).2]
       exact ⟨by omega,space⟩
-    refine ⟨admitted,domain,valid,selected,.derive ((ctx.admits_iff _).mpr ⟨trivial,?_⟩),
-      .derive ((ctx.admits_iff _).mpr ⟨trivial,?_⟩)⟩
+    refine ⟨admitted,domain,valid,selected,.derive ((ctx.standardAdmits_iff _).mpr ⟨trivial,?_⟩),True.intro,
+      .derive ((ctx.standardAdmits_iff _).mpr ⟨trivial,?_⟩)⟩
     · intro n
       change exprTimeFn _ _ ≤ _ ∧ exprMemFn _ _ ≤ _
       obtain ⟨t,m,_⟩ := (costs body admitted callee n).2.2
@@ -403,7 +405,7 @@ theorem actualCosts (a : CExpr (ScopedDraft scope) CInt32Type) (ks : List IntKin
 /-- Reuse the calling context's pool, resources and requirements for a
 body whose declared slots are the parameters. -/
 def parameterContext (ctx : ScopedDraft scope) (ks : List IntKind) : ScopedDraft (parameterTypes ks) :=
-  ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost⟩
+  ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost,ctx.requiresResources,ctx.coversCall⟩
 
 variable {ks : List IntKind} {d : ScalarDecl} {out : I → d.Value}
     (consumer : ScalarBodyFor ks d (fun i => actualValues body ks (values i)) out)
@@ -422,6 +424,8 @@ structure Applied (ctx : ScopedDraft scope) : Prop where
   valid : ∀ i, Valid lit (values i)
   ready : consumer.Prepared (parameterContext ctx ks).forReturn
   invocation : CExpr.ResourceProof ctx (call body admitted callee)
+  accounted : (CFunc.withSteps.{0} body admitted).Accounted ctx callee.toNat
+  consumerAccounted : (scalarDefinition consumer ready).Accounted ctx ref.toNat
   resources : CExpr.ResourceProof ctx (application body callee values consumer ref (ctx := ctx) admitted ready)
 
 theorem application_costs (admitted : Admitted body ctx.requiresCost)
@@ -451,7 +455,7 @@ theorem applyConstant [Nonempty I] (distinct : callee.toNat ≠ ref.toNat)
   have ready := prepareScalarConstant consumer
   have args := fun n => (costs body admitted callee n).2.2
   have whole := application_costs body callee values consumer ref (ctx := constantContext scope) admitted ready
-  refine ⟨distinct,admitted,valid,ready,CExpr.fixedResources ?_,CExpr.fixedResources ?_⟩
+  refine ⟨distinct,admitted,valid,ready,CExpr.fixedResources ?_,True.intro,True.intro,CExpr.fixedResources ?_⟩
   · exact fun n => ⟨(args n).1.trans (args 0).1.symm,(args n).2.1.trans (args 0).2.1.symm⟩
   · exact fun n => ⟨(whole n).1.trans (whole 0).1.symm,(whole n).2.trans (whole 0).2.symm⟩
 
@@ -469,8 +473,8 @@ theorem applied_iff (work cells : Nat) :
   intro c
   constructor
   · intro h
-    have inner := ((c.admits_iff _).mp h.invocation.accepted).2 0
-    have outer := ((c.admits_iff _).mp h.resources.accepted).2 0
+    have inner := ((c.standardAdmits_iff _).mp h.invocation.accepted).2 0
+    have outer := ((c.standardAdmits_iff _).mp h.resources.accepted).2 0
     have ret := (scalar_fits_iff consumer work cells).mp h.ready
     have args := (costs body h.admitted callee 0).2.2
     have all := application_costs body callee values consumer ref (ctx := c) h.admitted h.ready 0
@@ -483,8 +487,8 @@ theorem applied_iff (work cells : Nat) :
       exact ⟨by omega,mi⟩
     have ready : consumer.Prepared (parameterContext c ks).forReturn :=
       (scalar_fits_iff consumer work cells).mpr ⟨domain,by omega,mo⟩
-    refine ⟨distinct,admitted,valid,ready,.derive ((c.admits_iff _).mpr ⟨trivial,?_⟩),
-      .derive ((c.admits_iff _).mpr ⟨trivial,?_⟩)⟩
+    refine ⟨distinct,admitted,valid,ready,.derive ((c.standardAdmits_iff _).mpr ⟨trivial,?_⟩),True.intro,True.intro,
+      .derive ((c.standardAdmits_iff _).mpr ⟨trivial,?_⟩)⟩
     · intro n
       change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
       have h := (costs body admitted callee n).2.2

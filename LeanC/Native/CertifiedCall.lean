@@ -49,6 +49,7 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
     (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)))
     (agrees : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg))
     (resources : CExpr.ResourceProof ctx (nullarySource scope f callee agrees))
+    (accounted : f.Accounted ctx callee.toNat)
     (fd : fundef) (named : MapsSlot symbols callee.toNat id)
     (signature : type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
@@ -61,7 +62,7 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
     Certified (invocationContext ctx extras extra) extras (nullarySource scope f callee agrees)
       (fun src code => src = nullarySource scope f callee agrees ∧ MapsSlot symbols callee.toNat id ∧
         type_of_fundef fd = .Tfunction [] (intType (.ofCType sz sg)) cc_default ∧
-        code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
+        f.Accounted ctx callee.toNat ∧ code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
       size (fun i xi ge e _ m => Resolves ge e id fd [] (intType (.ofCType sz sg)) ∧ pre i xi ge m)
       (returned (.ofCType sz sg) dst post) := by
   obtain ⟨k,rfl,rfl,eq⟩ : {k : IntKind // sz = k.size ∧ sg = k.signed ∧ IntKind.ofCType sz sg = k} :=
@@ -75,7 +76,7 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
     funext i
     exact Fin.elim0 i
   let compiled := certifyCallIn (d := d) ctx extras size symbols f id dst callee agrees args
-    (by rw [same]; exact resources) fd named signature base extra
+    (by rw [same]; exact resources) accounted fd named signature base extra
     (fun i xi ge vs m => vs = [] ∧ pre i xi ge m)
     (fun i _ m => post i m) tick
     (by rintro i xi ge _ m ⟨rfl,ok⟩; exact body i xi ge m ok)

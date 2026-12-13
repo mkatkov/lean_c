@@ -48,15 +48,32 @@ theorem namedSample : MapsSlot symbols 5 (tempId 5) := names.1
 
 theorem namedCombine : MapsSlot symbols 6 (tempId 9) := names.2
 
-open Examples.IntegerSum (Admitted budget)
+open Examples.IntegerSum (Admitted budget limited)
+
+/-- Target assumptions, result predicates and estimates cannot admit
+the two samples when the source context allows only five events. -/
+theorem five_denied {I : Type u} {n : I → Nat}
+    {origin : CExpr Examples.NativeVolatile.Scope CInt32Type → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (estimates : RStore (ctx 0).rs) (extra : Rules (ctx 0).rs) :
+    let c := limited (budget 31 2) 5
+    ¬ Nonempty (Certified {c with store := estimates} extra Examples.IntegerSum.invocation
+      origin n pre post) := by
+  intro c
+  apply Certified.denied (ctx := c)
+  intro h
+  have bad : 6 ≤ 5 := h.2.2
+  omega
 
 def actual {work cells cap : Nat} (permit : Admitted (budget work cells) cap) (k : IntKind) (n : Nat) :=
-  Argument.integer (ctx := budget work cells) (extras := rules) (extra := callCtx.store) (size := size)
-    k (tempId n) (sampleIn (budget work cells).requiresCost permit.sample symbols namedSample n)
+  Argument.integer (ctx := limited (budget work cells) cap) (extras := rules) (extra := callCtx.store) (size := size)
+    k (tempId n) (sampleIn (budget work cells).requiresCost
+      (limited (budget work cells) cap).requiresResources (limited (budget work cells) cap).coversCall
+      permit.sample symbols namedSample n)
     (returned.delivers .s32 _ _)
 
 def argsFor {work cells cap : Nat} (permit : Admitted (budget work cells) cap) :
-    Arguments (budget work cells) rules size Examples.IntegerSum.params :=
+    Arguments (limited (budget work cells) cap) rules size Examples.IntegerSum.params :=
   .cons (actual permit .u8 6) (.cons (actual permit .u16 7) .nil)
 
 def args := argsFor Examples.IntegerSum.admitted
@@ -77,8 +94,9 @@ def compile {work cells cap : Nat}
   let bytes := IntegerCall.parameterBytes Examples.IntegerSum.Kinds
   letI : Supports (frameHistory bytes) rules (budget work cells).store :=
     inferInstanceAs (Supports (frameHistory bytes) rules (ctx 0).store)
-  IntegerCall.callFor (ctx := budget work cells) size rules Examples.IntegerSum.body
-    Examples.IntegerSum.ready Examples.IntegerSum.ref permit.1 (argsFor permit) (fun _ _ => True)
+  IntegerCall.callFor (ctx := limited (budget work cells) cap) size rules Examples.IntegerSum.body
+    Examples.IntegerSum.ready Examples.IntegerSum.ref permit
+    (Examples.IntegerSum.accounted work cells cap) (argsFor permit) (fun _ _ => True)
     (tempId 9) (tempId 8) namedCombine (fun _ => tick)
     (invocation_source permit)
 
@@ -89,12 +107,13 @@ theorem charges_preserved {work cells cap : Nat}
     (compile permit).time.val n ≤ work ∧ (compile permit).cells.val n ≤ cells ∧
     (((argsFor permit).context (ctx 0).store).store.get .head).count ≤ cap ∧
     (compile permit).code = call.code :=
-  ⟨((compile permit).resources.accepted.2 n).1,((compile permit).resources.accepted.2 n).2,permit.2,rfl⟩
+  ⟨((compile permit).resources.accepted.2 n).1,((compile permit).resources.accepted.2 n).2,
+    (compile permit).resources.additional.2,rfl⟩
 
 theorem original : call.code = args.wrap (callCode (some (tempId 8)) (tempId 9)
     args.types (intType .s32) args.registers) ∧
     type_of_fundef (.Internal combine) = .Tfunction args.types (intType .s32) cc_default :=
-  ⟨call.original.2.2.2.2,call.original.2.2.2.1⟩
+  ⟨call.original.2.2.2.2.2,call.original.2.2.2.1⟩
 
 theorem traversal : (exprCalls src).map CallSite.slot = [6,5,5] ∧
     exprNested src = [5,5] := ⟨rfl,rfl⟩
@@ -174,7 +193,7 @@ theorem run {work cells limit : Nat}
     subst z
     rw [CompCert4Lean.Common.Events.E0_right] at trEq
     exact ⟨⟨first,rest,x,y,_,_,a,b,trEq,eq,same,range,PTree.gss _ _ _⟩,budget,
-      Nat.le_trans cap permit.2⟩
+      Nat.le_trans cap (compile permit).resources.additional.2⟩
   · rintro _ _ _ _ ev
     obtain ⟨_,_,_,_,_,_,_,_,fit⟩ := eval ev
     exact admitted fit

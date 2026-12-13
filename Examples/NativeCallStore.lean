@@ -20,7 +20,7 @@ def delivered := store.storeReload (fun _ => 64) .nil both
 theorem monitored : selected.PreparedCallStore quiet (.integer rhs.term) bindings
     (fun i => i.2.val) negateRef negate :=
   ⟨⟨⟨call.arg.resources.transfer rfl,call.arg.domain,call.arg.defined⟩,
-    call.resources.transfer rfl⟩,store.resources.transfer rfl⟩
+    call.resources.transfer rfl,True.intro⟩,store.resources.transfer rfl⟩
 
 private theorem silent (n : Nat) : Tick (required rules) (withExtras oneStepCosts quiet.store) n := by
   intro s t same

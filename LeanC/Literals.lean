@@ -1,7 +1,6 @@
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
-import LeanC.Context
 
 /-!
 # Literals — intrinsically typed C literals (T1)

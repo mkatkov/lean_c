@@ -93,6 +93,7 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
     (callee : CVarRef (ScopedDraft scope) (CFunctionType params false d.type))
     (agrees : f.signature = CFunctionType params false d.type) (as : Arguments ctx extras size params)
     (resources : CExpr.ResourceProof ctx (as.source (d := d) f callee agrees))
+    (accounted : f.Accounted ctx callee.toNat)
     (fd : fundef) (named : MapsSlot symbols callee.toNat id)
     (signature : type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default)
     (base : RStore [StepCost, Storage]) (extra : RStore ctx.rs)
@@ -105,13 +106,13 @@ def certifyCallIn {d : ScalarDecl} (ctx : ScopedDraft scope) (extras : Rules ctx
     Certified (as.context extra) extras (as.source (d := d) f callee agrees)
       (fun src code => src = as.source (d := d) f callee agrees ∧ as.origins ∧ MapsSlot symbols callee.toNat id ∧
         type_of_fundef fd = .Tfunction as.types (scalarExprType d) cc_default ∧
-        code = as.wrap (callCode (some dst) id as.types (scalarExprType d) as.registers))
+        f.Accounted ctx callee.toNat ∧ code = as.wrap (callCode (some dst) id as.types (scalarExprType d) as.registers))
       size (fun i xi g e le m => Resolves g e id fd as.types (scalarExprType d) ∧
         as.Ready i xi g e le m ∧
         ∀ first mid mem' vs, as.Eval i le m first mid mem' vs → pre i xi g vs mem')
       (as.Result d dst post) := by
   refine ⟨resources.transfer rfl, _,as.bounds (invocationCost standard oneStepCosts base),
-    ⟨rfl,as.original,named,signature,rfl⟩,?_⟩
+    ⟨rfl,as.original,named,signature,accounted,rfl⟩,?_⟩
   rintro i xi g fn k e le m ⟨linked,ready,permitted⟩
   apply Arguments.execute (as := as) (i := i) (base := invocationCost standard oneStepCosts base)
     (more := (invocationContext ctx extras extra).store) (tick i) ready

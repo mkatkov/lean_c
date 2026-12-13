@@ -27,17 +27,18 @@ theorem Observation.range {tr : trace} {z : Int} (obs : Observation tr z) : InRa
   | off => decide
   | on => exact convert_range _ _
 
-def sampleIn (need : SourceRequirement)
-    (permit : CExpr.ResourceProof {ctx 0 with requiresCost := need} reading)
+def sampleIn (need : SourceRequirement) (more : SourceCosts → Prop)
+    (calls : List Type → CallSite → SourceCosts → Prop)
+    (permit : CExpr.ResourceProof {ctx 0 with requiresCost := need, requiresResources := more, coversCall := calls} reading)
     (symbols : Nat → Option CompCert4Lean.Common.AST.ident)
     (named : MapsSlot symbols 5 (tempId 5)) (dst : Nat) :=
-  certifyNullaryIn (resources := permit) {ctx 0 with requiresCost := need} rules size symbols sampleContract
-  (tempId 5) (tempId dst) ⟨5,rfl⟩ rfl (.Internal fn) named rfl fnCost (ctx 3).store
+  certifyNullaryIn (resources := permit) {ctx 0 with requiresCost := need, requiresResources := more, coversCall := calls} rules size symbols sampleContract
+  (tempId 5) (tempId dst) ⟨5,rfl⟩ rfl True.intro (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
   (by rintro _ _ _ _ _ ⟨_,z,obs,rfl⟩; exact ⟨z,obs.range,rfl⟩)
 
-def sampleWith := sampleIn (ctx 0).requiresCost sourceResources
+def sampleWith := sampleIn (ctx 0).requiresCost (ctx 0).requiresResources (ctx 0).coversCall sourceResources
 
 def sample := sampleWith symbols named
 

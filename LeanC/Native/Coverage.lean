@@ -25,6 +25,13 @@ variable {extras : Rules ctx.rs} {size : I → Nat}
     {pre : Entry I} {post : I → temp_env → mem → Post}
     {write : Option (StoreRhs scope)}
 
+/-- Neither a weaker target postcondition nor different target estimates
+can repair a failed source requirement, even on an empty input domain. -/
+theorem denied (refused : ¬ ctx.admits source write) (estimates : RStore ctx.rs) :
+    ¬ Nonempty (Certified {ctx with store := estimates} extras source correct size pre post write) := by
+  rintro ⟨c⟩
+  exact refused c.resources.admission
+
 /-- Keep proof-only indices out of executable data. The certificate
 provides the original semantics and the execution proof for these exact
 structurally computed fields. -/
@@ -134,13 +141,13 @@ theorem Native.scalar_certifiable_iff (ctx : ScopedDraft scope)
   constructor
   · rintro ⟨_,h⟩
     obtain ⟨tree,_,run⟩ := h.source_term
-    exact ⟨h.domain,h.resources.accepted,tree,run⟩
+    exact ⟨h.domain,h.resources.admission,tree,run⟩
   · rintro ⟨domain,allowed,tree,run⟩
     have typed : Model.resultKind tree = k := by
       obtain ⟨i⟩ := domain
       exact (run i).correct.1
     let a : CheckedScalar (ScopedDraft scope) lookup k value := ⟨source,tree,typed,run⟩
-    let cert := certifyScalar (ctx := ctx) a (.derive allowed)
+    let cert := certifyScalar (ctx := ctx) a (.ofAdmission allowed)
     exact ⟨cert.val,cert.property⟩
 
 /-- Deliver the existing scalar expression at a fresh temporary. The
@@ -186,10 +193,10 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
         ∀ i, t.Evaluates .x86_64 (env i) (d.observe (f i)) := by
   constructor
   · rintro ⟨a,h,rfl,_,_⟩
-    exact ⟨h.domain,h.resources.accepted,a.term,rfl,a.evaluates⟩
+    exact ⟨h.domain,h.resources.admission,a.term,rfl,a.evaluates⟩
   · rintro ⟨domain,allowed,t,rfl,run⟩
     let a : CheckedScalarExpr (ScopedDraft scope) env d f .x86_64 := ⟨t,run⟩
-    have ready : a.Prepared ctx := ⟨.derive allowed,domain⟩
+    have ready : a.Prepared ctx := ⟨.ofAdmission allowed,domain⟩
     exact ⟨a,ready,rfl,(certifyScalarExpr a ready).property.2.2,
       fun i => (env i).initialized scope,
       fun size extras _ => ⟨ready.covered size extras,ready.assign_exact size extras⟩⟩
@@ -234,6 +241,7 @@ def CFunc.ExpressionLowering (f : CFunc.{v}) : Prop :=
       (b : CFunc.Body.{v} ts e),
       f = mkFuncWithBody prototype b ∧ Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
       b.context.requiresCost ⟨f.declaredTime⟩ ⟨f.declaredMem⟩ ∧
+      b.context.requiresResources (SourceCosts.activation (e.operationCharges none) ts.length) ∧
       (∀ n, f.bodyTime n = exprTimeFn e n ∧ f.bodyMem n = exprMemFn e n ∧
         f.declaredTime n = exprTimeFn e n + 1 ∧ f.declaredMem n = exprMemFn e n + ts.length) ∧
       ∀ (size : b.inputs → Nat) (extras : Rules b.context.rs) [sup : SupportsPure extras b.context.store],
@@ -243,7 +251,7 @@ theorem CFunc.Body.lowering {α : Type} [IsCType α] {ts : List Type} {params : 
     (proto : CFunctionType params false α) {e : CExpr (ScopedDraft ts) α}
     (b : CFunc.Body.{v} ts e) :
     (mkFuncWithBody proto b).ExpressionLowering :=
-  ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2.1,b.admitted.2.2,
+  ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2.1,b.admitted.2.2.1,b.admitted.2.2.2,
     fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
 end LeanC

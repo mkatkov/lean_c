@@ -81,7 +81,7 @@ theorem no_nested_code {I : Type u} {size : I → Nat}
     ¬ Nonempty (Certified Examples.SourceComplexity.fast .nil
       (applyOne linearRef linear rfl (applyOne linearRef linear rfl x)) origin size pre post) := by
   rintro ⟨c⟩
-  exact nested_rejected c.resources.accepted
+  exact nested_rejected c.resources.admission
 
 end Staged
 

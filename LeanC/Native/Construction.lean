@@ -75,10 +75,10 @@ theorem i32_certifiable_iff (ctx : ScopedDraft scope) (a : CExpr (ScopedDraft sc
       Nonempty I ∧ ctx.admits a ∧ ∀ i, I32EvaluatesIn (env i) a (result i) := by
   constructor
   · rintro ⟨_,h⟩
-    exact ⟨h.defined.domain,h.defined.resources.accepted,h.defined.value⟩
+    exact ⟨h.defined.domain,h.defined.resources.admission,h.defined.value⟩
   · rintro ⟨domain,allowed,run⟩
     let cert := certifyI32 (ctx := ctx) a (bindings := env) (result := result)
-      ⟨.derive allowed,domain,run⟩
+      ⟨.ofAdmission allowed,domain,run⟩
     exact ⟨cert.val,cert.property⟩
 
 /-- Restricting the input domain or strengthening a budget cannot change

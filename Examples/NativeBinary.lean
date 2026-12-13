@@ -13,14 +13,14 @@ open CompCert4Lean.Lib.Maps
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-open Examples.IntegerSum (Admitted BinaryAdmitted budget binaryAdmitted)
+open Examples.IntegerSum (Admitted BinaryAdmitted budget binaryAdmitted limited)
 
 variable {work cells cap : Nat}
 
 def left (permit : Admitted (budget work cells) cap) := actual permit .u32 13
 
 def right (permit : Admitted (budget work cells) cap) :=
-  Argument.integer (ctx := budget work cells) (extras := rules)
+  Argument.integer (ctx := limited (budget work cells) cap) (extras := rules)
     (extra := ((argsFor permit).context (ctx 0).store).store) (size := size) .u32 (tempId 8)
     (compile permit) ((argsFor permit).delivers .s32 _ _)
 
@@ -30,10 +30,10 @@ theorem right_source (permit : Admitted (budget work cells) cap) :
     (invocation_source permit)
 
 theorem operands_ready (op : RingOp) (permit : BinaryAdmitted op (budget work cells) cap) :
-    CExpr.ResourceProof (budget work cells)
+    CExpr.ResourceProof (limited (budget work cells) cap)
       ((BinaryInteger.ring (k := .u32) op rfl).source (left permit.inner).source (right permit.inner).source) := by
   rw [right_source]
-  exact permit.1
+  exact permit
 
 private theorem inner : Admitted (budget 45 2) 9 :=
   (Examples.IntegerSum.fits_iff _ _ _).mpr (by decide)

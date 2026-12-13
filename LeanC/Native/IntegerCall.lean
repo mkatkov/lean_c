@@ -178,6 +178,7 @@ private def frameCall {J : Type w} {inputs : J → ParamValues ks} {result : J �
     (rep : ∀ j v, ScalarResult d (d.observe (result j)) v → v = scalarDatum d.kind (bits j))
     (callee : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
     {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
+    (accounted : (scalarDefinition b ready).Accounted ctx callee.toNat)
     (as : Arguments ctx extras size (parameters ks))
     (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
     (linked : MapsSlot mapping callee.toNat id)
@@ -189,7 +190,7 @@ private def frameCall {J : Type w} {inputs : J → ParamValues ks} {result : J �
     (agree : as.types = ks.map intType) :=
   certifyCallIn (d := d) ctx extras size mapping
     (scalarDefinition b ready)
-    id dst callee rfl as (by rw [original]; exact resources) (.Internal (scalarFunction b)) linked
+    id dst callee rfl as (by rw [original]; exact resources) accounted (.Internal (scalarFunction b)) linked
     (by rw [agree]; exact scalarSignature b) (costsFor (parameterBytes ks)) ctx.store
     (fun i _ _ args _ => ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0))
     (fun i args m tr v after =>
@@ -210,6 +211,7 @@ def scalarCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Va
     (b : ScalarBodyFor ks d inputs result) (ready : b.Prepared limits.forReturn)
     (callee : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
     {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
+    (accounted : (scalarDefinition b ready).Accounted ctx callee.toNat)
     (as : Arguments ctx extras size (parameters ks))
     (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
     (linked : MapsSlot mapping callee.toNat id)
@@ -219,7 +221,7 @@ def scalarCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Va
     (agree : as.types = ks.map intType := by rfl) :=
   frameCall size extras b ready (fun j => d.stored (result j))
     (fun _ => d.stored_range _) (fun j _ h => scalar_stored (x := result j) h)
-    callee resources as allowed id dst linked tick original agree
+    callee resources accounted as allowed id dst linked tick original agree
 
 /-- Fixed-width integers already carry their range proof. Their native
 value needs no additional conversion in the caller's result contract. -/
@@ -230,6 +232,7 @@ def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
       (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type))
     {source : CExpr (ScopedDraft scope) (IntegerDecl.fixed r).type}
     (resources : CExpr.ResourceProof ctx source)
+    (accounted : (definition b ready).Accounted ctx callee.toNat)
     (as : Arguments ctx extras size (parameters ks))
     (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
     (linked : MapsSlot mapping callee.toNat id)
@@ -238,7 +241,7 @@ def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
     (original : as.source (d := .integer (.fixed r)) (definition b ready) callee rfl = source := by rfl)
     (agree : as.types = ks.map intType := by rfl) :=
   frameCall size extras b.scalar ready out (fun j => (b.evaluates j).range)
-    (fun _ _ h => h.2.1) callee resources as allowed id dst linked tick original agree
+    (fun _ _ h => h.2.1) callee resources accounted as allowed id dst linked tick original agree
 
 def symbols (key : Nat) (id : ident) (other : Nat) :=
   if other = key then some id else none
@@ -300,7 +303,7 @@ def call (h : Prepared ctx tree bindings x callee body) (id dst : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
   letI : Supports (frameHistory (parameterBytes [k])) extras ctx.store :=
     inferInstanceAs (Supports (frameHistory (bytes k)) extras ctx.store)
-  callFor size extras body h.bodyReady callee h.resources (h.args size extras)
+  callFor size extras body h.bodyReady callee h.resources h.accounted (h.args size extras)
     Eq id dst (named callee.toNat id) (fun _ => tick _) (h.original size extras)
 
 def entry (body : Body k r x y) (scope : List Type) (bindings : I → IntegerBindings)
@@ -337,7 +340,7 @@ def assignAt (h : Prepared ctx tree bindings x callee body) (id : ident) (offset
       size (entry body scope bindings id) (saved r scope offset bindings y) := by
   let c := h.call size extras id (tempId (scope.length + offset)) tick
   refine ⟨h.resources.transfer rfl,c.code,c.bounds,
-    ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2⟩,?_⟩
+    ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2.2⟩,?_⟩
   rintro i xi g f cont e le m ⟨link,matched⟩
   apply Total.weaken (c.execute i xi g f cont e le m ⟨link,Argument.ready_one _ matched,?_⟩)
   · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost⟩
@@ -426,6 +429,8 @@ structure ScalarImplementation (b : ScalarBodyFor ks d vs out) (ready : b.Prepar
   resources : CExpr.ResourceProof limits b.term.expr
   accepted : limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
     ⟨(scalarDefinition b ready).declaredMem⟩
+  additional : limits.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+    (parameterTypes ks).length)
   usage : ∀ n t m, let f := scalarDefinition b ready
     f.usage n t m ↔ t = f.declaredTime n ∧ m = f.declaredMem n
   code : fn.fn_body = .Sreturn (some (lowerScalarExprWith slot b.term))
@@ -440,8 +445,8 @@ structure ScalarImplementation (b : ScalarBodyFor ks d vs out) (ready : b.Prepar
 
 def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
     {fn : function // ScalarImplementation b ready fn} := by
-  obtain ⟨exec,dom,proof,cost⟩ := scalar_admitted b ready
-  refine ⟨scalarFunction b,exec,dom,proof,cost,?_,rfl,?_,?_⟩
+  obtain ⟨exec,dom,proof,cost,more⟩ := scalar_admitted b ready
+  refine ⟨scalarFunction b,exec,dom,proof,cost,more,?_,rfl,?_,?_⟩
   · intro n t m f
     unfold f
     have h := scalar_costs b ready n
@@ -458,10 +463,12 @@ requirement. An inhabited domain and both cost checks suffice. -/
 theorem scalar_delivery_iff (b : ScalarBodyFor ks d vs out) (ctx : ScopedDraft (parameterTypes ks)) :
     (∃ (ready : b.Prepared ctx.forReturn) (fn : function), ScalarImplementation b ready fn) ↔
       Nonempty I ∧ CExpr.ResourceProof ctx b.term.expr ∧
-        ctx.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ := by
+        ctx.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ ∧
+        ctx.requiresResources (SourceCosts.activation (b.term.expr.operationCharges none)
+          (parameterTypes ks).length) := by
   constructor
   · rintro ⟨_,_,cert⟩
-    exact ⟨cert.domain,cert.resources,cert.accepted⟩
+    exact ⟨cert.domain,cert.resources,cert.accepted,cert.additional⟩
   · rintro ⟨dom,ok⟩
     have ready : b.Prepared ctx.forReturn := ⟨(CExpr.ResourceProof.return_iff _ _).mpr ok,dom⟩
     exact ⟨ready,_,(deliverScalar b ready).property⟩
@@ -473,6 +480,7 @@ variable {budget : ScopedDraft (parameterTypes [k])}
     (ready : b.Prepared budget.forReturn)
     (ref : CVarRef (ScopedDraft scope) (CFunctionType (params k) false d.type))
     (admitCall : CExpr.ResourceProof ctx ((scalarDefinition b ready).invoke ref rfl (terms k a)))
+    (accounted : (scalarDefinition b ready).Accounted ctx ref.toNat)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
     (id : ident)
 
@@ -482,7 +490,7 @@ def assignScalar (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts 
     by exact standard_tick) :=
   letI : Supports (frameHistory (parameterBytes [k])) extras ctx.store :=
     inferInstanceAs (Supports (frameHistory (bytes k)) extras ctx.store)
-  scalarCall (ctx := ctx) size extras b ready ref admitCall (unaryArgs size extras arg k)
+  scalarCall (ctx := ctx) size extras b ready ref admitCall accounted (unaryArgs size extras arg k)
     Eq id (tempId scope.length) (named ref.toNat id) (fun _ => tick _)
     (congrArg ((scalarDefinition b ready).invoke ref rfl) (unary_terms size extras arg k))
 
@@ -490,17 +498,17 @@ theorem scalar_entry (tick : ∀ n, Tick (required extras) (withExtras oneStepCo
     {i xi ge e le m}
     (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
     (matched : IntegerMatches ((bindings i).inScope scope) le) :
-    (assignScalar size extras arg b ready ref admitCall id tick).entry i xi ge e le m :=
+    (assignScalar size extras arg b ready ref admitCall accounted id tick).entry i xi ge e le m :=
   ⟨link,Argument.ready_one _ matched,
     fun _ _ _ _ ev => ⟨_,rfl,(unary_eval size extras arg k ev).2.2.1⟩⟩
 
 theorem scalar_covered (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
     by exact standard_tick) :
-    (assignScalar size extras arg b ready ref admitCall id tick).Covered := by
+    (assignScalar size extras arg b ready ref admitCall accounted id tick).Covered := by
   let layouts : program := ⟨[],[],id,[],PTree.empty _,rfl⟩
   obtain ⟨⟨m,_⟩,resolved⟩ := (deliverScalar b ready).property.installed id layouts
   exact ⟨arg.domain,fun i => ⟨Main.noProviders,_,empty_env,_,m,
-    scalar_entry size extras arg b ready ref admitCall id tick resolved ((bindings i).initialized scope)⟩⟩
+    scalar_entry size extras arg b ready ref admitCall accounted id tick resolved ((bindings i).initialized scope)⟩⟩
 
 /-- Execution of exactly the delivered caller code, for every matching
 state. Only the first fresh temporary can change. -/
@@ -508,7 +516,7 @@ theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneS
     (i : I) {ge e le} (xi : ExternalCalls) (f : function) (c : cont) (m : mem)
     (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
     (matched : IntegerMatches ((bindings i).inScope scope) le) :
-    let call := assignScalar size extras arg b ready ref admitCall id tick
+    let call := assignScalar size extras arg b ready ref admitCall accounted id tick
     let start := state.State f call.code c e le m
     Total xi ge start fun xs last =>
       (∃ final after, last = .State f .Sskip c e final after ∧
@@ -521,7 +529,7 @@ theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneS
       extras.Holds ((unaryArgs size extras arg k).context ctx.store).store (size i) start xs last := by
   intro call start
   apply Total.weaken (call.guarantees i xi ge f c e le m
-    (scalar_entry size extras arg b ready ref admitCall id tick link matched))
+    (scalar_entry size extras arg b ready ref admitCall accounted id tick link matched))
   rintro xs last ⟨⟨_,_,done,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost,extra⟩
   obtain ⟨first,rfl,_,_,unchanged⟩ := unary_eval size extras arg k ev
   rw [first] at tr

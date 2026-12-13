@@ -172,4 +172,31 @@ instance : BinOpSig CShrOp (CIntType sz signed) (PromotedInteger sz signed) wher
 instance [IsIntegerType α] : BinOpSig CLandOp α (CIntType .I32 true) where
 instance [IsIntegerType α] : BinOpSig CLorOp α (CIntType .I32 true) where
 
+/-- Each constructor determines both the source and destination of a permitted cast.
+The U8/I32 promotion and narrowing witnesses have Clight semantics in the checked scalar API. -/
+inductive ValidCast : (α β : Type) → Type where
+| integer {src : CIntSize} {signed : Bool} (dst : CIntSize) (dstSigned : Bool) :
+    ValidCast (CIntType src signed) (CIntType dst dstSigned)
+| charToInt (dst : CIntSize) (signed : Bool) : ValidCast (CCharType Unit) (CIntType dst signed)
+| floatFormat (src dst : BinaryFloatFormat) : ValidCast (CFloatType src.size) (CFloatType dst.size)
+| floatToInteger (fmt : BinaryFloatFormat) (sz : CIntSize) (signed : Bool) :
+    ValidCast (CFloatType fmt.size) (CIntType sz signed)
+| integerToFloat {sz : CIntSize} {signed : Bool} (fmt : BinaryFloatFormat) :
+    ValidCast (CIntType sz signed) (CFloatType fmt.size)
+| charToFloat (fmt : BinaryFloatFormat) : ValidCast (CCharType Unit) (CFloatType fmt.size)
+/-- Explicit scalar lvalue conversions let a volatile access supply the
+unqualified value to its consumer. -/
+| readInteger (sz : CIntSize) (signed : Bool) :
+    ValidCast (CTypeQualificationVolatile (CIntType sz signed)) (CIntType sz signed)
+| readChar : ValidCast (CTypeQualificationVolatile (CCharType Unit)) (CCharType Unit)
+| readFloat (fmt : BinaryFloatFormat) :
+    ValidCast (CTypeQualificationVolatile (CFloatType fmt.size)) (CFloatType fmt.size)
+| promoteU8 : ValidCast CUInt8Type CInt32Type
+| narrowU8 : ValidCast CInt32Type CUInt8Type
+| widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)
+| widen16_32 : ValidCast (CIntType .I16 true) (CIntType .I32 true)
+| widen32_64 : ValidCast (CIntType .I32 true) (CIntType .I64 true)
+| toUnsigned32 : ValidCast (CIntType .I32 true) (CIntType .I32 false)
+| toFloat32 : ValidCast (CIntType .I32 true) (CFloatType .F32)
+
 end LeanC

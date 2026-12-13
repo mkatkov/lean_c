@@ -156,7 +156,7 @@ theorem too_small :
     checked.Prepared (limits 11 0) ∧
     ¬ returning.Prepared (limits 11 1).forReturn ∧
     ¬ returning.Prepared (limits 12 0).forReturn := by
-  refine ⟨checked.prepare _ (.derive ((ScopedDraft.admits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)),?_,?_⟩
+  refine ⟨checked.prepare _ (.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)),?_,?_⟩
   · exact ⟨Nat.le_of_eq (checked.term.scalarCost n).1,Nat.le_of_eq (checked.term.scalarCost n).2.1⟩
   · rw [return_fits]; decide
   · rw [return_fits]; decide

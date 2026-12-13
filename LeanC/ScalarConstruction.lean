@@ -15,7 +15,7 @@ theorem fixedResources {scope : List Type} {α : Type} [IsCType α]
     (fixed : ∀ n, exprTimeFn e n = exprTimeFn e 0 ∧ exprMemFn e n = exprMemFn e 0) :
     ResourceProof (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) e := by
-  refine .derive ((ScopedDraft.admits_iff _ _).mpr ⟨⟨True.intro,?_⟩,?_⟩)
+  refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨⟨True.intro,?_⟩,?_⟩)
   · apply constant_work
     exact fun n => Nat.le_of_eq (fixed n).1
   · apply constant_cells

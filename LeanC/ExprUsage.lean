@@ -92,12 +92,6 @@ end Usage
 
 variable {Γ : Type u} [CContext Γ]
 
-/-- The operation determines which operands may be skipped. -/
-def shortCircuit {Op : Type} [IsCBinOp Op] (op : Op) : Bool :=
-  match binaryOperation op with
-  | .land | .lor => true
-  | _ => false
-
 /-- Only logical binary operations can skip the right operand.
 The relation permits either choice whenever a guard is present.
 Argument expressions use the actual converted trees in the prototype. -/
@@ -206,14 +200,14 @@ def operationUsage (e : CExpr (ScopedDraft scope) α) (rhs : Option (StoreRhs sc
 requirement concern the very same source operation. -/
 structure ResourceProof (ctx : ScopedDraft scope) (e : CExpr (ScopedDraft scope) α)
     (write : Option (StoreRhs scope) := none) : Prop where
-  accepted : ctx.admits e write
+  admission : ctx.admits e write
   bounds : ∀ n, (e.operationUsage write n).Fits
     ((e.operationCost write work ⟨fun _ => 1⟩).val n)
     ((e.operationCost write scratch CResource.zero).val n)
 
 /-- Build the proof before choosing a target. No code or target theorem
 is an input to this constructor. -/
-theorem ResourceProof.derive (ok : ctx.admits source write) :
+theorem ResourceProof.ofAdmission (ok : ctx.admits source write) :
     ResourceProof ctx source write := by
   refine ⟨ok,fun n => ?_⟩
   cases write with
@@ -223,15 +217,179 @@ theorem ResourceProof.derive (ok : ctx.admits source write) :
     letI : IsCType β := inst
     exact source.assignment_fits rhs n
 
+theorem ResourceProof.accepted (h : ResourceProof ctx source write) :
+    ctx.standardAdmits source write := h.admission.1
+
+theorem ResourceProof.additional (h : ResourceProof ctx source write) :
+    ctx.requiresResources (source.operationCharges write) := h.admission.2
+
+/-- For the empty list of requirements the second premise is trivial.
+For an extended context it must prove the model-specific bound. -/
+theorem ResourceProof.derive (ok : ctx.standardAdmits source write)
+    (extra : ctx.requiresResources (source.operationCharges write) := by
+      repeat' first | exact True.intro | apply And.intro) :
+    ResourceProof ctx source write :=
+  .ofAdmission ⟨ok,extra⟩
+
 /-- Changing target estimates preserves the source proof only if the
 same source requirement still holds. -/
 theorem ResourceProof.transfer {next : ScopedDraft scope}
-    (h : ResourceProof ctx source write) (same : next.requiresCost = ctx.requiresCost) :
+    (h : ResourceProof ctx source write) (same : next.requiresCost = ctx.requiresCost)
+    (ext : next.requiresResources = ctx.requiresResources := by rfl)
+    (_calls : next.coversCall = ctx.coversCall := by rfl) :
     ResourceProof next source write := by
   refine ⟨?_,h.bounds⟩
-  unfold ScopedDraft.admits
-  rw [same]
-  exact h.accepted
+  unfold ScopedDraft.admits ScopedDraft.standardAdmits
+  rw [same,ext]
+  exact h.admission
 
 end CExpr
 end LeanC
+
+namespace LeanC.CExpr
+
+variable {R : Type} [CResourceType R] [CResource R] (law : SourceLaw R)
+
+/-- Interpret the same resource traversal as a set of possible charges.
+The model fixes how a selected arm accounts for the decision. -/
+structure Paths (_law : SourceLaw R) where
+  has : R → Prop
+
+namespace Paths
+variable {law}
+
+instance : CResourceType (Paths law) where isResourceType := True
+
+def single (r : R) : Paths law := ⟨fun x => x = r⟩
+
+instance : CResource (Paths law) where
+  zero := single CResource.zero
+  seqCombine a b := ⟨fun x => ∃ p q, a.has p ∧ b.has q ∧ x = CResource.seqCombine p q⟩
+  branchCombine a b := ⟨fun x => ∃ p, (a.has p ∨ b.has p) ∧ x = law.selected p⟩
+
+def optional (skip : Bool) (p : Paths law) : Paths law :=
+  ⟨fun x => p.has x ∨ (skip = true ∧ x = CResource.zero)⟩
+
+def Fits (p : Paths law) (bound : R) :=
+  (∃ x, p.has x) ∧ ∀ x, p.has x → law.covers x bound
+
+variable {p q : Paths law} {a b : R}
+
+theorem single_fits (x : R) : (single (law := law) x).Fits x :=
+  ⟨⟨x,rfl⟩,by rintro _ rfl; exact law.refl _⟩
+
+theorem Fits.optional (h : p.Fits a) (skip : Bool) : (optional skip p).Fits a := by
+  obtain ⟨x,hx⟩ := h.1
+  refine ⟨⟨x,.inl hx⟩,?_⟩
+  rintro x (yes|⟨_,rfl⟩)
+  · exact h.2 _ yes
+  · exact law.empty _
+
+theorem Fits.seq (h : p.Fits a) (k : q.Fits b) :
+    (CResource.seqCombine p q).Fits (CResource.seqCombine a b) := by
+  obtain ⟨x,hx⟩ := h.1
+  obtain ⟨y,hy⟩ := k.1
+  refine ⟨⟨_,x,y,hx,hy,rfl⟩,?_⟩
+  rintro _ ⟨_,_,l,r,rfl⟩
+  exact law.seq (h.2 _ l) (k.2 _ r)
+
+theorem Fits.choice (h : p.Fits a) (k : q.Fits b) :
+    (CResource.branchCombine p q).Fits (CResource.branchCombine a b) := by
+  obtain ⟨x,hx⟩ := h.1
+  refine ⟨⟨_,x,.inl hx,rfl⟩,?_⟩
+  rintro _ ⟨_,l|r,rfl⟩
+  · exact law.yes _ (h.2 _ l)
+  · exact law.no _ (k.2 _ r)
+
+theorem Fits.args {n : Nat} {ps : Fin n → Paths law} {prices : Fin n → R}
+    (h : ∀ j, (ps j).Fits (prices j)) (last : p.Fits a) :
+    ((List.ofFn ps).foldr CResource.seqCombine p).Fits
+      ((List.ofFn prices).foldr CResource.seqCombine a) := by
+  induction n with
+  | zero => exact last
+  | succ n ih =>
+    simp only [List.ofFn_succ,List.foldr_cons]
+    exact (h 0).seq (ih (fun j => h j.succ))
+
+end Paths
+
+variable {Γ : Type u} [CContext Γ] {α : Type} [IsCType α] (prices : SourceCharges R)
+
+/-- Calls are contracts. The callee may use any charge its supplied
+bound covers. Every other primitive pays its model's local price. -/
+def localPaths (e : CExpr Γ α) : Paths law :=
+  let cost := localCharge prices e
+  match e with
+  | .invoke .. => ⟨fun x => law.covers x cost⟩
+  | _ => .single cost
+
+theorem localPaths_fits (e : CExpr Γ α) : (localPaths law prices e).Fits (localCharge prices e) := by
+  unfold localPaths
+  dsimp only
+  split
+  · exact ⟨⟨_,law.refl _⟩,fun _ h => h⟩
+  · exact Paths.single_fits _
+
+theorem paths_fits {α : Type} [IsCType α] (e : CExpr Γ α) :
+    (e.resource (localPaths law prices) Paths.optional).Fits (e.resource (localCharge prices)) := by
+  match e, localPaths_fits law prices e with
+  | .lit _ _, step | .var _, step | @CExpr.addr _ _ _ _ _ _ _ _, step => exact step
+  | @CExpr.unop _ _ _ _ _ _ _ _ _ _ a, step
+  | @CExpr.cast _ _ _ _ _ _ a _, step
+  | @CExpr.deref _ _ _ _ _ a, step
+  | @CExpr.field _ _ _ _ _ _ _ a _ _ _ _, step
+  | @CExpr.index _ _ _ _ _ _ _ _ a _ _, step =>
+    exact (paths_fits a).seq (step)
+  | @CExpr.binop _ _ _ _ _ _ _ _ _ op a b, step =>
+    exact ((paths_fits a).seq ((paths_fits b).optional (shortCircuit op))).seq (step)
+  | @CExpr.shift _ _ _ _ _ _ _ _ _ _ _ _ _ _ a b, step
+  | @CExpr.ptrAdd _ _ _ _ _ _ _ _ _ a b _, step
+  | @CExpr.indexAt _ _ _ _ _ _ _ _ _ _ a _ b, step =>
+    exact ((paths_fits a).seq (paths_fits b)).seq (step)
+  | .tern g a b, _ => exact (paths_fits g).seq ((paths_fits a).choice (paths_fits b))
+  | @CExpr.invoke _ _ _ _ ts params _ args _ _, step =>
+    exact Paths.Fits.args (fun i => @paths_fits (ts.get i) (params.witnessAt i) (args i))
+      (step)
+
+variable {scope : List Type} {ctx : ScopedDraft scope} {limit : R}
+    {source : CExpr (ScopedDraft scope) α} {write : Option (StoreRhs scope)}
+
+def operationPaths (source : CExpr (ScopedDraft scope) α) (write : Option (StoreRhs scope)) :
+    Paths law :=
+  let left := source.resource (localPaths law prices) Paths.optional
+  match write with
+  | none => left
+  | some ⟨β,inst,rhs⟩ =>
+    letI : IsCType β := inst
+    CResource.seqCombine left (CResource.seqCombine
+      (rhs.resource (localPaths law prices) Paths.optional) (.single (prices.store α)))
+
+theorem operationPaths_fits :
+    (operationPaths law prices source write).Fits (source.operationCharges write prices) := by
+  cases write with
+  | none => exact paths_fits _ _ _
+  | some w =>
+    rcases w with ⟨β,inst,rhs⟩
+    letI : IsCType β := inst
+    exact (paths_fits law prices source).seq
+      ((paths_fits law prices rhs).seq (Paths.single_fits (prices.store α)))
+
+theorem Paths.Fits.weaken {law : SourceLaw R} {p : Paths law} {bound : R} (h : p.Fits bound)
+    (ok : law.covers bound limit) : p.Fits limit :=
+  ⟨h.1,fun x hx => law.trans (h.2 x hx) ok⟩
+
+/-- Adding a requirement preserves every previous one. All model costs
+are calculated by the library from the same operation. -/
+theorem ResourceProof.limiting_iff :
+    ResourceProof (ctx.limiting prices law limit) source write ↔
+      ResourceProof ctx source write ∧ law.covers (source.operationCharges write prices) limit :=
+  ⟨fun h => ⟨.derive h.accepted h.additional.1,h.additional.2⟩,
+   fun h => .derive h.1.accepted ⟨h.1.additional,h.2⟩⟩
+
+/-- Every modeled path satisfies the requested limit, including paths
+that omit a logical operand and those that use a cheaper callee. -/
+theorem ResourceProof.paths (h : ResourceProof (ctx.limiting prices law limit) source write) :
+    (operationPaths law prices source write).Fits limit :=
+  (operationPaths_fits law prices).weaken h.additional.2
+
+end LeanC.CExpr
