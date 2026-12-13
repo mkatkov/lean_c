@@ -471,8 +471,8 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Resource.returned.delivers
 #print axioms LeanC.Native.Resource.certifyNullaryIn
 #print axioms LeanC.Native.Resource.Executes.binaryAfter
-#print axioms LeanC.Native.Resource.WideSum.split
-#print axioms LeanC.Native.Resource.WideSum.widened
+#print axioms LeanC.Native.Resource.WideSum.charges
+#print axioms LeanC.Native.Resource.WideSum.apply_iff
 #print axioms LeanC.Native.Resource.WideSum.sum_range
 #print axioms LeanC.Native.Resource.WideSum.delivers
 #print axioms LeanC.Native.Resource.certifyWideSumIn
@@ -1713,15 +1713,54 @@ theorem wide_sum_routes {scope : List Type} {I : Type u}
     (left right dst : ident)
     (a : Certified (estimates ctx lc) extras l lProof size lp lq)
     (b : Certified (estimates ctx rc) extras r rProof size rp rq)
-    (lhs : Delivers lq left .s32) (rhs : Delivers rq right .s32) :
+    (lhs : Delivers lq left .s32) (rhs : Delivers rq right .s32)
+    (permit : CExpr.ResourceProof ctx (WideSum.source l r))
+    (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (kept : ∀ i le m tr last after x, rq i le m tr last after →
+      HoldsInt le left .s32 x → HoldsInt last left .s32 x) :
     let x := Argument.integer (ctx := ctx) (extra := lc) .s64 left a lhs
     let y := Argument.integer (ctx := ctx) (extra := rc) .s64 right b rhs
-    let add : BinaryInteger .s64 .s64 .s64 := .ring .sumOp rfl
-    WideSum.source l r = add.source x.source y.source ∧
-    WideSum.code a.code b.code left right dst = add.code x y dst ∧
-    WideSum.bounds a.bounds b.bounds = BinaryInteger.bounds x y ∧
+    let sum := certifyWideSumIn ctx permit extras (lc := lc) (rc := rc) left right dst tick a b lhs rhs kept
+    let general := certifyBinaryIn WideSum.add x y permit dst tick
+    let wide := fun slot => expr.Ecast (.Etempvar slot (intType .s32)) (intType .s64)
+    WideSum.source l r = (.binop CAddOp.add (.cast l (.integer .I64 true))
+      (.cast r (.integer .I64 true)) : CExpr (ScopedDraft scope) CInt64Type) ∧
+    sum.code = general.code ∧
+    sum.code = .Ssequence a.code (.Ssequence b.code
+      (.Sset dst (.Ebinop .Oadd (wide left) (wide right) (intType .s64)))) ∧
+    sum.bounds = general.bounds ∧
+    sum.bounds = binaryCost standard oneStepCosts a.bounds b.bounds oneStepCosts ∧
     WideSum.context ctx extras lc rc = BinaryInteger.context x y :=
-  ⟨rfl,rfl,rfl,rfl⟩
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 #print axioms wide_sum_routes
 end LeanCPortCheck
+
+#print axioms LeanC.Native.IntegerCall.paired
+#print axioms LeanC.Native.Static.Copy.admitConstant
+#print axioms LeanC.Native.Static.Copy.actualValues
+#print axioms LeanC.Native.Static.Copy.afterCalls
+#print axioms LeanC.Native.Static.Copy.actualCosts
+#print axioms LeanC.Native.Static.Copy.application_costs
+#print axioms LeanC.Native.Static.Copy.applyConstant
+#print axioms LeanC.Native.Static.Copy.applied_iff
+#print axioms LeanC.Native.Static.Copy.invokeAt
+#print axioms LeanC.Native.Static.Copy.argument_terms
+#print axioms LeanC.Native.Static.Copy.argument_types
+#print axioms LeanC.Native.Static.Copy.writesFor.initialized
+#print axioms LeanC.Native.Static.Copy.argument_results
+#print axioms LeanC.Native.Static.Copy.argument_entry
+#print axioms LeanC.Native.Static.Copy.argument_bounds
+#print axioms LeanC.Native.Static.Copy.Applied.names
+#print axioms LeanC.Native.Static.Copy.Applied.assign
+#print axioms LeanC.Native.Static.Copy.Applied.entry
+#print axioms LeanC.Native.Static.Copy.Applied.initialized
+#print axioms LeanC.Native.Static.Copy.Applied.covered
+#print axioms LeanC.Native.Static.Copy.Applied.bounds
+#print axioms LeanC.Native.Static.Copy.Applied.implements
+#print axioms Examples.CopyIndex.ordered
+#print axioms Examples.CopyIndex.constant
+#print axioms Examples.CopyIndex.limits
+#print axioms Examples.CopyIndex.allowed
+#print axioms Examples.CopyIndex.sumDelivered
+#print axioms Examples.CopyIndex.sum_from_initializer

@@ -65,4 +65,40 @@ theorem charges (op : BinaryInteger k j d)
   | compare a _ => cases a <;> exact ⟨rfl,rfl⟩
 
 end BinaryInteger
+
+namespace WideSum
+
+def add : BinaryInteger .s64 .s64 .s64 := .ring .sumOp rfl
+
+/-- Widen the two signed inputs before addition. All conversions, including
+those applied to call results, are part of the original expression. -/
+def source {scope : List Type} (l r : CExpr (ScopedDraft scope) CInt32Type) :=
+  add.source (.cast l (.integer .I64 true)) (.cast r (.integer .I64 true))
+
+theorem sum_range {x y} (hx : InRange .s32 x) (hy : InRange .s32 y) : InRange .s64 (x + y) := by
+  change -2147483648 ≤ x ∧ x < 2147483648 at hx
+  change -2147483648 ≤ y ∧ y < 2147483648 at hy
+  change -9223372036854775808 ≤ x + y ∧ x + y < 9223372036854775808
+  omega
+
+/-- No signed overflow or narrowing is possible on this source domain. -/
+theorem apply_iff {x y z} (hx : InRange .s32 x) (hy : InRange .s32 y) :
+    add.Apply (convertInt .s64 x) (convertInt .s64 y) z ↔ z = x + y := by
+  have fits {a} (h : InRange .s32 a) : InRange .s64 a := by
+    change -2147483648 ≤ a ∧ a < 2147483648 at h
+    change -9223372036854775808 ≤ a ∧ a < 9223372036854775808
+    omega
+  rw [convert_preserves (fits hx),convert_preserves (fits hy)]
+  change ringAt .sumOp .s64 x y = some z ↔ _
+  have ok : ringAt .sumOp .s64 x y = some (x + y) := by
+    rw [ringAt,convert_preserves (fits hx),convert_preserves (fits hy)]
+    exact checkInt_some.mpr ⟨rfl,sum_range hx hy⟩
+  rw [ok,Option.some.injEq,eq_comm]
+
+theorem charges {scope : List Type} (l r : CExpr (ScopedDraft scope) CInt32Type) (n : Nat) :
+    exprTimeFn (source l r) n = exprTimeFn l n + 1 + (exprTimeFn r n + 1) + 1 ∧
+    exprMemFn (source l r) n = max (exprMemFn l n) (exprMemFn r n) :=
+  ⟨rfl,rfl⟩
+
+end WideSum
 end LeanC.Native.Resource

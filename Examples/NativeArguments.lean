@@ -39,28 +39,14 @@ instance (bytes : Nat) : HistoryLaw (frameHistory bytes) observable ((ctx 0).sto
     rw [h.1]
     exact Nat.le_refl _
 
-def symbols (slot : Nat) : Option ident :=
-  if slot = 5 then some (tempId 5) else if slot = 6 then some (tempId 9) else none
+def symbols := IntegerCall.pairedSymbols 5 6 (tempId 5) (tempId 9)
 
-theorem namedSample : MapsSlot symbols 5 (tempId 5) := by
-  refine ⟨rfl,?_⟩
-  intro other h
-  unfold symbols at h
-  split at h
-  · assumption
-  split at h
-  · exact False.elim ((show tempId 9 ≠ tempId 5 by decide) (Option.some.inj h))
-  · contradiction
+theorem names : MapsSlot symbols 5 (tempId 5) ∧ MapsSlot symbols 6 (tempId 9) :=
+  IntegerCall.paired ⟨fun h => (by omega), fun h => (by have := tempId_injective h; omega)⟩
 
-theorem namedCombine : MapsSlot symbols 6 (tempId 9) := by
-  refine ⟨rfl,?_⟩
-  intro other h
-  unfold symbols at h
-  split at h
-  · exact False.elim ((show tempId 5 ≠ tempId 9 by decide) (Option.some.inj h))
-  split at h
-  · assumption
-  · contradiction
+theorem namedSample : MapsSlot symbols 5 (tempId 5) := names.1
+
+theorem namedCombine : MapsSlot symbols 6 (tempId 9) := names.2
 
 open Examples.IntegerSum (Admitted budget)
 

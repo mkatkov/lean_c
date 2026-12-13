@@ -37,35 +37,21 @@ theorem distinct (scope : List Type) {f g : Nat} (ne : f ≠ g) :
   have := tempId_injective h
   omega
 
-def slotMap (scope : List Type) (f g other : Nat) :=
-  if other = g then some (tempId (scope.length+1)) else symbols f (firstId scope f g) other
+def slotMap (scope : List Type) (f g : Nat) :=
+  pairedSymbols g f (tempId (scope.length+1)) (firstId scope f g)
 
 theorem namedBoth (scope : List Type) (f g : Nat) :
     MapsSlot (slotMap scope f g) f (firstId scope f g) ∧
     MapsSlot (slotMap scope f g) g (tempId (scope.length+1)) := by
-  refine ⟨⟨?_,?_⟩,⟨ite_eq_left rfl,?_⟩⟩
-  · by_cases h : f = g
-    · erw [slotMap,ite_eq_left h,firstId,ite_eq_left h]
-      rfl
-    erw [slotMap,ite_eq_right h]
-    exact (named _ _).1
-  · intro other h
-    by_cases eq : other = g
-    · erw [slotMap,ite_eq_left eq] at h
-      by_cases same : f = g
-      · exact eq.trans same.symm
-      exact (distinct scope same (Option.some.inj h).symm).elim
-    erw [slotMap,ite_eq_right eq] at h
-    exact (named _ _).2 _ h
-  · intro other h
-    by_cases eq : other = g
-    · exact eq
-    erw [slotMap,ite_eq_right eq,symbols] at h
-    by_cases same : other = f
-    · erw [ite_eq_left same] at h
-      exact (distinct scope (fun fg => eq (same.trans fg)) (Option.some.inj h)).elim
-    erw [ite_eq_right same] at h
-    contradiction
+  apply And.symm
+  apply paired
+  constructor
+  · rintro rfl
+    exact (ite_eq_left rfl).symm
+  · intro eq
+    by_cases h : g = f
+    · exact h
+    exact (distinct scope (Ne.symm h) eq.symm).elim
 
 def linked (_pair : Together one two) (layouts : program) : program :=
   if f.toNat = g.toNat then IntegerCall.linked right (tempId (scope.length+1)) layouts

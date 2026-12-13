@@ -143,3 +143,41 @@ theorem program_correct :
   exact ⟨done,quiet,live,cost⟩
 
 end Examples.CopyIndex
+
+namespace Examples.CopyIndex
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Static
+open LeanC.Native.Resource
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Common.Globalenvs
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def sumDelivered := (allowed.covered Fin.val .nil).deliver
+
+/-- Starting from [2,0,1], the producer returns 0 and then 2. Evaluating
+both arguments in the initial state would give a sum of 0. -/
+theorem sum_from_initializer :
+    let ge := globalenv allowed.linked
+    ∃ m, Genv.init_mem (image allowed.linked) = some m ∧
+      ∀ xi f c le, let start := state.State f sumDelivered.val c empty_env le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State f .Sskip c empty_env out after ∧
+            PTree.get (tempId pairSlots.length) out = some (.Vint (word 2)) ∧
+            Initialized ge (poolId (pairSlots.length + IntegerSum.Kinds.length) 0)
+              lit.source after (tempId 0) (fun _ => 2)) ∧
+          events xs = E0 ∧ Budget start xs last 28 3 0 := by
+  intro ge
+  obtain ⟨⟨m,init,live⟩,links⟩ := allowed.initialized
+  rw [show element lit.source = data 2 from funext changed.1] at live
+  refine ⟨m,init,?_⟩
+  intro xi f c le start
+  apply Total.weaken (allowed.implements (ctx := limited 39 3) Fin.val .nil _ standard_tick
+    xi f c le links live)
+  rintro xs last ⟨⟨_,_,_,done,returned,_,_,_,final⟩,quiet,bound,_⟩
+  rw [show Copy.afterCalls advance IntegerSum.Kinds (data 2) = fun _ => 2 from
+    funext (ordered.2.2 2)] at final
+  exact ⟨⟨_,_,done,returned,final⟩,quiet,bound⟩
+
+end Examples.CopyIndex

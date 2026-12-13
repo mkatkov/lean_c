@@ -572,4 +572,30 @@ theorem Prepared.covered (h : Prepared ctx tree bindings x callee body) (id : id
   exact ⟨h.arg.domain,fun i => ⟨Main.noProviders,globalenv (linked body id layouts),empty_env,_,m,
     resolves body layouts (PTree.gempty _ _),(bindings i).initialized scope⟩⟩
 
+/-- Two uses of the same slot must select the same symbol, and different
+slots must select distinct symbols. This is independent of the call bodies. -/
+def pairedSymbols (a b : Nat) (u v : ident) (slot : Nat) :=
+  if slot = a then some u else symbols b v slot
+
+theorem paired {a b : Nat} {u v : ident} (same : a = b ↔ u = v) :
+    MapsSlot (pairedSymbols a b u v) a u ∧ MapsSlot (pairedSymbols a b u v) b v := by
+  refine ⟨⟨ite_eq_left rfl,?_⟩,⟨?_,?_⟩⟩
+  · intro slot h
+    unfold pairedSymbols at h
+    split at h
+    · assumption
+    unfold symbols at h
+    split at h
+    · next e => exact e.trans (same.mpr (Option.some.inj h).symm).symm
+    contradiction
+  · unfold pairedSymbols
+    split
+    · next e => exact congrArg some (same.mp e.symm)
+    exact (named _ _).1
+  · intro slot h
+    unfold pairedSymbols at h
+    split at h
+    · next e => exact e.trans (same.mpr (Option.some.inj h))
+    exact (named _ _).2 _ h
+
 end LeanC.Native.IntegerCall

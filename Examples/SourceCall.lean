@@ -2,6 +2,7 @@ import Examples.Resources
 import Examples.SourceArrayField
 import LeanC.CallIndex
 import LeanC.BinaryInteger
+import Examples.SourceObjects
 
 namespace Examples.SourceCall
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native
@@ -299,3 +300,51 @@ theorem binaryAdmitted (op : RingOp) : BinaryAdmitted op (budget 45 2) 9 :=
   (binary_fits_iff _ _ _ _).mpr (by decide)
 
 end Examples.IntegerSum
+
+namespace Examples.CopyIndex
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Static
+open LeanC.Native.IntegerCall
+open Examples.IntegerSum (Kinds sum)
+
+/-- Shift the first two cells right. The first invocation returns the
+original middle cell. The second returns the original first cell. -/
+def advance : Returning lit (fun s => Copy.updated lit src middle (Copy.updated lit middle dst s))
+    (fun s => convertInt .s32 (s dst)) :=
+  ⟨.seq (.one (.copy middle dst)) (.one (.copy src middle)),.cell dst⟩
+
+def inputs (i : Fin 3) := Copy.actualValues advance Kinds (data i)
+def total (i : Fin 3) := sum (inputs i)
+
+theorem ordered :
+    (∀ i, (inputs i 0).val = 0 ∧ (inputs i 1).val = (i.val : Int)) ∧
+    (∀ i, total i = (i.val : Int)) ∧
+    (∀ i j, Copy.afterCalls advance Kinds (data i) j = (i.val : Int)) := by
+  decide +kernel
+
+def consume : BodyFor Kinds .s32 inputs total :=
+  ⟨IntegerSum.body.term,fun i => IntegerSum.body.evaluates (inputs i)⟩
+
+abbrev pairSlots := [Copy.Signature,CFunctionType (parameters Kinds) false CInt32Type]
+def shiftRef : Copy.Callee pairSlots := ⟨0,rfl⟩
+def sumRef : CVarRef (ScopedDraft pairSlots) (CFunctionType (parameters Kinds) false CInt32Type) := ⟨1,rfl⟩
+
+abbrev limited (work cells : Nat) :=
+  (ScopedDraft.empty pairSlots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem constant : Copy.Applied advance shiftRef data consume.scalar sumRef (constantContext pairSlots) :=
+  Copy.applyConstant advance shiftRef data consume.scalar sumRef (by decide) ready.admitted.writable ready.valid
+
+theorem limits (work cells : Nat) :
+    Copy.Applied advance shiftRef data consume.scalar sumRef (limited work cells) ↔
+      39 ≤ work ∧ 3 ≤ cells := by
+  apply Iff.trans (Copy.applied_iff advance shiftRef data consume.scalar sumRef work cells)
+  constructor
+  · exact fun h => ⟨h.2.2.2.2.2.2.1,h.2.2.2.2.2.1⟩
+  · rintro ⟨t,m⟩
+    exact ⟨constant.distinct,ready.admitted.writable,ready.domain,ready.valid,
+      Nat.le_trans (by decide : 15 ≤ 39) t,m,t,Nat.le_trans (by decide : 2 ≤ 3) m⟩
+
+theorem allowed : Copy.Applied advance shiftRef data consume.scalar sumRef (limited 39 3) :=
+  (limits 39 3).mpr ⟨Nat.le_refl _,Nat.le_refl _⟩
+
+end Examples.CopyIndex

@@ -66,6 +66,8 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [A call that modifies its own table](doc/program_as_proof_audit.md#which-table-does-the-subscript-read) shows why evaluation order matters. Copying the first cell into the last changes `[2, 0, 1]` to `[2, 0, 2]`. Both the returned index and the caller’s load must use the updated memory. The [source constructor](Examples/SourceObjects.lean) rejects an out-of-bounds result or an insufficient budget before lowering.
 
+[Two consecutive calls](doc/program_as_proof_audit.md#does-each-argument-need-a-new-lowering-rule) can supply arguments to one checked addition. Starting with `[2, 0, 1]`, the calls return 0 and 2 and leave `[2, 2, 2]`. The [source proof](Examples/SourceCall.lean#L337) gives the exact limits of 39 work units and 3 cells. [The Clight proof](Examples/NativeArrayAfter.lean#L161) establishes the result from the declared initializer.
+
 [An integer callee in a subscript](Examples/SourceCall.lean) now needs only a checked LeanC body and argument. LeanC derives its call costs and proves the complete read fits exactly those budgets allowing at least 18 work units and one scratch cell. [The Clight client](Examples/NativeCallIndex.lean) obtains the statement with its execution and coverage proofs, including the effect of the U8 parameter frame.
 
 **Every certified expression must carry time and memory bounds.** [`certifyScalarIn`, `certifyControlIn` and `certifyLocalAddressIn`](LeanC/Native/CertifiedExpression.lean) provide that interface for checked scalars, integer control and addresses of scalar locals. Their contexts can require additional resource proofs. [An example extension](Examples/NativeResources.lean) counts observable events. For every 16-bit carrier value, `Field.nested_read` proves a nested five-bit read returns the low five bits in one Clight transition with no new live bytes or events. [Writing and reading that same field](Examples/NativeUpdates.lean) takes at most four transitions including sequencing. The value comes from an independent U64 input. Calls with nonscalar arguments and enforcement across every export remain open. [Model and composition rules](doc/complexity_extensibility.md#resources-at-expression-construction)
@@ -104,7 +106,7 @@ The previous hosted C99 experiment has Lean proofs about a local interpreter. It
 
 ## Project guide
 
-The [program-as-proof audit](doc/program_as_proof_audit.md) covers every repository file. It traces an expression from construction to delivery and includes Lean counterexamples showing where the current guarantees fall short.
+The [program-as-proof audit](doc/program_as_proof_audit.md) covers every repository file. It traces an expression from construction to delivery, [compares overlapping lowerings](doc/program_as_proof_audit.md#which-files-duplicate-lowering) and includes Lean counterexamples showing where the current guarantees fall short.
 
 - [Roadmap and acceptance criteria](doc/roadmap.md) covers all nine stages, their dependencies and the current milestone.
 - [Expression constructor inventory](doc/expression_hardening.md) lists what a client can construct today and the hardening cases for each public path.
