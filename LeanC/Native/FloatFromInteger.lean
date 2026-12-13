@@ -53,55 +53,83 @@ theorem integer_float_cast (fmt : BinaryFloatFormat) {k : IntKind} {x : Int}
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {bindings : Input → IntegerBindings}
   {fmt : BinaryFloatFormat} {d : IntegerDecl} {f : Input → Int}
 
+theorem ScalarRunIn.toFloat {P x z} (fmt : BinaryFloatFormat) (ty : typeof x = intType d.kind)
+    (arg : ScalarRunIn P x (.integer d) (.integerResult z)) :
+    ScalarRunIn P (floatCastCode fmt x) (.floating fmt) (.floatResult (integerObservation fmt z)) := by
+  obtain ⟨range, run⟩ := arg
+  refine ⟨_, integer_float_rep fmt range, ?_⟩
+  intro ge e le m init
+  apply cast_exact _ (run init)
+  rw [ty]
+  exact integer_float_cast _ range _
+
+theorem ScalarRunIn.castInt {P x z} (k : IntKind) (ty : typeof x = intType d.kind)
+    (arg : ScalarRunIn P x (.integer d) (.integerResult z)) :
+    ScalarRunIn P (intCastCode k x) (.integer (.fixed k)) (.integerResult (convertInt k z)) := by
+  obtain ⟨range, run⟩ := arg
+  refine ⟨convert_range k _, ?_⟩
+  intro ge e le m init
+  apply cast_exact _ (run init)
+  rw [ty]
+  exact int_cast _ _ range _
+
 /-- Lower every existing FloatTerm, preserving the original integer subtree,
 including character bytes and the specialized I32-to-F32 cast witness. -/
-def lowerFloat : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → expr
+def lowerFloatWith (slot : Nat → IntKind → expr) : {fmt : BinaryFloatFormat} → FloatTerm Γ fmt → expr
   | fmt, .literal a => floatConstant fmt a.bits
-  | fmt, .fromInteger _ a => .Ecast (lowerInteger a.tree) (floatType fmt)
+  | fmt, .fromInteger _ a => floatCastCode fmt (lowerIntegerWith slot a.tree)
 
-theorem lowerFloat_type (t : FloatTerm Γ fmt) : typeof (lowerFloat t) = floatType fmt := by
+theorem lowerFloatWith_type (slot) (t : FloatTerm Γ fmt) :
+    typeof (lowerFloatWith slot t) = floatType fmt := by
   cases t with
   | literal => cases fmt <;> rfl
   | fromInteger => rfl
 
-theorem float_exact {env : IntegerBindings} {a : FloatTerm Γ fmt} {v : FloatObservation}
-    (run : a.Evaluates env v) :
-    ∃ bits, FloatRep fmt v bits ∧ ∀ {le}, IntegerMatches env le → ∀ ge e m,
-      ExactValue ge e le m (lowerFloat a) (floatValue fmt bits) := by
+def lowerFloat (a : FloatTerm Γ fmt) := lowerFloatWith (fun i k => .Etempvar (tempId i) (intType k)) a
+
+theorem lowerFloat_type (t : FloatTerm Γ fmt) : typeof (lowerFloat t) = floatType fmt :=
+  lowerFloatWith_type _ t
+
+variable {P : genv → env → temp_env → mem → Prop} {slot : Nat → IntKind → expr}
+    {lookup : IntegerBindings}
+    (typed : ∀ i k, typeof (slot i k) = intType k)
+    (matching : ∀ {ge e le m}, P ge e le m → ∀ i k x, lookup i = some (k,x) →
+      ExactValue ge e le m (slot i k) (intValue k x))
+include typed matching in
+theorem ScalarRunIn.integer {a : IntegerTerm Γ d} {z} (run : a.Evaluates lookup z) :
+    ScalarRunIn P (lowerIntegerWith slot a.tree) (.integer d) (.integerResult z) :=
+  ⟨run.range,fun init => integer_exact_with run typed (matching init)⟩
+
+include typed matching in
+theorem float_exact_with {a : FloatTerm Γ fmt} {v : FloatObservation} (run : a.Evaluates lookup v) :
+    ScalarRunIn P (lowerFloatWith slot a) (.floating fmt) (.floatResult v) := by
   cases run with
-  | literal a => exact ⟨a.bits, rfl, fun {_} _ ge e m => float_constant_exact _ _ ge e _ m⟩
+  | literal a => exact ⟨a.bits, rfl, fun _ => float_constant_exact _ _ _ _ _ _⟩
   | fromInteger arg =>
-    refine ⟨_, integer_float_rep fmt arg.range, ?_⟩
-    intro le init ge e m
-    rw [lowerFloat]
-    apply cast_exact _ (integer_exact arg init ge e m)
-    rw [lowerInteger_type, IntegerTerm.tree_kind]
-    exact integer_float_cast _ arg.range _
+    exact ScalarRunIn.toFloat fmt ((lowerIntegerWith_type typed _).trans (congrArg intType
+      (IntegerTerm.tree_kind _))) (ScalarRunIn.integer typed matching arg)
+
+theorem float_exact {a : FloatTerm Γ fmt} {v : FloatObservation}
+    (run : a.Evaluates lookup v) :
+    ∃ bits, FloatRep fmt v bits ∧ ∀ {le}, IntegerMatches lookup le → ∀ ge e m,
+      ExactValue ge e le m (lowerFloat a) (floatValue fmt bits) := by
+  obtain ⟨bits,rep,eval⟩ := float_exact_with (slot := fun i k => .Etempvar (tempId i) (intType k))
+    (P := fun _ _ le _ => IntegerMatches lookup le) (fun _ _ => rfl)
+    (fun init i k x found => temp_exact _ (init i k x found)) run
+  exact ⟨bits,rep,fun init _ _ _ => eval init⟩
 
 /-- Cast computed scalar integer results, including earlier floating-point
 comparisons or truncations, without rebuilding a separate integer tree. -/
 def ScalarIntegerCode.toFloat (fmt : BinaryFloatFormat)
     {a : CheckedScalarExpr Γ bindings (.integer d) f} (compiled : ScalarIntegerCode a) :
-    FloatCode (a.toFloat fmt) := by
-  refine ⟨.Ecast compiled.code (floatType fmt), rfl, ?_⟩
-  intro i
-  obtain ⟨range, operand⟩ := compiled.evaluate i
-  refine ⟨_, integer_float_rep fmt range, ?_⟩
-  intro le init ge e m
-  apply cast_exact _ (operand init ge e m)
-  rw [compiled.type_correct]
-  exact integer_float_cast _ range _
+    FloatCode (a.toFloat fmt) :=
+  ⟨floatCastCode fmt compiled.code,rfl,
+    fun i => ScalarRunIn.toFloat fmt compiled.type_correct (compiled.evaluate i)⟩
 
 def ScalarIntegerCode.cast (k : IntKind)
     {a : CheckedScalarExpr Γ bindings (.integer d) f} (compiled : ScalarIntegerCode a) :
-    ScalarIntegerCode (a.intCast k) := by
-  refine ⟨.Ecast compiled.code (intType k), rfl, ?_⟩
-  intro i
-  obtain ⟨range, operand⟩ := compiled.evaluate i
-  refine ⟨convert_range k _, ?_⟩
-  intro le init ge e m
-  apply cast_exact _ (operand init ge e m)
-  rw [compiled.type_correct]
-  exact int_cast _ _ range _
+    ScalarIntegerCode (a.intCast k) :=
+  ⟨intCastCode k compiled.code,rfl,
+    fun i => ScalarRunIn.castInt k compiled.type_correct (compiled.evaluate i)⟩
 
 end LeanC.Native

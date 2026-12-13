@@ -2,6 +2,7 @@ import LeanC.Native.StaticStorage
 import LeanC.IntegerCall
 import LeanC.Native.ParameterReturn
 import LeanC.Native.TypedCall
+import LeanC.Native.ScalarStorage
 import LeanC.Native.Coverage
 
 namespace LeanC.Native.IntegerCall
@@ -100,20 +101,60 @@ private theorem local_read {g : genv} {e : env} {m next : mem}
     exact ih (vals := fun i => vals i.succ)
       (fun _ h => inside _ (.tail _ h)) found
 
-/-- Only the declaration list and the checked expression determine the code.
-No domain value, size argument or evaluation proof is consulted. -/
-def functionFor (b : BodyFor ks r vs y) : function :=
-  ⟨intType r,cc_default,localsFor ks 0,[],[],
-    .Sreturn (some (lowerIntegerWith slot b.term.tree))⟩
+variable {d : ScalarDecl} {out : I → d.Value}
 
-theorem signature (b : BodyFor ks r vs y) :
-    type_of_fundef (.Internal (functionFor b)) = .Tfunction (ks.map intType) (intType r) cc_default := by
+/-- All scalar bodies use the same function layout. The only change from
+the caller's expression compiler is how it reads a declared parameter. -/
+private def returningScalar (ks : List IntKind) (d : ScalarDecl) (code : expr) : function :=
+  ⟨scalarExprType d,cc_default,localsFor ks 0,[],[],.Sreturn (some code)⟩
+
+private def scalarFunction (b : ScalarBodyFor ks d vs out) :=
+  returningScalar ks d (lowerScalarExprWith slot b.term)
+
+private theorem scalarSignature (b : ScalarBodyFor ks d vs out) :
+    type_of_fundef (.Internal (scalarFunction b)) =
+      .Tfunction (ks.map intType) (scalarExprType d) cc_default := by
   change Ctypes.type.Tfunction ((localsFor ks 0).map Prod.snd) _ _ = _
   rw [local_types]
   rfl
 
-/-- Any checked integer result may use any of its fixed-width parameters.
-Entry binds all of them. Return frees them all and preserves every old block. -/
+/-- Entry binds the converted arguments. Exit returns the exact scalar
+observation and releases the entire frame, preserving old blocks. -/
+private theorem scalarReturns [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    (b : ScalarBodyFor ks d vs out) (i : I) (xi : ExternalCalls) (g : genv) (m : mem)
+    (post : ReturnPost)
+    (finish : ∀ v after, ScalarResult d (d.observe (out i)) v →
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after → post E0 v after) :
+    Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
+      (.Internal (scalarFunction b)) (actuals (bindingsFor (vs i) 0)) m post := by
+  let ps := bindingsFor (vs i) 0
+  have distinct : (ps.map Binding.id).Nodup := by
+    rw [← names,formal_types]
+    exact (local_names _ _).1
+  obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m distinct
+  obtain ⟨v,rep,read⟩ := scalar_expr_at (slot := slot) (b.evaluates i) (by intros; rfl)
+    (fun _ _ _ found => local_read frame.bound (fun _ h => h) found)
+  have cast : Cop.sem_cast v (typeof (lowerScalarExprWith slot b.term))
+      (scalarExprType d) next = some v := by
+    rw [lowerScalarExprWith_type (by intros; rfl),scalar_stored (x := out i) rep]
+    have h := scalar_cast d (d.stored_range (out i)) next
+    rw [scalar_unqualified] at h
+    exact h
+  have amount : frameBytes g (formals ps) = parameterBytes ks := by
+    rw [formal_types,local_bytes]
+  have ret := frame.returns (ctx := ctx) (extras := extras) (ty := scalarExprType d)
+    (out := v) (post := post) amount read cast (finish v _ rep frame.preserves) (size i) xi
+  unfold returning at ret
+  rw [formal_types] at ret
+  exact ret
+
+def functionFor (b : BodyFor ks r vs y) : function :=
+  returningScalar ks (.integer (.fixed r)) (lowerIntegerWith slot b.term.tree)
+
+theorem signature (b : BodyFor ks r vs y) :
+    type_of_fundef (.Internal (functionFor b)) = .Tfunction (ks.map intType) (intType r) cc_default :=
+  scalarSignature b.scalar
+
 theorem returnsFor [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
     (b : BodyFor ks r vs y) (i : I) (xi : ExternalCalls) (g : genv) (m : mem)
     (post : ReturnPost)
@@ -121,37 +162,70 @@ theorem returnsFor [Supports (frameHistory (parameterBytes ks)) extras ctx.store
       post E0 (intValue r (y i)) after) :
     Returns (required extras) (withExtras (costsFor (parameterBytes ks)) ctx.store) (size i) xi g
       (.Internal (functionFor b)) (actuals (bindingsFor (vs i) 0)) m post := by
-  let ps := bindingsFor (vs i) 0
-  have distinct : (ps.map Binding.id).Nodup := by
-    rw [← names,formal_types]
-    exact (local_names _ _).1
-  obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m distinct
-  have read := integer_exact_with (slot := slot) (b.evaluates i) (by intros; rfl)
-    (fun _ _ _ found => local_read frame.bound (fun _ h => h) found)
-  have cast : Cop.sem_cast (intValue r (y i)) (typeof (lowerIntegerWith slot b.term.tree))
-      (intType r) next = some (intValue r (y i)) := by
-    rw [lowerIntegerWith_type (by intros; rfl),IntegerTerm.tree_kind]
-    have h := int_cast r r (b.evaluates i).range next
-    rw [convert_preserves (show InRange r (y i) from (b.evaluates i).range)] at h
-    exact h
-  have amount : frameBytes g (formals ps) = parameterBytes ks := by
-    rw [formal_types,local_bytes]
-  have ret := frame.returns (ctx := ctx) (extras := extras) (ty := intType r)
-    (out := intValue r (y i)) (post := post) amount read cast
-    (finish _ frame.preserves) (size i) xi
-  unfold returning at ret
-  rw [formal_types] at ret
-  exact ret
+  apply scalarReturns (ctx := ctx) size extras b.scalar i xi g m post
+  intro v after rep kept
+  rw [rep.2.1]
+  exact finish after kept
 
 def fn (body : Body k r x y) := functionFor body
 
-/-- The same source construction provides the declaration, code, parameter
-layout, return proof and resource bounds. The caller can restrict which
-callee inputs correspond to each caller input, including several outcomes
-of an effectful argument. -/
+/-- The argument rule is shared by integer and mixed scalar returns.
+The representation of each result is fixed by its source observation. -/
+private def frameCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Value}
+    (b : ScalarBodyFor ks d inputs result)
+    (ready : b.Prepared limits.forReturn)
+    (bits : J → Int) (range : ∀ j, scalarRange d.kind (bits j))
+    (rep : ∀ j v, ScalarResult d (d.observe (result j)) v → v = scalarDatum d.kind (bits j))
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
+    {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
+    (as : Arguments ctx extras size (parameters ks))
+    (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
+    (linked : MapsSlot mapping callee.toNat id)
+    [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (original : as.source (d := d)
+      (scalarDefinition b ready)
+      callee rfl = source)
+    (agree : as.types = ks.map intType) :=
+  certifyCallIn (d := d) ctx extras size mapping
+    (scalarDefinition b ready)
+    id dst callee rfl as (by rw [original]; exact resources) (.Internal (scalarFunction b)) linked
+    (by rw [agree]; exact scalarSignature b) (costsFor (parameterBytes ks)) ctx.store
+    (fun i _ _ args _ => ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0))
+    (fun i args m tr v after =>
+      tr = E0 ∧ Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
+      ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0) ∧ v = scalarDatum d.kind (bits j))
+    tick
+    (by
+      rintro i xi g _ m ⟨j,ok,rfl⟩
+      exact scalarReturns (ctx := ctx) (fun _ => size i) extras b j xi g m _
+        (fun v _ read same => ⟨rfl,same,j,ok,rfl,rep j v read⟩))
+    (by
+      rintro _ _ _ _ _ _ ⟨_,_,j,_,_,rfl⟩
+      exact ⟨_,range j,rfl⟩)
+
+/-- A checked scalar body can return any scalar, including exact floating
+payloads. Both the source activation and the entire invocation must fit. -/
+def scalarCall {J : Type w} {inputs : J → ParamValues ks} {result : J → d.Value}
+    (b : ScalarBodyFor ks d inputs result) (ready : b.Prepared limits.forReturn)
+    (callee : CVarRef (ScopedDraft scope) (CFunctionType (parameters ks) false d.type))
+    {source : CExpr (ScopedDraft scope) d.type} (resources : CExpr.ResourceProof ctx source)
+    (as : Arguments ctx extras size (parameters ks))
+    (allowed : I → J → Prop) {mapping : Nat → Option ident} (id dst : ident)
+    (linked : MapsSlot mapping callee.toNat id)
+    [Supports (frameHistory (parameterBytes ks)) extras ctx.store]
+    (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (original : as.source (d := d) (scalarDefinition b ready) callee rfl = source := by rfl)
+    (agree : as.types = ks.map intType := by rfl) :=
+  frameCall size extras b ready (fun j => d.stored (result j))
+    (fun _ => d.stored_range _) (fun j _ h => scalar_stored (x := result j) h)
+    callee resources as allowed id dst linked tick original agree
+
+/-- Fixed-width integers already carry their range proof. Their native
+value needs no additional conversion in the caller's result contract. -/
 def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
     (b : BodyFor ks r inputs out)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (inputs i) 0) out)
+    (ready : b.scalar.Prepared limits.forReturn)
     (callee : CVarRef (ScopedDraft scope)
       (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type))
     {source : CExpr (ScopedDraft scope) (IntegerDecl.fixed r).type}
@@ -163,21 +237,8 @@ def callFor {J : Type w} {inputs : J → ParamValues ks} {out : J → Int}
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (original : as.source (d := .integer (.fixed r)) (definition b ready) callee rfl = source := by rfl)
     (agree : as.types = ks.map intType := by rfl) :=
-  certifyCallIn (d := .integer (.fixed r)) ctx extras size mapping (definition b ready)
-    id dst callee rfl as (by rw [original]; exact resources) (.Internal (functionFor b)) linked
-    (by rw [agree]; exact signature b) (costsFor (parameterBytes ks)) ctx.store
-    (fun i _ _ args _ => ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0))
-    (fun i args m tr v after =>
-      tr = E0 ∧ Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after ∧
-      ∃ j, allowed i j ∧ args = actuals (bindingsFor (inputs j) 0) ∧ v = intValue r (out j))
-    tick
-    (by
-      rintro i xi g _ m ⟨j,ok,rfl⟩
-      exact returnsFor (ctx := ctx) (fun _ => size i) extras b j xi g m _
-        (fun _ same => ⟨rfl,same,j,ok,rfl,rfl⟩))
-    (by
-      rintro _ _ _ _ _ _ ⟨_,_,j,_,_,rfl⟩
-      exact ⟨_,(b.evaluates j).range,rfl⟩)
+  frameCall size extras b.scalar ready out (fun j => (b.evaluates j).range)
+    (fun _ _ h => h.2.1) callee resources as allowed id dst linked tick original agree
 
 def symbols (key : Nat) (id : ident) (other : Nat) :=
   if other = key then some id else none
@@ -185,35 +246,52 @@ def symbols (key : Nat) (id : ident) (other : Nat) :=
 theorem named (key : Nat) (id : ident) : MapsSlot (symbols key id) key id := by
   simp [MapsSlot,symbols]
 
+section
+variable [SupportsPure extras ctx.store]
+
+def unaryArgs (arg : Control.Prepared ctx tree bindings x) (k : IntKind) : Arguments ctx extras size (params k) :=
+  .cons (Argument.integer (ctx := ctx) (extra := ctx.store) (extras := extras)
+    (size := size) k (tempId scope.length) (arg.assign size extras) (by
+      rintro i _ _ _ _ _ ⟨_,_,_,rfl⟩
+      obtain ⟨_,run⟩ := arg.defined i
+      exact ⟨_,run.range,PTree.gss _ _ _⟩)) .nil
+
+theorem unary_terms (arg : Control.Prepared ctx tree bindings x) (k : IntKind) :
+    (unaryArgs size extras arg k).terms = terms k a := by
+  funext i
+  match i with
+  | ⟨0,_⟩ => rfl
+
+theorem unary_eval (arg : Control.Prepared ctx tree bindings x) (k : IntKind) {i le m tr last after vs}
+    (run : (unaryArgs size extras arg k).Eval i le m tr last after vs) :
+    tr = E0 ∧ after = m ∧ vs = [intValue k (convertInt k (x i))] ∧
+    IntegerMatches ((bindings i).inScope scope) last ∧
+    ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le := by
+  obtain ⟨_,⟨⟨rfl,rfl,kept,rfl⟩,z,held,rfl⟩,rfl⟩ := Argument.eval_one _ run
+  obtain ⟨_,evidence⟩ := arg.defined i
+  have eq := held.unique (y := x i) ⟨evidence.range,PTree.gss _ _ _⟩
+  subst z
+  exact ⟨rfl,rfl,rfl,kept,fun _ ne => PTree.gso _ _ ne⟩
+
+end
+
 namespace Prepared
 variable (h : Prepared ctx tree bindings x callee body) [SupportsPure extras ctx.store]
 
 def args (h : Prepared ctx tree bindings x callee body) : Arguments ctx extras size (params k) :=
-  .cons (Argument.integer (ctx := ctx) (extra := ctx.store) (extras := extras)
-    (size := size) k (tempId scope.length) (h.arg.assign size extras) (by
-      rintro i _ _ _ _ _ ⟨_,_,_,rfl⟩
-      obtain ⟨_,run⟩ := h.arg.defined i
-      exact ⟨_,run.range,PTree.gss _ _ _⟩)) .nil
+  unaryArgs size extras h.arg k
 
 theorem original :
     (h.args size extras).source (d := .integer (.fixed r)) h.implementation callee rfl =
-      invoke callee a body := by
-  have eq : (h.args size extras).terms = terms k a := by
-    funext i
-    match i with
-    | ⟨0,_⟩ => rfl
-  exact congrArg (h.implementation.invoke callee rfl) eq
+      invoke callee a body :=
+  congrArg (h.implementation.invoke callee rfl) (unary_terms size extras h.arg k)
 
 theorem eval {i le m tr last after vs}
     (run : (h.args size extras).Eval i le m tr last after vs) :
     tr = E0 ∧ after = m ∧ vs = [intValue k (convertInt k (x i))] ∧
     IntegerMatches ((bindings i).inScope scope) last ∧
-    ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le := by
-  obtain ⟨_,_,_,_,_,_,⟨⟨rfl,rfl,kept,rfl⟩,z,held,rfl⟩,⟨rfl,rfl,rfl,rfl⟩,_,rfl,rfl⟩ := run
-  obtain ⟨_,evidence⟩ := h.arg.defined i
-  have eq := held.unique (y := x i) ⟨evidence.range,PTree.gss _ _ _⟩
-  subst z
-  exact ⟨rfl,rfl,rfl,kept,fun _ ne => PTree.gso _ _ ne⟩
+    ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le :=
+  unary_eval size extras h.arg k run
 
 variable [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
@@ -261,7 +339,7 @@ def assignAt (h : Prepared ctx tree bindings x callee body) (id : ident) (offset
   refine ⟨h.resources.transfer rfl,c.code,c.bounds,
     ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2⟩,?_⟩
   rintro i xi g f cont e le m ⟨link,matched⟩
-  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,⟨matched,?_⟩,?_⟩)
+  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,Argument.ready_one _ matched,?_⟩)
   · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost⟩
     obtain ⟨first,rfl,_,kept,unchanged⟩ := h.eval size extras ev
     rw [first] at tr
@@ -275,10 +353,6 @@ def assignAt (h : Prepared ctx tree bindings x callee body) (id : ident) (offset
       exact (PTree.gso _ _ fresh).trans (kept j t z found)
     · exact fun other arg ret => (PTree.gso _ _ ret).trans (unchanged other arg)
     · exact (PTree.gss _ _ _).trans (congrArg some returned)
-  · intro _ _ _ _ _
-    refine ⟨trivial,?_⟩
-    rintro _ _ _ _ ⟨_,rfl,_,_⟩
-    rfl
   · exact fun _ _ _ _ ev => ⟨_,rfl,(h.eval size extras ev).2.2.1⟩
 
 /-- The code uses the first fresh slot for the argument and overwrites it
@@ -312,22 +386,149 @@ theorem observed (id : ident) {i le m tr last after z}
 
 end Prepared
 
-/-- A one-definition image for expression coverage, retaining the caller's
-composite layouts. The execution theorem permits other linked images. -/
-def linked (body : BodyFor ks r vs y) (id : ident) (layouts : program) : program :=
-  { layouts with prog_defs := [(id,.Gfun (.Internal (functionFor body)))], prog_public := [id], prog_main := id }
+/-- Install one function while retaining the caller's composite layouts.
+This witnesses callee resolution, independently of an enclosing main. -/
+def functionImage (fn : function) (id : ident) (layouts : program) : program :=
+  { layouts with prog_defs := [(id,.Gfun (.Internal fn))], prog_public := [id], prog_main := id }
 
-theorem resolves (body : BodyFor ks r vs y) {id : ident} (layouts : program) {e : env}
-    (visible : PTree.get id e = none) :
-    Resolves (globalenv (linked body id layouts)) e id (.Internal (functionFor body)) (ks.map intType) (intType r) :=
-  ⟨signature body,visible,tempId 0,PTree.gss id (tempId 0) (PTree.empty ident),rfl⟩
+private theorem function_resolves {fn : function} {args : List Ctypes.type} {ret : Ctypes.type}
+    (sig : type_of_fundef (.Internal fn) = .Tfunction args ret cc_default)
+    {id : ident} (layouts : program) {e : env} (visible : PTree.get id e = none) :
+    Resolves (globalenv (functionImage fn id layouts)) e id (.Internal fn) args ret :=
+  ⟨sig,visible,tempId 0,PTree.gss id (tempId 0) (PTree.empty ident),rfl⟩
 
-theorem initialized (body : BodyFor ks r vs y) (id : ident) (layouts : program) :
-    ∃ m, Genv.init_mem (Static.image (linked body id layouts)) = some m := by
+private theorem function_initialized (fn : function) (id : ident) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (functionImage fn id layouts)) = some m := by
   apply Static.init_exists
   intro key v here
   cases here with
   | tail _ later => cases later
+
+def linked (body : BodyFor ks r vs y) (id : ident) (layouts : program) : program :=
+  functionImage (functionFor body) id layouts
+
+theorem resolves (body : BodyFor ks r vs y) {id : ident} (layouts : program) {e : env}
+    (visible : PTree.get id e = none) :
+    Resolves (globalenv (linked body id layouts)) e id (.Internal (functionFor body)) (ks.map intType) (intType r) :=
+  function_resolves (signature body) layouts visible
+
+theorem initialized (body : BodyFor ks r vs y) (id : ident) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (linked body id layouts)) = some m :=
+  function_initialized _ _ _
+
+/-- Delivery fixes the exact return expression, activation costs, signature
+and initialization. Execution applies in every environment and memory,
+including the memory left by the last argument of a call. -/
+structure ScalarImplementation (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
+    (fn : function) : Prop where
+  executable : (scalarDefinition b ready).Executable
+  domain : Nonempty I
+  resources : CExpr.ResourceProof limits b.term.expr
+  accepted : limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
+    ⟨(scalarDefinition b ready).declaredMem⟩
+  usage : ∀ n t m, let f := scalarDefinition b ready
+    f.usage n t m ↔ t = f.declaredTime n ∧ m = f.declaredMem n
+  code : fn.fn_body = .Sreturn (some (lowerScalarExprWith slot b.term))
+  installed : ∀ id layouts, let image := functionImage fn id layouts
+    (∃ m, Genv.init_mem (Static.image image) = some m) ∧
+    Resolves (globalenv image) empty_env id (.Internal fn) (ks.map intType) (scalarExprType d)
+  returns : ∀ i xi g m n, Returns standard (costsFor (parameterBytes ks)) n xi g
+    (.Internal fn) (actuals (bindingsFor (vs i) 0)) m
+    (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+      v = scalarDatum d.kind (d.stored (out i)) ∧
+      Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after)
+
+def deliverScalar (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    {fn : function // ScalarImplementation b ready fn} := by
+  obtain ⟨exec,dom,proof,cost⟩ := scalar_admitted b ready
+  refine ⟨scalarFunction b,exec,dom,proof,cost,?_,rfl,?_,?_⟩
+  · intro n t m f
+    unfold f
+    have h := scalar_costs b ready n
+    rw [h.1,h.2.1]
+    exact h.2.2 t m
+  · exact fun id layouts => ⟨function_initialized _ _ _,function_resolves (scalarSignature b)
+      layouts (PTree.gempty _ _)⟩
+  · intro i xi g m n
+    exact scalarReturns (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi g m _
+      (fun _ _ rep kept => ⟨rfl,rep,scalar_stored (x := out i) rep,kept⟩)
+
+/-- Exact admission for a complete generated function, for any source
+requirement. An inhabited domain and both cost checks suffice. -/
+theorem scalar_delivery_iff (b : ScalarBodyFor ks d vs out) (ctx : ScopedDraft (parameterTypes ks)) :
+    (∃ (ready : b.Prepared ctx.forReturn) (fn : function), ScalarImplementation b ready fn) ↔
+      Nonempty I ∧ CExpr.ResourceProof ctx b.term.expr ∧
+        ctx.requiresCost ⟨CFunc.returnWork b.term.expr⟩ ⟨CFunc.returnCells b.term.expr⟩ := by
+  constructor
+  · rintro ⟨_,_,cert⟩
+    exact ⟨cert.domain,cert.resources,cert.accepted⟩
+  · rintro ⟨dom,ok⟩
+    have ready : b.Prepared ctx.forReturn := ⟨(CExpr.ResourceProof.return_iff _ _).mpr ok,dom⟩
+    exact ⟨ready,_,(deliverScalar b ready).property⟩
+
+section
+variable {budget : ScopedDraft (parameterTypes [k])}
+    (arg : Control.Prepared ctx tree bindings x)
+    (b : ScalarBodyFor [k] d (fun i => singleton k (x i)) out)
+    (ready : b.Prepared budget.forReturn)
+    (ref : CVarRef (ScopedDraft scope) (CFunctionType (params k) false d.type))
+    (admitCall : CExpr.ResourceProof ctx ((scalarDefinition b ready).invoke ref rfl (terms k a)))
+    [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
+    (id : ident)
+
+/-- The argument's actual converted result indexes the scalar body. The
+caller needs no proof about argument registers or frame initialization. -/
+def assignScalar (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
+    by exact standard_tick) :=
+  letI : Supports (frameHistory (parameterBytes [k])) extras ctx.store :=
+    inferInstanceAs (Supports (frameHistory (bytes k)) extras ctx.store)
+  scalarCall (ctx := ctx) size extras b ready ref admitCall (unaryArgs size extras arg k)
+    Eq id (tempId scope.length) (named ref.toNat id) (fun _ => tick _)
+    (congrArg ((scalarDefinition b ready).invoke ref rfl) (unary_terms size extras arg k))
+
+theorem scalar_entry (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    {i xi ge e le m}
+    (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
+    (matched : IntegerMatches ((bindings i).inScope scope) le) :
+    (assignScalar size extras arg b ready ref admitCall id tick).entry i xi ge e le m :=
+  ⟨link,Argument.ready_one _ matched,
+    fun _ _ _ _ ev => ⟨_,rfl,(unary_eval size extras arg k ev).2.2.1⟩⟩
+
+theorem scalar_covered (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n :=
+    by exact standard_tick) :
+    (assignScalar size extras arg b ready ref admitCall id tick).Covered := by
+  let layouts : program := ⟨[],[],id,[],PTree.empty _,rfl⟩
+  obtain ⟨⟨m,_⟩,resolved⟩ := (deliverScalar b ready).property.installed id layouts
+  exact ⟨arg.domain,fun i => ⟨Main.noProviders,_,empty_env,_,m,
+    scalar_entry size extras arg b ready ref admitCall id tick resolved ((bindings i).initialized scope)⟩⟩
+
+/-- Execution of exactly the delivered caller code, for every matching
+state. Only the first fresh temporary can change. -/
+theorem scalar_implements (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (i : I) {ge e le} (xi : ExternalCalls) (f : function) (c : cont) (m : mem)
+    (link : Resolves ge e id (.Internal (deliverScalar b ready).val) [intType k] (scalarExprType d))
+    (matched : IntegerMatches ((bindings i).inScope scope) le) :
+    let call := assignScalar size extras arg b ready ref admitCall id tick
+    let start := state.State f call.code c e le m
+    Total xi ge start fun xs last =>
+      (∃ final after, last = .State f .Sskip c e final after ∧
+        PTree.get (tempId scope.length) final = some (scalarDatum d.kind (d.stored (out i))) ∧
+        (∀ other, other ≠ tempId scope.length → PTree.get other final = PTree.get other le) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) ∧
+      events xs = E0 ∧
+      Budget start xs last (call.steps.val (size i)) (call.space.peak.val (size i))
+        (call.space.retained.val (size i)) ∧
+      extras.Holds ((unaryArgs size extras arg k).context ctx.store).store (size i) start xs last := by
+  intro call start
+  apply Total.weaken (call.guarantees i xi ge f c e le m
+    (scalar_entry size extras arg b ready ref admitCall id tick link matched))
+  rintro xs last ⟨⟨_,_,done,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost,extra⟩
+  obtain ⟨first,rfl,_,_,unchanged⟩ := unary_eval size extras arg k ev
+  rw [first] at tr
+  exact ⟨⟨_,_,done,(PTree.gss _ _ _).trans (congrArg some returned),
+    fun j ne => (PTree.gso _ _ ne).trans (unchanged j ne),same⟩,tr,cost,extra⟩
+
+end
 
 /-- Use the actual initial image when constructing caller storage.
 All later allocations are distinct from the function block. -/
@@ -339,10 +540,12 @@ def initial (body : BodyFor ks r vs y) (id : ident) (layouts : program) :=
 execution on all its declared inputs. The image here witnesses expression
 entry. The return rule also works in a larger caller's actual memory. -/
 theorem definition_correct (b : BodyFor ks r vs y)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (vs i) 0) y)
+    (ready : b.scalar.Prepared limits.forReturn)
     (id : ident) (layouts : program) :
     let image := linked b id layouts
+    functionFor b = (deliverScalar b.scalar ready).val ∧
     (definition b ready).Executable ∧ Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
+    limits.requiresCost ⟨(definition b ready).declaredTime⟩ ⟨(definition b ready).declaredMem⟩ ∧
     (∀ n t m, (definition b ready).usage n t m ↔
       t = (definition b ready).declaredTime n ∧ m = (definition b ready).declaredMem n) ∧
     (∃ m, Genv.init_mem (Static.image image) = some m) ∧
@@ -352,14 +555,13 @@ theorem definition_correct (b : BodyFor ks r vs y)
       (fun tr v after => tr = E0 ∧ v = intValue r (y i) ∧ InRange r (y i) ∧
         Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
   intro image
-  refine ⟨defined b ready,ready.domain,ready.resources,?_,initialized b id layouts,
-    resolves b layouts (PTree.gempty _ _),?_⟩
-  · intro n t m
-    rw [(costs b ready n).1,(costs b ready n).2]
-    exact usage_exact b ready n t m
-  · intro i xi m n
-    exact returnsFor (ctx := ScopedDraft.empty []) (fun _ => n) .nil b i xi _ m _
-      (fun _ kept => ⟨rfl,rfl,(b.evaluates i).range,kept⟩)
+  have cert := (deliverScalar b.scalar ready).property
+  obtain ⟨init,resolved⟩ := cert.installed id layouts
+  refine ⟨rfl,cert.executable,cert.domain,cert.resources,cert.accepted,cert.usage,init,resolved,?_⟩
+  intro i xi m n k cont
+  apply Total.weaken (cert.returns i xi (globalenv image) m n k cont)
+  rintro xs last ⟨⟨v,after,done,quiet,rep,_,same⟩,bound⟩
+  exact ⟨⟨v,after,done,quiet,rep.2.1,rep.1,same⟩,bound⟩
 
 theorem Prepared.covered (h : Prepared ctx tree bindings x callee body) (id : ident)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]

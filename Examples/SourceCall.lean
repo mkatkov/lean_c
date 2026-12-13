@@ -107,16 +107,24 @@ def body : BodyFor Kinds .s32 id sum := by
   rw [← promoted v]
   exact addition.evaluates v
 
-theorem ready : Control.Prepared (CExpr.constantLimits (parameterTypes Kinds))
-    (.integer body.term) (fun v => lookup v 0) sum := by
+theorem ready : body.scalar.Prepared (CExpr.constantLimits (parameterTypes Kinds)).forReturn := by
   letI : Nonempty Inputs := ⟨values (x := 0) (y := 0) (by decide) (by decide)⟩
-  exact Control.prepareConstant _ fun i => ⟨0,.checked body i⟩
+  exact prepareScalarConstant body.scalar
 
 def callee := definition body ready
 
 theorem contract (n : Nat) : callee.Executable ∧ callee.bodyTime n = 5 ∧
     callee.declaredTime n = 6 ∧ callee.declaredMem n = 2 :=
   ⟨.defined,rfl,(costs body ready n).1,(costs body ready n).2⟩
+
+/-- The sum fits five units of work as an expression. Its return
+requires one more unit and both parameter cells in the same context. -/
+theorem activation_fits (work cells : Nat) :
+    body.scalar.Prepared ((ScopedDraft.empty (parameterTypes Kinds)).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).forReturn ↔
+      6 ≤ work ∧ 2 ≤ cells :=
+  (scalar_fits_iff body.scalar work cells).trans
+    ⟨fun h => h.2,fun h => ⟨ready.domain,h⟩⟩
 
 end Examples.IntegerSum
 

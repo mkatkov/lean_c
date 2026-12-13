@@ -139,7 +139,7 @@ theorem runAt {ge : genv} {e : env}
     apply Executes.seq (tick n) (Heap.allocate_statement (ctx := ctx) (extras := rules)
       (Heap.Realizes.empty ids m) (show Heap.Agrees h contents ids m from Heap.Agrees.empty) outcome.2 grant malloc
       checked.type_correct range (exactCount
-        (IntegerBindings.restrict (matched n (startTemps n) (PTree.gss _ _ _)) slots) ge e m))
+        (IntegerBindings.restrict (matched n (startTemps n) (PTree.gss _ _ _)) slots)))
     rintro _ le₁ acquired ⟨rfl,rfl,world,agree,_,other,_⟩
     have init : IntegerMatches (bindings n)
         (PTree.set (tempId 1) (.Vptr (mapped ref.id) Ptrofs.zero) (startTemps n)) :=

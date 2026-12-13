@@ -154,10 +154,10 @@ variable {Γ : Type u} [CContext Γ] {Input : Type v}
 covers a raw attempted cast before the checked constructor can be called. -/
 theorem FloatCode.cast_evaluation (k : IntKind) (compiled : FloatCode a)
     (i : Input) {le} (init : IntegerMatches (bindings i) le) ge e m result :
-    eval_expr ge e le m (.Ecast compiled.code (intType k)) result ↔
+    eval_expr ge e le m (intCastCode k compiled.code) result ↔
       ∃ z, floatToInt fmt k (value i) = some z ∧ result = intValue k z := by
   obtain ⟨payload, source, operand⟩ := compiled.evaluate i
-  have exactArg := operand init ge e m
+  have exactArg := operand (ge := ge) (e := e) (m := m) init
   constructor
   · intro ev
     cases ev with
@@ -171,24 +171,26 @@ theorem FloatCode.cast_evaluation (k : IntKind) (compiled : FloatCode a)
     rw [compiled.type_correct, float_to_int k source, eq]
     rfl
 
+theorem ScalarRunIn.toInteger {P x v z} (k : IntKind) (ty : typeof x = floatType fmt)
+    (arg : ScalarRunIn P x (.floating fmt) (.floatResult v))
+    (defined : floatToInt fmt k v = some z) :
+    ScalarRunIn P (intCastCode k x) (.integer (.fixed k)) (.integerResult z) := by
+  obtain ⟨_, rep, run⟩ := arg
+  constructor
+  · obtain ⟨_,_,_,eq⟩ := floatToInt_some.mp defined
+    rw [← eq]
+    exact convert_range _ _
+  intro ge e le m init
+  apply cast_exact _ (run init)
+  rw [ty,float_to_int k rep,defined]
+  rfl
+
 /-- Compile the original scalar conversion and its existing domain proof. -/
 def FloatCode.toInteger (k : IntKind) (compiled : FloatCode a)
     (defined : ∀ i, (floatToInt fmt k (value i)).isSome) :
-    ScalarIntegerCode (a.toInteger k defined) := by
-  refine ⟨.Ecast compiled.code (intType k), rfl, ?_⟩
-  intro i
-  have eq := (Option.some_get (defined i)).symm
-  obtain ⟨z, _, _, result⟩ := floatToInt_some.mp eq
-  constructor
-  · rw [← result]
-    exact convert_range _ _
-  · intro le init ge e m v
-    rw [compiled.cast_evaluation k i init ge e m v]
-    constructor
-    · rintro ⟨x,found,rfl⟩
-      rw [Option.get_of_eq_some (defined i) found]
-      rfl
-    · exact fun h => ⟨_,eq,h⟩
+    ScalarIntegerCode (a.toInteger k defined) :=
+  ⟨intCastCode k compiled.code,rfl,fun i =>
+    ScalarRunIn.toInteger k compiled.type_correct (compiled.evaluate i) (Option.some_get (defined i)).symm⟩
 
 /-- The stronger source premises determine the value of the ordinary cast.
 Reuse its code and evaluation proof for the exact result. -/

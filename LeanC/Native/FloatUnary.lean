@@ -160,33 +160,57 @@ theorem FloatRep.unique {v : FloatObservation} {x y : BitVec fmt.width}
 variable {Γ : Type u} [CContext Γ] {Input : Type v}
   {bindings : Input → IntegerBindings} {value : Input → FloatObservation}
 
+open LeanC.Clight.IntegerModel LeanC.Clight.ScalarModel
+open CompCert4Lean.Common.Memory (mem)
+
+/-- A scalar operation works in every state satisfying its operands'
+entry condition. One bit pattern must work across all such states. -/
+def ScalarRunIn (entry : genv → env → temp_env → mem → Prop) (code : expr) :
+    ScalarDecl → ScalarObservation → Prop
+  | .integer k, .integerResult z => InRange k.kind z ∧
+      ∀ {ge e le m}, entry ge e le m → ExactValue ge e le m code (intValue k.kind z)
+  | .floating f, .floatResult x => ∃ bits, FloatRep f x bits ∧
+      ∀ {ge e le m}, entry ge e le m → ExactValue ge e le m code (floatValue f bits)
+  | _, _ => False
+
+abbrev ScalarRun (lookup : IntegerBindings) :=
+  ScalarRunIn (fun _ _ le _ => IntegerMatches lookup le)
+
+/-- These nodes also accept operands compiled separately. Their laws
+below require the operand type and value under the same entry condition. -/
+def floatNegCode (fmt : BinaryFloatFormat) (x : expr) := expr.Eunop .Oneg x (floatType fmt)
+def floatNotCode (x : expr) := expr.Eunop .Onotbool x (intType .s32)
+def floatCastCode (fmt : BinaryFloatFormat) (x : expr) := expr.Ecast x (floatType fmt)
+def intCastCode (k : IntKind) (x : expr) := expr.Ecast x (intType k)
+
+theorem ScalarRunIn.neg {P x v} (ty : typeof x = floatType fmt)
+    (arg : ScalarRunIn P x (.floating fmt) (.floatResult v)) :
+    ScalarRunIn P (floatNegCode fmt x) (.floating fmt) (.floatResult (negFloat fmt v)) := by
+  obtain ⟨bits, rep, run⟩ := arg
+  refine ⟨_, rep.neg, ?_⟩
+  intro ge e le m init
+  apply unary_exact _ (run init)
+  rw [ty]
+  cases fmt <;> rfl
+
 /-- A certificate for the existing checked scalar term. The same Clight
 expression works on every input, including for computed operands. -/
 structure FloatCode (a : CheckedScalarExpr Γ bindings (.floating fmt) value) where
   code : expr
   type_correct : typeof code = floatType fmt
-  evaluate : ∀ i, ∃ bits, FloatRep fmt (value i) bits ∧
-    ∀ {le}, IntegerMatches (bindings i) le → ∀ ge e m,
-      ExactValue ge e le m code (floatValue fmt bits)
+  evaluate : ∀ i, ScalarRun (bindings i) code (.floating fmt) (.floatResult (value i))
 
 def FloatCode.literal (Γ : Type u) [CContext Γ] (bindings : Input → IntegerBindings)
     (a : FloatLiteral fmt) :
     FloatCode (a.checked (Γ := Γ) (env := bindings)).scalar := by
   refine ⟨floatConstant fmt a.bits, ?_, fun _ => ⟨a.bits, rfl, ?_⟩⟩
   · cases fmt <;> rfl
-  · intro le _ ge e m
+  · intro ge e le m _
     exact float_constant_exact fmt a.bits ge e le m
 
 def FloatCode.neg {a : CheckedScalarExpr Γ bindings (.floating fmt) value}
-    (compiled : FloatCode a) : FloatCode a.floatNeg := by
-  refine ⟨.Eunop .Oneg compiled.code (floatType fmt), rfl, ?_⟩
-  intro i
-  obtain ⟨bits, source, operand⟩ := compiled.evaluate i
-  refine ⟨flipSign fmt bits, source.neg, ?_⟩
-  intro le init ge e m
-  apply unary_exact _ (operand init ge e m)
-  rw [compiled.type_correct]
-  cases fmt <;> rfl
+    (compiled : FloatCode a) : FloatCode a.floatNeg :=
+  ⟨floatNegCode fmt compiled.code,rfl,fun i => ScalarRunIn.neg compiled.type_correct (compiled.evaluate i)⟩
 
 /-- The exact evaluation theorem also identifies the source expression
 whose checked derivation supplies the value on this input. -/
@@ -198,7 +222,7 @@ theorem FloatCode.correct {a : CheckedScalarExpr Γ bindings (.floating fmt) val
       ∃ bits, FloatRep fmt (value i) bits ∧ observeFloat fmt v = some bits := by
   obtain ⟨bits, source, operand⟩ := compiled.evaluate i
   refine ⟨a.evaluates i, compiled.type_correct, fun v => ?_⟩
-  rw [operand init ge e m v]
+  rw [operand init v]
   constructor
   · intro eq
     exact ⟨bits, source, observe_float.mpr eq⟩
@@ -240,9 +264,7 @@ structure ScalarIntegerCode {d : IntegerDecl} {f : Input → Int}
     (a : CheckedScalarExpr Γ bindings (.integer d) f) where
   code : expr
   type_correct : typeof code = intType d.kind
-  evaluate : ∀ i, InRange d.kind (f i) ∧
-    ∀ {le}, IntegerMatches (bindings i) le → ∀ ge e m,
-      ExactValue ge e le m code (intValue d.kind (f i))
+  evaluate : ∀ i, ScalarRun (bindings i) code (.integer d) (.integerResult (f i))
 
 theorem ScalarIntegerCode.correct {d : IntegerDecl} {f : Input → Int}
     {a : CheckedScalarExpr Γ bindings (.integer d) f}
@@ -252,29 +274,32 @@ theorem ScalarIntegerCode.correct {d : IntegerDecl} {f : Input → Int}
     observeInt d.kind (intValue d.kind (f i)) = some (f i) ∧
     ExactValue ge e le m compiled.code (intValue d.kind (f i)) :=
   ⟨a.evaluates i, compiled.type_correct, (compiled.evaluate i).1,
-    observe_int (compiled.evaluate i).1, (compiled.evaluate i).2 init ge e m⟩
+    observe_int (compiled.evaluate i).1, (compiled.evaluate i).2 init⟩
 
 def ScalarIntegerCode.ofInteger {d : IntegerDecl} {f : Input → Int}
     (a : CheckedInteger Γ bindings d f) : ScalarIntegerCode a.scalar := by
   have compiled := integer_lowering a
   refine ⟨lowerInteger a.term.tree, compiled.type_correct, fun i => ?_⟩
   obtain ⟨range, _, evaluated⟩ := compiled.evaluate i
-  exact ⟨range, evaluated⟩
+  exact ⟨range,fun init => evaluated init _ _ _⟩
 
-def FloatCode.logicalNot {a : CheckedScalarExpr Γ bindings (.floating fmt) value}
-    (compiled : FloatCode a) : ScalarIntegerCode a.floatNot := by
-  refine ⟨.Eunop .Onotbool compiled.code (intType .s32), rfl, ?_⟩
-  intro i
-  obtain ⟨bits, source, operand⟩ := compiled.evaluate i
+theorem ScalarRunIn.logicalNot {P x v} (ty : typeof x = floatType fmt)
+    (arg : ScalarRunIn P x (.floating fmt) (.floatResult v)) :
+    ScalarRunIn P (floatNotCode x) (.integer (.fixed .s32)) (.integerResult (notFloat fmt v)) := by
+  obtain ⟨_, rep, run⟩ := arg
   constructor
   · change InRange .s32 (truthInt _)
     unfold truthInt
     split <;> decide
-  intro le init ge e m
-  apply unary_exact _ (operand init ge e m)
-  rw [compiled.type_correct]
-  change Cop.sem_notbool _ _ _ = some (intValue .s32 (notFloat fmt (value i)))
-  rw [Cop.sem_notbool, float_truth source, notFloat]
-  cases classIsZero (observationClass fmt (value i)) <;> rfl
+  intro ge e le m init
+  apply unary_exact _ (run init)
+  rw [ty]
+  change Cop.sem_notbool _ _ _ = some (intValue .s32 (notFloat fmt v))
+  rw [Cop.sem_notbool, float_truth rep, notFloat]
+  cases classIsZero (observationClass fmt v) <;> rfl
+
+def FloatCode.logicalNot {a : CheckedScalarExpr Γ bindings (.floating fmt) value}
+    (compiled : FloatCode a) : ScalarIntegerCode a.floatNot :=
+  ⟨floatNotCode compiled.code,rfl,fun i => ScalarRunIn.logicalNot compiled.type_correct (compiled.evaluate i)⟩
 
 end LeanC.Native

@@ -102,7 +102,7 @@ private theorem emittedAt {x n} (h : EvalIn b p x n) (matchEnv : IntegerMatches 
     rw [ofCType_size] at post
     obtain ⟨range,eval⟩ := scalar_expr_exact run
     rw [Nat.zero_add]
-    exact post _ (lowerScalarExpr_type _) range (eval matchEnv ge e mem₀)
+    exact post _ (lowerScalarExpr_type _) range (eval matchEnv)
   | cast dst _ ih =>
     rw [emit]
     rw [ofCType_size] at post

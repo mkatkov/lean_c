@@ -57,36 +57,98 @@ def argument (vs : I → ParamValues ks) (j : Fin ks.length) :
       exact h)
     (fun i => (vs i j).property)
 
-def definition (b : BodyFor ks r vs y)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (vs i) 0) y) :=
-  mkFuncWithBody (CFunctionType.mk : CFunctionType (parameters ks) false (IntegerDecl.fixed r).type)
-    (.integer ready)
+/-- The existing scalar judgment, with the same parameter declarations
+and bindings as the integer fragment. The result may have any scalar type. -/
+abbrev ScalarBodyFor (ks : List IntKind) (d : ScalarDecl) (vs : I → ParamValues ks) (out : I → d.Value) :=
+  CheckedScalarExpr (ScopedDraft (parameterTypes ks)) (fun i => lookup (vs i) 0) d out .x86_64
 
-theorem defined (b : BodyFor ks r vs y)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (vs i) 0) y) :
-    (definition b ready).Executable := .defined
+variable {d : ScalarDecl} {out : I → d.Value}
 
-theorem costs (b : BodyFor ks r vs y)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (vs i) 0) y) (n : Nat) :
-    (definition b ready).declaredTime n = exprTimeFn b.term.expr 0 + 1 ∧
-    (definition b ready).declaredMem n = ks.length := by
-  change exprTimeFn b.term.expr n + 1 = _ ∧ exprMemFn b.term.expr n + (parameterTypes ks).length = _
-  rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1,Nat.zero_add,List.length_map]
-  exact ⟨rfl,rfl⟩
+def scalarDefinition (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :=
+  mkFuncWithBody (CFunctionType.mk : CFunctionType (parameters ks) false d.type) (.scalar ready)
 
-/-- This also characterizes the actual source usage relation. Body work
-is exact, return adds one unit and each parameter occupies a live cell. -/
-theorem usage_exact (b : BodyFor ks r vs y)
-    (ready : Control.Prepared limits (.integer b.term) (fun i => lookup (vs i) 0) y) (n t m : Nat) :
-    (definition b ready).usage n t m ↔
-      t = exprTimeFn b.term.expr 0 + 1 ∧ m = ks.length := by
-  change (∃ a c, b.term.expr.usage n a c ∧ t = a + 1 ∧ m = c + (parameterTypes ks).length) ↔ _
+theorem scalar_admitted (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
+    (scalarDefinition b ready).Executable ∧ Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧
+    limits.requiresCost ⟨(scalarDefinition b ready).declaredTime⟩
+      ⟨(scalarDefinition b ready).declaredMem⟩ :=
+  ⟨.defined,ready.domain,(CExpr.ResourceProof.return_iff _ _).mp ready.resources⟩
+
+/-- A single return of a fixed scalar tree has constant work and storage
+for any fixed parameter list. Neither witness needs a target program. -/
+theorem prepareScalarConstant [Nonempty I] (b : ScalarBodyFor ks d vs out) :
+    b.Prepared (((ScopedDraft.empty (parameterTypes ks)).requiring (.time TimeComplexity_O1)).requiring
+      (.memory MemoryComplexity_O1)).forReturn := by
+  refine ⟨(CExpr.ResourceProof.return_iff _ _).mpr ⟨b.prepareConstant.resources,⟨trivial,?_⟩,?_⟩,
+    inferInstance⟩
+  · apply constant_work
+    exact fun n => Nat.succ_le_succ (Nat.le_of_eq (b.term.scalarCost n).1)
+  · apply constant_cells
+    exact fun n => Nat.add_le_add_right
+      (Nat.le_of_eq ((b.term.scalarCost n).2.1.trans (b.term.scalarCost 0).2.1.symm)) _
+
+/-- Exact thresholds for constructing the return, including the work of
+returning and the live slots, even if the expression alone is cheaper. -/
+theorem scalar_fits_iff (b : ScalarBodyFor ks d vs out) (work cells : Nat) :
+    b.Prepared ((ScopedDraft.empty (parameterTypes ks)).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).forReturn ↔
+      Nonempty I ∧ exprTimeFn b.term.expr 0 + 1 ≤ work ∧ ks.length ≤ cells := by
+  constructor
+  · intro ready
+    obtain ⟨_,_,_,_,full⟩ := scalar_admitted b ready
+    have ⟨time,space⟩ := full 0
+    change exprMemFn b.term.expr 0 + (parameterTypes ks).length ≤ cells at space
+    rw [(b.term.scalarCost 0).2.1,Nat.zero_add,List.length_map] at space
+    exact ⟨ready.domain,time,space⟩
+  · rintro ⟨domain,time,space⟩
+    refine ⟨.derive ((ScopedDraft.admits_iff _ _).mpr ⟨⟨trivial,?_⟩,trivial,?_⟩),domain⟩
+    · intro n
+      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1]
+      exact ⟨Nat.le_of_succ_le time,Nat.zero_le _⟩
+    · intro n
+      change exprTimeFn b.term.expr n + 1 ≤ work ∧ exprMemFn b.term.expr n + (parameterTypes ks).length ≤ cells
+      rw [(b.term.scalarCost n).1,(b.term.scalarCost n).2.1,Nat.zero_add,List.length_map]
+      exact ⟨time,space⟩
+
+theorem scalar_costs (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) (n : Nat) :
+    let f := scalarDefinition b ready
+    f.declaredTime n = exprTimeFn b.term.expr 0 + 1 ∧ f.declaredMem n = ks.length ∧
+      ∀ t m, f.usage n t m ↔ t = exprTimeFn b.term.expr 0 + 1 ∧ m = ks.length := by
+  intro f
+  refine ⟨congrArg Nat.succ (b.term.scalarCost n).1,?_,?_⟩
+  · change exprMemFn b.term.expr n + (parameterTypes ks).length = _
+    rw [(b.term.scalarCost n).2.1,Nat.zero_add,List.length_map]
+  intro t m
+  change (∃ x y, b.term.expr.usage n x y ∧ t = x + 1 ∧ m = y + (parameterTypes ks).length) ↔ _
   simp only [(b.term.scalarCost n).2.2,parameterTypes,List.length_map]
   constructor
   · rintro ⟨_,_,⟨rfl,rfl⟩,rfl,rfl⟩
     exact ⟨rfl,Nat.zero_add _⟩
   rintro ⟨rfl,rfl⟩
   exact ⟨_,_,⟨rfl,rfl⟩,rfl,(Nat.zero_add _).symm⟩
+
+def definition (b : BodyFor ks r vs y)
+    (ready : b.scalar.Prepared limits.forReturn) :=
+  scalarDefinition b.scalar ready
+
+theorem defined (b : BodyFor ks r vs y)
+    (ready : b.scalar.Prepared limits.forReturn) :
+    (definition b ready).Executable := .defined
+
+theorem costs (b : BodyFor ks r vs y)
+    (ready : b.scalar.Prepared limits.forReturn) (n : Nat) :
+    (definition b ready).declaredTime n = exprTimeFn b.term.expr 0 + 1 ∧
+    (definition b ready).declaredMem n = ks.length := by
+  have h := scalar_costs b.scalar ready n
+  exact ⟨h.1,h.2.1⟩
+
+/-- This also characterizes the actual source usage relation. Body work
+is exact, return adds one unit and each parameter occupies a live cell. -/
+theorem usage_exact (b : BodyFor ks r vs y)
+    (ready : b.scalar.Prepared limits.forReturn) (n t m : Nat) :
+    (definition b ready).usage n t m ↔
+      t = exprTimeFn b.term.expr 0 + 1 ∧ m = ks.length := by
+  exact (scalar_costs b.scalar ready n).2.2 t m
 
 def singleton (k : IntKind) (z : Int) : ParamValues [k]
   | ⟨0,_⟩ => ⟨convertInt k z,convert_range k z⟩
@@ -139,10 +201,9 @@ variable {ctx : ScopedDraft scope} {callee : IntegerCall.Callee scope k r} {body
 /-- The full call was admitted in the caller's actual context. Its pure
 callee also has a constant bound in the parameter scope. -/
 theorem bodyReady (h : Prepared ctx tree bindings x callee body) :
-    Control.Prepared (CExpr.constantLimits (parameterTypes [k])) (.integer body.term)
-      (fun i => lookup (singleton k (x i)) 0) y := by
+    body.scalar.Prepared (CExpr.constantLimits (parameterTypes [k])).forReturn := by
   letI := h.arg.domain
-  exact Control.prepareConstant _ fun i => ⟨0,.checked body i⟩
+  exact prepareScalarConstant body.scalar
 
 def implementation (h : Prepared ctx tree bindings x callee body) :=
   definition body h.bodyReady

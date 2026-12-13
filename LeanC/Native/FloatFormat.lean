@@ -168,17 +168,21 @@ theorem FloatRep.change {src : BinaryFloatFormat} {v : FloatObservation} {bits :
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {bindings : Input → IntegerBindings}
     {src dst : BinaryFloatFormat} {f g : Input → FloatObservation}
 
+theorem ScalarRunIn.castFloat {P x v} (dst : BinaryFloatFormat) (ty : typeof x = floatType src)
+    (arg : ScalarRunIn P x (.floating src) (.floatResult v)) :
+    ScalarRunIn P (floatCastCode dst x) (.floating dst) (.floatResult (changeFormat src dst v)) := by
+  obtain ⟨_, rep, run⟩ := arg
+  refine ⟨_, rep.change dst, ?_⟩
+  intro ge e le m init
+  apply cast_exact _ (run init)
+  rw [ty]
+  exact float_format_cast _ _ _ _
+
 def FloatCode.cast (dst : BinaryFloatFormat)
     {a : CheckedScalarExpr Γ bindings (.floating src) f} (compiled : FloatCode a) :
-    FloatCode (a.floatCast dst) := by
-  refine ⟨.Ecast compiled.code (floatType dst), rfl, ?_⟩
-  intro i
-  obtain ⟨bits, source, right⟩ := compiled.evaluate i
-  refine ⟨_, source.change dst, ?_⟩
-  intro le init ge e m
-  apply cast_exact _ (right init ge e m)
-  rw [compiled.type_correct]
-  exact float_format_cast _ _ _ _
+    FloatCode (a.floatCast dst) :=
+  ⟨floatCastCode dst compiled.code,rfl,
+    fun i => ScalarRunIn.castFloat dst compiled.type_correct (compiled.evaluate i)⟩
 
 /-- Each comparison uses the common precision of the existing source
 constructor. This includes widening either operand of a mixed pair. -/

@@ -1,5 +1,6 @@
 import Examples.NativeControl
 import LeanC.Native.FloatControl
+import LeanC.Native.IntegerCall
 
 namespace Examples.NativeScalar
 open Examples.NativeControl.Wide
@@ -15,7 +16,7 @@ theorem mixed_exact (n : Input) {le : temp_env} (init : IntegerMatches (bindings
   obtain ⟨bits, rep, run⟩ := checked.prepareConstant.correct.evaluate n
   have eq : expected n = bits := BitVec.eq_of_toNat_eq (Int.ofNat_inj.mp rep)
   rw [eq]
-  exact run init ge e m
+  exact run init
 
 open LeanC.Native.Resource
 open CompCert4Lean.Common.Events (E0)
@@ -57,5 +58,51 @@ theorem mixed_delivered :
 theorem guarded_stored :
     ((CFunc.Body.floating guardReady).deliver (fun _ => 64) .nil).val = guardedAssignment.code :=
   rfl
+
+open LeanC.Native.IntegerCall LeanC.Native.Parameters
+open CompCert4Lean.Common.Memory
+
+/-- The same checked expression now reads a real parameter in a frame. -/
+def mixedFunction := deliverScalar returning return_ready
+
+theorem mixed_return (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
+    (g : genv) (m : mem) (size : Nat) :
+    Returns standard (costsFor 8) size xi g (.Internal mixedFunction.val) [intValue .u64 n.val] m
+      (fun tr v after => tr = E0 ∧ v = floatValue .binary64 (expected n) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
+  intro k h
+  have run := mixedFunction.property.returns n xi g m size k h
+  have eqArg : actuals (bindingsFor (inputs n) 0) = [intValue .u64 n.val] := by
+    change [intValue .u64 (convertInt .u64 n.val)] = _
+    rw [convert_preserves n.property]
+  rw [eqArg] at run
+  apply Total.weaken run
+  rintro xs last ⟨⟨v,after,done,quiet,⟨bits,rep,read⟩,_,same⟩,bound⟩
+  have eq : expected n = bits := BitVec.eq_of_toNat_eq (Int.ofNat_inj.mp rep)
+  exact ⟨⟨v,after,done,quiet,by rw [eq]; exact observe_float.mp read,same⟩,bound⟩
+
+def mixedCall :=
+  (scalar_covered (fun _ => 64) .nil actual_ready returning return_ready ref call_ready (tempId 2)).deliver
+
+/-- The verified callable definition is the very one used by the caller.
+A concrete memory and a resolution witness come from mixedFunction.property.installed. -/
+theorem mixed_call (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls)
+    {g e le} (f : function) (c : cont) (m : mem)
+    (link : Resolves g e (tempId 2) (.Internal mixedFunction.val) [intType .u64] (floatType .binary64))
+    (matched : IntegerMatches ((bindings n).inScope slots) le) :
+    let start := state.State f mixedCall.val c e le m
+    Total xi g start fun xs last =>
+      (∃ final after, last = .State f .Sskip c e final after ∧
+        PTree.get (tempId 2) final = some (floatValue .binary64 (expected n)) ∧
+        (∀ j, j ≠ tempId 2 → PTree.get j final = PTree.get j le) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) ∧
+      events xs = E0 ∧ Budget start xs last 7 8 0 := by
+  intro start
+  apply Total.weaken (scalar_implements (ctx := callerLimits 15 1) (fun _ => 64) Rules.nil actual_ready returning return_ready
+    ref call_ready (tempId 2) standard_tick n xi f c m link matched)
+  rintro xs last ⟨⟨_,_,done,held,other,kept⟩,silent,cost,_⟩
+  have bits := scalar_stored (d := .floating .binary64) (x := .bitPattern (expected n).toNat)
+    (v := floatValue .binary64 (expected n)) ⟨expected n,rfl,observe_float.mpr rfl⟩
+  exact ⟨⟨_,_,done,held.trans (congrArg some bits.symm),other,kept⟩,silent,cost⟩
 
 end Examples.NativeScalar

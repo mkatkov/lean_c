@@ -92,24 +92,34 @@ theorem float_comparison (ce : Ctypes.composite_env) (m : CompCert4Lean.Common.M
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {bindings : Input → IntegerBindings}
     {f g : Input → FloatObservation}
 
+def floatCompareCode (op : CmpOp) (l r : expr) :=
+  expr.Ebinop (compareOp op) l r (intType .s32)
+
+theorem ScalarRunIn.compare {P l r x y} (op : CmpOp)
+    (lt : typeof l = floatType fmt) (rt : typeof r = floatType fmt)
+    (left : ScalarRunIn P l (.floating fmt) (.floatResult x))
+    (right : ScalarRunIn P r (.floating fmt) (.floatResult y)) :
+    ScalarRunIn P (floatCompareCode op l r) (.integer (.fixed .s32))
+      (.integerResult (compareFloat op fmt x y)) := by
+  obtain ⟨_, hx, lhs⟩ := left
+  obtain ⟨_, hy, rhs⟩ := right
+  constructor
+  · change InRange .s32 (truthInt _)
+    unfold truthInt
+    split <;> decide
+  intro ge e le m init
+  apply binary_exact _ (lhs init) (rhs init)
+  rw [lt,rt]
+  exact float_comparison _ _ op hx hy
+
 /-- Operands at their common precision, with certificates for both conversions. -/
 def FloatCode.compareConverted (op : CmpOp) {src dst : BinaryFloatFormat}
     {a : CheckedScalarExpr Γ bindings (.floating src) f}
     {b : CheckedScalarExpr Γ bindings (.floating dst) g}
     (l : FloatCode (a.floatCast (commonFloatFormat src dst)))
     (r : FloatCode (b.floatCast (commonFloatFormat src dst))) :
-    ScalarIntegerCode (a.floatCompare op b) := by
-  refine ⟨.Ebinop (compareOp op) l.code r.code (intType .s32), rfl, ?_⟩
-  intro i
-  obtain ⟨x, hx, left⟩ := l.evaluate i
-  obtain ⟨y, hy, right⟩ := r.evaluate i
-  constructor
-  · change InRange .s32 (truthInt _)
-    unfold truthInt
-    split <;> decide
-  · intro le init ge e m
-    apply binary_exact _ (left init ge e m) (right init ge e m)
-    rw [l.type_correct, r.type_correct]
-    exact float_comparison _ _ op hx hy
+    ScalarIntegerCode (a.floatCompare op b) :=
+  ⟨floatCompareCode op l.code r.code,rfl,
+    fun i => ScalarRunIn.compare op l.type_correct r.type_correct (l.evaluate i) (r.evaluate i)⟩
 
 end LeanC.Native

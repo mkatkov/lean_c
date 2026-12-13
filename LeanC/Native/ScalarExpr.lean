@@ -15,129 +15,79 @@ def scalarExprType : ScalarDecl → Ctypes.type
   | .integer k => intType k.kind
   | .floating fmt => floatType fmt
 
-/-- Structural lowering of the existing scalar term, including the explicit
-common-format casts inserted by its constructors. No decoding is required. -/
-def lowerScalarExpr : {d : ScalarDecl} → ScalarTerm Γ d → expr
-  | _, .integer a => lowerInteger a.tree
-  | _, .floating a => lowerFloat a
-  | .floating fmt, .floatDivide l r =>
-      .Ebinop .Odiv (lowerScalarExpr l) (lowerScalarExpr r) (floatType fmt)
-  | .floating fmt, .floatRing op l r =>
-      .Ebinop (ringOperator op) (lowerScalarExpr l) (lowerScalarExpr r) (floatType fmt)
-  | _, .floatCompare op l r =>
-      .Ebinop (compareOp op) (lowerScalarExpr l) (lowerScalarExpr r) (intType .s32)
-  | .floating fmt, .floatNeg a => .Eunop .Oneg (lowerScalarExpr a) (floatType fmt)
-  | _, .floatNot a => .Eunop .Onotbool (lowerScalarExpr a) (intType .s32)
-  | _, .intCast k a | _, .fromFloat k a => .Ecast (lowerScalarExpr a) (intType k)
-  | _, .floatCast fmt a | _, .fromInteger fmt a => .Ecast (lowerScalarExpr a) (floatType fmt)
+open CompCert4Lean.Common.Memory (mem)
 
-theorem lowerScalarExpr_type (a : ScalarTerm Γ d) : typeof (lowerScalarExpr a) = scalarExprType d := by
+/-- The slot convention is the only difference between scalar computations
+over caller temporaries and computations over parameters in a function frame. -/
+def lowerScalarExprWith (slot : Nat → IntKind → expr) : {d : ScalarDecl} → ScalarTerm Γ d → expr
+  | _, .integer a => lowerIntegerWith slot a.tree
+  | _, .floating a => lowerFloatWith slot a
+  | .floating fmt, .floatDivide l r =>
+      .Ebinop .Odiv (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) (floatType fmt)
+  | .floating fmt, .floatRing op l r =>
+      .Ebinop (ringOperator op) (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) (floatType fmt)
+  | _, .floatCompare op l r => floatCompareCode op (lowerScalarExprWith slot l) (lowerScalarExprWith slot r)
+  | .floating fmt, .floatNeg a => floatNegCode fmt (lowerScalarExprWith slot a)
+  | _, .floatNot a => floatNotCode (lowerScalarExprWith slot a)
+  | _, .intCast k a | _, .fromFloat k a => intCastCode k (lowerScalarExprWith slot a)
+  | _, .floatCast fmt a | _, .fromInteger fmt a => floatCastCode fmt (lowerScalarExprWith slot a)
+
+def lowerScalarExpr (a : ScalarTerm Γ d) :=
+  lowerScalarExprWith (fun i k => .Etempvar (tempId i) (intType k)) a
+
+theorem lowerScalarExprWith_type {slot : Nat → IntKind → expr}
+    (typed : ∀ i k, typeof (slot i k) = intType k) (a : ScalarTerm Γ d) :
+    typeof (lowerScalarExprWith slot a) = scalarExprType d := by
   cases a with
-  | integer a => rw [lowerScalarExpr, lowerInteger_type, a.tree_kind]; rfl
-  | floating a => exact lowerFloat_type a
+  | integer a => rw [lowerScalarExprWith, lowerIntegerWith_type typed, a.tree_kind]; rfl
+  | floating a => exact lowerFloatWith_type slot a
   | _ => rfl
 
-/-- An integer has a range proof and a fixed register representation. A
-floating result has one bit pattern for the input, including for NaNs.
-The code has exactly that result in every matching Clight environment. -/
-def ScalarRun (lookup : IntegerBindings) (code : expr) : ScalarDecl → ScalarObservation → Prop
-  | .integer k, .integerResult z => InRange k.kind z ∧
-      ∀ {le}, IntegerMatches lookup le → ∀ ge e m, ExactValue ge e le m code (intValue k.kind z)
-  | .floating fmt, .floatResult x => ∃ bits, FloatRep fmt x bits ∧
-      ∀ {le}, IntegerMatches lookup le → ∀ ge e m, ExactValue ge e le m code (floatValue fmt bits)
-  | _, _ => False
+theorem lowerScalarExpr_type (a : ScalarTerm Γ d) : typeof (lowerScalarExpr a) = scalarExprType d :=
+  lowerScalarExprWith_type (fun _ _ => rfl) a
 
-/-- Induction on a source derivation for an arbitrary input. A cast out of
-a floating format obtains its definedness from the original source proof. -/
-theorem scalar_expr_exact {lookup : IntegerBindings} {a : ScalarTerm Γ d} {v : ScalarObservation}
-    (run : a.Evaluates .x86_64 lookup v) : ScalarRun lookup (lowerScalarExpr a) d v := by
+/-- The entry condition can describe temporaries, parameters, or any other
+implementation that supplies the same declared slot values in every state. -/
+theorem scalar_expr_exact_with {lookup : IntegerBindings} {a : ScalarTerm Γ d} {v : ScalarObservation}
+    {P : genv → env → temp_env → mem → Prop} {slot : Nat → IntKind → expr}
+    (typed : ∀ i k, typeof (slot i k) = intType k)
+    (matching : ∀ {ge e le m}, P ge e le m → ∀ i k x, lookup i = some (k,x) →
+      ExactValue ge e le m (slot i k) (intValue k x))
+    (run : a.Evaluates .x86_64 lookup v) : ScalarRunIn P (lowerScalarExprWith slot a) d v := by
   induction run with
-  | integer h => exact ⟨h.range, fun init => integer_exact h init⟩
-  | floating h => exact float_exact h
+  | integer h => exact ScalarRunIn.integer typed matching h
+  | floating h => exact float_exact_with typed matching h
   | floatRing op _ _ il ir =>
     obtain ⟨l, hl, left⟩ := il
     obtain ⟨r, hr, right⟩ := ir
     refine ⟨_, hl.arithmetic op hr, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply binary_exact _ (left init ge e m) (right init ge e m)
-    rw [lowerScalarExpr_type, lowerScalarExpr_type]
+    intro ge e le m init
+    rw [lowerScalarExprWith]
+    apply binary_exact _ (left init) (right init)
+    rw [lowerScalarExprWith_type typed, lowerScalarExprWith_type typed]
     exact float_arithmetic _ _ op _ _ _
   | floatDivide _ _ il ir =>
     obtain ⟨l, hl, left⟩ := il
     obtain ⟨r, hr, right⟩ := ir
     refine ⟨_, hl.divide hr, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply binary_exact _ (left init ge e m) (right init ge e m)
-    rw [lowerScalarExpr_type, lowerScalarExpr_type]
+    intro ge e le m init
+    rw [lowerScalarExprWith]
+    apply binary_exact _ (left init) (right init)
+    rw [lowerScalarExprWith_type typed, lowerScalarExprWith_type typed]
     exact float_division _ _ _ _ _
   | floatCompare op _ _ il ir =>
-    obtain ⟨l, hl, left⟩ := il
-    obtain ⟨r, hr, right⟩ := ir
-    refine ⟨?_, ?_⟩
-    · change InRange .s32 (truthInt _)
-      unfold truthInt
-      split <;> decide
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply binary_exact _ (left init ge e m) (right init ge e m)
-    rw [lowerScalarExpr_type, lowerScalarExpr_type]
-    exact float_comparison _ _ op hl hr
-  | @floatNeg v fmt a _ ih =>
-    obtain ⟨_, hx, arg⟩ := ih
-    refine ⟨_, hx.neg, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply unary_exact _ (arg init ge e m)
-    rw [lowerScalarExpr_type]
-    cases fmt <;> rfl
-  | @floatNot v fmt a _ ih =>
-    obtain ⟨_, hx, arg⟩ := ih
-    refine ⟨?_, ?_⟩
-    · change InRange .s32 (truthInt _)
-      unfold truthInt
-      split <;> decide
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply unary_exact _ (arg init ge e m)
-    rw [lowerScalarExpr_type]
-    change Cop.sem_notbool _ (floatType fmt) _ = some (intValue .s32 (notFloat fmt v))
-    rw [Cop.sem_notbool, float_truth hx, notFloat]
-    cases classIsZero (observationClass fmt v) <;> rfl
-  | intCast k _ ih =>
-    refine ⟨convert_range k _, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply cast_exact _ (ih.2 init ge e m)
-    rw [lowerScalarExpr_type]
-    exact int_cast _ k ih.1 _
-  | fromInteger fmt _ ih =>
-    refine ⟨_, integer_float_rep fmt ih.1, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply cast_exact _ (ih.2 init ge e m)
-    rw [lowerScalarExpr_type]
-    exact integer_float_cast _ ih.1 _
-  | floatCast fmt _ ih =>
-    obtain ⟨_, hx, arg⟩ := ih
-    refine ⟨_, hx.change fmt, ?_⟩
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply cast_exact _ (arg init ge e m)
-    rw [lowerScalarExpr_type]
-    exact float_format_cast _ _ _ _
-  | fromFloat k _ defined ih =>
-    obtain ⟨_, hx, arg⟩ := ih
-    refine ⟨?_, ?_⟩
-    · obtain ⟨_, _, _, eq⟩ := floatToInt_some.mp defined
-      rw [← eq]
-      exact convert_range _ _
-    intro le init ge e m
-    rw [lowerScalarExpr]
-    apply cast_exact _ (arg init ge e m)
-    rw [lowerScalarExpr_type, scalarExprType, float_to_int k hx, defined]
-    rfl
+    exact ScalarRunIn.compare op (lowerScalarExprWith_type typed _) (lowerScalarExprWith_type typed _) il ir
+  | floatNeg _ ih => exact ScalarRunIn.neg (lowerScalarExprWith_type typed _) ih
+  | floatNot _ ih => exact ScalarRunIn.logicalNot (lowerScalarExprWith_type typed _) ih
+  | intCast k _ ih => exact ScalarRunIn.castInt k (lowerScalarExprWith_type typed _) ih
+  | fromInteger fmt _ ih => exact ScalarRunIn.toFloat fmt (lowerScalarExprWith_type typed _) ih
+  | floatCast fmt _ ih => exact ScalarRunIn.castFloat fmt (lowerScalarExprWith_type typed _) ih
+  | fromFloat k _ defined ih => exact ScalarRunIn.toInteger k (lowerScalarExprWith_type typed _) ih defined
+
+theorem scalar_expr_exact {lookup : IntegerBindings} {a : ScalarTerm Γ d} {v : ScalarObservation}
+    (run : a.Evaluates .x86_64 lookup v) : ScalarRun lookup (lowerScalarExpr a) d v :=
+  scalar_expr_exact_with (fun _ _ => rfl)
+    (fun init i k x found => temp_exact _ (init i k x found)) run
 
 open CompCert4Lean.Common.Values (val)
 open CompCert4Lean.Common.Events (E0)
@@ -151,12 +101,30 @@ def ScalarResult : ScalarDecl → ScalarObservation → val → Prop
       ∃ bits, FloatRep fmt x bits ∧ observeFloat fmt v = some bits
   | _, _, _ => False
 
-theorem ScalarRun.result {lookup code obs} (h : ScalarRun lookup code d obs) :
-    ∃ v, ScalarResult d obs v ∧ ∀ {le}, IntegerMatches lookup le → ∀ ge e m, ExactValue ge e le m code v := by
-  cases d <;> cases obs <;> simp only [ScalarRun] at h
+theorem ScalarRunIn.observed {P code obs} (h : ScalarRunIn P code d obs) :
+    ∃ v, ScalarResult d obs v ∧ ∀ {ge e le m}, P ge e le m → ExactValue ge e le m code v := by
+  cases d <;> cases obs <;> simp only [ScalarRunIn] at h
   · exact ⟨_, ⟨h.1, rfl, observe_int h.1⟩, h.2⟩
   · obtain ⟨bits, rep, run⟩ := h
     exact ⟨_, ⟨bits, rep, observe_float.mpr rfl⟩, run⟩
+
+/-- A concrete frame gives existence and uniqueness of the actual Clight
+result. The matching condition is witnessed here, even for an empty scope. -/
+theorem scalar_expr_at {lookup : IntegerBindings} {a : ScalarTerm Γ d} {obs}
+    {slot : Nat → IntKind → expr} {ge e le m}
+    (run : a.Evaluates .x86_64 lookup obs)
+    (typed : ∀ i k, typeof (slot i k) = intType k)
+    (matching : ∀ i k x, lookup i = some (k,x) → ExactValue ge e le m (slot i k) (intValue k x)) :
+    ∃ v, ScalarResult d obs v ∧ ExactValue ge e le m (lowerScalarExprWith slot a) v := by
+  obtain ⟨v,rep,ev⟩ := (scalar_expr_exact_with
+    (P := fun g e le m => ∀ i k x, lookup i = some (k,x) → ExactValue g e le m (slot i k) (intValue k x))
+    typed (fun h => h) run).observed
+  exact ⟨v,rep,ev matching⟩
+
+theorem ScalarRun.result {lookup code obs} (h : ScalarRun lookup code d obs) :
+    ∃ v, ScalarResult d obs v ∧ ∀ {le}, IntegerMatches lookup le → ∀ ge e m, ExactValue ge e le m code v := by
+  obtain ⟨v,rep,run⟩ := h.observed
+  exact ⟨v,rep,fun init _ _ _ => run init⟩
 
 variable {Input : Type v} {bindings : Input → IntegerBindings} {value : Input → d.Value}
 
