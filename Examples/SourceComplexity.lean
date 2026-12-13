@@ -122,13 +122,13 @@ theorem wrapper_path {n k t m : Nat} (size : k ≤ n) (body : linear.usage k t m
     (applyOne wrapperRef wrapper rfl x).usage n (1 + (1 + t + 1) + 1) (max 0 (max 0 m)) := by
   have measuredBody : wrapper.usage k (1 + t + 1) (max 0 m) :=
     usage_one linear rfl x (ta := 1) (ma := 0) ⟨rfl,rfl⟩ body
-  apply wrapper.invoke_at_size wrapperRef rfl (actual x) (times := fun _ => 1) (cells := fun _ => 0)
+  apply wrapper.invoke_at_size (n := n) wrapperRef rfl (actual x) (times := fun _ => 1) (cells := fun _ => 0)
     _ measuredBody _ (Nat.le_refl _)
   · intro i
     match i with
     | ⟨0,_⟩ => exact ⟨rfl,rfl⟩
     | ⟨j+1,h⟩ => simp at h
-  · exact Nat.le_trans (wrapper.bodyLeDeclared.1 k) (Nat.add_le_add_right size 2)
+  · exact Nat.add_le_add_right size 2
 
 /-- The same requirement is used by the source and the Clight constructors. -/
 abbrev fast := (ScopedDraft.empty slots).requiring (.time TimeComplexity_O1)

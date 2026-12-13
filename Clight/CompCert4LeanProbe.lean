@@ -528,7 +528,7 @@ end LeanCPortCheck
 #print axioms LeanC.Native.Parameters.Frame.exit
 #print axioms LeanC.Native.Parameters.Frame.returns
 #print axioms Examples.NativeArguments.inputs_unique
-#print axioms Examples.NativeArguments.combine_returns
+#print axioms Examples.NativeArguments.original
 #print axioms Examples.NativeArguments.namedSample
 #print axioms Examples.NativeArguments.namedCombine
 #print axioms Examples.NativeArguments.traversal
@@ -613,12 +613,12 @@ end LeanCPortCheck
 #print axioms Examples.NativeArrayField.fresh
 #print axioms Examples.NativeArrayField.costs
 #print axioms Examples.NativeArrayField.all_inputs
-#print axioms Examples.NativeArrayAfter.returns
-#print axioms Examples.NativeArrayAfter.named
+#print axioms Examples.SourceCall.identityReady
+#print axioms Examples.SourceCall.identityIndex
 #print axioms Examples.NativeArrayAfter.costs
-#print axioms Examples.NativeArrayAfter.eval
-#print axioms Examples.NativeArrayAfter.ready
-#print axioms Examples.NativeArrayAfter.result
+#print axioms Examples.IntegerSum.fits_iff
+#print axioms Examples.NativeArguments.charges_preserved
+#print axioms Examples.NativeArguments.sum_result
 #print axioms Examples.NativeArrayAfter.resolves
 #print axioms Examples.NativeArrayAfter.all_inputs
 #print axioms LeanC.BigO.uniform
@@ -710,7 +710,7 @@ end LeanCPortCheck
 #print axioms LeanC.constant_work
 #print axioms LeanC.constant_cells
 #print axioms LeanC.CFunc.usage_fits
-#print axioms LeanC.CFunc.declared_fits
+#print axioms LeanC.CFunc.return_usage
 #print axioms LeanC.CFunc.invoke_at_size
 #print axioms LeanC.CFunc.invoke_usage
 #print axioms LeanC.Native.Control.pathCost_subset
@@ -1080,7 +1080,7 @@ end LeanCPortCheck
 #print axioms LeanC.Native.IntegerCall.charges
 #print axioms LeanC.Native.IntegerCall.prepare
 #print axioms LeanC.Native.IntegerCall.prepareConstant
-#print axioms LeanC.Native.IntegerCall.returns
+#print axioms LeanC.Native.IntegerCall.returnsFor
 #print axioms LeanC.Native.IntegerCall.resolves
 #print axioms LeanC.Native.IntegerCall.initialized
 #print axioms LeanC.Native.IntegerCall.Prepared.original
@@ -1572,3 +1572,31 @@ end LeanCPortCheck
 
 #print axioms LeanC.ProgramCallsResolve.call_binding
 #print axioms LeanC.ProgramCallsResolve.same_slot
+
+#print axioms LeanC.Native.IntegerCall.lookup_at
+#print axioms LeanC.Native.IntegerCall.argument
+#print axioms LeanC.Native.IntegerCall.defined
+#print axioms LeanC.Native.IntegerCall.costs
+#print axioms LeanC.Native.IntegerCall.usage_exact
+#print axioms LeanC.Native.IntegerCall.Prepared.implementation_exact
+#print axioms LeanC.Native.IntegerCall.formal_types
+#print axioms LeanC.Native.IntegerCall.local_types
+#print axioms LeanC.Native.IntegerCall.local_bytes
+#print axioms LeanC.Native.IntegerCall.functionFor
+#print axioms LeanC.Native.IntegerCall.signature
+#print axioms LeanC.Native.IntegerCall.callFor
+#print axioms Examples.IntegerSum.contract
+#print axioms Examples.IntegerSum.source_cost
+#print axioms Examples.IntegerSum.admitted
+#print axioms Examples.NativeArguments.admitted
+#print axioms LeanC.Native.IntegerCall.definition_correct
+
+#print axioms Examples.IntegerSum.Admitted.sample
+#print axioms Examples.IntegerSum.binary_fits_iff
+#print axioms Examples.IntegerSum.BinaryAdmitted.inner
+#print axioms Examples.IntegerSum.binaryAdmitted
+#print axioms Examples.NativeArguments.invocation_source
+#print axioms Examples.NativeBinary.right_source
+#print axioms Examples.NativeBinary.operands_ready
+#print axioms Examples.NativeBinary.same_code
+#print axioms Examples.NativeBinary.charges_preserved

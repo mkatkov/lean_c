@@ -4,24 +4,32 @@ import LeanC.Func
 namespace LeanC
 open CExpr
 
-/-- For a measured function, use a path through the stored body.
-An external function remains an explicit contract assumption. -/
+/-- During an executable return the parameter cells remain live for the
+whole expression. A measured entry describes only the paths of its expression.
+An external entry permits any cost within its explicit contract. -/
 def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   match f with
-  | @CFunc.withBody _ _ _ _ _ body _ => body.usage n
+  | @CFunc.withBody _ _ ts _ _ body _ => fun t m =>
+    ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
 
-theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
-    (f.usage n).Fits (f.bodyTime n) (f.bodyMem n) := by
-  cases f with
-  | @withBody _ _ _ _ _ body _ => exact body.usage_fits n
-  | measured _ body => exact body.usage_fits n
-  | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
+theorem CFunc.return_usage {ts : List Type} {params : CVarScope ts} {α : Type} [IsCType α]
+    (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
+    (b : CFunc.Body ts body) (n t m : Nat) :
+    (mkFuncWithBody prototype b).usage n t m ↔
+      ∃ a c, body.usage n a c ∧ t = a + 1 ∧ m = c + ts.length := Iff.rfl
 
-theorem CFunc.declared_fits (f : CFunc) (n : Nat) :
-    (f.usage n).Fits (f.declaredTime n) (f.declaredMem n) :=
-  (f.usage_fits n).relax (f.bodyLeDeclared.1 n) (f.bodyLeDeclared.2 n)
+theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
+    (f.usage n).Fits (f.declaredTime n) (f.declaredMem n) := by
+  cases f with
+  | @withBody _ _ ts _ _ body _ =>
+    obtain ⟨⟨t,m,path⟩,fits⟩ := body.usage_fits n
+    refine ⟨⟨t+1,m+ts.length,t,m,path,rfl,rfl⟩,?_⟩
+    rintro _ _ ⟨_,_,actual,rfl,rfl⟩
+    exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
+  | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)
+  | leaf _ dt dm => exact ⟨⟨dt n,dm n,Nat.le_refl _,Nat.le_refl _⟩,fun h => h⟩
 
 private theorem charge_arguments {k : Nat} (args : Fin k → Usage) (times cells : Fin k → Nat)
     (actual : ∀ i, args i (times i) (cells i)) {t m dt dm : Nat} (work : t ≤ dt) (space : m ≤ dm) :
@@ -47,7 +55,7 @@ covered by the contract at the enclosing size. The dispatch is charged once. -/
 theorem CFunc.invoke_at_size
     (actual : ∀ i, @CExpr.usage Γ _ (ts.get i) (params.witnessAt i) n (args i) (times i) (cells i))
     (body : f.usage k t m)
-    (work : f.bodyTime k ≤ f.declaredTime n) (space : f.bodyMem k ≤ f.declaredMem n) :
+    (work : f.declaredTime k ≤ f.declaredTime n) (space : f.declaredMem k ≤ f.declaredMem n) :
     (f.invoke callee agrees args).usage n
       ((List.ofFn times).sum + t + 1) ((List.ofFn cells).foldr Nat.max m) := by
   obtain ⟨ht,hm⟩ := (f.usage_fits k).2 body
@@ -60,6 +68,6 @@ theorem CFunc.invoke_usage
     (body : f.usage n t m) :
     (f.invoke callee agrees args).usage n
       ((List.ofFn times).sum + t + 1) ((List.ofFn cells).foldr Nat.max m) :=
-  f.invoke_at_size callee agrees args actual body (f.bodyLeDeclared.1 n) (f.bodyLeDeclared.2 n)
+  f.invoke_at_size callee agrees args actual body (Nat.le_refl _) (Nat.le_refl _)
 
 end LeanC

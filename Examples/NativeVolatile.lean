@@ -1,3 +1,4 @@
+import Examples.SourceCall
 import LeanC.Construction
 import Examples.NativeAdmission
 
@@ -12,18 +13,6 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-/-- Two signed 32-bit inputs, one unsigned byte output, and two temporaries. -/
-abbrev signed := ScalarDecl.integer (.fixed .s32)
-abbrev byte := ScalarDecl.integer (.fixed .u8)
-abbrev slots := [CTypeQualificationVolatile CInt32Type, CTypeQualificationVolatile CInt32Type,
-  CTypeQualificationVolatile CUInt8Type, CInt32Type, CInt32Type,
-  CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type,
-  CFunctionType (CVarScope.cons CUInt8Type (.cons CUInt16Type .nil)) false CInt32Type]
-abbrev Scope := ScopedDraft slots
-def flag : CVarRef Scope (CTypeQualificationVolatile signed.type) := ⟨0,rfl⟩
-def data : CVarRef Scope (CTypeQualificationVolatile signed.type) := ⟨1,rfl⟩
-def sink : CVarRef Scope (CTypeQualificationVolatile byte.type) := ⟨2,rfl⟩
-abbrev ctx (n : Nat) := CContext.setResource (ScopedDraft.empty slots) (EventLimit.mk n)
 abbrev rules : Rules (ctx 0).rs := .cons observable .nil
 abbrev charge := withExtras oneStepCosts (ctx 0).store
 
@@ -48,8 +37,6 @@ theorem tick : Tick (required rules) charge 32 := by
 
 def readFlag := certifyVolatileReadIn (resources := sourceResources) (d := signed) (ctx 1) rules size flag (tempId 3)
 def readData := certifyVolatileReadIn (resources := sourceResources) (d := signed) (ctx 1) rules size data (tempId 4)
-def missing : CheckedInteger Scope (fun _ : Unit => fun _ => none) (.fixed .s32) (fun _ => -1) :=
-  .literal .s32 (-1)
 def fallback := certifyControlIn (resources := sourceResources) (ctx 0) rules size (bindings := fun _ => fun _ => none)
   (answer := fun _ => -1) (tests := fun _ => 0) (.integer missing.term) (tempId 4)
   (.checked missing) (by intros _ i k x h; contradiction)
@@ -61,11 +48,6 @@ def choose := certifyEffectfulBranchIn (resources := sourceResources) (ctx 0) ru
   (Volatile.delivers Unit .s32 (tempId 0) (tempId 3) Ptrofs.zero)
   (Volatile.delivers Unit .s32 (tempId 1) (tempId 4) Ptrofs.zero)
   (by rintro _ _ _ _ _ _ ⟨_,_,_,rfl⟩; exact ⟨-1,by decide,PTree.gss _ _ _⟩)
-
-abbrev Value := {x : Int // InRange .s32 x}
-def bindings (z : Value) : IntegerBindings := fun j => if j = 4 then some (.s32,z.val) else none
-def selected : CheckedInteger Scope bindings (.fixed .s32) Subtype.val :=
-  .temp _ ⟨4,rfl⟩ (fun _ => rfl) (fun z => z.property)
 
 def write := certifyVolatileIntegerStoreIn (resources := sourceResources) (dst := .fixed .u8) (ctx 1) rules
   (fun _ : Value => 32) sink selected

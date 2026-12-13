@@ -309,7 +309,8 @@ def add2Func : CFunc :=
       (result := fun _ => 3) fun _ => .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl))
 
 example : add2Func.Executable := .defined
-example : add2Func.declaredTime 0 = 1 ∧ add2Func.declaredMem 0 = 0 := ⟨rfl,rfl⟩
+example : add2Func.bodyTime 0 = 1 ∧ add2Func.declaredTime 0 = 2 ∧
+    add2Func.declaredMem 0 = 0 := ⟨rfl,rfl,rfl⟩
 
 /-! ## Per-op typing: U32 `add` preserves, `lt` returns signed `I32` -/
 

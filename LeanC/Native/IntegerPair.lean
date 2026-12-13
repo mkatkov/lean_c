@@ -85,7 +85,7 @@ theorem resolves (pair : Together one two) (layouts : program) :
   by_cases eq : f.toNat = g.toNat
   · erw [ite_eq_left eq]
     obtain ⟨rfl,rfl,tree,_⟩ := Or.resolve_left pair (fun ne => ne eq)
-    have same : fn left = fn right := by unfold fn bodyCode; erw [tree]
+    have same : fn left = fn right := by unfold fn functionFor; erw [tree]
     erw [firstId,ite_eq_left eq,same]
     exact ⟨IntegerCall.resolves right layouts (PTree.gempty _ _),
       IntegerCall.resolves right layouts (PTree.gempty _ _)⟩

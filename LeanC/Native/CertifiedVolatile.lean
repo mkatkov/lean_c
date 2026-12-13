@@ -17,17 +17,9 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-def unqualify : (d : ScalarDecl) → ValidCast (CTypeQualificationVolatile d.type) d.type
-  | .integer (.fixed i) => .readInteger i.size i.signed
-  | .integer .character => .readChar
-  | .floating f => .readFloat f
-
 variable {Γ : Type u} [CContext Γ] {d : ScalarDecl}
 
 def name (r : CVarRef Γ (CTypeQualificationVolatile d.type)) := tempId r.toNat
-def source (r : CVarRef Γ (CTypeQualificationVolatile d.type)) : CExpr Γ d.type :=
-  .cast (.var r) (unqualify d)
-
 def Ready (r : CVarRef Γ (CTypeQualificationVolatile d.type)) (ge : genv) (e : env) (m : mem) :=
   PTree.get (name r) e = none ∧ ∃ b, Bound ge (name r) d.kind m b
 

@@ -1,10 +1,12 @@
+import LeanC.Native.IntegerCall
+import Examples.SourceCall
 import LeanC.Construction
 import Examples.NativeCall
 
 namespace Examples.NativeArguments
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native LeanC.Native.Resource
 open LeanC.Native.Parameters
-open Examples.NativeVolatile (ctx rules size tick signed byte callCtx fn fnPost sampleWith Ready Observation)
+open Examples.NativeVolatile (ctx rules size tick signed byte callCtx fn fnPost sampleIn Ready Observation)
 open Examples.NativeResources (observable)
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.AST (ident cc_default)
@@ -15,25 +17,10 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-abbrev half := ScalarDecl.integer (.fixed .u16)
-
-def promoted (id : ident) (k : IntKind) :=
-  expr.Ecast (localPlace id (intType k)) (intType .s32)
-
-def sum := expr.Ebinop .Oadd (promoted (tempId 10) .u8) (promoted (tempId 11) .u16) (intType .s32)
-
-def combine : function :=
-  ⟨intType .s32,cc_default,[(tempId 10,intType .u8),(tempId 11,intType .u16)],[],[],
-    .Sreturn (some sum)⟩
+def combine := IntegerCall.functionFor Examples.IntegerSum.body
 
 def inputs (vs : List val) (x y : Int) :=
   InRange .u8 x ∧ InRange .u16 y ∧ vs = [intValue .u8 x,intValue .u16 y]
-
-def pre : Arguments.Requires Unit := fun _ _ _ vs _ => ∃ x y, inputs vs x y
-
-def post : Arguments.Ensures Unit := fun _ vs m tr v after =>
-  tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
-  ∃ z, InRange .s32 z ∧ v = intValue .s32 z ∧ ∀ x y, inputs vs x y → z = x + y
 
 private theorem unique_int {k : IntKind} {x y : Int} (a : InRange k x) (b : InRange k y)
     (same : intValue k x = intValue k y) : x = y := by
@@ -51,56 +38,6 @@ instance (bytes : Nat) : HistoryLaw (frameHistory bytes) observable ((ctx 0).sto
     change (events _).length ≤ 0
     rw [h.1]
     exact Nat.le_refl _
-
-def arguments {x y : Int} (hx : InRange .u8 x) (hy : InRange .u16 y) : List Binding :=
-  [⟨tempId 10,byte,x,hx⟩,⟨tempId 11,half,y,hy⟩]
-
-theorem combine_returns (xi : ExternalCalls) (g : genv) (vs : List val) (m : mem)
-    (ok : pre () xi g vs m) :
-    Returns (required rules) (withExtras (costsFor 3) (ctx 0).store) 32 xi g
-      (.Internal combine) vs m (post () vs m) := by
-  obtain ⟨x,y,hx,hy,rfl⟩ := ok
-  have a : InRange .s32 x := by
-    change 0 ≤ x ∧ x < 256 at hx
-    change -2147483648 ≤ x ∧ x < 2147483648
-    omega
-  have b : InRange .s32 y := by
-    change 0 ≤ y ∧ y < 65536 at hy
-    change -2147483648 ≤ y ∧ y < 2147483648
-    omega
-  have z : InRange .s32 (x+y) := by
-    change 0 ≤ x ∧ x < 256 at hx
-    change 0 ≤ y ∧ y < 65536 at hy
-    change -2147483648 ≤ x+y ∧ x+y < 2147483648
-    omega
-  let ps := arguments hx hy
-  have names : (ps.map Binding.id).Nodup := by
-    change [tempId 10,tempId 11].Nodup
-    decide
-  obtain ⟨e,allocated,next,after,frame⟩ := frame_exists g m names
-  have left : ExactValue g e (create_undef_temps []) next
-      (localPlace (tempId 10) (intType .u8)) (intValue .u8 x) :=
-    frame.bound.read (a := ⟨tempId 10,byte,x,hx⟩) (.head _) _
-  have right : ExactValue g e (create_undef_temps []) next
-      (localPlace (tempId 11) (intType .u16)) (intValue .u16 y) :=
-    frame.bound.read (a := ⟨tempId 11,half,y,hy⟩) (.tail _ (.head _)) _
-  have ca := int_cast .u8 .s32 hx next
-  have cb := int_cast .u16 .s32 hy next
-  rw [convert_preserves a] at ca
-  rw [convert_preserves b] at cb
-  have valid : ringAt .sumOp .s32 x y = some (x+y) := by
-    rw [ringAt,convert_preserves a,convert_preserves b]
-    exact checkInt_some.mpr ⟨rfl,z⟩
-  have read : ExactValue g e (create_undef_temps []) next sum (intValue .s32 (x+y)) :=
-    binary_exact _ (cast_exact _ left ca) (cast_exact _ right cb)
-      (ring_correct _ _ .sumOp rfl a b valid)
-  refine frame.returns (ctx := ctx 0) (extras := rules) (bytes := 3) (ty := intType .s32)
-    (out := intValue .s32 (x+y)) (post := post () _ m) rfl read rfl ?_ 32 xi
-  refine ⟨rfl,frame.preserves,_,z,rfl,?_⟩
-  intro other other' h
-  obtain ⟨rfl,rfl⟩ := inputs_unique (x := x) (y := y) ⟨hx,hy,rfl⟩ h
-  rfl
-
 
 def symbols (slot : Nat) : Option ident :=
   if slot = 5 then some (tempId 5) else if slot = 6 then some (tempId 9) else none
@@ -125,30 +62,53 @@ theorem namedCombine : MapsSlot symbols 6 (tempId 9) := by
   · assumption
   · contradiction
 
-def actual (k : IntKind) (n : Nat) :=
-  Argument.integer (ctx := ctx 0) (extras := rules) (extra := callCtx.store) (size := size)
-    k (tempId n) (sampleWith symbols namedSample n) (returned.delivers .s32 _ _)
+open Examples.IntegerSum (Admitted budget)
 
-abbrev params := CVarScope.cons CUInt8Type (.cons CUInt16Type .nil)
-def args : Arguments (ctx 0) rules size params := .cons (actual .u8 6) (.cons (actual .u16 7) .nil)
-def prototype : CFunctionType params false CInt32Type := .mk
-def combineExpression : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CInt32Type :=
-  let x : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CUInt8Type := .var ⟨0,rfl⟩
-  let y : CExpr (ScopedDraft [CUInt8Type, CUInt16Type]) CUInt16Type := .var ⟨1,rfl⟩
-  .binop CAddOp.add (.cast x (.integer .I32 true)) (.cast y (.integer .I32 true))
+def actual {work cells cap : Nat} (permit : Admitted (budget work cells) cap) (k : IntKind) (n : Nat) :=
+  Argument.integer (ctx := budget work cells) (extras := rules) (extra := callCtx.store) (size := size)
+    k (tempId n) (sampleIn (budget work cells).requiresCost permit.sample symbols namedSample n)
+    (returned.delivers .s32 _ _)
 
-/-- Two parameter cells. The expression reads and promotes both inputs,
-adds them and returns the result. -/
-def combineContract :=
-  measureFunc prototype combineExpression (returnTime (exprTimeCost combineExpression)).val
-    (fun _ => 2) ⟨fun _ => Nat.le_succ _,fun _ => Nat.zero_le _⟩
+def argsFor {work cells cap : Nat} (permit : Admitted (budget work cells) cap) :
+    Arguments (budget work cells) rules size Examples.IntegerSum.params :=
+  .cons (actual permit .u8 6) (.cons (actual permit .u16 7) .nil)
 
-def src := args.source (d := signed) combineContract ⟨6,rfl⟩ rfl
+def args := argsFor Examples.IntegerSum.admitted
+def src := Examples.IntegerSum.invocation
 
-def call := certifyCallIn (resources := sourceResources) (d := signed) (ctx 0) rules size symbols combineContract (tempId 9) (tempId 8)
-  ⟨6,rfl⟩ rfl args (.Internal combine) namedCombine rfl (costsFor 3) (ctx 0).store pre post
-  (fun _ => tick) (fun _ xi g vs m ok => combine_returns xi g vs m ok)
-  (by rintro _ _ _ _ _ _ ⟨_,_,z,range,rfl,_⟩; exact ⟨z,range,rfl⟩)
+theorem invocation_source {work cells cap : Nat} (permit : Admitted (budget work cells) cap) :
+    (argsFor permit).source (d := signed) Examples.IntegerSum.callee Examples.IntegerSum.ref rfl = src := by
+  have eq : (argsFor permit).terms = Examples.IntegerSum.operands := by
+    funext i
+    match i with
+    | ⟨0,_⟩ | ⟨1,_⟩ => rfl
+  exact congrArg (Examples.IntegerSum.callee.invoke Examples.IntegerSum.ref rfl) eq
+
+/-- Both volatile operands can vary at execution. Every converted pair is
+in the source domain of the same checked definition. -/
+def compile {work cells cap : Nat}
+    (permit : Admitted (budget work cells) cap) :=
+  let bytes := IntegerCall.parameterBytes Examples.IntegerSum.Kinds
+  letI : Supports (frameHistory bytes) rules (budget work cells).store :=
+    inferInstanceAs (Supports (frameHistory bytes) rules (ctx 0).store)
+  IntegerCall.callFor (ctx := budget work cells) size rules Examples.IntegerSum.body
+    Examples.IntegerSum.ready Examples.IntegerSum.ref permit.1 (argsFor permit) (fun _ _ => True)
+    (tempId 9) (tempId 8) namedCombine (fun _ => tick)
+    (invocation_source permit)
+
+def call := compile Examples.IntegerSum.admitted
+
+theorem charges_preserved {work cells cap : Nat}
+    (permit : Admitted (budget work cells) cap) (n : Nat) :
+    (compile permit).time.val n ≤ work ∧ (compile permit).cells.val n ≤ cells ∧
+    (((argsFor permit).context (ctx 0).store).store.get .head).count ≤ cap ∧
+    (compile permit).code = call.code :=
+  ⟨((compile permit).resources.accepted.2 n).1,((compile permit).resources.accepted.2 n).2,permit.2,rfl⟩
+
+theorem original : call.code = args.wrap (callCode (some (tempId 8)) (tempId 9)
+    args.types (intType .s32) args.registers) ∧
+    type_of_fundef (.Internal combine) = .Tfunction args.types (intType .s32) cc_default :=
+  ⟨call.original.2.2.2.2,call.original.2.2.2.1⟩
 
 theorem traversal : (exprCalls src).map CallSite.slot = [6,5,5] ∧
     exprNested src = [5,5] := ⟨rfl,rfl⟩
@@ -189,32 +149,49 @@ theorem eval {i le m tr last after vs} (h : args.Eval i le m tr last after vs) :
 
 def answer (x y : Int) := convertInt .u8 x + convertInt .u16 y
 
-theorem run {g : genv} {m : mem} (ready : Ready g empty_env m)
+theorem admitted {vs x y} (fit : inputs vs x y) :
+    ∃ v : Examples.IntegerSum.Inputs, True ∧
+      vs = actuals (IntegerCall.bindingsFor v 0) :=
+  ⟨Examples.IntegerSum.values fit.1 fit.2.1,trivial,fit.2.2⟩
+
+theorem sum_result {v : Examples.IntegerSum.Inputs} {vs x y z}
+    (actual : vs = actuals (IntegerCall.bindingsFor v 0))
+    (returned : intValue .s32 z = intValue .s32 (Examples.IntegerSum.sum v))
+    (range : InRange .s32 z) (fit : inputs vs x y) : z = x + y := by
+  have fromBody : inputs vs (v 0).val (v 1).val := ⟨(v 0).property,(v 1).property,actual⟩
+  obtain ⟨aEq,bEq⟩ := inputs_unique fromBody fit
+  have valid : InRange .s32 (Examples.IntegerSum.sum v) := (Examples.IntegerSum.body.evaluates v).range
+  have same := unique_int (k := .s32) range valid returned
+  rw [Examples.IntegerSum.sum,aEq,bEq] at same
+  exact same
+
+theorem run {work cells limit : Nat}
+    (permit : Admitted (budget work cells) limit)
+    {g : genv} {m : mem} (ready : Ready g empty_env m)
     (sampleLink : Resolves g empty_env (tempId 5) (.Internal fn) [] (intType .s32))
     (combineLink : Resolves g empty_env (tempId 9) (.Internal combine) args.types (intType .s32))
     (xi : ExternalCalls) (caller : function) (k : cont) (le : temp_env) :
-    let start := state.State caller call.code k empty_env le m
+    let start := state.State caller (compile permit).code k empty_env le m
     Total xi g start fun xs last =>
       (∃ first rest x y le' after, Observation first x ∧ Observation rest y ∧
         events xs = Eapp first rest ∧ last = .State caller .Sskip k empty_env le' after ∧
         Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
         HoldsInt le' (tempId 8) .s32 (answer x y)) ∧
-      Budget start xs last 36 3 0 ∧ (events xs).length ≤ 6 := by
+      Budget start xs last 36 3 0 ∧ (events xs).length ≤ limit := by
   intro start
-  apply Total.weaken (call.guarantees () xi g caller k empty_env le m
+  apply Total.weaken ((compile permit).guarantees () xi g caller k empty_env le m
     ⟨combineLink,args_ready ready sampleLink xi le,?_⟩)
-  · rintro xs last ⟨⟨_,_,eq,_,mid,_,vs,_,z,ev,range,⟨rfl,same,w,valid,valEq,add⟩,trEq,rfl⟩,
+  · rintro xs last ⟨⟨_,_,eq,_,mid,_,vs,_,z,ev,range,⟨rfl,same,v,_,actual,valEq⟩,trEq,rfl⟩,
       budget,cap,_⟩
     obtain ⟨rfl,first,rest,x,y,a,b,rfl,fit⟩ := eval ev
-    have sameVal := unique_int (k := .s32) (x := z) range valid valEq
-    subst w
-    have sumEq := add _ _ fit
+    have sumEq := sum_result (v := v) (z := z) actual valEq range fit
     subst z
     rw [CompCert4Lean.Common.Events.E0_right] at trEq
-    exact ⟨⟨first,rest,x,y,_,_,a,b,trEq,eq,same,valid,PTree.gss _ _ _⟩,budget,cap⟩
+    exact ⟨⟨first,rest,x,y,_,_,a,b,trEq,eq,same,range,PTree.gss _ _ _⟩,budget,
+      Nat.le_trans cap permit.2⟩
   · rintro _ _ _ _ ev
     obtain ⟨_,_,_,_,_,_,_,_,fit⟩ := eval ev
-    exact ⟨_,_,fit⟩
+    exact admitted fit
 
 def slots := [(tempId 6,intType .s32),(tempId 7,intType .s32),(tempId 8,intType .s32)]
 def finish := statement.Sreturn (some (.Etempvar (tempId 8) (intType .s32)))
@@ -286,7 +263,7 @@ theorem all_starts (xi : ExternalCalls) {s : state} (init : initial_state progra
   have firstCost := prefixRun.budget
   have quiet := prefixRun.silent
   obtain rfl := prefixRun.result
-  apply (run ready resolved linked_combine xi main (.Kseq finish .Kstop) (create_undef_temps slots)).thenDo
+  apply (run Examples.IntegerSum.admitted ready resolved linked_combine xi main (.Kseq finish .Kstop) (create_undef_temps slots)).thenDo
   rintro ys _ ⟨⟨first,rest,x,y,_,after,one,two,trEq,rfl,kept,held⟩,cost,cap⟩
   apply Total.weaken (pure_steps (exit xi after held))
   intro zs last ret

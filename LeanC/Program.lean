@@ -195,7 +195,7 @@ theorem measured_no_program {p : CProgram} {slot : Nat}
 theorem ProgramMeetsSpec.usage {p : CProgram} (h : ProgramMeetsSpec p)
     {f : CFunc} (member : f ∈ programFuncs p) (n : Nat) :
     (f.usage n).Fits (programWorstTime p n) (programWorstMem p n) :=
-  (f.declared_fits n).relax (h.worstCovers f member n).1 (h.worstCovers f member n).2
+  (f.usage_fits n).relax (h.worstCovers f member n).1 (h.worstCovers f member n).2
 
 /-- Resolution gives a unique registry entry for every
 represented call, with the original slot type and both resource obligations. -/

@@ -235,12 +235,13 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
       (prototype : CFunctionType params false α) (e : CExpr (ScopedDraft ts) α)
       (b : CFunc.Body.{v} ts e),
       f = mkFuncWithBody prototype b ∧ Nonempty b.inputs ∧ CExpr.ResourceProof b.context e ∧
-      (∀ n, f.declaredTime n = exprTimeFn e n ∧ f.declaredMem n = exprMemFn e n) ∧
+      (∀ n, f.bodyTime n = exprTimeFn e n ∧ f.bodyMem n = exprMemFn e n ∧
+        f.declaredTime n = exprTimeFn e n + 1 ∧ f.declaredMem n = exprMemFn e n + ts.length) ∧
       ∀ (size : b.inputs → Nat) (extras : Rules b.context.rs) [sup : SupportsPure extras b.context.store],
         b.Implements size extras sup (b.deliver size extras).val := by
   cases spec.definition found with
   | @defined α inst ts params proto e b =>
     exact ⟨α,inst,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2,
-      fun _ => ⟨rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
+      fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
 end LeanC

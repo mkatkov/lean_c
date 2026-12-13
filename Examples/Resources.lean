@@ -240,3 +240,18 @@ theorem time_branch_o1 :
   exact h
 
 end LeanC
+
+namespace Examples.NativeResources
+open LeanC
+
+/-- An extension lives entirely in this client. -/
+structure EventLimit where
+  count : Nat
+
+instance : CResourceType EventLimit where isResourceType := True
+instance : CResource EventLimit where
+  zero := ⟨0⟩
+  seqCombine a b := ⟨a.count + b.count⟩
+  branchCombine a b := ⟨max a.count b.count⟩
+
+end Examples.NativeResources

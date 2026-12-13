@@ -1,3 +1,4 @@
+import Examples.Resources
 import LeanC.Construction
 import Examples.NativeComposite
 import Examples.SourceComplexity
@@ -16,16 +17,6 @@ def basic := Examples.NativeScalar.checked.prepareConstant.assign size .nil
 theorem mandatory (n : Nat) :
     basic.steps.val n = 1 ∧ basic.space.peak.val n = 0 ∧ basic.space.retained.val n = 0 :=
   ⟨rfl, rfl, rfl⟩
-
-/-- An extension lives entirely in this client. -/
-structure EventLimit where
-  count : Nat
-
-instance : CResourceType EventLimit where isResourceType := True
-instance : CResource EventLimit where
-  zero := ⟨0⟩
-  seqCombine a b := ⟨a.count + b.count⟩
-  branchCombine a b := ⟨max a.count b.count⟩
 
 def observable : Law EventLimit where
   holds v _ _ xs _ := (events xs).length ≤ v.count

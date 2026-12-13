@@ -98,7 +98,7 @@ needed to call emitProgram, even if every other check succeeds. -/
 theorem no_zero_work_output :
     ¬ ProgramMeetsSpec { demoProg with requiresCost := fun t _ => t.val 0 = 0 } := by
   intro h
-  have impossible : 1 = 0 := h.cost
+  have impossible : 2 = 0 := h.cost
   contradiction
 
 /-- Emitted source (from the proof, D11). -/

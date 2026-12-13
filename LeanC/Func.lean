@@ -156,13 +156,22 @@ def CFunc.signature : CFunc → Type
 | @CFunc.measured _ _ α _ _ params _ _ _ _ _ => CFunctionType params false α
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
+/-- A returning function charges the expression and the return. Parameter
+slots stay live while evaluating the body. Caller dispatch is charged by
+the invocation. These are source cells, independent of the frame byte count. -/
+def CFunc.returnWork {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) := (returnTime (exprTimeCost body)).val
+
+def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) (n : Nat) := exprMemFn body n + ts.length
+
 def CFunc.declaredTime : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| @CFunc.withBody _ _ _ _ _ body _ => returnWork body
 | @CFunc.measured _ _ _ _ _ _ _ _ dt _ _ => dt
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
-| @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| @CFunc.withBody _ _ _ _ _ body _ => returnCells body
 | @CFunc.measured _ _ _ _ _ _ _ _ _ dm _ => dm
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
@@ -190,7 +199,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧
     (∀ n, f.bodyMem n ≤ f.declaredMem n) :=
   match f with
-  | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
+  | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 

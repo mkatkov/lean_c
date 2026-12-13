@@ -230,3 +230,20 @@ theorem prepareConstant [Nonempty I] :
 end CheckedScalarExpr
 end Clight
 end LeanC
+
+namespace LeanC.Native.Volatile
+open LeanC.Clight
+
+/-- Reading a volatile scalar uses the original lvalue conversion.
+The source declaration and its costs are independent of Clight. -/
+def unqualify : (d : ScalarDecl) → ValidCast (CTypeQualificationVolatile d.type) d.type
+  | .integer (.fixed i) => .readInteger i.size i.signed
+  | .integer .character => .readChar
+  | .floating f => .readFloat f
+
+variable {Γ : Type u} [CContext Γ] {d : ScalarDecl}
+
+def source (r : CVarRef Γ (CTypeQualificationVolatile d.type)) : CExpr Γ d.type :=
+  .cast (.var r) (unqualify d)
+
+end LeanC.Native.Volatile
