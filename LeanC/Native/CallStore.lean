@@ -27,19 +27,23 @@ variable (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
 
 /-- Use the saved result of the call for the assignment conversion. -/
-def asRhs (h : Prepared ctx tree bindings x callee body) (dst : IntKind)
+def asRhsAt (h : Prepared ctx tree bindings x callee body) (dst : IntKind) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
   Argument.integer (sz := r.size) (sg := r.signed) (ctx := ctx) (extras := extras)
     (size := size) (extra := ((h.args size extras).context ctx.store).store)
-    dst (tempId scope.length) (h.assign size extras (tempId (scope.length+1)) tick)
+    dst (tempId scope.length) (h.assign size extras id tick)
     (by
       rw [Control.ofCType_size]
       rintro i _ _ _ _ _ ⟨_,_,_,_,held⟩
       exact ⟨_,held⟩)
 
-theorem assigned (h : Prepared ctx tree bindings x callee body)
+def asRhs (h : Prepared ctx tree bindings x callee body) (dst : IntKind)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
+  h.asRhsAt size extras dst (tempId (scope.length+1)) tick
+
+theorem assignedAt (h : Prepared ctx tree bindings x callee body) (id : ident)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
-    {i le m tr mid after z} (out : (h.asRhs size extras dst tick).post i le m tr mid after z) :
+    {i le m tr mid after z} (out : (h.asRhsAt size extras dst id tick).post i le m tr mid after z) :
     tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
     IntegerMatches ((bindings i).inScope scope) mid ∧
     (∀ other, other ≠ tempId scope.length → PTree.get other mid = PTree.get other le) ∧
@@ -47,6 +51,15 @@ theorem assigned (h : Prepared ctx tree bindings x callee body)
   obtain ⟨⟨silent,same,ints,kept,held⟩,v,read,rfl⟩ := out
   rw [Control.ofCType_size] at read
   exact ⟨silent,same,ints,kept,congrArg (convertInt dst) (read.unique held)⟩
+
+theorem assigned (h : Prepared ctx tree bindings x callee body)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    {i le m tr mid after z} (out : (h.asRhs size extras dst tick).post i le m tr mid after z) :
+    tr = E0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
+    IntegerMatches ((bindings i).inScope scope) mid ∧
+    (∀ other, other ≠ tempId scope.length → PTree.get other mid = PTree.get other le) ∧
+    z = convertInt dst (y i) :=
+  h.assignedAt size extras _ tick out
 
 end Prepared
 end IntegerCall

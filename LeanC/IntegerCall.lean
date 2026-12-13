@@ -173,17 +173,32 @@ def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))
 def invoke (callee : IntegerCall.Callee scope k r) (a : CExpr (ScopedDraft scope) (CIntType sz sg)) (body : Body k r x y) :=
   (contract body).invoke callee rfl (terms k a)
 
-/-- Count the conversion, return and dispatch once each. The parameter
-occupies one cell during the call. Any size measure for the callee gives
-the same bound for this family of fixed expression trees. -/
+/-- The argument can itself allocate scratch space or call functions.
+The callee activation reuses the scratch space after argument evaluation.
+Only this fixed expression body is independent of its own size measure. -/
+theorem argumentCharges (a : CExpr (ScopedDraft scope) (CIntType sz sg))
+    (callee : Callee scope k r) (body : Body k r x y) (n m : Nat) :
+    exprTimeFn (invoke callee a body) n = exprTimeFn a n + 1 + (exprTimeFn body.term.expr m + 1) + 1 ∧
+    exprMemFn (invoke callee a body) n = max (exprMemFn a n) 1 := by
+  change (exprTimeFn a n + 1 + 0) + (exprTimeFn body.term.expr n + 1) + 1 = _ ∧
+    max (exprMemFn a n) (exprMemFn body.term.expr n + 1) = _
+  rw [(body.term.scalarCost n).1,(body.term.scalarCost m).1,(body.term.scalarCost n).2.1]
+  exact ⟨rfl,rfl⟩
+
+theorem fixedInvocation (callee : Callee scope k r) (body : Body k r x y)
+    (fixed : ∀ n, exprTimeFn a n = exprTimeFn a 0 ∧ exprMemFn a n = 0) :
+    CExpr.ResourceProof (CExpr.constantLimits scope) (invoke callee a body) := by
+  refine CExpr.fixedResources fun n => ?_
+  rw [(argumentCharges a callee body n 0).1,(argumentCharges a callee body 0 0).1,(fixed n).1,
+    (argumentCharges a callee body n 0).2,(argumentCharges a callee body 0 0).2,(fixed n).2,(fixed 0).2]
+  exact ⟨rfl,rfl⟩
+
 theorem charges (tree : Control a) (callee : IntegerCall.Callee scope k r) (body : Body k r x y) (n m : Nat) :
     exprTimeFn (invoke callee a body) n = exprTimeFn a n + 1 + (exprTimeFn body.term.expr m + 1) + 1 ∧
     exprMemFn (invoke callee a body) n = 1 := by
-  change (exprTimeFn a n + 1 + 0) + (exprTimeFn body.term.expr n + 1) + 1 = _ ∧
-    max (exprMemFn a n) (exprMemFn body.term.expr n + 1) = 1
-  rw [(body.term.scalarCost n).1,(body.term.scalarCost m).1,(tree.constant n).2,
-    (body.term.scalarCost n).2.1]
-  exact ⟨rfl,rfl⟩
+  obtain ⟨time,cells⟩ := argumentCharges a callee body n m
+  rw [(tree.constant n).2] at cells
+  exact ⟨time,cells⟩
 
 structure Prepared (ctx : ScopedDraft scope) (tree : Control a)
     (bindings : I → IntegerBindings) (x : I → Int) (callee : IntegerCall.Callee scope k r) (body : Body k r x y) : Prop where
@@ -223,9 +238,6 @@ theorem prepareConstant [Nonempty I] (tree : Control a)
     (callee : IntegerCall.Callee scope k r) (body : Body k r x y) :
     Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) tree bindings x callee body := by
-  refine ⟨tree.prepareConstant run,CExpr.fixedResources fun n => ?_,True.intro⟩
-  rw [(charges tree callee body n 0).1,(charges tree callee body 0 0).1,(tree.constant n).1,
-    (charges tree callee body n 0).2,(charges tree callee body 0 0).2]
-  exact ⟨rfl,rfl⟩
+  exact ⟨tree.prepareConstant run,fixedInvocation callee body tree.constant,True.intro⟩
 
 end LeanC.Native.IntegerCall

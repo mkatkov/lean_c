@@ -210,11 +210,8 @@ theorem throughCall : firstStore.ThenCall src later :=
   firstStore.thenCall src later (firstStore.resources.seq sourceResources)
 
 theorem throughCosts (n : Nat) :
-    let left := storeRhs (invoke ref arg.term.expr negate)
-    let right := storeRhs (invoke identityRef arg.term.expr identity)
-    (CExpr.sequenceCost wide left narrow right CExpr.work ⟨fun _ => 1⟩).val n = 18 ∧
-    (CExpr.sequenceCost wide left narrow right CExpr.scratch CResource.zero).val n = 1 ∧
-    (SourceCosts.seq (wide.operationCharges left) (narrow.operationCharges right) prices).val = 6 :=
+    throughCall.resources.time.val n = 18 ∧ throughCall.resources.cells.val n = 1 ∧
+    (throughCall.resources.charges prices).val = 6 :=
   ⟨rfl,rfl,rfl⟩
 
 theorem required {time cells cap : Nat}
@@ -232,5 +229,103 @@ theorem startTwice : dst.PreparedCallUpdate (limited 20 1 6) carrierBefore (.int
 /-- Reuse one definition. Each use still pays for its body. -/
 theorem twice : startTwice.ThenCall src startTwice.call :=
   startTwice.thenCall src startTwice.call (startTwice.resources.seq sourceResources)
+
+namespace Consume
+open Examples.MemberCall (negateOn)
+
+abbrev context := limited 18 1 5
+
+theorem before : dst.PreparedCallUpdate context carrierBefore (.integer arg.term)
+    bindings (fun i => i.2.val) ref negate :=
+  dst.prepareCallUpdate carrierBefore store.initialized
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) ref negate)
+
+theorem sameDefinition (x y : Input → Int) :
+    Compatible ref (negateOn x) ref (negateOn y) :=
+  .inr ⟨rfl,rfl,rfl,rfl⟩
+
+/-- One definition is called twice. The second argument is the actual
+signed three-bit read after the first call's five-bit store. -/
+theorem reused : before.ThenReadCall src ref (negateOn observed) :=
+  before.thenReadCall src ref shared (negateOn observed)
+    (linked := sameDefinition (fun i => i.2.val) observed)
+
+def unsigned (x : Input → Int) : Body .u64 .u64 x (fun i => convertInt .u64 (x i)) :=
+  .temp _ ⟨0,rfl⟩ (fun _ => rfl) (fun _ => convert_range _ _)
+
+theorem distinct : before.ThenReadCall src identityRef (unsigned observed) :=
+  before.thenReadCall src identityRef shared (unsigned observed)
+
+abbrev converted (i : Input) := -convertInt .u8 (observed i)
+def old (i : Input) := src.result (carrierBefore i) (shared.range (store.initialized i))
+
+theorem changed :
+    let i : Input := (0,⟨1,by decide⟩)
+    observed i = -1 ∧ converted i = -255 ∧ -convertInt .u8 (old i) = 0 ∧
+      convertInt .u64 (observed i) = 18446744073709551615 := by
+  decide +kernel
+
+theorem stale_denied :
+    ¬ before.ThenReadCall src ref (negateOn old) := by
+  intro ready
+  have bad : old (0,⟨1,by decide⟩) = observed (0,⟨1,by decide⟩) := ready.use.observed _
+  exact (by decide +kernel : old (0,⟨1,by decide⟩) ≠ observed (0,⟨1,by decide⟩)) bad
+
+theorem underpriced (cap : Nat) :
+    ¬ (contract (negateOn observed)).Accounted
+      (context.limiting leafCounts countLaw ⟨cap⟩) ref.toNat := by
+  intro cheap
+  have bad : 1 ≤ 0 := cheap.2
+  omega
+
+theorem charges (n : Nat) :
+    reused.use.resources.time.val n = 18 ∧ reused.use.resources.cells.val n = 1 ∧
+    (reused.use.resources.charges prices).val = 5 ∧
+    distinct.use.resources.time.val n = 16 ∧ distinct.use.resources.cells.val n = 1 ∧
+    (distinct.use.resources.charges prices).val = 5 :=
+  ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+theorem necessary {time cells cap : Nat}
+    {first : dst.PreparedCallUpdate (limited time cells cap) carrierBefore (.integer arg.term)
+      bindings (fun i => i.2.val) ref negate}
+    (permit : first.ThenReadCall src ref (negateOn observed)) :
+    18 ≤ time ∧ 1 ≤ cells ∧ 5 ≤ cap :=
+  ⟨(permit.use.resources.accepted.2 0).1,(permit.use.resources.accepted.2 0).2,
+    permit.use.resources.additional.2⟩
+
+abbrev plainCtx := limited 12 1 3
+
+theorem direct : dst.PreparedUpdate plainCtx carrierBefore arg :=
+  dst.prepareUpdate plainCtx carrierBefore store.initialized arg
+
+def fromPlain (i : Input) := src.result _
+  (shared.updated_range (fun i => i.2.val) direct.initialized i)
+
+theorem plainRead : dst.ReadCall plainCtx carrierBefore (fun i => i.2.val)
+    (storeRhs arg.term.expr) src ref (negateOn fromPlain) :=
+  direct.thenReadCall src ref shared (negateOn fromPlain)
+
+theorem constantStore : dst.PreparedCallUpdate (CExpr.constantLimits slots) carrierBefore
+    (.integer arg.term) bindings (fun i => i.2.val) ref negate :=
+  dst.prepareCallUpdateConstant carrierBefore store.initialized call
+
+theorem constant : constantStore.ThenReadCall src ref (negateOn observed) :=
+  constantStore.thenReadCallConstant src ref shared (negateOn observed)
+    (linked := sameDefinition (fun i => i.2.val) observed)
+
+theorem refused (time cells cap : Nat)
+    (low : time < 18 ∨ cells < 1 ∨ cap < 5) :
+    ¬ ∃ first : dst.PreparedCallUpdate (limited time cells cap) carrierBefore (.integer arg.term)
+      bindings (fun i => i.2.val) ref negate, first.ThenReadCall src ref (negateOn observed) := by
+  rintro ⟨_,admit⟩
+  obtain ⟨work,space,extra⟩ := necessary admit
+  omega
+
+theorem unaccounted (cap : Nat) :
+    ¬ dst.ReadCall (context.limiting leafCounts countLaw ⟨cap⟩) carrierBefore
+      (fun i => -low i) (storeRhs (invoke ref arg.term.expr negate)) src ref (negateOn observed) :=
+  fun h => underpriced cap h.accounted
+
+end Consume
 
 end Examples.PackedCall.Overlap

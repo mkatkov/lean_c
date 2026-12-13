@@ -91,4 +91,35 @@ theorem run (i : Input) :
   · rw [show result = element.stored (convertInt .u16 i.val) from (observed i).symm]
     exact got
 
+namespace Consume
+
+def identityCall := read.deliver size .nil
+def secondNegation := repeatCall.deliver size .nil
+def withCap := allowed.deliver size .nil
+
+theorem same_code : withCap.val = secondNegation.val := rfl
+
+/-- In particular, no initialization of the selected element is required
+of the caller. The first store supplies it for both the load and return. -/
+theorem all_inputs (i : Input) :
+    let ids := repeatCall.ids i
+    ∃ ge e le m,
+      writeAt.Ready ((bindings i).inScope slots) ids (handle i) 0 le m ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let start := state.State fn secondNegation.val k e le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Heap.Initialized ids after (handle i) (index i) (stored i) ∧
+            HoldsInt out (tempId slots.length) .s64 (-stored i)) ∧
+          Budget start xs last 21 8 0 ∧ events xs = E0 := by
+  intro ids
+  obtain ⟨_,ge,e,le,m,entry⟩ := secondNegation.property.1.initialized i
+  refine ⟨ge,e,le,m,entry.1.2.1,?_⟩
+  intro xi fn k start
+  apply Total.weaken (secondNegation.property.2.2.2 i xi ge fn k e le m entry)
+  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,live,_,_,held⟩,quiet,budget,_⟩
+  exact ⟨⟨_,_,done,live,held⟩,budget,quiet⟩
+
+end Consume
+
 end Examples.HeapCall

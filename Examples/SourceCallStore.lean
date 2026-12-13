@@ -11,15 +11,20 @@ def negateRef : Callee slots .u8 .s32 := ⟨2,rfl⟩
 
 def low (i : Input) := convertInt .u8 i.2.val
 
-def param : Body .u8 .u8 (fun i : Input => i.2.val) low :=
+def paramOn {I : Type} (x : I → Int) :
+    Body .u8 .u8 x (fun i => convertInt .u8 (x i)) :=
   .temp _ ⟨0,rfl⟩ (fun _ => rfl) (fun _ => convert_range _ _)
 
-def negate : Body .u8 .s32 (fun i : Input => i.2.val) (fun i => -low i) :=
-  CheckedInteger.unary .opposite param (by
+def negateOn {I : Type} (x : I → Int) :
+    Body .u8 .s32 x (fun i => -convertInt .u8 (x i)) :=
+  CheckedInteger.unary .opposite (paramOn x) (by
     intro _ _ i
-    have h : 0 ≤ low i ∧ low i < 256 := convert_range .u8 i.2.val
-    change -2147483648 ≤ -low i ∧ -low i < 2147483648
+    have h : 0 ≤ convertInt .u8 (x i) ∧ convertInt .u8 (x i) < 256 := convert_range .u8 (x i)
+    change -2147483648 ≤ -convertInt .u8 (x i) ∧ -convertInt .u8 (x i) < 2147483648
     omega)
+
+def param : Body .u8 .u8 (fun i : Input => i.2.val) low := paramOn _
+def negate : Body .u8 .s32 (fun i : Input => i.2.val) (fun i => -low i) := negateOn _
 
 theorem call : Prepared limits (.integer rhs.term) bindings (fun i => i.2.val) negateRef negate :=
   prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked rhs i⟩) negateRef negate
@@ -43,17 +48,28 @@ open LeanC.Native.Heap.Pointer
 def negateRef : Callee slots .s64 .s64 := ⟨2,rfl⟩
 def lengthRef : Callee slots .s64 .s64 := ⟨3,rfl⟩
 
-def param : Body .s64 .s64 (fun n : Input => n.val) (fun n => n.val) :=
-  .temp _ ⟨0,rfl⟩ (fun n => by
-    change some (IntKind.s64,convertInt .s64 n.val) = some (IntKind.s64,n.val)
-    rw [convert_preserves (show InRange .s64 n.val from (count.evaluates n).range)])
-    (fun n => (count.evaluates n).range)
+def argument (x : Input → Int) (range : ∀ i, 0 ≤ x i ∧ x i < 9223372036854775808) :
+    Body .s64 .s64 x x := by
+  have valid (i : Input) : InRange .s64 (x i) := by
+    have := range i
+    change -9223372036854775808 ≤ x i ∧ x i < 9223372036854775808
+    omega
+  exact .temp _ ⟨0,rfl⟩ (fun i => by
+    change some (IntKind.s64,convertInt .s64 (x i)) = some (IntKind.s64,x i)
+    rw [convert_preserves (valid i)]) valid
 
-def negate : Body .s64 .s64 (fun n : Input => n.val) (fun n => -n.val) :=
-  CheckedInteger.unary .opposite param (by
-    intro _ _ n
-    change -9223372036854775808 ≤ -n.val ∧ -n.val < 9223372036854775808
+def negateArgument (x : Input → Int) (range : ∀ i, 0 ≤ x i ∧ x i < 9223372036854775808) :
+    Body .s64 .s64 x (fun i => -x i) :=
+  CheckedInteger.unary .opposite (argument x range) (by
+    intro _ _ i
+    have := range i
+    change -9223372036854775808 ≤ -x i ∧ -x i < 9223372036854775808
     omega)
+
+def param : Body .s64 .s64 (fun n : Input => n.val) (fun n => n.val) :=
+  argument Subtype.val (by intro n; omega)
+def negate : Body .s64 .s64 (fun n : Input => n.val) (fun n => -n.val) :=
+  negateArgument Subtype.val (by intro n; omega)
 
 theorem call : IntegerCall.Prepared limits (.integer count.term) bindings
     (fun n => n.val) negateRef negate :=
@@ -140,5 +156,47 @@ theorem pair_fits_iff (work cells : Nat) :
     exact ⟨destination,stored,stored.resources.seq
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (show 12 ≤ 27 by decide) w,c⟩⟩)
       ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
+
+namespace Consume
+
+def stored (n : Input) := convertInt .u16 (-n.val)
+
+theorem range (n : Input) : 0 ≤ stored n ∧ stored n < 9223372036854775808 := by
+  have z : 0 ≤ stored n ∧ stored n < 65536 := convert_range .u16 _
+  omega
+
+def consumer := argument stored range
+def negative := negateArgument stored range
+
+theorem read : store.ThenReadCall lengthRef consumer :=
+  store.thenReadCallConstant lengthRef consumer
+
+theorem repeatCall : store.ThenReadCall negateRef negative :=
+  store.thenReadCallConstant negateRef negative
+
+theorem wraparound :
+    stored ⟨1,by decide⟩ = 65535 ∧ stored ⟨65536,by decide⟩ = 0 ∧
+    -stored ⟨65537,by decide⟩ = -65535 := by decide +kernel
+
+theorem costs (n : Nat) :
+    read.resources.time.val n = 29 ∧ read.resources.cells.val n = 1 ∧
+    repeatCall.resources.time.val n = 31 ∧ repeatCall.resources.cells.val n = 1 :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+theorem numeric : PreparedCallStore (budget 31 1) writeAt handle (fun _ => 0) index unknown
+    (.integer count.term) bindings (fun n => n.val) negateRef negate :=
+  prepareCallStore (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) negateRef negate)
+    storeReady.defined storeReady.valid
+
+theorem allowed : numeric.ThenReadCall negateRef negative :=
+  numeric.thenReadCall negateRef negative
+
+theorem necessary {work cells : Nat}
+    {prior : PreparedCallStore (budget work cells) writeAt handle (fun _ => 0) index unknown
+      (.integer count.term) bindings (fun n => n.val) negateRef negate}
+    (admission : prior.ThenReadCall negateRef negative) :
+    31 ≤ work ∧ 1 ≤ cells := admission.resources.accepted.2 0
+
+end Consume
 
 end Examples.HeapCall

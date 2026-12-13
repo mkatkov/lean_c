@@ -1,4 +1,4 @@
-import LeanC.IntegerCall
+import LeanC.IntegerPair
 import LeanC.ScalarStore
 import LeanC.OperationSequence
 
@@ -117,6 +117,48 @@ theorem reload (resources : CExpr.ResourceProof ctx (.deref dest) := by exact so
   intro i
   simp only [updated,Int.toNat_natCast]
   exact h.store.defined.run i
+
+variable {p q : IntKind} {result : I → Int} {ref : Callee scope p q}
+    {fn : Body p q (fun i => convertInt dst (y i)) result}
+
+/-- The consumer takes the stored value, including assignment conversion,
+after evaluating the pointer again in the new heap. -/
+structure ThenReadCall
+    (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
+    (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result) : Prop where
+  read : PreparedRead ctx path bindings first h.updated
+  linked : Compatible callee body ref fn
+  accounted : (contract fn).Accounted ctx ref.toNat
+  resources : CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
+    (invoke ref (.deref dest) fn) none
+
+theorem thenReadCall
+    (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
+    (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result)
+    (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide))
+    (read : CExpr.ResourceProof ctx (.deref dest) := by exact sourceResources)
+    (accounted : (contract fn).Accounted ctx ref.toNat := by exact sourceCosts)
+    (resources : CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
+      (invoke ref (.deref dest) fn) none := by exact ⟨sourceResources,sourceResources,sourceCosts,sourceCosts⟩) :
+    h.ThenReadCall ref fn :=
+  ⟨h.reload read,linked,accounted,resources⟩
+
+theorem thenReadCallConstant
+    (h : PreparedCallStore (CExpr.constantLimits scope) path out first element contents tree bindings x callee body)
+    (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result)
+    (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide)) :
+    h.ThenReadCall ref fn := by
+  have fixed : ∀ n, exprTimeFn (.deref dest) n = exprTimeFn (.deref dest) 0 ∧
+      exprMemFn (.deref dest) n = 0 :=
+    fun n => ⟨congrArg Nat.succ (path.constant n).1,(path.constant n).2⟩
+  exact h.thenReadCall ref fn linked (CExpr.constantResources fixed) trivial
+    (h.store.resources.seqConstant (fixedInvocation ref fn fixed))
+
+theorem ThenReadCall.bodyReady {h : PreparedCallStore ctx path out first element contents tree bindings x callee body}
+    (admitCall : h.ThenReadCall ref fn) :
+    fn.scalar.Prepared (CExpr.constantLimits (parameterTypes [p])).forReturn := by
+  letI := admitCall.read.defined.domain
+  exact prepareScalarConstant fn.scalar
 
 end PreparedCallStore
 end Heap.Pointer

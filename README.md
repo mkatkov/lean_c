@@ -58,6 +58,8 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [Packed field assignments](Examples/SourcePackedCall.lean) can use the results of checked integer calls. Lean checks their combined charges before lowering and proves that [the second access](Examples/NativePackedCall.lean) uses the updated word, even through an overlapping union member. [Which files build the code?](doc/program_as_proof_audit.md#does-a-second-field-access-duplicate-lowering)
 
+[Passing an updated value to a call](doc/clight.md#passing-an-updated-value-to-a-call) works for overlapping packed fields and computed heap addresses. The checked construction determines the argument from the actual store and derives the [combined resource bounds](doc/complexity_extensibility.md#charging-a-load-inside-a-call).
+
 [A sum of two calls](Examples/NativeCall.lean) uses that input-dependent function as both operands. Lean verifies each linked call, both signed 64-bit conversions, the addition and the ordering of observable events. The expression takes at most 33 Clight transitions. Including entry and return, `main` takes at most 37. Both have zero additional live bytes and at most six events. [Call signatures and proof scope](doc/clight.md#calls-inside-expressions)
 
 [Integer function construction](LeanC/IntegerCall.lean) derives the prototype and costs from a checked return expression over any finite list of fixed-width integer parameters. The [Clight library](LeanC/Native/IntegerCall.lean) builds the function and proves parameter binding, the returned value and frame release. The same proof now handles the identity, reversed index and promoted sum.

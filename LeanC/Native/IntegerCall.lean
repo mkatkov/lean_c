@@ -44,6 +44,23 @@ def bytes (k : IntKind) := Heap.stride (.integer (.fixed k))
 
 def parameterBytes (ks : List IntKind) := ks.foldr (fun k n => bytes k + n) 0
 
+/-- Sequencing closed frames reuses the maximum of their peaks. -/
+theorem released (t u a b : Nat) :
+    sequenceCost standard oneStepCosts
+      (Resource.costs ⟨fun _ => t⟩ ⟨fun _ => a⟩ CResource.zero)
+      (Resource.costs ⟨fun _ => u⟩ ⟨fun _ => b⟩ CResource.zero) =
+    Resource.costs ⟨fun _ => t + u + 2⟩ ⟨fun _ => max a b⟩ CResource.zero := by
+  change Resource.costs ⟨fun _ => 1 + (t + (1 + u))⟩
+    ⟨fun _ => max 0 (0 + max a (0 + max 0 (0 + b)))⟩ CResource.zero = _
+  rw [show 1 + (t + (1 + u)) = t + u + 2 by omega]
+  simp only [Nat.zero_add,Nat.zero_max]
+
+theorem invokeBounds (k : IntKind) : invocationCost standard oneStepCosts (costsFor (parameterBytes [k])) =
+    Resource.costs ⟨fun _ => 4⟩ ⟨fun _ => bytes k⟩ CResource.zero := by
+  change Resource.costs ⟨fun _ => 4⟩
+    ⟨fun _ => max 0 (0 + max (bytes k + 0) (0 + 0))⟩ CResource.zero = _
+  simp only [Nat.zero_add,Nat.zero_max,Nat.max_zero,Nat.add_zero]
+
 theorem formal_types (vals : ParamValues ks) (start : Nat) :
     formals (bindingsFor vals start) = localsFor ks start := by
   induction ks generalizing start with
@@ -250,31 +267,75 @@ theorem named (key : Nat) (id : ident) : MapsSlot (symbols key id) key id := by
   simp [MapsSlot,symbols]
 
 section
-variable [SupportsPure extras ctx.store]
+variable {origin : CExpr (ScopedDraft scope) (CIntType sz sg) → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (op : Certified ctx extras a origin size pre post)
 
-def unaryArgs (arg : Control.Prepared ctx tree bindings x) (k : IntKind) : Arguments ctx extras size (params k) :=
+/-- A silent integer operand can inspect memory. It sets only the fresh
+temporary. The following conversion uses the operand's actual source type. -/
+def ReadResult (_op : Certified ctx extras a origin size pre post) (x : I → Int) :=
+  ∀ i le m tr last after, post i le m tr last after →
+    tr = E0 ∧ after = m ∧ InRange (.ofCType sz sg) (x i) ∧
+    last = PTree.set (tempId scope.length) (intValue (.ofCType sz sg) (x i)) le
+
+def readArgs (op : Certified ctx extras a origin size pre post)
+    (read : ReadResult size extras op x) (k : IntKind) : Arguments ctx extras size (params k) :=
   .cons (Argument.integer (ctx := ctx) (extra := ctx.store) (extras := extras)
-    (size := size) k (tempId scope.length) (arg.assign size extras) (by
-      rintro i _ _ _ _ _ ⟨_,_,_,rfl⟩
-      obtain ⟨_,run⟩ := arg.defined i
-      exact ⟨_,run.range,PTree.gss _ _ _⟩)) .nil
+    (size := size) k (tempId scope.length) op (by
+      intro i le m tr last after out
+      obtain ⟨_,_,range,rfl⟩ := read i le m tr last after out
+      exact ⟨_,range,PTree.gss _ _ _⟩)) .nil
 
-theorem unary_terms (arg : Control.Prepared ctx tree bindings x) (k : IntKind) :
-    (unaryArgs size extras arg k).terms = terms k a := by
+variable (read : ReadResult size extras op x)
+
+theorem read_terms (k : IntKind) :
+    (readArgs size extras op read k).terms = terms k a := by
   funext i
   match i with
   | ⟨0,_⟩ => rfl
+
+theorem read_original (callee : Callee scope k r) (body : Body k r x y)
+    (ready : body.scalar.Prepared (CExpr.constantLimits (parameterTypes [k])).forReturn) :
+    (readArgs size extras op read k).source (d := .integer (.fixed r)) (definition body ready) callee rfl =
+      invoke callee a body :=
+  congrArg ((definition body ready).invoke callee rfl) (read_terms size extras op read k)
+
+theorem read_eval (k : IntKind) {i le m tr last after vs}
+    (run : (readArgs size extras op read k).Eval i le m tr last after vs) :
+    post i le m tr last after ∧ tr = E0 ∧ after = m ∧ vs = [intValue k (convertInt k (x i))] ∧
+    ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le := by
+  obtain ⟨_,⟨out,z,held,rfl⟩,rfl⟩ := Argument.eval_one _ run
+  obtain ⟨rfl,rfl,range,rfl⟩ := read _ _ _ _ _ _ out
+  have eq := held.unique (y := x i) ⟨range,PTree.gss _ _ _⟩
+  subst z
+  exact ⟨out,rfl,rfl,rfl,fun _ ne => PTree.gso _ _ ne⟩
+
+end
+
+section
+variable [SupportsPure extras ctx.store]
+
+theorem control_read (arg : Control.Prepared ctx tree bindings x) :
+    ReadResult size extras (arg.assign size extras) x := by
+  rintro i _ _ _ _ _ ⟨rfl,rfl,_,rfl⟩
+  obtain ⟨_,run⟩ := arg.defined i
+  exact ⟨rfl,rfl,run.range,rfl⟩
+
+def unaryArgs (arg : Control.Prepared ctx tree bindings x) (k : IntKind) : Arguments ctx extras size (params k) :=
+  readArgs size extras (arg.assign size extras) (control_read size extras arg) k
+
+theorem unary_terms (arg : Control.Prepared ctx tree bindings x) (k : IntKind) :
+    (unaryArgs size extras arg k).terms = terms k a :=
+  read_terms size extras _ (control_read size extras arg) k
 
 theorem unary_eval (arg : Control.Prepared ctx tree bindings x) (k : IntKind) {i le m tr last after vs}
     (run : (unaryArgs size extras arg k).Eval i le m tr last after vs) :
     tr = E0 ∧ after = m ∧ vs = [intValue k (convertInt k (x i))] ∧
     IntegerMatches ((bindings i).inScope scope) last ∧
     ∀ other, other ≠ tempId scope.length → PTree.get other last = PTree.get other le := by
-  obtain ⟨_,⟨⟨rfl,rfl,kept,rfl⟩,z,held,rfl⟩,rfl⟩ := Argument.eval_one _ run
-  obtain ⟨_,evidence⟩ := arg.defined i
-  have eq := held.unique (y := x i) ⟨evidence.range,PTree.gss _ _ _⟩
-  subst z
-  exact ⟨rfl,rfl,rfl,kept,fun _ ne => PTree.gso _ _ ne⟩
+  obtain ⟨out,quiet,same,values,rest⟩ :=
+    read_eval size extras _ (control_read size extras arg) k run
+  exact ⟨quiet,same,values,out.2.2.1,rest⟩
 
 end
 
@@ -287,7 +348,7 @@ def args (h : Prepared ctx tree bindings x callee body) : Arguments ctx extras s
 theorem original :
     (h.args size extras).source (d := .integer (.fixed r)) h.implementation callee rfl =
       invoke callee a body :=
-  congrArg (h.implementation.invoke callee rfl) (unary_terms size extras h.arg k)
+  read_original size extras _ (control_read size extras h.arg) callee body h.bodyReady
 
 theorem eval {i le m tr last after vs}
     (run : (h.args size extras).Eval i le m tr last after vs) :
@@ -299,12 +360,25 @@ theorem eval {i le m tr last after vs}
 variable [Supports (frameHistory (bytes k)) extras ctx.store]
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
 
-def call (h : Prepared ctx tree bindings x callee body) (id dst : ident)
-    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
+def callRead {origin : CExpr (ScopedDraft scope) (CIntType sz sg) → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (op : Certified ctx extras a origin size pre post)
+    (read : ReadResult size extras op x)
+    (callee : Callee scope k r) (body : Body k r x y)
+    (ready : body.scalar.Prepared (CExpr.constantLimits (parameterTypes [k])).forReturn)
+    (resources : CExpr.ResourceProof ctx (invoke callee a body))
+    (accounted : (contract body).Accounted ctx callee.toNat)
+    (id dst : ident) (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
   letI : Supports (frameHistory (parameterBytes [k])) extras ctx.store :=
     inferInstanceAs (Supports (frameHistory (bytes k)) extras ctx.store)
-  callFor size extras body h.bodyReady callee h.resources h.accounted (h.args size extras)
-    Eq id dst (named callee.toNat id) (fun _ => tick _) (h.original size extras)
+  callFor size extras body ready callee resources accounted (readArgs size extras op read k)
+    Eq id dst (named callee.toNat id) (fun _ => tick _)
+    (read_original size extras op read callee body ready)
+
+def call (h : Prepared ctx tree bindings x callee body) (id dst : ident)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick) :=
+  callRead size extras (h.arg.assign size extras) (control_read size extras h.arg)
+    callee body h.bodyReady h.resources h.accounted id dst tick
 
 def entry (body : Body k r x y) (scope : List Type) (bindings : I → IntegerBindings)
     (id : ident) : Entry I := fun i _ g e le _ =>
@@ -326,6 +400,92 @@ def saved (r : IntKind) (scope : List Type) (offset : Nat) (bindings : I → Int
       other ≠ tempId (scope.length + offset) → PTree.get other last = PTree.get other le) ∧
     HoldsInt last (tempId (scope.length + offset)) r (y i)
 
+/-- One call rule for a pure control operand or an actual memory read.
+The caller proves that its entry implies the operand's entry. The body
+is checked on the conversion of precisely the value established there. -/
+def assignReadAt {origin : CExpr (ScopedDraft scope) (CIntType sz sg) → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (op : Certified ctx extras a origin size pre post)
+    (read : ReadResult size extras op x)
+    (input : Entry I) (bindings : I → IntegerBindings)
+    (supply : ∀ i xi g e le m, input i xi g e le m →
+      pre i xi g e le m ∧ IntegerMatches ((bindings i).inScope scope) le)
+    (callee : Callee scope k r) (body : Body k r x y)
+    (ready : body.scalar.Prepared (CExpr.constantLimits (parameterTypes [k])).forReturn)
+    (resources : CExpr.ResourceProof ctx (invoke callee a body))
+    (accounted : (contract body).Accounted ctx callee.toNat)
+    (id : ident) (offset : Nat)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :
+    let actual := readArgs size extras op read k
+    Certified (actual.context ctx.store) extras (invoke callee a body)
+      (fun src code => src = actual.source (d := .integer (.fixed r))
+        (definition body ready) callee rfl ∧ actual.origins ∧
+        MapsSlot (symbols callee.toNat id) callee.toNat id ∧
+        code = actual.wrap (callCode (some (tempId (scope.length + offset))) id
+          [intType k] (intType r) actual.registers))
+      size (fun i xi g e le m =>
+        Resolves g e id (.Internal (fn body)) [intType k] (intType r) ∧ input i xi g e le m)
+      (saved r scope offset bindings y) := by
+  intro actual
+  let c := callRead size extras op read callee body ready resources accounted
+    id (tempId (scope.length + offset)) tick
+  refine ⟨resources.transfer rfl,c.code,c.bounds,
+    ⟨(read_original size extras op read callee body ready).symm,
+      c.original.2.1,c.original.2.2.1,c.original.2.2.2.2.2⟩,?_⟩
+  rintro i xi g f cont e le m ⟨link,entry⟩
+  obtain ⟨start,matched⟩ := supply i xi g e le m entry
+  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,Argument.ready_one _ start,?_⟩)
+  · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost⟩
+    obtain ⟨_,first,rfl,_,unchanged⟩ := read_eval size extras op read k ev
+    rw [first] at tr
+    refine ⟨⟨_,_,eq,tr,same,?_,?_,(body.evaluates i).range,?_⟩,cost⟩
+    · intro j t z found
+      have lt := (IntegerBindings.inScope_slot found).1
+      have fresh : tempId j ≠ tempId (scope.length + offset) := by
+        intro clash
+        have := tempId_injective clash
+        omega
+      have diff : tempId j ≠ tempId scope.length := fun clash => Nat.ne_of_lt lt (tempId_injective clash)
+      exact (PTree.gso _ _ fresh).trans ((unchanged _ diff).trans (matched j t z found))
+    · exact fun other arg ret => (PTree.gso _ _ ret).trans (unchanged other arg)
+    · exact (PTree.gss _ _ _).trans (congrArg some returned)
+  · exact fun _ _ _ _ ev => ⟨_,rfl,(read_eval size extras op read k ev).2.2.2.1⟩
+
+/-- Restore the original target requirements only with a proof that
+the argument, frame and dispatch estimates jointly satisfy them. -/
+def assignReadIn {origin : CExpr (ScopedDraft scope) (CIntType sz sg) → statement → Prop}
+    {pre : Entry I} {post : I → temp_env → mem → Post}
+    (op : Certified ctx extras a origin size pre post)
+    (read : ReadResult size extras op x) (bindings : I → IntegerBindings)
+    (callee : Callee scope k r) (body : Body k r x y)
+    (ready : body.scalar.Prepared (CExpr.constantLimits (parameterTypes [k])).forReturn)
+    (resources : CExpr.ResourceProof ctx (invoke callee a body))
+    (accounted : (contract body).Accounted ctx callee.toNat)
+    (id : ident)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (limits : ∀ n s xs t, extras.Holds ((readArgs size extras op read k).context ctx.store).store n s xs t →
+      extras.Holds ctx.store n s xs t) :
+    let actual := readArgs size extras op read k
+    Certified ctx extras (invoke callee a body)
+      (fun src code => src = actual.source (d := .integer (.fixed r))
+        (definition body ready) callee rfl ∧ actual.origins ∧
+        MapsSlot (symbols callee.toNat id) callee.toNat id ∧
+        code = actual.wrap (callCode (some (tempId scope.length)) id
+          [intType k] (intType r) actual.registers))
+      size (fun i xi g e le m => Resolves g e id (.Internal (fn body)) [intType k] (intType r) ∧
+        pre i xi g e le m ∧ IntegerMatches ((bindings i).inScope scope) le)
+      (result r scope bindings y) := by
+  intro actual
+  let c := assignReadAt size extras op read
+    (fun i xi g e le m => pre i xi g e le m ∧ IntegerMatches ((bindings i).inScope scope) le)
+    bindings (fun _ _ _ _ _ _ ok => ok) callee body ready resources accounted id 0 tick
+  refine ⟨resources,c.code,c.bounds,c.original,?_⟩
+  intro i xi g f k e le m h
+  apply Total.weaken (c.execute i xi g f k e le m h)
+  rintro xs last ⟨⟨_,_,done,out⟩,time,space,extra⟩
+  exact ⟨⟨_,_,done,out.1,out.2.1,out.2.2.1,fun j ne => out.2.2.2.1 j ne ne,out.2.2.2.2⟩,
+    time,space,limits _ _ _ _ extra⟩
+
 /-- A saved call result may need to survive evaluation of another operand.
 Place it above the caller's input slots. Only the scratch slot and this
 destination may be modified. -/
@@ -338,25 +498,9 @@ def assignAt (h : Prepared ctx tree bindings x callee body) (id : ident) (offset
         code = (h.args size extras).wrap (callCode (some (tempId (scope.length + offset))) id
           [intType k] (intType r) (h.args size extras).registers))
       size (entry body scope bindings id) (saved r scope offset bindings y) := by
-  let c := h.call size extras id (tempId (scope.length + offset)) tick
-  refine ⟨h.resources.transfer rfl,c.code,c.bounds,
-    ⟨(h.original size extras).symm,c.original.2.1,c.original.2.2.1,c.original.2.2.2.2.2⟩,?_⟩
-  rintro i xi g f cont e le m ⟨link,matched⟩
-  apply Total.weaken (c.execute i xi g f cont e le m ⟨link,Argument.ready_one _ matched,?_⟩)
-  · rintro _ _ ⟨⟨last,after,eq,_,_,_,_,_,_,ev,_,⟨rfl,same,_,rfl,_,returned⟩,tr,rfl⟩,cost⟩
-    obtain ⟨first,rfl,_,kept,unchanged⟩ := h.eval size extras ev
-    rw [first] at tr
-    refine ⟨⟨_,_,eq,tr,same,?_,?_,(body.evaluates i).range,?_⟩,cost⟩
-    · intro j t z found
-      have lt := (IntegerBindings.inScope_slot found).1
-      have fresh : tempId j ≠ tempId (scope.length + offset) := by
-        intro clash
-        have := tempId_injective clash
-        omega
-      exact (PTree.gso _ _ fresh).trans (kept j t z found)
-    · exact fun other arg ret => (PTree.gso _ _ ret).trans (unchanged other arg)
-    · exact (PTree.gss _ _ _).trans (congrArg some returned)
-  · exact fun _ _ _ _ ev => ⟨_,rfl,(h.eval size extras ev).2.2.1⟩
+  exact assignReadAt size extras (h.arg.assign size extras) (control_read size extras h.arg)
+    (fun i _ _ _ le _ => IntegerMatches ((bindings i).inScope scope) le) bindings
+    (fun _ _ _ _ _ _ ok => ⟨ok,ok⟩) callee body h.bodyReady h.resources h.accounted id offset tick
 
 /-- The code uses the first fresh slot for the argument and overwrites it
 only on return. The caller needs just its own bindings and the linked function. -/

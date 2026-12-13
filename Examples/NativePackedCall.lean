@@ -128,6 +128,42 @@ theorem two_calls (i : Input) :
   rintro xs last ⟨⟨_,_,_,_,_,done,_,_,_,_,live,temps⟩,quiet,bounds,_⟩
   exact ⟨⟨_,_,done,live.loaded,temps⟩,bounds,quiet⟩
 
+namespace Consume
+
+def twiceNegated := reused.deliver size .nil
+def widened := distinct.deliver size .nil
+def fromDirect := plainRead.afterUpdate size .nil direct
+def bounded := constant.deliver size .nil
+
+theorem same_code : bounded.val = twiceNegated.val := rfl
+
+/-- Specialize the library's delivery proof, including input coverage.
+The result temporary holds the negation of the converted three-bit read. -/
+theorem all_inputs (i : Input) :
+    let view := FieldRead.sliceRead .s16 3
+    ∃ ge e le m,
+      Mem.load (readChunk view) m (reused.blocks i) (zOfInt 0) =
+        some (carrier view (carrierBefore i)) ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let start := state.State fn twiceNegated.val k e le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Mem.load (readChunk view) after (reused.blocks i) (zOfInt 0) =
+              some (carrier view (intermediate i)) ∧
+            HoldsInt out (tempId slots.length) .s32 (converted i) ∧
+            IntegerMatches ((bindings i).inScope slots) out) ∧
+          Budget start xs last 19 1 0 ∧ events xs = E0 := by
+  intro view
+  obtain ⟨_,ge,e,le,m,entry⟩ := twiceNegated.property.1.initialized i
+  have old : dst.Writable (carrierBefore i) ge e m (reused.blocks i) := entry.1.2
+  refine ⟨ge,e,le,m,(shared.writable old).loaded,?_⟩
+  intro xi fn k start
+  apply Total.weaken (twiceNegated.property.2.2.2 i xi ge fn k e le m entry)
+  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,_,live,kept,held⟩,quiet,budget,_⟩
+  exact ⟨⟨_,_,done,live.loaded,held,kept⟩,budget,quiet⟩
+
+end Consume
+
 end Overlap
 
 end Examples.PackedCall

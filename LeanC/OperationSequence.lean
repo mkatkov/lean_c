@@ -27,6 +27,21 @@ structure SequenceProof (ctx : ScopedDraft scope)
   additional : ctx.requiresResources
     (SourceCosts.seq (a.operationCharges left) (b.operationCharges right))
 
+/-- Read the derived bounds directly from a checked sequence. The source
+terms, assignment operands and charges come from its indices. -/
+def SequenceProof.time (_h : SequenceProof ctx a left b right) :=
+  sequenceCost a left b right work ⟨fun _ => 1⟩
+
+def SequenceProof.cells (_h : SequenceProof ctx a left b right) :=
+  sequenceCost a left b right scratch CResource.zero
+
+def SequenceProof.charges (_h : SequenceProof ctx a left b right) : SourceCosts :=
+  SourceCosts.seq (a.operationCharges left) (b.operationCharges right)
+
+theorem SequenceProof.admission (h : SequenceProof ctx a left b right) :
+    ctx.requiresCost h.time h.cells ∧ ctx.requiresResources h.charges :=
+  ⟨h.accepted,h.additional⟩
+
 theorem ResourceProof.seq (p : ResourceProof ctx a left) (q : ResourceProof ctx b right)
     (ok : ctx.requiresCost (sequenceCost a left b right work ⟨fun _ => 1⟩)
       (sequenceCost a left b right scratch CResource.zero) := by exact sourceCosts)
@@ -36,8 +51,7 @@ theorem ResourceProof.seq (p : ResourceProof ctx a left) (q : ResourceProof ctx 
 
 theorem SequenceProof.bounds (h : SequenceProof ctx a left b right) (n : Nat) :
     ((a.operationUsage left n).seq (b.operationUsage right n)).Fits
-      ((sequenceCost a left b right work ⟨fun _ => 1⟩).val n)
-      ((sequenceCost a left b right scratch CResource.zero).val n) :=
+      (h.time.val n) (h.cells.val n) :=
   (h.first.bounds n).seq (h.second.bounds n)
 
 theorem SequenceProof.paths {R : Type} [CResourceType R] [CResource R]

@@ -42,18 +42,13 @@ theorem callFrame (access : DeclaredPath base source path u' tag v ds)
     [(tempId base.toNat,annotation (root u' tag v ds))]
   exact ⟨e,m,alloc,IntegerCall.resolves body layouts (visible alloc (Nat.le_succ _))⟩
 
-variable {ctx : ScopedDraft scope} {bindings : I → IntegerBindings}
-    {sz sz' : CIntSize} {sg sg' : Bool}
-    {a : CExpr (ScopedDraft scope) (CIntType sz sg)}
-    {b : CExpr (ScopedDraft scope) (CIntType sz' sg')}
-    {l : Control a} {t : Control b} {j s : IntKind} {w z : I → Int}
+variable {j s : IntKind} {w z : I → Int}
     {f : Callee scope k r} {g : Callee scope j s} {left : Body k r x y} {right : Body j s w z}
-    {one : Prepared ctx l bindings x f left} {two : Prepared ctx t bindings w g right}
 
 /-- The same aggregate allocation works for both functions. The
 existing paired linker shares a definition when the slots agree. -/
 theorem callsFrame (access : DeclaredPath base source path u' tag v ds)
-    (pair : Together one two) :
+    (pair : Compatible f left g right) :
     let ge := globalenv (pair.linked access.layouts)
     ∃ e m, alloc_variables ge empty_env (pair.initial access.layouts)
         [(tempId base.toNat,annotation (root u' tag v ds))] e m ∧ pair.Links ge e := by

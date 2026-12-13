@@ -51,7 +51,7 @@ For [pure conditional expressions](clight.md#what-a-guarded-expression-proves), 
 
 **What a resource author supplies.** [`SourceCharges`](../LeanC/Context.lean#L137) assigns local charges to typed operations, including stores, returns, dispatch and callee contracts. [`SourceLaw`](../LeanC/Context.lean#L156) defines the bound relation and the price of selecting one arm. Its proofs cover reflexivity, transitivity, skipping an operand, sequencing and each choice. Sequencing and joining use the resource’s existing `CResource` instance. `R` can itself carry a function of input size.
 
-**What LeanC proves once.** [`paths_fits`](../LeanC/ExprUsage.lean#L333) interprets the same resource traversal as a bound and as a set of possible path charges. Each set is inhabited. A logical operand may be skipped, one alternative is taken and a call can consume any amount covered by its contract. The proof applies to every expression tree. [`ResourceProof.paths`](../LeanC/ExprUsage.lean#L391) transfers that result to the requested limit for reads and writes. [Sequences](../LeanC/OperationSequence.lean#L43) and [returns](../LeanC/Func.lean#L153) have corresponding proofs. This bounds paths in the resource model. Value definedness and the connection to actual target observations have their own proofs.
+**What LeanC proves once.** [`paths_fits`](../LeanC/ExprUsage.lean#L333) interprets the same resource traversal as a bound and as a set of possible path charges. Each set is inhabited. A logical operand may be skipped, one alternative is taken and a call can consume any amount covered by its contract. The proof applies to every expression tree. [`ResourceProof.paths`](../LeanC/ExprUsage.lean#L391) transfers that result to the requested limit for reads and writes. [Sequences](../LeanC/OperationSequence.lean#L57) and [returns](../LeanC/Func.lean#L153) have corresponding proofs. This bounds paths in the resource model. Value definedness and the connection to actual target observations have their own proofs.
 
 **How a call price is justified.** [`CFunc.price`](../LeanC/Func.lean#L313) computes the cost of an executable definition. [`CFunc.Accounted`](../LeanC/Func.lean#L328) requires each selected model’s call price to cover the body at the supplied slot, signature and declared costs. Dispatch is extra. For [the two table-writing arguments](../Examples/SourceCall.lean#L419), the model charges one per write, return and dispatch. The producer costs three before dispatch and runs twice. The consumer costs one before dispatch. [Ten](../Examples/SourceCall.lean#L424) is the exact threshold. [Pricing the producer at zero](../Examples/SourceCall.lean#L435) prevents admission at every outer cap. [The resulting code and image](../Examples/NativeArrayAfter.lean#L159) are identical to those obtained with only the work and cell requirements.
 
@@ -68,7 +68,22 @@ For this family [`Applied.prices`](../LeanC/StaticConstruction.lean#L569) derive
 | Caller temporary | 14 | 1 | 4 |
 | Result of an identity call | 18 | 1 | 6 |
 
-[A cap of three](../Examples/SourcePackedCall.lean#L190) admits either assignment in the first row on its own and excludes their sequence. For the second row, [construction](../Examples/SourcePackedCall.lean#L209) succeeds at the displayed bounds. [`required`](../Examples/SourcePackedCall.lean#L220) excludes any smaller allowance in this model. The [Clight theorem](clight.md#writing-a-packed-field) separately bounds transitions and live bytes.
+[A cap of three](../Examples/SourcePackedCall.lean#L190) admits either assignment in the first row on its own and excludes their sequence. For the second row, [construction](../Examples/SourcePackedCall.lean#L209) succeeds at the displayed bounds. [`required`](../Examples/SourcePackedCall.lean#L217) excludes any smaller allowance in this model. The [Clight theorem](clight.md#writing-a-packed-field) separately bounds transitions and live bytes.
+
+### Charging a load inside a call
+
+[`SequenceProof.admission`](../LeanC/OperationSequence.lean#L41) exposes `time`, `cells` and `charges` for the original two operations. A client can inspect these directly. For a store followed by a call on a read, the first charge includes the destination, the right operand and the store. The second charge includes the read as the argument. A separate charge for an intermediate reload would count it twice.
+
+[`argumentCharges`](../LeanC/IntegerCall.lean#L179) proves that the unary invocation contributes the argument work, one conversion, the checked body work, one return and one dispatch. The scratch bound is the maximum of the argument’s scratch and one parameter cell. This rule applies to the fixed integer bodies in this family. [`fixedInvocation`](../LeanC/IntegerCall.lean#L188) derives constant work and storage for a fixed operand with zero scratch. The source sequence rule combines the two bounds.
+
+| First operation and consumer | LeanC work | Peak scratch cells | Additional source requirement |
+|---|---:|---:|---|
+| [Write the negation, read the overlapping field and negate again](../Examples/SourcePackedCall.lean#L281) | 18 | 1 | 5 stores, dispatches and returns in total |
+| Same write and read with a U64 identity consumer | 16 | 1 | 5 in total |
+| [Write through a computed pointer, read the element and return it](../Examples/SourceCallStore.lean#L181) | 29 | 1 | None selected |
+| Same heap access with a second negation | 31 | 1 | None selected |
+
+[Smaller caps](../Examples/SourcePackedCall.lean#L316) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L324) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L194) for repeated negation, including both evaluations of the pointer. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
 
 ### Separate evidence about the Clight lowering
 

@@ -53,7 +53,14 @@ theorem namedBoth (scope : List Type) (f g : Nat) :
     · exact h
     exact (distinct scope (Ne.symm h) eq.symm).elim
 
-def linked (_pair : Together one two) (layouts : program) : program :=
+end Together
+
+namespace Compatible
+open Together
+
+/-- Linking depends only on the two typed definitions. The source of
+an argument can change without introducing a new linker. -/
+def linked (_pair : Compatible f left g right) (layouts : program) : program :=
   if f.toNat = g.toNat then IntegerCall.linked right (tempId (scope.length+1)) layouts
   else { layouts with
     prog_defs := [(tempId (scope.length+1),.Gfun (.Internal (fn right))),
@@ -61,11 +68,11 @@ def linked (_pair : Together one two) (layouts : program) : program :=
     prog_public := [tempId (scope.length+1),firstId scope f.toNat g.toNat]
     prog_main := tempId (scope.length+1) }
 
-def Links (_pair : Together one two) (ge : genv) (e : env) : Prop :=
+def Links (_pair : Compatible f left g right) (ge : genv) (e : env) : Prop :=
   Resolves ge e (firstId scope f.toNat g.toNat) (.Internal (fn left)) [intType k] (intType r) ∧
     Resolves ge e (tempId (scope.length+1)) (.Internal (fn right)) [intType j] (intType s)
 
-theorem resolves (pair : Together one two) (layouts : program) :
+theorem resolves (pair : Compatible f left g right) (layouts : program) :
     pair.Links (globalenv (pair.linked layouts)) empty_env := by
   unfold Links linked
   by_cases eq : f.toNat = g.toNat
@@ -82,7 +89,7 @@ theorem resolves (pair : Together one two) (layouts : program) :
       ⟨rfl,PTree.gempty _ _,tempId 0,(PTree.gso (tempId 1) table (distinct scope eq).symm).trans
         (PTree.gss _ _ _),rfl⟩⟩
 
-theorem initialized (pair : Together one two) (layouts : program) :
+theorem initialized (pair : Compatible f left g right) (layouts : program) :
     ∃ m, Genv.init_mem (Static.image (pair.linked layouts)) = some m := by
   unfold linked
   by_cases eq : f.toNat = g.toNat
@@ -95,9 +102,24 @@ theorem initialized (pair : Together one two) (layouts : program) :
   | tail _ later => cases later with
     | tail _ last => cases last
 
-def initial (pair : Together one two) (layouts : program) :=
+def initial (pair : Compatible f left g right) (layouts : program) :=
   (Genv.init_mem (Static.image (pair.linked layouts))).get
     (Option.isSome_iff_exists.mpr (pair.initialized layouts))
+
+end Compatible
+
+namespace Together
+abbrev linked (pair : Together one two) := Compatible.linked pair
+abbrev Links (pair : Together one two) := Compatible.Links pair
+abbrev initial (pair : Together one two) := Compatible.initial pair
+
+theorem resolves (pair : Together one two) (layouts : program) :
+    pair.Links (globalenv (pair.linked layouts)) empty_env :=
+  Compatible.resolves pair layouts
+
+theorem initialized (pair : Together one two) (layouts : program) :
+    ∃ m, Genv.init_mem (Static.image (pair.linked layouts)) = some m :=
+  Compatible.initialized pair layouts
 
 variable (size : I → Nat) (extras : Rules ctx.rs)
     [SupportsPure extras ctx.store] [Supports (frameHistory (bytes k)) extras ctx.store]
