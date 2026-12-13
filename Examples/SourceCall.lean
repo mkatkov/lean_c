@@ -1239,6 +1239,70 @@ theorem directChecked : directProgram.ScalarRegistry := installed.appendComputed
 
 end Direct
 
+namespace Mixed
+
+def start := (base 42 4).addFunction (scalarDefinition returning return_ready)
+theorem startReady : start.ScalarRegistry :=
+  ((base 42 4).prepareExpressions entryBody).registry.appendScalar returning return_ready
+
+def before := start.addFunction (.withComputed helper helperReady)
+theorem beforeReady : before.ScalarRegistry :=
+  startReady.keepEntry (startReady.appendComputed _ helperReady)
+
+def registry := before.addFunction (.withParameters MixedFrame.body MixedFrame.ready)
+theorem registered : registry.ScalarRegistry :=
+  beforeReady.appendParameters MixedFrame.body MixedFrame.ready
+
+abbrev limits (work cells cap : Nat) := budget registry registered work cells cap
+
+def seed (work cells cap : Nat) :=
+  invokeAt (.base (body := entryBody)) registry (limits work cells cap) 0 .s32 (fun _ : Unit => ())
+
+/-- The binary32 input is a computed helper result. The byte, the
+binary64 bound and the unused U16 each make their own call to slot 0. -/
+def args (work cells cap : Nat) :
+    (j : Fin MixedFrame.decls.length) → ScalarActual (limits work cells cap) Unit (MixedFrame.decls.get j)
+  | ⟨0,_⟩ => (helperReady.invoke registry (limits work cells cap) 2 (fun _ : Unit => ())).argument
+  | ⟨1,_⟩ => (convert .u8 (seed work cells cap)).argument
+  | ⟨2,_⟩ => (toFloat .binary64 (seed work cells cap)).argument
+  | ⟨3,_⟩ => (convert .u16 (seed work cells cap)).argument
+
+def comparison (work cells cap : Nat) :=
+  applyTupleAt (p := registry) (caller := limits work cells cap)
+    3 MixedFrame.body MixedFrame.ready (args work cells cap)
+
+theorem values :
+    scalarOperands (ds := MixedFrame.decls) (args 42 4 15) () =
+      MixedFrame.tuple 0xbf800000 37 0x4042800000000000 37 ∧
+    (comparison 42 4 15).result () = (1 : Int) := by
+  refine ⟨?_,rfl⟩
+  funext j
+  match j with
+  | ⟨0,_⟩ | ⟨1,_⟩ | ⟨2,_⟩ | ⟨3,_⟩ => rfl
+
+set_option maxHeartbeats 800000 in
+theorem ready : (comparison 42 4 15).Prepared := (comparison 42 4 15).prepare
+
+set_option maxHeartbeats 800000 in
+theorem admission (work cells cap : Nat) :
+    (comparison work cells cap).Prepared ↔ 42 ≤ work ∧ 4 ≤ cells ∧ 15 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,(h.resources.accepted.2.2 0).2,
+    h.resources.additional.2.2⟩,fun ⟨w,m,c⟩ => ?_⟩
+  exact (comparison work cells cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 41 ≤ 42) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 14 ≤ 15) c⟩,trivial,c⟩)
+
+def entry := CFunc.withComputed _ ready
+def program := registry.addEntry entry
+theorem checked : program.ScalarRegistry := registered.appendComputed _ ready
+
+theorem costs (n : Nat) :
+    registry.main = 0 ∧ program.main = 4 ∧ programWorstTime program n = 42 ∧
+    programWorstMem program n = 4 ∧ (entry.price .computed leafCounts).val = 15 :=
+  ⟨rfl,rfl,rfl,rfl,rfl⟩
+
+end Mixed
+
 end Floating
 
 end Examples.NativeScalar.Registry

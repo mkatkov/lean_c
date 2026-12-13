@@ -383,8 +383,26 @@ def CVarScope.ofScalars {K : Type} (decl : K → ScalarDecl) :
   | [] => .nil
   | k :: ks => .cons (decl k).type (ofScalars decl ks)
 
+namespace Clight
+
+/-- Parameter types are the existing declarations in positional order.
+Keep unused members in both the prototype and the live cell bound. -/
+def ScalarDecl.parameters (ds : List ScalarDecl) : CVarScope (ds.map ScalarDecl.type) :=
+  CVarScope.ofScalars id ds
+
+/-- A scalar return with the actual parameter list as its only source of
+inputs. No temporary bindings can be assumed in the caller's frame. -/
+abbrev ScalarDecl.Body {I : Type u} (ds : List ScalarDecl) (d : ScalarDecl)
+    (args : I → ScalarDecl.Arguments ds) (out : I → d.Value) :=
+  CheckedScalarExpr (ScopedDraft (ds.map ScalarDecl.type)) (fun _ => fun _ => none)
+    d out .x86_64 ds args
+
+end Clight
+
 namespace Native.IntegerCall
 variable {I : Type v} {scope : List Type} {sz : CIntSize} {sg : Bool}
+
+def fixedDecl (k : IntKind) := ScalarDecl.integer (.fixed k)
 
 /-- Each argument is indexed by its existing declaration and carries the
 range proof for the converted value passed at that position. -/
@@ -394,7 +412,7 @@ abbrev ParamValues (ks : List IntKind) :=
 abbrev parameterTypes (ks : List IntKind) := ks.map fun k => (IntegerDecl.fixed k).type
 
 def parameters (ks : List IntKind) : CVarScope (parameterTypes ks) :=
-  CVarScope.ofScalars (fun k => .integer (.fixed k)) ks
+  CVarScope.ofScalars fixedDecl ks
 
 def lookup : {ks : List IntKind} → ParamValues ks → Nat → IntegerBindings
   | [], _, _ => fun _ => none
@@ -418,28 +436,50 @@ def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))
   match i with
   | ⟨0,_⟩ => (.cast a (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
 
-/-- Reindex an operand family by the existing prototype. Every expression
-already has the type at its position, including the argument conversion. -/
-def parameterTerms : (ks : List IntKind) →
-    ((i : Fin ks.length) → CExpr (ScopedDraft scope) (IntegerDecl.fixed (ks.get i)).type) →
-    (i : Fin (parameterTypes ks).length) →
-    @CExpr (ScopedDraft scope) _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i)
+/-- Both ways of binding a prototype carry the existing checked body
+and its source admission. The indices tie the converted tuple, result
+and exact expression to that body before a caller can use it. -/
+inductive PreparedReturn : {K : Type} → (decl : K → ScalarDecl) → (ks : List K) →
+    {J : Type v} → (J → (j : Fin ks.length) → (decl (ks.get j)).Input) →
+    (d : ScalarDecl) → (J → d.Value) →
+    CExpr (ScopedDraft (ks.map fun k => (decl k).type)) d.type → Type (max 2 (v+1)) where
+  | integer {ks : List IntKind} {J : Type v} {vs : J → ParamValues ks} {d : ScalarDecl} {y : J → d.Value}
+      {limits : ScopedDraft (parameterTypes ks)}
+      (b : ScalarBodyFor ks d vs y) (ready : b.Prepared limits.forReturn) :
+      PreparedReturn fixedDecl ks vs d y b.term.expr
+  | scalar {ds : List ScalarDecl} {J : Type v} {vs : J → ScalarDecl.Arguments ds}
+      {d : ScalarDecl} {y : J → d.Value} {limits : ScopedDraft (ds.map ScalarDecl.type)}
+      (b : ScalarDecl.Body ds d vs y) (ready : b.Prepared limits.forReturn) :
+      PreparedReturn id ds vs d y b.term.expr
+
+theorem PreparedReturn.cost {K : Type} {decl : K → ScalarDecl} {ks : List K}
+    {vs : I → (j : Fin ks.length) → (decl (ks.get j)).Input}
+    {d : ScalarDecl} {y : I → d.Value} {a} (h : PreparedReturn decl ks vs d y a) : a.scalarCost := by
+  cases h with
+  | integer b _ | scalar b _ => exact b.term.scalarCost
+
+/-- Reindex the typed operands by their existing prototype. -/
+def parameterTerms {K : Type} (decl : K → ScalarDecl) : (ks : List K) →
+    ((i : Fin ks.length) → CExpr (ScopedDraft scope) (decl (ks.get i)).type) →
+    (i : Fin (ks.map fun k => (decl k).type).length) →
+    @CExpr (ScopedDraft scope) _ ((ks.map fun k => (decl k).type).get i)
+      ((CVarScope.ofScalars decl ks).witnessAt i)
   | [], _, i => Fin.elim0 i
   | _ :: _, args, ⟨0,_⟩ => args 0
   | _ :: ks, args, ⟨j+1,h⟩ =>
-    parameterTerms ks (fun i => args i.succ) ⟨j,Nat.lt_of_succ_lt_succ h⟩
+    parameterTerms decl ks (fun i => args i.succ) ⟨j,Nat.lt_of_succ_lt_succ h⟩
 
 /-- All source traversals see exactly the ordered arguments used by the
 derivation. No conversion or operand is added during reindexing. -/
-theorem parameterTerms_map {β : Type u} {ks : List IntKind}
-    (args : (i : Fin ks.length) → CExpr (ScopedDraft scope) (IntegerDecl.fixed (ks.get i)).type)
+theorem parameterTerms_map {β : Type u} {K : Type} {decl : K → ScalarDecl} {ks : List K}
+    (args : (i : Fin ks.length) → CExpr (ScopedDraft scope) (decl (ks.get i)).type)
     (f : {α : Type} → [IsCType α] → CExpr (ScopedDraft scope) α → β) :
-    (List.ofFn fun i => @f ((parameterTypes ks).get i) ((parameters ks).witnessAt i)
-        (parameterTerms ks args i)) = List.ofFn (fun i => f (args i)) := by
+    (List.ofFn fun i => @f ((ks.map fun k => (decl k).type).get i) ((CVarScope.ofScalars decl ks).witnessAt i)
+        (parameterTerms decl ks args i)) = List.ofFn (fun i => f (args i)) := by
   induction ks with
   | nil => rfl
   | cons k ks ih =>
-    simp only [parameterTypes,List.length_cons,List.ofFn_succ]
+    simp only [List.length_cons,List.ofFn_succ]
     exact congrArg (List.cons (f (args 0))) (ih (fun i => args i.succ))
 
 end Native.IntegerCall
@@ -485,15 +525,18 @@ inductive CExpr.ComputesScalar : {globals : List Type} → (ctx : ScopedDraft gl
   /-- Evaluate each converted argument in the caller. The input supplied to
   the stored scalar proof must agree with every value in the prototype. -/
   | apply {globals : List Type} {ctx : ScopedDraft globals} {I J : Type v}
-      {ks : List IntKind} {r : ScalarDecl} {xs : I → ParamValues ks}
-      {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (IntegerDecl.fixed (ks.get j)).type}
-      {vs : J → ParamValues ks} {y : J → r.Value} {limits : ScopedDraft (parameterTypes ks)}
-      (args : (j : Fin ks.length) → ComputesScalar ctx (.integer (.fixed (ks.get j))) (fun i => (xs i j).val) (a j))
-      (b : ScalarBodyFor ks r vs y) (ready : b.Prepared limits.forReturn)
-      (input : I → J) (actual : ∀ i, vs (input i) = xs i)
-      (ref : CVarRef (ScopedDraft globals) (CFunctionType (parameters ks) false r.type)) :
+      {K : Type} {decl : K → ScalarDecl} {ks : List K} {r : ScalarDecl}
+      {xs : I → (j : Fin ks.length) → (decl (ks.get j)).Value}
+      {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (decl (ks.get j)).type}
+      {vs : J → (j : Fin ks.length) → (decl (ks.get j)).Input} {y : J → r.Value}
+      {body : CExpr (ScopedDraft (ks.map fun k => (decl k).type)) r.type}
+      (args : (j : Fin ks.length) → ComputesScalar ctx (decl (ks.get j))
+        (fun i => xs i j) (a j))
+      (callee : PreparedReturn decl ks vs r y body)
+      (input : I → J) (actual : ∀ i, vs (input i) = fun j => (decl (ks.get j)).asInput (xs i j))
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.ofScalars decl ks) false r.type)) :
       ComputesScalar ctx r (fun i => y (input i))
-        (.invoke ref (parameterTerms ks a) (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr))
+        (.invoke ref (parameterTerms decl ks a) (CFunc.returnWork body) (CFunc.returnCells body))
   /-- Only a defined truncation can become an integer operand. The
   obligation is over the selected input domain, including branch guards. -/
   | fromFloat {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
@@ -615,10 +658,10 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} 
   | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ cost _ _kind _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ =>
     CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
-  | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args b _ _ _ _ =>
+  | @ComputesScalar.apply _ _ _ _ _ decl ks _kind _ _ _ _ body args _ _ _ _ =>
     (List.ofFn fun i => (args i).charges prices).foldr CResource.seqCombine
       (CResource.seqCombine
-        (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length prices)
+        (SourceCosts.activation (body.operationCharges none) (ks.map fun k => (decl k).type).length prices)
         prices.dispatch)
   | @ComputesScalar.toFloat _ _ _ k _ a dst arg =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (FloatTerm.castWitness k dst)))
@@ -673,11 +716,11 @@ def Accounted (proof : ComputesScalar ctx d value term) : Prop := by
     exact paid ∧ caller.coversCall scope
       ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false j.type,
         CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
-  | @apply scope caller _ _ ks r _ _ _ _ _ _ b _ _ _ ref paid =>
+  | @apply scope caller _ _ _ decl ks r _ _ _ _ body _ _ _ _ ref paid =>
     exact allArgs paid ∧ caller.coversCall scope
-      ⟨ref.toNat,CFunctionType (parameters ks) false r.type,
-        CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩
-      (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length)
+      ⟨ref.toNat,CFunctionType (CVarScope.ofScalars decl ks) false r.type,
+        CFunc.returnWork body,CFunc.returnCells body⟩
+      (SourceCosts.activation (body.operationCharges none) (ks.map fun k => (decl k).type).length)
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
@@ -708,6 +751,9 @@ inductive CFunc where
 | withBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
     (definition : CFunc.Body.{v} ts body) : CFunc
+| withParameters {ds : List ScalarDecl} {I : Type v} {vs : I → ScalarDecl.Arguments ds}
+    {d : ScalarDecl} {out : I → d.Value} {ctx : ScopedDraft (ds.map ScalarDecl.type)}
+    (b : ScalarDecl.Body ds d vs out) (ready : b.Prepared ctx.forReturn) : CFunc
 | withCall {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     (body : CFunc.Body.{v} [] term) {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
     (path : body.Chain (n+1) dt dm (@cost)) : CFunc
@@ -732,6 +778,10 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
       {prototype : CFunctionType params false α} {body : CExpr (ScopedDraft ts) α}
       {definition : CFunc.Body.{v} ts body} : Executable (.withBody prototype definition)
 
+  | parameters {ds : List ScalarDecl} {I : Type v} {vs : I → ScalarDecl.Arguments ds}
+      {d : ScalarDecl} {out : I → d.Value} {ctx : ScopedDraft (ds.map ScalarDecl.type)}
+      {b : ScalarDecl.Body ds d vs out} {ready : b.Prepared ctx.forReturn} :
+      Executable (.withParameters b ready)
   | caller {α : Type} [IsCType α] {term : CExpr DraftCtx α}
       {body : CFunc.Body.{v} [] term} {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
       {path : body.Chain (n+1) dt dm cost} : Executable (.withCall body path)
@@ -744,6 +794,7 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
 
 def CFunc.parameters : CFunc → List Type
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
+  | @CFunc.withParameters ds _ _ _ _ _ _ _ => ds.map ScalarDecl.type
   | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ | .withSteps _ _ => []
   | @CFunc.measured _ _ _ _ ts _ _ _ _ _ _ => ts
   | @CFunc.leaf _ _ ts _ _ _ _ => ts
@@ -751,6 +802,7 @@ def CFunc.parameters : CFunc → List Type
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
+| @CFunc.withParameters ds _ _ d _ _ _ _ => CFunctionType (ScalarDecl.parameters ds) false d.type
 | @CFunc.withCall α _ _ _ _ _ _ _ _ => CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α
 | @CFunc.withComputed _ _ _ k _ _ _ _ =>
     CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false k.type
@@ -760,6 +812,7 @@ def CFunc.signature : CFunc → Type
 
 def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
+| .withParameters b _ => returnWork b.term.expr
 | @CFunc.withCall _ _ _ _ _ dt _ _ _ => dt
 | @CFunc.withComputed _ _ _ _ _ e _ _ => returnWork e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
@@ -768,6 +821,7 @@ def CFunc.declaredTime : CFunc → Nat → Nat
 
 def CFunc.declaredMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
+| .withParameters b _ => returnCells b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ dm _ _ => dm
 | @CFunc.withComputed _ _ _ _ _ e _ _ => exprMemFn e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
@@ -780,6 +834,8 @@ A leaf has no body from which to derive prices and remains an assumption. -/
 def CFunc.sourceCharges : CFunc → Option SourceCosts
   | @CFunc.withBody _ _ ts _ _ body _ =>
     some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
+  | @CFunc.withParameters ds _ _ _ _ _ b _ =>
+    some (α := SourceCosts) (SourceCosts.activation (b.term.expr.operationCharges none) (ds.map ScalarDecl.type).length)
   | @CFunc.withCall _ _ _ _ _ _ _ cost _ => some (α := SourceCosts) cost
   | @CFunc.withComputed _ _ _ _ _ _ proof _ =>
     some (α := SourceCosts) (SourceCosts.activation proof.charges 0)
@@ -882,6 +938,7 @@ end CFunc.Body.Chain
 
 def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
+| .withParameters b _ => exprTimeBound b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprTimeBound call)
 | @CFunc.withComputed _ _ _ _ _ e _ _ => exprTimeBound e
 | .withSteps body _ => (body.time Write.assignment Observe.expression).val
@@ -890,6 +947,7 @@ def CFunc.bodyTime : CFunc → Nat → Nat
 
 def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
+| .withParameters b _ => exprMemBound b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprMemBound call)
 | @CFunc.withComputed _ _ _ _ _ e _ _ => exprMemBound e
 | .withSteps body _ => (body.cells Write.assignment Observe.expression).val
@@ -898,6 +956,7 @@ def CFunc.bodyMem : CFunc → Nat → Nat
 
 def CFunc.calls : CFunc → List CallSite
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
+| .withParameters b _ => exprCalls b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprCalls call)
 | @CFunc.withComputed _ _ _ _ _ e _ _ => exprCalls e
 | .withSteps body _ => Native.Static.collect exprCalls body
@@ -906,6 +965,7 @@ def CFunc.calls : CFunc → List CallSite
 
 def CFunc.nested : CFunc → List Nat
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
+| .withParameters b _ => exprNested b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprNested call)
 | @CFunc.withComputed _ _ _ _ _ e _ _ => exprNested e
 | .withSteps body _ => Native.Static.collect exprNested body
@@ -946,14 +1006,14 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withCall | withComputed | withSteps | measured | leaf => exact False.elim h
+  | withParameters | withCall | withComputed | withSteps | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
     (∀ n, f.bodyTime n ≤ f.declaredTime n) ∧
     (∀ n, f.bodyMem n ≤ f.declaredMem n) :=
   match f with
-  | @CFunc.withBody _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
+  | @CFunc.withBody _ _ _ _ _ _ _ | .withParameters _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => by
     cases path
     exact ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩

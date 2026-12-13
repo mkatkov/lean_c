@@ -402,6 +402,49 @@ theorem delivery_iff (work cap : Nat) :
 
 end Direct
 
+namespace Mixed
+
+def delivered := checked.deliverInteger ready
+
+open CompCert4Lean.Common.AST (ident globdef) in
+theorem installedBody :
+    registry.main = before.main ∧
+    registered.definitions = beforeReady.definitions ++
+      ([(Static.poolId 0 3,.Gfun (.Internal MixedFrame.delivered.val))] :
+        List (ident × globdef fundef CompCert4Lean.Cfrontend.Ctypes.type)) :=
+  beforeReady.appendParameters_eq MixedFrame.body MixedFrame.ready registered
+
+/-- The Clight call sites in the entry preserve operand order, including
+the final call that supplies the unused U16. -/
+theorem order :
+    CExpr.ComputesScalar.directCalls ready.fn.fn_body = some ([2,0,0,0,3].map (Static.poolId 0)) :=
+  ready.call_sites
+
+theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.val s) :
+    Total xi (globalenv delivered.val) s
+      (CProgram.ClosedExpressions.ExitAt (limits 42 4 15) 1 44 15 s) :=
+  (delivered.property.runs () xi s start).2
+
+theorem exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state delivered.val s ∧
+      starN (step1 xi) (globalenv delivered.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 1 :=
+  delivered.property.returns_iff () xi tr r
+
+theorem delivery_iff (work cells cap : Nat) :
+    let proof := comparison work cells cap
+    (∃ (admitted : proof.Prepared)
+      (linked : (registry.addEntry (.withComputed proof admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      linked.ImplementsInteger admitted code ∧
+        ∀ other, linked.ImplementsInteger admitted other → other = code) ↔
+      42 ≤ work ∧ 4 ≤ cells ∧ 15 ≤ cap := by
+  intro proof
+  exact (registered.integerDelivery_prepared proof (fun h => registered.appendComputed _ h)).trans
+    (admission work cells cap)
+
+end Mixed
+
 end Floating
 
 end Registry

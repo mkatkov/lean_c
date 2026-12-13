@@ -27,10 +27,6 @@ variable (size : I → Nat) (extras : Rules ctx.rs)
 
 variable {ks : List IntKind} {vs : I → ParamValues ks} {limits : ScopedDraft (parameterTypes ks)}
 
-/-- Parameter position, type and value stay together when building the
-frame. The same positions index the checked body and its Clight variables. -/
-private def fixedDecl (k : IntKind) := ScalarDecl.integer (.fixed k)
-
 def bindingsFor {ks : List IntKind} (vs : ParamValues ks) := frameBindings fixedDecl (ks := ks) vs
 
 def localsFor := frameLocals fixedDecl
@@ -699,6 +695,40 @@ theorem delivered_signature (b : ScalarBodyFor ks d vs out) (ready : b.Prepared 
     type_of_fundef (.Internal (deliverScalar b ready).val) =
       .Tfunction (ks.map intType) (scalarExprType d) cc_default :=
   scalarSignature b
+
+namespace PreparedReturn
+variable {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input}
+    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
+
+/-- Select the already delivered function. The caller never lowers the
+body again or supplies an independent implementation. -/
+def fn (p : PreparedReturn decl keys values d out term) : function := by
+  cases p with
+  | integer b ready => exact (deliverScalar b ready).val
+  | scalar b ready => exact (deliverParameters b ready).val
+
+theorem signature (p : PreparedReturn decl keys values d out term) :
+    type_of_fundef (.Internal p.fn) =
+      .Tfunction (keys.map fun k => scalarExprType (decl k)) (scalarExprType d) cc_default := by
+  cases p with
+  | integer b ready => exact delivered_signature b ready
+  | scalar b ready => exact (deliverParameters b ready).property.signature
+
+theorem returns (p : PreparedReturn decl keys values d out term)
+    (i : I) (xi : ExternalCalls) (g : genv) (m : mem) :
+    ∃ v after, ScalarResult d (d.observe (out i)) v ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
+      Returns standard (costsFor (frameSize decl keys)) 0 xi g (.Internal p.fn)
+        (actuals (frameBindings decl (values i) 0)) m (fun tr w last => tr = E0 ∧ w = v ∧ last = after) := by
+  cases p with
+  | integer b ready => exact delivered_frame b ready i xi g m
+  | scalar b ready =>
+    obtain ⟨v,after,obs,_,kept,run⟩ :=
+      (deliverParameters b ready).property.runs (ctx := ScopedDraft.empty []) .nil i xi g m 0
+    exact ⟨v,after,obs,kept,run⟩
+
+end PreparedReturn
 
 /-- Exact admission for a complete generated function, for any source
 requirement. An inhabited domain and both cost checks suffice. -/

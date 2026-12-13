@@ -3264,3 +3264,100 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.MixedFrame.executes
 #print axioms LeanCPortCheck.same_integer_parameter
 #print axioms LeanCPortCheck.float_parameter_bits
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Native LeanC.Native.IntegerCall
+open LeanC.Clight.IntegerModel LeanC.Clight.FloatModel LeanC.CExpr.ComputesScalar
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+/-- Binding an existing scalar observation at its declared type is
+lossless for all representable inputs, including every NaN payload. -/
+theorem parameter_roundtrip (d : ScalarDecl) (x : d.Input) :
+    d.asInput (d.inputValue x) = x := by
+  cases d with
+  | integer => exact Subtype.ext (convert_preserves x.property)
+  | floating fmt =>
+    change BitVec fmt.width at x
+    have range : InRange (floatBitsKind fmt) x.toNat := by
+      cases fmt <;> exact ⟨Int.natCast_nonneg _,Int.ofNat_lt.mpr x.isLt⟩
+    change BitVec.ofInt fmt.width (convertInt (floatBitsKind fmt)
+      (encodeClass fmt (decodeBits fmt x.toNat))) = x
+    rw [encode_decode,convert_preserves range,BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq]
+
+/-- Each position in the prototype reads its declared variable. There is no second numbering scheme for floating parameters. -/
+theorem parameter_slot {I : Type u} (ds : List ScalarDecl) (vs : I → ScalarDecl.Arguments ds)
+    (j : Fin ds.length) :
+    let a := CheckedScalarExpr.parameter (ds := ds) vs j
+    lowerScalarExprWith slot a.term = localPlace (tempId j.val) (scalarExprType (ds.get j)) ∧
+      ∀ i, (ds.get j).asInput ((ds.get j).inputValue (vs i j)) = vs i j :=
+  ⟨rfl,fun _ => parameter_roundtrip _ _⟩
+
+/-- The call sites in a delivered entry are precisely those of its
+operands, in order, followed by the call at the selected registry slot. -/
+theorem mixed_call_sites {p : CProgram.{v}} {ctx : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {I J : Type v} {ds : List ScalarDecl} {vs : J → ScalarDecl.Arguments ds}
+    {d : ScalarDecl} {out : J → d.Value} {budget : ScopedDraft (ds.map ScalarDecl.type)}
+    (pos : Nat) (b : ScalarDecl.Body ds d vs out) (ok : b.Prepared budget.forReturn)
+    (args : (j : Fin ds.length) → ScalarActual ctx I (ds.get j))
+    (input : I → J) (actual : ∀ i, vs (input i) = scalarOperands (ds := ds) args i)
+    (found : programFindFunc p pos = some (.withParameters b ok)) :
+    let use := applyParametersAt (p := p) (caller := ctx) pos b ok args input actual found
+    ∀ checked : use.Prepared, directCalls checked.fn.fn_body =
+      some ((List.ofFn fun j => (args j).2.2.dispatches).flatten ++ ([Static.poolId 0 pos] : List CompCert4Lean.Common.AST.ident)) := by
+  intro use checked
+  exact checked.call_sites
+
+end LeanCPortCheck
+#print axioms LeanC.Clight.ScalarDecl.asInput
+#print axioms LeanC.Native.IntegerCall.fixedDecl
+#print axioms LeanC.Native.IntegerCall.PreparedReturn
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.integer
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.scalar
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.cost
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.definition
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.executable
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.contract
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.fn
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.signature
+#print axioms LeanC.Native.IntegerCall.PreparedReturn.returns
+#print axioms LeanC.CFunc.withParameters
+#print axioms LeanC.CFunc.Executable.parameters
+#print axioms LeanC.CExpr.ComputesScalar.ScalarActual
+#print axioms LeanC.CExpr.ComputesScalar.argument
+#print axioms LeanC.CExpr.ComputesScalar.scalarOperands
+#print axioms LeanC.CExpr.ComputesScalar.applyParametersAt
+#print axioms LeanC.CExpr.ComputesScalar.applyTupleAt
+#print axioms LeanC.CProgram.ScalarRegistry.appendReturn
+#print axioms LeanC.CProgram.ScalarRegistry.appendParameters
+#print axioms LeanC.CProgram.ScalarRegistry.parametersAdmission
+#print axioms LeanC.CProgram.ScalarRegistry.registeredReturn
+#print axioms LeanC.CProgram.ScalarRegistry.resolveReturn
+#print axioms LeanC.CProgram.ScalarRegistry.parametersAt
+#print axioms LeanC.CProgram.ScalarRegistry.appendParameters_eq
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.start
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.startReady
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.before
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.beforeReady
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.registry
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.registered
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.limits
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.seed
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.args
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.comparison
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.values
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.ready
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.admission
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.entry
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.program
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.checked
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.costs
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.delivered
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.installedBody
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.order
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.runs
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.exits
+#print axioms Examples.NativeScalar.Registry.Floating.Mixed.delivery_iff
+#print axioms LeanCPortCheck.parameter_roundtrip
+#print axioms LeanCPortCheck.parameter_slot
+#print axioms LeanCPortCheck.mixed_call_sites

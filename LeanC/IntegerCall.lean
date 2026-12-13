@@ -4,18 +4,6 @@ import LeanC.CallUsage
 
 namespace LeanC.Clight
 
-/-- Parameter types are the existing declarations in positional order.
-Keep unused members in both the prototype and the live cell bound. -/
-def ScalarDecl.parameters (ds : List ScalarDecl) : CVarScope (ds.map ScalarDecl.type) :=
-  CVarScope.ofScalars id ds
-
-/-- A scalar return with the actual parameter list as its only source of
-inputs. No temporary bindings can be assumed in the caller's frame. -/
-abbrev ScalarDecl.Body {I : Type u} (ds : List ScalarDecl) (d : ScalarDecl)
-    (args : I → ScalarDecl.Arguments ds) (out : I → d.Value) :=
-  CheckedScalarExpr (ScopedDraft (ds.map ScalarDecl.type)) (fun _ => fun _ => none)
-    d out .x86_64 ds args
-
 def CheckedScalarExpr.parameter {I : Type u} {ds : List ScalarDecl}
     (args : I → ScalarDecl.Arguments ds) (j : Fin ds.length) :
     ScalarDecl.Body ds (ds.get j) args (fun i => (ds.get j).inputValue (args i j)) :=
@@ -159,6 +147,34 @@ variable {d : ScalarDecl} {out : I → d.Value}
 
 def scalarDefinition (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :=
   mkFuncWithBody (CFunctionType.mk : CFunctionType (parameters ks) false d.type) (.scalar ready)
+
+namespace PreparedReturn
+variable {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input}
+    {term : CExpr (ScopedDraft (keys.map fun k => (decl k).type)) d.type}
+
+
+/-- Recover the exact function from the source admission used by an
+application. No other body with the same signature can be substituted. -/
+def definition (source : PreparedReturn decl keys values d out term) : CFunc.{u} := by
+  cases source with
+  | integer b h => exact scalarDefinition b h
+  | scalar b h => exact .withParameters b h
+
+theorem executable (p : PreparedReturn decl keys values d out term) : p.definition.Executable := by
+  cases p with
+  | integer => exact .defined
+  | scalar => exact .parameters
+
+theorem contract (p : PreparedReturn decl keys values d out term) :
+    p.definition.signature = CFunctionType (CVarScope.ofScalars decl keys) false d.type ∧
+    p.definition.declaredTime = CFunc.returnWork term ∧
+    p.definition.declaredMem = CFunc.returnCells term ∧
+    p.definition.sourceCharges = some (α := SourceCosts)
+      (SourceCosts.activation (term.operationCharges none) (keys.map fun k => (decl k).type).length) := by
+  cases p <;> exact ⟨rfl,rfl,rfl,rfl⟩
+
+end PreparedReturn
 
 theorem scalar_admitted (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn) :
     (scalarDefinition b ready).Executable ∧ Nonempty I ∧ CExpr.ResourceProof limits b.term.expr ∧

@@ -96,8 +96,8 @@ def Linked (proof : ComputesScalar ctx d x e) (p : CProgram.{v}) : Prop := by
   | call path _ _ ref _ => exact programFindFunc p ref.toNat = some path.definition
   | stored callee _ _ ref _ =>
     exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withComputed callee ready)
-  | apply _ b ready _ _ ref ih =>
-    exact allArgs ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
+  | apply _ callee _ _ ref ih =>
+    exact allArgs ih ∧ programFindFunc p ref.toNat = some callee.definition
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
@@ -134,7 +134,7 @@ theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
   | stored _ _ _ ref _ =>
     obtain ⟨ready,found⟩ := ok
     exact ⟨ready,keep (List.getElem?_eq_some_iff.mp ref.declared).choose found⟩
-  | apply _ _ _ _ _ ref ih =>
+  | apply _ _ _ _ ref ih =>
     exact ⟨allArgs_iff.mpr (fun j => ih j (allArgs_iff.mp ok.1 j) keep),
       keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
@@ -173,10 +173,10 @@ theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
       List.mem_singleton.mp called
     subst s
     exact ⟨_,found,rfl,rfl,rfl⟩
-  | @apply _ _ _ _ ks r _ a _ _ _ _ b ready _ _ ref ih =>
-    rw [exprCalls,Native.IntegerCall.parameterTerms_map a (fun e => exprCalls e),List.mem_cons] at called
+  | @apply _ _ _ _ _ decl ks r _ a _ _ _ _ callee _ _ ref ih =>
+    rw [exprCalls,Native.IntegerCall.parameterTerms_map (decl := decl) (ks := ks) a (fun e => exprCalls e),List.mem_cons] at called
     rcases called with rfl | inner
-    · exact ⟨_,ok.2,rfl,rfl,rfl⟩
+    · exact ⟨_,ok.2,callee.contract.1,callee.contract.2.1,callee.contract.2.2.1⟩
     · obtain ⟨l,present,here⟩ := List.mem_flatten.mp inner
       obtain ⟨j,rfl⟩ := List.mem_ofFn.mp present
       exact ih j (allArgs_iff.mp ok.1 j) here
@@ -399,7 +399,7 @@ def CFunc.ParameterBody (f : CFunc.{u}) : Prop :=
 /-- Scalar returns with no data globals. Closed bodies can also use
 conditional control. A nonempty frame requires the parameter proof. -/
 def CFunc.ReturnsScalar : CFunc.{u} → Prop
-  | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ => True
+  | .withParameters _ _ | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ => True
   | f@(@CFunc.withBody _ _ (_ :: _) _ _ _ _) => f.ParameterBody
   | f => f.ClosedExpression
 
@@ -499,14 +499,16 @@ theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p
     have eq := spec.lookupPrice base (f := .withComputed callee ready) (slot := ref.toNat)
       found .computed scope
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
-  | @apply scope _ _ _ ks r _ a _ _ _ args b ready _ _ ref ih =>
-    have price := spec.lookupPrice base (f := Native.IntegerCall.scalarDefinition b ready)
-      (slot := ref.toNat) linked.2 .defined scope
+  | @apply scope _ _ _ _ decl ks r _ a _ _ _ args callee _ _ ref ih =>
+    have price := spec.lookupPrice base (f := callee.definition)
+      (slot := ref.toNat) linked.2 callee.executable scope
+    rw [callee.contract.1,callee.contract.2.1,callee.contract.2.2.1,
+      CFunc.price_exact _ callee.executable base callee.contract.2.2.2] at price
     have left : (List.ofFn fun j => (args j).charges base) =
         (List.ofFn fun j => (a j).operationCharges none (spec.prices base)) :=
       congrArg List.ofFn (funext fun j => ih j (allArgs_iff.mp linked.1 j))
     have right := congrArg (fun c => CResource.seqCombine c base.dispatch) price.symm
-    rw [charges,left,← Native.IntegerCall.parameterTerms_map a
+    rw [charges,left,← Native.IntegerCall.parameterTerms_map (decl := decl) (ks := ks) a
       (fun e => e.operationCharges none (spec.prices base))]
     exact congrArg (fun c => List.foldr CResource.seqCombine c _) right
   | @toFloat _ _ _ k _ a dst _ ih =>
@@ -597,6 +599,39 @@ def asArgument {k : IntKind} {x : I → Int} {e} (j : IntKind) (a : ComputesInt 
 def operands {ks : List IntKind} (args : (j : Fin ks.length) → Actual ctx I (ks.get j))
     (i : I) : ParamValues ks := fun j => (args j).1 i
 
+/-- A computed operand at its declared parameter type. Any required
+conversion is itself a source operation and contributes its own charge. -/
+abbrev ScalarActual (caller : ScopedDraft globals) (I : Type v) (j : ScalarDecl) :=
+  Σ x : I → j.Value, Σ a : CExpr (ScopedDraft globals) j.type, ComputesScalar caller j x a
+
+def argument (a : ComputesScalar ctx d x e) : ScalarActual ctx I d := ⟨x,e,a⟩
+
+def scalarOperands {ds : List ScalarDecl} (args : (j : Fin ds.length) → ScalarActual ctx I (ds.get j))
+    (i : I) : ScalarDecl.Arguments ds := fun j => (ds.get j).asInput ((args j).1 i)
+
+/-- The callee's own prototype indexes the computations. Their stored
+values must belong to the very input family used to prepare the body. -/
+def applyParametersAt {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {J : Type v} {ds : List ScalarDecl} {r : ScalarDecl} {vs : J → ScalarDecl.Arguments ds}
+    {y : J → r.Value} {limits : ScopedDraft (ds.map ScalarDecl.type)}
+    (slot : Nat) (b : ScalarDecl.Body ds r vs y) (ready : b.Prepared limits.forReturn)
+    (args : (j : Fin ds.length) → ScalarActual caller I (ds.get j))
+    (input : I → J) (actual : ∀ i, vs (input i) = scalarOperands (ds := ds) args i := by intro; rfl)
+    (found : programFindFunc p slot = some (.withParameters b ready) := by rfl) :=
+  let binding : callResolves p slot (CFunctionType (ScalarDecl.parameters ds) false r.type)
+      (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
+  ComputesScalar.apply (decl := id) (ks := ds) (xs := fun i j => (args j).1 i)
+    (a := fun j => (args j).2.1) (fun j => (args j).2.2) (.scalar b ready) input actual binding.ref
+
+/-- On the full parameter domain, the operand tuple itself is the input. -/
+def applyTupleAt {p : CProgram.{0}} {I : Type} {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {ds : List ScalarDecl} {r : ScalarDecl} {y : ScalarDecl.Arguments ds → r.Value}
+    {limits : ScopedDraft (ds.map ScalarDecl.type)}
+    (slot : Nat) (b : ScalarDecl.Body ds r id y) (ready : b.Prepared limits.forReturn)
+    (args : (j : Fin ds.length) → ScalarActual caller I (ds.get j))
+    (found : programFindFunc p slot = some (.withParameters b ready) := by rfl) :=
+  applyParametersAt (p := p) slot b ready args (scalarOperands (ds := ds) args) (fun _ => rfl) found
+
 /-- The caller supplies the operands in prototype order. The input of the
 stored proof must give the same values, including each conversion. -/
 def applyArgsAt {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
@@ -608,8 +643,10 @@ def applyArgsAt {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
     (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
   let binding : callResolves p slot (CFunctionType (parameters ks) false r.type)
       (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
-  ComputesScalar.apply (xs := operands args) (a := fun j => (args j).2.1)
-    (fun j => (args j).2.2) b ready input actual binding.ref
+  ComputesScalar.apply (decl := fixedDecl) (ks := ks) (xs := fun i j => (operands args i j).val)
+    (a := fun j => (args j).2.1) (fun j => (args j).2.2) (.integer b ready) input
+    (fun i => (actual i).trans (funext fun j => Subtype.ext
+      (convert_preserves (operands args i j).property).symm)) binding.ref
 
 /-- The one-argument convenience form uses the same derivation. -/
 def applyAt {src : IntKind} {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
@@ -621,9 +658,11 @@ def applyAt {src : IntKind} {caller : ScopedDraft ((programFuncs p).map CFunc.si
     (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
   let binding : callResolves p slot (CFunctionType (parameters [j]) false r.type)
       (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
-  ComputesScalar.apply (xs := fun i => singleton j (x i)) (a := fun i => match i with
+  ComputesScalar.apply (decl := fixedDecl) (ks := [j]) (xs := fun i t => (singleton j (x i) t).val) (a := fun i => match i with
     | ⟨0,_⟩ => .cast a (.integer j.size j.signed))
-    (fun i => match i with | ⟨0,_⟩ => .convert j arg) b ready input actual binding.ref
+    (fun i => match i with | ⟨0,_⟩ => .convert j arg) (.integer b ready) input
+    (fun i => (actual i).trans (funext fun t => Subtype.ext
+      (convert_preserves (singleton j (x i) t).property).symm)) binding.ref
 
 /-- The next caller gets its result, work, storage and typed reference from
 the admitted return at this position. The callee retains its own scope. -/
@@ -818,17 +857,53 @@ theorem keepEntry (h : p.ScalarRegistry) {f : CFunc.{u}}
   intro g member
   exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
 
+/-- Both parameter interfaces use the same extension rule. Recheck
+the enclosing requirement even if the added helper is never invoked. -/
+theorem appendReturn (h : p.ScalarRegistry) {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input} {term}
+    (callee : PreparedReturn decl keys values d out term)
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction callee.definition)⟩
+      ⟨programWorstMem (p.addFunction callee.definition)⟩) :
+    (p.addFunction callee.definition).ScalarRegistry := by
+  have allowed : callee.definition.ReturnsScalar := by
+    cases callee with
+    | integer b ready => exact CFunc.scalarParameters b ready
+    | scalar => trivial
+  have closed : callee.definition.linkedIn p ∧ callee.definition.calls = [] ∧
+      callee.definition.nested = [] := by
+    cases callee with
+    | integer b _ | scalar b _ => exact ⟨True.intro,b.term.no_calls,exprNested_empty _ b.term.no_calls⟩
+  exact h.keepEntry (h.appendDefinition _ callee.executable allowed closed.1
+    (by rw [closed.2.1]; simp) (by rw [closed.2.2]; simp) fits)
+
+theorem appendParameters (h : p.ScalarRegistry) {ds} {values : I → ScalarDecl.Arguments ds}
+    {budget : ScopedDraft (ds.map ScalarDecl.type)}
+    (b : ScalarDecl.Body ds d values out) (ready : b.Prepared budget.forReturn)
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (.withParameters b ready))⟩
+      ⟨programWorstMem (p.addFunction (.withParameters b ready))⟩ := by exact sourceCosts) :
+    (p.addFunction (.withParameters b ready)).ScalarRegistry :=
+  h.appendReturn (.scalar b ready) fits
+
+theorem parametersAdmission (h : p.ScalarRegistry) {ds} {values : I → ScalarDecl.Arguments ds}
+    (b : ScalarDecl.Body ds d values out) (budget : ScopedDraft (ds.map ScalarDecl.type)) :
+    (∃ ready : b.Prepared budget.forReturn, (p.addFunction (.withParameters b ready)).ScalarRegistry) ↔
+    b.Prepared budget.forReturn ∧
+      p.requiresCost ⟨fun n => max (programWorstTime p n) (CFunc.returnWork b.term.expr n)⟩
+        ⟨fun n => max (programWorstMem p n) (CFunc.returnCells b.term.expr n)⟩ := by
+  constructor
+  · rintro ⟨ready,reg⟩
+    exact ⟨ready,(append_cost p (.withParameters b ready)).mp reg.spec.cost⟩
+  · rintro ⟨ready,fits⟩
+    exact ⟨ready,h.appendParameters b ready ((append_cost p (.withParameters b ready)).mpr fits)⟩
+
 /-- Adding a helper leaves the previous entry in charge of startup.
 All earlier links and the new body's price are checked in this registry. -/
 theorem appendScalar (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
     (ready : b.Prepared limits.forReturn)
     (fits : p.requiresCost ⟨programWorstTime (p.addFunction (scalarDefinition b ready))⟩
       ⟨programWorstMem (p.addFunction (scalarDefinition b ready))⟩ := by exact sourceCosts) :
-    (p.addFunction (scalarDefinition b ready)).ScalarRegistry := by
-  let f := scalarDefinition b ready
-  have empty : f.calls = [] := b.term.no_calls
-  exact h.keepEntry (h.appendDefinition f .defined (CFunc.scalarParameters b ready) True.intro
-    (by rw [empty]; simp) (fun _ => CExpr.ComputesScalar.nested_call b.term.expr) fits)
+    (p.addFunction (scalarDefinition b ready)).ScalarRegistry :=
+  h.appendReturn (.integer b ready) fits
 
 /-- A parameterized function must fit its own context and the original
 program budget, including every live formal even if it is unused. -/

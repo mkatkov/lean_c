@@ -4,13 +4,26 @@ import LeanC.Func
 namespace LeanC
 open CExpr
 
+/-- The return keeps every declared parameter live, for either input judgment. -/
+private def activationUsage {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) (n : Nat) : Usage := fun t m =>
+  ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
+
+private theorem activationUsage_fits {ts : List Type} {α : Type} [IsCType α]
+    (body : CExpr (ScopedDraft ts) α) (n : Nat) :
+    (activationUsage body n).Fits (CFunc.returnWork body n) (CFunc.returnCells body n) := by
+  obtain ⟨⟨t,m,path⟩,fits⟩ := body.usage_fits n
+  refine ⟨⟨t+1,m+ts.length,t,m,path,rfl,rfl⟩,?_⟩
+  rintro _ _ ⟨_,_,actual,rfl,rfl⟩
+  exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
+
 /-- During an executable return the parameter cells remain live for the
 whole expression. A measured entry describes only the paths of its expression.
 An external entry permits any cost within its explicit contract. -/
 def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   match f with
-  | @CFunc.withBody _ _ ts _ _ body _ => fun t m =>
-    ∃ a b, body.usage n a b ∧ t = a + 1 ∧ m = b + ts.length
+  | @CFunc.withBody _ _ _ _ _ body _ => activationUsage body n
+  | .withParameters b _ => activationUsage b.term.expr n
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call t m =>
     ∃ a, call.usage n a m ∧ t = a + 1)
   | @CFunc.withComputed _ _ _ _ _ source _ _ => fun t m =>
@@ -28,11 +41,8 @@ theorem CFunc.return_usage {ts : List Type} {params : CVarScope ts} {α : Type} 
 theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     (f.usage n).Fits (f.declaredTime n) (f.declaredMem n) := by
   cases f with
-  | @withBody _ _ ts _ _ body _ =>
-    obtain ⟨⟨t,m,path⟩,fits⟩ := body.usage_fits n
-    refine ⟨⟨t+1,m+ts.length,t,m,path,rfl,rfl⟩,?_⟩
-    rintro _ _ ⟨_,_,actual,rfl,rfl⟩
-    exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
+  | @withBody _ _ _ _ _ body _ => exact activationUsage_fits body n
+  | withParameters b _ => exact activationUsage_fits b.term.expr n
   | withCall body chain =>
     cases chain with
     | @push _ dt dm _ _ _ _ ref _ _ =>
@@ -243,18 +253,18 @@ theorem fixed (proof : ComputesScalar ctx d x e) (size : Nat) :
     change 0 + (exprTimeFn term size + 1) + 1 = 0 + (exprTimeFn term 0 + 1) + 1 ∧ exprMemFn term size = exprMemFn term 0
     rw [ih.1]
     exact ⟨rfl,ih.2⟩
-  | @apply _ _ _ _ ks _ _ a _ _ _ _ b _ _ _ _ ih =>
+  | @apply _ _ _ _ _ decl ks _ _ a _ _ body _ callee _ _ _ ih =>
     have time : (fun j => exprTimeFn (a j) size) = (fun j => exprTimeFn (a j) 0) :=
       funext fun j => (ih j).1
     have mem : (fun j => exprMemFn (a j) size) = (fun j => exprMemFn (a j) 0) :=
       funext fun j => (ih j).2
     simp only [exprTimeFn,exprMemFn]
-    rw [parameterTerms_map a (fun t => exprTimeFn t size),parameterTerms_map a (fun t => exprTimeFn t 0),
-      parameterTerms_map a (fun t => exprMemFn t size),parameterTerms_map a (fun t => exprMemFn t 0)]
-    have work : CFunc.returnWork b.term.expr size = CFunc.returnWork b.term.expr 0 :=
-      congrArg Nat.succ (b.term.scalarCost size).1
+    rw [parameterTerms_map (decl := decl) (ks := ks) a (fun t => exprTimeFn t size),parameterTerms_map (decl := decl) (ks := ks) a (fun t => exprTimeFn t 0),
+      parameterTerms_map (decl := decl) (ks := ks) a (fun t => exprMemFn t size),parameterTerms_map (decl := decl) (ks := ks) a (fun t => exprMemFn t 0)]
+    have work : CFunc.returnWork body size = CFunc.returnWork body 0 :=
+      congrArg Nat.succ (callee.cost size).1
     simp only [time,mem,work,CFunc.returnCells,
-      (b.term.scalarCost size).2.1,(b.term.scalarCost 0).2.1,and_self]
+      (callee.cost size).2.1,(callee.cost 0).2.1,and_self]
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
   | unary op wide _ _ ih =>
@@ -311,9 +321,9 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
   | @ComputesScalar.call _ _ _ _ _ _ body depth _ _ _ _ _kind _ input _ _ =>
     ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
-  | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args b _ _ _ _ =>
+  | @ComputesScalar.apply _ _ _ _ _ _ ks _kind _ _ _ _ body args _ _ _ _ =>
     (List.ofFn fun j => (args j).pathCost i size).foldr Usage.seq
-      ((Usage.exactCost (exprTimeFn b.term.expr 0 + 1) ks.length).seq .unit)
+      ((Usage.exactCost (exprTimeFn body 0 + 1) ks.length).seq .unit)
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => (a.pathCost i size).seq .unit
   | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
@@ -369,18 +379,18 @@ theorem selectedPath (proof : ComputesScalar ctx d x e) (i : I) :
     refine ⟨?_,w+1,cells,1,0,⟨bound,((term.usage_fits n).2 run).2⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
     rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact]
     simp only [Nat.max_zero] <;> rfl
-  | @apply _ _ _ _ ks _ _ a _ _ _ args b _ _ _ _ ih =>
-    let t := b.term.expr
+  | @apply _ _ _ _ _ decl ks _ _ a _ _ body args callee _ _ _ ih =>
+    let t := body
     obtain ⟨w,m,selected⟩ := selectedArgs (fun j => (args j).pathCost i) (fun j => (a j).usage)
       (fun _ => (Usage.exactCost (exprTimeFn t 0 + 1) ks.length).seq .unit)
       (fun n => Usage.call (CFunc.returnWork t n) (CFunc.returnCells t n)) (fun j => ih j i)
       (by
         refine ⟨exprTimeFn t 0+1+1,ks.length,fun n => ⟨?_,_,ks.length,1,0,
-          ⟨Nat.le_of_eq (congrArg Nat.succ (b.term.scalarCost n).1.symm),?_⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩⟩
+          ⟨Nat.le_of_eq (congrArg Nat.succ (callee.cost n).1.symm),?_⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩⟩
         · rw [Usage.unit,Usage.seq_exact,Nat.max_zero]
-        · simp [CFunc.returnCells,parameterTypes,t,(b.term.scalarCost n).2.1])
+        · simp [CFunc.returnCells,t,(callee.cost n).2.1])
     refine ⟨w,m,fun n => ⟨(selected n).1,?_⟩⟩
-    rw [usage,parameterTerms_map a (fun t => t.usage n)]
+    rw [usage,parameterTerms_map (decl := decl) (ks := ks) a (fun t => t.usage n)]
     exact (selected n).2
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih =>

@@ -702,7 +702,7 @@ def decisions {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl
   | @ComputesScalar.scalar _ _ _ _d _ _ => 0
   | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ _ _ => 0
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ _ _ _ _ => 0
-  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
+  | @ComputesScalar.apply _ _ _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.decisions
   | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
@@ -717,7 +717,7 @@ def slots {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x
   | @ComputesScalar.scalar _ _ _ _d _ _ => []
   | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ _ _ => [.temp (.integer (.fixed j))]
   | @ComputesScalar.stored _ _ _ _ _ _ j _ _ _ _ _ _ => [.temp j]
-  | @ComputesScalar.apply _ _ _ _ _ r _ _ _ _ _ args _ _ _ _ _ =>
+  | @ComputesScalar.apply _ _ _ _ _ _ _ r _ _ _ _ _ args _ _ _ _ =>
     (List.ofFn fun j => (args j).slots).flatten ++ [.temp r]
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.slots
@@ -744,9 +744,9 @@ theorem slots_length (proof : ComputesScalar ctx d x e) :
   induction proof with
   | scalar a => erw [a.term.no_calls]; rfl
   | call | stored => rfl
-  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ ih =>
+  | @apply _ _ _ _ _ decl _ _ _ a _ _ _ args _ _ _ _ ih =>
     rw [slots,decisions,List.length_append,List.length_singleton,exprCalls,List.length_cons,
-      IntegerCall.parameterTerms_map a (fun t => exprCalls t),
+      IntegerCall.parameterTerms_map (decl := decl) a (fun t => exprCalls t),
       argument_lengths (fun j => (args j).slots) (fun j => exprCalls (a j))
         (fun j => (args j).decisions) ih]
     omega
@@ -779,7 +779,7 @@ def steps {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x
   | @ComputesScalar.scalar _ _ _ _d _ _ => 0
   | @ComputesScalar.call _ _ _ _ _ _ body n _ _ _ _ _kind _ _ _ _ => body.tests + (2 + 6*n) + 4
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ => callee.steps + 2 + 4
-  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
+  | @ComputesScalar.apply _ _ _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.steps
   | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _
@@ -794,8 +794,8 @@ def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x 
   match proof with
   | @ComputesScalar.scalar _ _ _ _d _ _ | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ _ _ => 0
   | @ComputesScalar.stored _ _ _ _ _ _ _d _ _ callee _ _ _ => callee.peak
-  | @ComputesScalar.apply _ _ _ _ ks _kind _ _ _ _ _ args _ _ _ _ _ =>
-    max ((List.ofFn fun j => (args j).peak).foldr Nat.max 0) (IntegerCall.parameterBytes ks)
+  | @ComputesScalar.apply _ _ _ _ _ decl ks _kind _ _ _ _ _ args _ _ _ _ =>
+    max ((List.ofFn fun j => (args j).peak).foldr Nat.max 0) (Parameters.frameSize decl ks)
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.peak
   | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
@@ -832,10 +832,10 @@ private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {d : Scal
     CFunc.Body.invokeThen (intType j) ref.toNat start use
   | @ComputesScalar.stored _ _ _ _ _ _ j _ _ _ _ _ ref =>
     CFunc.Body.invokeThen (scalarExprType j) ref.toNat start use
-  | @ComputesScalar.apply _ _ _ _ ks r _ _ _ _ _ args _ _ _ _ ref =>
+  | @ComputesScalar.apply _ _ _ _ _ decl ks r _ _ _ _ _ args _ _ _ ref =>
     consumeMany ks.length (fun j => (args j).consume) (fun j => (args j).slots.length) start fun values =>
       CFunc.Body.invokeThen (scalarExprType r) ref.toNat
-        (start + (List.ofFn fun j => (args j).slots).flatten.length) use (ks.map intType) values
+        (start + (List.ofFn fun j => (args j).slots).flatten.length) use (ks.map fun k => scalarExprType (decl k)) values
   | .fromFloat dst a _ => a.consume start fun value => use (intCastCode dst value)
   | .toFloat dst a | .floatCast dst a => a.consume start fun value => use (floatCastCode dst value)
   | @ComputesScalar.floatNeg _ _ _ fmt _ _ a =>
@@ -900,7 +900,7 @@ def dispatches {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDec
   | @ComputesScalar.scalar _ _ _ _d _ _ => []
   | @ComputesScalar.call _ _ _ _ _ _ _ _ _ _ _ _ _kind _ _ ref _
   | @ComputesScalar.stored _ _ _ _ _ _ _kind _ _ _ _ _ ref => [poolId 0 ref.toNat]
-  | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ ref =>
+  | @ComputesScalar.apply _ _ _ _ _ _ _ _d _ _ _ _ _ args _ _ _ ref =>
     (List.ofFn fun j => (args j).dispatches).flatten ++ ([poolId 0 ref.toNat] : List ident)
   | .toFloat _ a | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.dispatches
@@ -922,8 +922,8 @@ theorem dispatches_perm (proof : ComputesScalar ctx d x e) :
   induction proof with
   | scalar a => erw [a.term.no_calls]; exact .refl _
   | call | stored => exact .refl _
-  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ ref ih =>
-    rw [exprCalls,IntegerCall.parameterTerms_map a (fun t => exprCalls t),dispatches]
+  | @apply _ _ _ _ _ decl _ _ _ a _ _ _ args _ _ _ ref ih =>
+    rw [exprCalls,IntegerCall.parameterTerms_map (decl := decl) a (fun t => exprCalls t),dispatches]
     have perm := argument_perm (fun j => (args j).dispatches) (fun j => exprCalls (a j)) ih
     exact (perm.append_right _).trans List.perm_append_comm
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
@@ -963,7 +963,7 @@ private theorem consume_calls (proof : ComputesScalar ctx d x e) (start : Nat)
   | call | stored =>
     rw [consume,CFunc.Body.invokeThen,directCalls,rest]
     rfl
-  | apply args _ _ _ _ ref ih =>
+  | apply args _ _ _ ref ih =>
     rw [consume,dispatches,List.append_assoc]
     refine consumeMany_calls _ _ _ ih _ _ _ ?_
     intro _
@@ -1015,13 +1015,13 @@ theorem dispatches_eq (proof : ComputesScalar ctx d x e) (flat : exprNested e = 
   induction proof with
   | scalar a => erw [a.term.no_calls]; rfl
   | call | stored => rfl
-  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ _ =>
-    rw [exprNested,IntegerCall.parameterTerms_map a (fun t => exprCalls t),List.map_eq_nil_iff] at flat
+  | @apply _ _ _ _ _ decl _ _ _ a _ _ _ args _ _ _ _ _ =>
+    rw [exprNested,IntegerCall.parameterTerms_map (decl := decl) a (fun t => exprCalls t),List.map_eq_nil_iff] at flat
     have size := (argument_perm (fun j => (args j).dispatches) (fun j => exprCalls (a j))
       (fun j => (args j).dispatches_perm)).length_eq
     rw [flat] at size
     rw [dispatches,List.length_eq_zero_iff.mp size,exprCalls,
-      IntegerCall.parameterTerms_map a (fun t => exprCalls t),flat]
+      IntegerCall.parameterTerms_map (decl := decl) a (fun t => exprCalls t),flat]
     rfl
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih flat
@@ -1075,9 +1075,9 @@ def Links (proof : ComputesScalar ctx d x e) (ge : genv) : Prop := by
   | @stored _ _ _ _ _ _ j _ _ callee _ _ ref ih =>
     exact ∃ ready : callee.Prepared,
       Resolves ge empty_env (poolId 0 ref.toNat) (.Internal ready.fn) [] (scalarExprType j) ∧ ih
-  | @apply _ _ _ _ ks r _ _ _ _ _ _ b ready _ _ ref ih =>
+  | @apply _ _ _ _ _ decl ks r _ _ _ _ _ _ callee _ _ ref ih =>
     exact (∀ j, ih j) ∧ Resolves ge empty_env (poolId 0 ref.toNat)
-      (.Internal (IntegerCall.deliverScalar b ready).val) (ks.map intType) (scalarExprType r)
+      (.Internal callee.fn) (ks.map fun k => scalarExprType (decl k)) (scalarExprType r)
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
@@ -1163,33 +1163,43 @@ theorem invoke {slot : Nat} {ty : Ctypes.type} {types : List Ctypes.type}
     (Main.resume_sequence xi ge fn ret k _ _ _) rfl
 
 open IntegerCall Parameters in
-theorem frame {J : Type v} {ks : List IntKind} {r : ScalarDecl} {vs : J → ParamValues ks} {y : J → r.Value}
-    {limits : ScopedDraft (parameterTypes ks)}
-    (b : ScalarBodyFor ks r vs y) (ready : b.Prepared limits.forReturn)
+theorem frame {J : Type v} {K : Type} {decl : K → ScalarDecl} {ks : List K}
+    {vs : J → (j : Fin ks.length) → (decl (ks.get j)).Input} {r : ScalarDecl}
+    {y : J → r.Value} {term} (callee : PreparedReturn decl ks vs r y term)
     (i : J) (xi : ExternalCalls) (ge : genv) (m : mem) :
     ∃ v after, ScalarResult r (r.observe (y i)) v ∧ ∀ saved, call_cont saved = saved →
-      Run xi ge 2 (parameterBytes ks)
-        (.Callstate (.Internal (deliverScalar b ready).val) (actuals (bindingsFor (vs i) 0)) saved m)
+      Run xi ge 2 (frameSize decl ks)
+        (.Callstate (.Internal callee.fn) (actuals (frameBindings decl (vs i) 0)) saved m)
         (.Returnstate v saved after) := by
-  obtain ⟨v,after,obs,kept,run⟩ := delivered_frame b ready i xi ge m
+  obtain ⟨v,after,obs,kept,run⟩ := callee.returns i xi ge m
   cases ks with
   | nil =>
     refine ⟨v,m,obs,fun saved contEq => ?_⟩
-    obtain ⟨n,bound,w,seen,steps⟩ := (CFunc.Body.scalar ready).closedReturns i xi ge saved m
-    have eq : n = 0 := Nat.eq_zero_of_le_zero bound
-    subst n
-    have same : w = v := (scalar_stored (d := r) (x := y i) seen).trans (scalar_stored obs).symm
-    rw [CFunc.Body.closedScalar b ready,contEq,same] at steps
-    exact .ofSilent steps
+    have empty {us : J → ParamValues []} {budget : DraftCtx} (b : ScalarBodyFor [] r us y)
+        (ready : b.Prepared budget.forReturn) :
+        Run xi ge 2 0 (.Callstate (.Internal (deliverScalar b ready).val) [] saved m)
+          (.Returnstate v saved m) := by
+      obtain ⟨n,bound,w,seen,steps⟩ := (CFunc.Body.scalar ready).closedReturns i xi ge saved m
+      have eq : n = 0 := Nat.eq_zero_of_le_zero bound
+      subst n
+      have same : w = v := (scalar_stored (d := r) (x := y i) seen).trans (scalar_stored obs).symm
+      rw [CFunc.Body.closedScalar b ready,contEq,same] at steps
+      exact .ofSilent steps
+    cases callee with
+    | integer b h => exact empty b h
+    | @scalar _ _ vs _ _ _ b h =>
+      have same : vs = (fun _ j => Fin.elim0 j) := funext fun _ => funext fun j => Fin.elim0 j
+      subst vs
+      exact empty (us := fun _ j => Fin.elim0 j) b h
   | cons j ks =>
     refine ⟨v,after,obs,fun saved contEq => ?_⟩
     apply Total.weaken (run saved contEq)
     rintro xs _ ⟨⟨w,last,rfl,quiet,rfl,rfl⟩,cost⟩
     refine ⟨rfl,quiet,standard_iff.mp cost,kept,?_⟩
-    · intro zero
-      have positive : 0 < bytes j := by cases j <;> decide
-      change bytes j + parameterBytes ks = 0 at zero
-      omega
+    intro zero
+    have positive := Heap.stride_pos (decl j)
+    change Heap.stride (decl j) + frameSize decl ks = 0 at zero
+    omega
 
 end Run
 
@@ -1243,12 +1253,26 @@ private def Evaluated (proof : ComputesScalar ctx d x e) {ge : genv}
       ScalarRunIn (fun _ _ last _ => Keeps (start + proof.slots.length) after last)
         a d (d.observe (x i))
 
+open Parameters in
+/-- An already converted result supplies the exact Clight argument
+used to initialize that formal, including both floating representations. -/
+private theorem argument_datum (id : ident) (d : ScalarDecl) (x : d.Value) :
+    (Binding.input id d (d.asInput x)).datum = scalarDatum d.kind (d.stored x) := by
+  cases d with
+  | integer => rfl
+  | floating f =>
+    change floatValue f (BitVec.ofInt f.width
+      ((BitVec.ofInt f.width ((ScalarDecl.floating f).stored x)).toNat : Int)) = _
+    rw [BitVec.ofInt_natCast,BitVec.ofNat_toNat,BitVec.setWidth_eq]
+    rfl
+
 open IntegerCall Parameters in
 /-- Once the last operand finishes, the entire list still evaluates to
 the values required by the stored body, in parameter order. -/
-private theorem evalMany {ks : List IntKind} {xs : I → ParamValues ks}
-    {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (IntegerDecl.fixed (ks.get j)).type}
-    (args : (j : Fin ks.length) → ComputesInt ctx (ks.get j) (fun i => (xs i j).val) (a j))
+private theorem evalMany {K : Type} {decl : K → ScalarDecl} {ks : List K}
+    {xs : I → (j : Fin ks.length) → (decl (ks.get j)).Value}
+    {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (decl (ks.get j)).type}
+    (args : (j : Fin ks.length) → ComputesScalar ctx (decl (ks.get j)) (fun i => xs i j) (a j))
     {ge : genv} (i : I) (xi : ExternalCalls) (caller : function) (c : cont)
     (each : ∀ j m le start use, (args j).Evaluated (ge := ge) i xi caller c m le start use)
     (m : mem) (le : temp_env) (start offset : Nat) (use : List expr → statement) :
@@ -1259,12 +1283,13 @@ private theorem evalMany {ks : List IntKind} {xs : I → ParamValues ks}
         (.State caller (use values) c empty_env after final) ∧
       Keeps start le after ∧ ∀ last memory,
         Keeps (start + (List.ofFn fun j => (args j).slots).flatten.length) after last →
-        ExactArgs ge empty_env last memory values (ks.map intType) (actuals (bindingsFor (xs i) offset)) := by
+        ExactArgs ge empty_env last memory values (ks.map fun k => scalarExprType (decl k))
+          (actuals (frameBindings decl (ks := ks) (fun j => (decl (ks.get j)).asInput (xs i j)) offset)) := by
   induction ks generalizing m le start offset use with
   | nil => exact ⟨[],le,m,.ofSilent (.done _),fun _ _ => rfl,fun _ _ _ => .nil⟩
   | cons j ks ih =>
     let next := start + (args 0).slots.length
-    obtain ⟨v,mid,m',head,old,ty,fit,read⟩ := each 0 m le start (fun v =>
+    obtain ⟨v,mid,m',head,old,ty,observed⟩ := each 0 m le start (fun v =>
       consumeMany ks.length (fun l => (args l.succ).consume) (fun l => (args l.succ).slots.length)
         next (fun vs => use (v :: vs)))
     obtain ⟨vs,after,final,tail,saved,reads⟩ := ih (xs := fun i l => xs i l.succ)
@@ -1278,9 +1303,11 @@ private theorem evalMany {ks : List IntKind} {xs : I → ParamValues ks}
       simp only [List.length_cons,List.ofFn_succ,List.flatten_cons,List.length_append,← Nat.add_assoc] at keep
       have kept : Keeps next mid last := fun p lt =>
         (keep p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved p lt)
+      obtain ⟨z,rep,read⟩ := observed.observed
       refine ExactArgs.cons (read (ge := ge) (e := empty_env) (m := memory) kept) ?_ (reads last memory keep)
-      rw [ty]
-      exact (int_cast j j fit memory).trans (congrArg (fun z => some (intValue j z)) (convert_preserves fit))
+      have cast := return_cast (x := xs i 0) ty rep memory
+      exact cast.trans (congrArg some ((scalar_stored (x := xs i 0) rep).trans
+        (argument_datum (tempId offset) (decl j) (xs i 0)).symm))
 
 /-- The decision consumes a value immediately. Inside either arm, all
 temporaries below `first` still have their values from before the test. -/
@@ -1440,16 +1467,16 @@ private theorem evaluate (proof : ComputesScalar ctx d x e) {ge : genv} (links :
       ready.finish (ge := ge) (input i) xi saved m (ih prior (input i) ready.fn saved m _ _ _)
     obtain ⟨kept,read⟩ := savedScalar obs start le
     exact ⟨a,_,final,Run.invoke resolved .nil caller c start (use a) run,kept,rfl,read⟩
-  | @apply _ _ _ _ ks r xs a vs y _ args b ready input actual ref ih =>
+  | @apply _ _ _ _ _ decl ks r xs a vs y _ args callee input actual ref ih =>
     let dst := start + (List.ofFn fun j => (args j).slots).flatten.length
     let result := expr.Etempvar (tempId dst) (scalarExprType r)
     let ret := use result
-    obtain ⟨values,mid,next,first,saved,read⟩ := evalMany (xs := xs) (a := a) args i xi caller c
+    obtain ⟨values,mid,next,first,saved,read⟩ := evalMany (decl := decl) (ks := ks) (xs := xs) (a := a) args i xi caller c
       (fun j => ih j (links.1 j) i caller c) m le start 0
-      (fun values => CFunc.Body.invokeThen (scalarExprType r) ref.toNat dst use (ks.map intType) values)
+      (fun values => CFunc.Body.invokeThen (scalarExprType r) ref.toNat dst use (ks.map fun k => scalarExprType (decl k)) values)
     have actuals := read mid next (fun _ _ => rfl)
     rw [← actual i] at actuals
-    obtain ⟨v,final,obs,body⟩ := Run.frame b ready (input i) xi ge next
+    obtain ⟨v,final,obs,body⟩ := Run.frame callee (input i) xi ge next
     let k := cont.Kcall (some (tempId dst)) caller empty_env mid (.Kseq ret c)
     have call := Run.invoke links.2 actuals caller c dst ret (body k rfl)
     obtain ⟨kept,after⟩ := savedScalar obs dst mid
@@ -1710,6 +1737,7 @@ def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
     ∀ i xi k m, ∃ tests, tests ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
       Silent xi ge (tests + (2 + 6*(n+1))) (.Callstate (.Internal path.fn) [] k m)
         (.Returnstate v (call_cont k) m)
+  | .withParameters b ready => IntegerCall.ParameterImplementation b ready (IntegerCall.deliverParameters b ready).val
   | @CFunc.withComputed _ _ _ k x _ proof ready =>
     proof.Linked p ∧ ∀ ge, proof.Links ge →
       ∀ i xi c m, ∃ v final, ScalarResult k (k.observe (x i)) v ∧
@@ -1725,6 +1753,7 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
   have link := spec.linked f (List.mem_of_getElem? found)
   cases spec.definition found with
   | defined => exact .inl (CFunc.Body.lowering _ _)
+  | @parameters _ _ _ _ _ _ b ready => exact .inr (.inr (IntegerCall.deliverParameters b ready).property)
   | caller => exact .inr (.inr ⟨link,fun _ links => CFunc.Body.Chain.run _ links⟩)
   | computed => exact .inr (.inr ⟨link,fun _ links => CExpr.ComputesScalar.Prepared.run _ links⟩)
   | @steps lit update observe body need ready =>
@@ -1739,6 +1768,7 @@ def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : functi
     | cons _ _ =>
       have frame : (CFunc.withBody proto body).ParameterBody := closed
       exact IntegerCall.storedFunction frame
+  | withParameters b ready => exact (IntegerCall.deliverParameters b ready).val
   | withCall _ path => exact path.fn
   | withComputed _ ready => exact ready.fn
   | withSteps | measured | leaf => exact False.elim closed
@@ -1824,6 +1854,38 @@ open IntegerCall Parameters
 variable {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
     {out : I → d.Value} {limits : ScopedDraft (parameterTypes ks)}
 
+theorem registeredReturn {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input} {term}
+    (callee : PreparedReturn decl keys values d out term)
+    (closed : callee.definition.ReturnsScalar) : closed.function = callee.fn := by
+  cases callee with
+  | integer b ready => exact CFunc.ReturnsScalar.scalar_eq b ready
+  | scalar => rfl
+
+theorem resolveReturn (h : p.ScalarRegistry) {K : Type} {decl : K → ScalarDecl} {keys : List K}
+    {values : I → (j : Fin keys.length) → (decl (keys.get j)).Input} {term}
+    (callee : PreparedReturn decl keys values d out term) (pos : Nat)
+    (found : programFindFunc p pos = some callee.definition) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 pos) (.Internal callee.fn)
+      (keys.map fun k => scalarExprType (decl k)) (scalarExprType d) := by
+  refine resolvesFunction h.distinct ?_ callee.signature
+  rw [← registeredReturn callee (h.bodies _ (List.mem_of_getElem? found))]
+  exact h.atSlot found
+
+theorem parametersAt (h : p.ScalarRegistry) {ds} {values : I → ScalarDecl.Arguments ds}
+    {budget : ScopedDraft (ds.map ScalarDecl.type)}
+    (b : ScalarDecl.Body ds d values out) (ready : b.Prepared budget.forReturn) (pos : Nat)
+    (found : programFindFunc p pos = some (.withParameters b ready) := by rfl) :
+    Resolves (globalenv h.linked) empty_env (poolId 0 pos) (.Internal (deliverParameters b ready).val)
+      (ds.map scalarExprType) (scalarExprType d) ∧
+    ∀ i xi m size, Returns standard (costsFor (frameSize id ds)) size xi (globalenv h.linked)
+      (.Internal (deliverParameters b ready).val) (actuals (frameBindings id (values i) 0)) m
+      (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
+        v = scalarDatum d.kind (d.stored (out i)) ∧
+        Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) :=
+  ⟨h.resolveReturn (.scalar b ready) pos found,
+    fun i xi m n => (deliverParameters b ready).property.returns i xi _ m n⟩
+
 /-- Execute the parameterized function in the actual registry. The
 arguments, result and size of the released frame come from its source
 construction. Each input may start with any caller memory. -/
@@ -1837,11 +1899,8 @@ theorem scalarAt (h : p.ScalarRegistry) (b : ScalarBodyFor ks d vs out)
       (fun tr v after => tr = E0 ∧ ScalarResult d (d.observe (out i)) v ∧
         v = scalarDatum d.kind (d.stored (out i)) ∧
         Mem.unchanged_on (fun p _ => Mem.valid_block m p) m after) := by
-  have cert := (deliverScalar b ready).property
-  refine ⟨resolvesFunction h.distinct ?_ ?_,fun i xi m n => cert.returns i xi _ m n⟩
-  · rw [← CFunc.ReturnsScalar.scalar_eq b ready]
-    exact h.atSlot found
-  · exact delivered_signature b ready
+  exact ⟨h.resolveReturn (.integer b ready) pos found,
+    fun i xi m n => (deliverScalar b ready).property.returns i xi _ m n⟩
 
 /-- Deliver a call to this exact registry slot. Slot lookup supplies the
 link, and the registry supplies an initialized caller state for every
@@ -1937,8 +1996,8 @@ theorem computedLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft glob
     obtain ⟨ready,found⟩ := linked
     refine ⟨ready,resolvesFunction h.distinct (h.atSlot found) ready.signature,?_⟩
     exact ih (h.spec.linked _ (List.mem_of_getElem? found))
-  | apply _ b ready _ _ ref ih =>
-    exact ⟨fun j => ih j (CExpr.ComputesScalar.allArgs_iff.mp linked.1 j),(h.scalarAt b ready ref.toNat linked.2).1⟩
+  | apply _ callee _ _ ref ih =>
+    exact ⟨fun j => ih j (CExpr.ComputesScalar.allArgs_iff.mp linked.1 j),h.resolveReturn callee ref.toNat linked.2⟩
   | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih linked
   | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l linked.1,r linked.2⟩
@@ -2014,6 +2073,16 @@ theorem appendScalar_eq (h : p.ScalarRegistry) {I : Type u} {ks} {vs : I → Par
       .Gfun (.Internal (deliverScalar b ready).val))] : List (ident × globdef Clight.fundef Ctypes.type)) := by
   rw [← CFunc.ReturnsScalar.scalar_eq b ready]
   exact ⟨rfl,h.append_image _ next (extended _ _)⟩
+
+open IntegerCall in
+theorem appendParameters_eq (h : p.ScalarRegistry) {I : Type u} {ds} {vs : I → ScalarDecl.Arguments ds}
+    {d : ScalarDecl} {out : I → d.Value} {budget : ScopedDraft (ds.map ScalarDecl.type)}
+    (b : ScalarDecl.Body ds d vs out) (ready : b.Prepared budget.forReturn)
+    (next : (p.addFunction (.withParameters b ready)).ScalarRegistry) :
+    (p.addFunction (.withParameters b ready)).main = p.main ∧
+    next.definitions = h.definitions ++ ([(poolId 0 (programFuncs p).length,
+      .Gfun (.Internal (deliverParameters b ready).val))] : List (ident × globdef Clight.fundef Ctypes.type)) :=
+  ⟨rfl,h.append_image (f := .withParameters b ready) True.intro next (extended _ _)⟩
 
 /-- Adding a stored computation as a helper preserves both the entry and
 the complete compiled function, including the types of its temporaries. -/

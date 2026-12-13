@@ -6,13 +6,6 @@ on the checked right operand and participate in the source cost. -/
 namespace LeanC.Clight.ScalarDecl
 open LeanC.Native.Aggregate IntegerModel FloatModel ScalarModel
 
-/-- The representation used by field carriers and the partial heap.
-Floating observations include both explicit IEEE bits and results rounded
-from integers. Width restriction is the identity on every checked result. -/
-def stored : (d : ScalarDecl) → d.Value → Int
-  | .integer k, z => convertInt k.kind z
-  | .floating f, z => convertInt (floatBitsKind f) (encodeClass f (observationClass f z))
-
 theorem stored_range (d : ScalarDecl) (z : d.Value) : scalarRange d.kind (d.stored z) := by
   cases d <;> exact convert_range _ _
 

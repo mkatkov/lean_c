@@ -31,6 +31,19 @@ def ScalarDecl.inputValue : (d : ScalarDecl) → d.Input → d.Value
   | .integer _, z => z.val
   | .floating _, bits => .bitPattern bits.toNat
 
+/-- The representation used by field carriers and the partial heap.
+Floating observations include both explicit IEEE bits and results rounded
+from integers. Width restriction is the identity on every checked result. -/
+def ScalarDecl.stored : (d : ScalarDecl) → d.Value → Int
+  | .integer k, z => convertInt k.kind z
+  | .floating f, z => convertInt (floatBitsKind f) (encodeClass f (observationClass f z))
+
+/-- Package an already converted result for its typed parameter. The
+same encoding is used for a store, including rounded floating results. -/
+def ScalarDecl.asInput : (d : ScalarDecl) → d.Value → d.Input
+  | .integer k, z => ⟨convertInt k.kind z,convert_range _ _⟩
+  | .floating fmt, x => BitVec.ofInt fmt.width ((ScalarDecl.floating fmt).stored x)
+
 abbrev ScalarDecl.Arguments (ds : List ScalarDecl) :=
   (j : Fin ds.length) → (ds.get j).Input
 
