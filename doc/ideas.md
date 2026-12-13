@@ -2,6 +2,16 @@
 
 A LeanC construction should establish its specification as it is built. Ultimately an author should be able to publish an algorithm, its correctness and computational complexity proofs, and production code derived from that same construction. The current focus is **expressions**. These are design requirements. See the [verification inventory](expression_hardening.md) for implemented coverage.
 
+## Scientific standard
+
+LeanC is a research project. Its purpose is to discover a sound, compositional way to construct programs whose types carry their specifications and proofs. Production code is a long-term consequence of that work. Feature coverage, release schedules and the effort already spent on an implementation carry no weight against a defect in its foundations.
+
+Start with a precise claim. Name the inputs it quantifies over, the assumptions, the evidence carried by each constructor and the conclusion available to a client. Look for a counterexample, especially where two valid constructions are combined. When a claim fails, record which premise is missing or which assumption was wrong. An explicit open problem is preferable to a special case presented as a general solution.
+
+For example, if a function call can be an operand of addition, the addition rule should use the operand's specification to account for its result, effects and resources. Requiring a new addition proof for each kind of callee is evidence of a missing abstraction. A useful test of a proposed rule is whether a new callee satisfying the same contract can be substituted without changing the addition rule or its lowering proof.
+
+Keep a specialized result when it establishes a necessary base case, distinguishes competing designs or exhibits a failure of a general claim. Reconsider any machinery that exists only to make that example pass. Judge earlier work by which definitions, proofs and counterexamples remain useful under the intended specification. This also applies when deciding what to keep after a failed approach.
+
 ## Construction comes before code generation
 
 **Stage 1 is a LeanC construction.** The author specifies the computation, its input domain, its intended result and the resource requirements. LeanC computes the charges from the construction and proves that they satisfy the context. A resource author defines the model and composition rules once. An algorithm author should never have to recount the work of an expression or its callees. Nontrivial bounds can require mathematical lemmas. If the obligation cannot be proved, construction in that context fails and no code may be produced for it. Generating first and checking a budget later would violate this rule.
