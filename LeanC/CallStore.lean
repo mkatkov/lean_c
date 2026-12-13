@@ -118,19 +118,72 @@ theorem reload (resources : CExpr.ResourceProof ctx (.deref dest) := by exact so
   simp only [updated,Int.toNat_natCast]
   exact h.store.defined.run i
 
-variable {p q : IntKind} {result : I → Int} {ref : Callee scope p q}
-    {fn : Body p q (fun i => convertInt dst (y i)) result}
+variable {p q : IntKind} {z result : I → Int} {ref : Callee scope p q}
+    {addr : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer (.fixed dst)).type)}
+    {next : Pointer (.integer (.fixed dst)) addr} {otherLen : I → Int}
+    {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),otherLen i⟩}
+    {origin : I → Nat} {cell : ∀ i, Fin (otherLen i).toNat} {fn : Body p q z result}
 
-/-- The consumer takes the stored value, including assignment conversion,
-after evaluating the pointer again in the new heap. -/
-structure ThenReadCall
+/-- The second call reads through its own pointer in the heap left by
+the first store. Both paths use the same typed input context. -/
+structure ThenReadAt
     (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
-    (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result) : Prop where
-  read : PreparedRead ctx path bindings first h.updated
+    (next : Pointer (.integer (.fixed dst)) addr)
+    (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),otherLen i⟩)
+    (origin : I → Nat) (cell : ∀ i, Fin (otherLen i).toNat)
+    (ref : Callee scope p q) (fn : Body p q z result) : Prop where
+  defined : Defined next bindings other origin (fun i => (cell i).val)
+  roots : ∀ i, path.RootsAgree bindings out first next other origin i
+  known : ∀ i, (h.updated i).contents (other i).id (cell i).val = some (z i)
+  readCost : CExpr.ResourceProof ctx (.deref addr)
   linked : Compatible callee body ref fn
   accounted : (contract fn).Accounted ctx ref.toNat
   resources : CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
-    (invoke ref (.deref dest) fn) none
+    (invoke ref (.deref addr) fn) none
+
+theorem thenReadAt
+    (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
+    (next : Pointer (.integer (.fixed dst)) addr)
+    (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),otherLen i⟩)
+    (origin : I → Nat) (cell : ∀ i, Fin (otherLen i).toNat)
+    (ref : Callee scope p q) (fn : Body p q z result)
+    (defined : Defined next bindings other origin (fun i => (cell i).val))
+    (roots : ∀ i, path.RootsAgree bindings out first next other origin i :=
+      by exact sameOrigin _ _ _ _ _)
+    (known : ∀ i, (h.updated i).contents (other i).id (cell i).val = some (z i) :=
+      by intro _; exact ite_eq_left ⟨rfl,rfl⟩)
+    (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide))
+    (read : CExpr.ResourceProof ctx (.deref addr) := by exact sourceResources)
+    (accounted : (contract fn).Accounted ctx ref.toNat := by exact sourceCosts)
+    (resources : CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
+      (invoke ref (.deref addr) fn) none := by exact ⟨sourceResources,sourceResources,sourceCosts,sourceCosts⟩) :
+    h.ThenReadAt next other origin cell ref fn :=
+  ⟨defined,roots,known,read,linked,accounted,resources⟩
+
+theorem thenReadAtConstant
+    (h : PreparedCallStore (CExpr.constantLimits scope) path out first element contents tree bindings x callee body)
+    (next : Pointer (.integer (.fixed dst)) addr)
+    (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),otherLen i⟩)
+    (origin : I → Nat) (cell : ∀ i, Fin (otherLen i).toNat)
+    (ref : Callee scope p q) (fn : Body p q z result)
+    (defined : Defined next bindings other origin (fun i => (cell i).val))
+    (roots : ∀ i, path.RootsAgree bindings out first next other origin i :=
+      by exact sameOrigin _ _ _ _ _)
+    (known : ∀ i, (h.updated i).contents (other i).id (cell i).val = some (z i) :=
+      by intro _; exact ite_eq_left ⟨rfl,rfl⟩)
+    (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide)) :
+    h.ThenReadAt next other origin cell ref fn := by
+  have fixed : ∀ n, exprTimeFn (.deref addr) n = exprTimeFn (.deref addr) 0 ∧
+      exprMemFn (.deref addr) n = 0 :=
+    fun n => ⟨congrArg Nat.succ (next.constant n).1,(next.constant n).2⟩
+  exact h.thenReadAt next other origin cell ref fn defined roots known linked
+    (CExpr.constantResources fixed) trivial (h.store.resources.seqConstant (fixedInvocation ref fn fixed))
+
+/-- Reading through the original path needs no further pointer or value proof. -/
+abbrev ThenReadCall
+    (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
+    (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result) :=
+  h.ThenReadAt path out first element ref fn
 
 theorem thenReadCall
     (h : PreparedCallStore ctx path out first element contents tree bindings x callee body)
@@ -141,25 +194,53 @@ theorem thenReadCall
     (resources : CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
       (invoke ref (.deref dest) fn) none := by exact ⟨sourceResources,sourceResources,sourceCosts,sourceCosts⟩) :
     h.ThenReadCall ref fn :=
-  ⟨h.reload read,linked,accounted,resources⟩
+  h.thenReadAt path out first element ref fn h.store.defined
+    (linked := linked) (read := read) (accounted := accounted) (resources := resources)
 
 theorem thenReadCallConstant
     (h : PreparedCallStore (CExpr.constantLimits scope) path out first element contents tree bindings x callee body)
     (ref : Callee scope p q) (fn : Body p q (fun i => convertInt dst (y i)) result)
     (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide)) :
-    h.ThenReadCall ref fn := by
-  have fixed : ∀ n, exprTimeFn (.deref dest) n = exprTimeFn (.deref dest) 0 ∧
-      exprMemFn (.deref dest) n = 0 :=
-    fun n => ⟨congrArg Nat.succ (path.constant n).1,(path.constant n).2⟩
-  exact h.thenReadCall ref fn linked (CExpr.constantResources fixed) trivial
-    (h.store.resources.seqConstant (fixedInvocation ref fn fixed))
+    h.ThenReadCall ref fn :=
+  h.thenReadAtConstant path out first element ref fn h.store.defined (linked := linked)
 
-theorem ThenReadCall.bodyReady {h : PreparedCallStore ctx path out first element contents tree bindings x callee body}
-    (admitCall : h.ThenReadCall ref fn) :
-    fn.scalar.Prepared (CExpr.constantLimits (parameterTypes [p])).forReturn := by
-  letI := admitCall.read.defined.domain
+namespace ThenReadAt
+variable {h : PreparedCallStore ctx path out first element contents tree bindings x callee body}
+    (use : h.ThenReadAt next other origin cell ref fn)
+
+include use in
+/-- Aliases see the converted value. Every disjoint read needs a
+previously known value, even if its numeric index is the same. -/
+theorem observed (i : I) :
+    if (other i).id = (out i).id ∧ (cell i).val = (element i).val
+    then z i = convertInt dst (y i)
+    else contents i (other i).id (cell i).val = some (z i) := by
+  have known := use.known i
+  simp only [updated,Heap.write] at known
+  split
+  · rename_i eq
+    exact (Option.some.inj ((ite_eq_left eq).symm.trans known)).symm
+  · rename_i ne
+    exact (ite_eq_right ne).symm.trans known
+
+def input (use : h.ThenReadAt next other origin cell ref fn) (i : I) : Input (.integer (.fixed dst)) :=
+  ⟨heap i,otherLen i,other i,(h.updated i).contents,(cell i).val,z i,
+    Heap.read_some.mpr ⟨cell i,rfl,use.known i⟩,
+    (h.store.written i (convert_range dst (y i))).1 (other i) (cell i) (use.known i)⟩
+
+theorem read : PreparedRead ctx next bindings origin use.input := by
+  refine ⟨⟨use.defined.domain,use.defined.separate,?_⟩,
+    fun i => (h.store.written i (convert_range dst (y i))).1,use.readCost⟩
+  intro i
+  simp only [input,Int.toNat_natCast]
+  exact use.defined.run i
+
+include use in
+theorem bodyReady : fn.scalar.Prepared (CExpr.constantLimits (parameterTypes [p])).forReturn := by
+  letI := use.defined.domain
   exact prepareScalarConstant fn.scalar
 
+end ThenReadAt
 end PreparedCallStore
 end Heap.Pointer
 end LeanC.Native

@@ -50,6 +50,18 @@ theorem Agrees.unchanged {h : CHeap scalarTarget} {ids : Blocks} {m after : mem}
 
 namespace Pointer
 
+theorem Ready.preserved {d : ScalarDecl}
+    {ptr : CExpr (ScopedDraft scope) (CPointerType d.type)} {p : Pointer d ptr}
+    {h : CHeap scalarTarget} {len : Int} {ref : CDynamicMemoryBlock h ⟨d,len⟩}
+    {b : IntegerBindings} {ids : Blocks} {start le m mid after}
+    (ready : Ready p (b.inScope scope) ids ref start le m)
+    (world : Realizes h ids after)
+    (kept : ∀ other, other ≠ tempId scope.length → PTree.get other mid = PTree.get other le) :
+    Ready p (b.inScope scope) ids ref start mid after where
+  world := world
+  ints j t z found := (kept _ (b.fresh scope j t z found)).trans (ready.ints j t z found)
+  base := atRoot_map₂ ready.base (freshResult p b).1 (fun _ h ne => (kept _ ne).trans h)
+
 /-- A callee preserves both the pointer variable and the integer inputs
 to all of its displacement tests. -/
 theorem Ready.unchanged {d : ScalarDecl}
@@ -59,10 +71,8 @@ theorem Ready.unchanged {d : ScalarDecl}
     (ready : Ready p (b.inScope scope) ids ref start le m)
     (same : Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after)
     (kept : ∀ other, other ≠ tempId scope.length → PTree.get other mid = PTree.get other le) :
-    Ready p (b.inScope scope) ids ref start mid after where
-  world := ready.world.unchanged same
-  ints j t z found := (kept _ (b.fresh scope j t z found)).trans (ready.ints j t z found)
-  base := atRoot_map₂ ready.base (freshResult p b).1 (fun _ h ne => (kept _ ne).trans h)
+    Ready p (b.inScope scope) ids ref start mid after :=
+  ready.preserved (ready.world.unchanged same) kept
 
 def callLayouts : program := ⟨[],[],tempId 0,[],PTree.empty _,rfl⟩
 
@@ -146,29 +156,31 @@ def storeReload (h : PreparedCallStore ctx path out first element contents tree 
       exact ⟨ready,agree⟩)
     tick keeps
 
-namespace ThenReadCall
+namespace ThenReadAt
 
-variable {p q : IntKind} {result : I → Int} {ref : Callee scope p q}
-    {fn : Body p q (fun i => convertInt dst (y i)) result}
+variable {p q : IntKind} {z result : I → Int} {ref : Callee scope p q}
+    {addr : CExpr (ScopedDraft scope) (CPointerType (ScalarDecl.integer (.fixed dst)).type)}
+    {next : Pointer (.integer (.fixed dst)) addr} {otherLen : I → Int}
+    {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨.integer (.fixed dst),otherLen i⟩}
+    {origin : I → Nat} {cell : ∀ i, Fin (otherLen i).toNat} {fn : Body p q z result}
     {h : PreparedCallStore ctx path out first element contents tree bindings x callee body}
-    (use : h.ThenReadCall ref fn)
+    (use : h.ThenReadAt next other origin cell ref fn)
 
-def ids (use : h.ThenReadCall ref fn) (_ : I) :=
+def ids (use : h.ThenReadAt next other origin cell ref fn) (_ : I) :=
   frameBlock (use.linked.initial callLayouts).nextblock
 
-def load (use : h.ThenReadCall ref fn) :=
+def load (use : h.ThenReadAt next other origin cell ref fn) :=
   (use.read.assign size extras).atInputs (fun i => (i,use.ids i))
 
 omit [Supports (frameHistory (bytes k)) extras ctx.store]
     [Supports (guardedStoreHistory path.testsBound) extras ctx.store] in
 theorem exactRead :
-    ReadResult size extras (sz := dst.size) (sg := dst.signed) (use.load size extras)
-      (fun i => convertInt dst (y i)) := by
+    ReadResult size extras (sz := dst.size) (sg := dst.signed) (use.load size extras) z := by
   rintro i le m tr last after ⟨quiet,same,eq,_⟩
   rw [Control.ofCType_size]
-  exact ⟨quiet,same,convert_range _ _,eq⟩
+  exact ⟨quiet,same,(use.input i).range,eq⟩
 
-def Limits (use : h.ThenReadCall ref fn) :=
+def Limits (use : h.ThenReadAt next other origin cell ref fn) :=
   ∀ n s xs t, extras.Holds
     ((readArgs size extras _ (use.exactRead size extras) p).context ctx.store).store n s xs t →
     extras.Holds ctx.store n s xs t
@@ -176,11 +188,12 @@ def Limits (use : h.ThenReadCall ref fn) :=
 variable (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     (one : (h.call.asRhsAt size extras dst (Together.firstId scope callee.toNat ref.toNat) tick).KeepsLimits)
 
-def beginAt (use : h.ThenReadCall ref fn)
+def beginAt (use : h.ThenReadAt next other origin cell ref fn)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     (one : (h.call.asRhsAt size extras dst (Together.firstId scope callee.toNat ref.toNat) tick).KeepsLimits) :=
-  (h.assignAt size extras (Together.firstId scope callee.toNat ref.toNat) use.ids tick one).withLinks
-    use.linked.Links
+  (h.assignAt size extras (Together.firstId scope callee.toNat ref.toNat) use.ids tick one).withEntry
+    (fun i _ ge e le m => use.linked.Links ge e ∧
+      Ready next ((bindings i).inScope scope) (use.ids i) (other i) (origin i) le m)
 
 theorem covered : (use.beginAt size extras tick one).Covered := by
   refine ⟨h.call.arg.domain,?_⟩
@@ -188,53 +201,54 @@ theorem covered : (use.beginAt size extras tick one).Covered := by
   let g := globalenv (use.linked.linked callLayouts)
   let start := use.linked.initial callLayouts
   obtain ⟨m,world,agree⟩ := (contents_iff (Genv.to_senv g.genv_genv) start).mp (h.store.valid i)
-  obtain ⟨le,ready⟩ := h.store.defined.ready i world
+  obtain ⟨le,ready,second⟩ := (h.store.defined.readyPair_iff use.defined i world).mpr (use.roots i)
   have links := use.linked.resolves callLayouts
-  exact ⟨Main.noProviders,g,empty_env,le,m,⟨⟨links.1,ready.ints⟩,ready,agree⟩,links⟩
+  exact ⟨Main.noProviders,g,empty_env,le,m,⟨⟨links.1,ready.ints⟩,ready,agree⟩,links,second⟩
 
 variable [Supports (frameHistory (bytes p)) extras ctx.store]
 
-def finish (use : h.ThenReadCall ref fn)
+def finish (use : h.ThenReadAt next other origin cell ref fn)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     (two : use.Limits size extras) :=
   IntegerCall.Prepared.assignReadIn size extras _ (use.exactRead size extras) bindings ref fn
     use.bodyReady use.resources.second use.accounted (tempId (scope.length+1)) tick two
 
-def sequence (use : h.ThenReadCall ref fn)
+def sequence (use : h.ThenReadAt next other origin cell ref fn)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
     (one : (h.call.asRhsAt size extras dst (Together.firstId scope callee.toNat ref.toNat) tick).KeepsLimits)
     (two : use.Limits size extras) (keeps : Certified.KeepsLimits extras ctx.store) :=
   Certified.sequence use.resources (use.beginAt size extras tick one) (use.finish size extras tick two)
     (use.covered size extras tick one)
     (by
-      rintro i xi ge e le m entry _ _ _ ⟨_,_,_,_,_,_,_,_,_,ready,agree,_⟩
-      exact ⟨entry.2.2,⟨ready,agree⟩,ready.ints⟩)
+      rintro i xi ge e le m entry _ _ _ ⟨_,_,_,_,_,⟨⟨_,_,_,kept,_⟩,_⟩,_,rfl,_,ready,agree,_⟩
+      exact ⟨entry.2.1.2,⟨entry.2.2.preserved ready.world kept,agree⟩,ready.ints⟩)
     tick keeps
 
 theorem bounds (two : use.Limits size extras) :
     sequenceCost standard oneStepCosts
       (withExtras (use.beginAt size extras tick one).bounds .nil)
       (withExtras (use.finish size extras tick two).bounds .nil) =
-    Resource.costs ⟨fun _ => maxTests tree + 2 * path.testsBound + 19⟩
+    Resource.costs ⟨fun _ => maxTests tree + path.testsBound + next.testsBound + 19⟩
       ⟨fun _ => max (bytes k) (bytes p)⟩ CResource.zero := by
   let tests := path.testsBound
+  let more := next.testsBound
   change sequenceCost standard oneStepCosts
     (sequenceCost standard oneStepCosts
       (sequenceCost standard oneStepCosts (controlCosts tree)
         (invocationCost standard oneStepCosts (costsFor (parameterBytes [k])))) (testedCosts tests))
-    (sequenceCost standard oneStepCosts (testedCosts tests)
+    (sequenceCost standard oneStepCosts (testedCosts more)
       (invocationCost standard oneStepCosts (costsFor (parameterBytes [p])))) = _
   rw [invokeBounds,invokeBounds]
   erw [released (maxTests tree + 1) 4 0 (bytes k),
-    released _ (tests + 1) _ 0,released (tests + 1) 4 0 (bytes p),released]
+    released _ (tests + 1) _ 0,released (more + 1) 4 0 (bytes p),released]
   simp only [Nat.zero_max,Nat.max_zero]
-  rw [show maxTests tree + 1 + 4 + 2 + (tests+1) + 2 + (tests+1+4+2) + 2 =
-    maxTests tree + 2 * path.testsBound + 19 by unfold tests; omega]
+  rw [show maxTests tree + 1 + 4 + 2 + (tests+1) + 2 + (more+1+4+2) + 2 =
+    maxTests tree + path.testsBound + next.testsBound + 19 by unfold tests more; omega]
 
-/-- The pointer may branch and form one-past intermediates. Both
-accesses must reach the same live interior element. The second call
-receives the stored value, even if the cell was unknown on entry. -/
-def deliver (use : h.ThenReadCall ref fn)
+/-- Both paths can branch or form one-past intermediates. The load
+reaches a live interior element of the updated heap. The store and
+the second call preserve all other known cells. -/
+def deliver (use : h.ThenReadAt next other origin cell ref fn)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (one : (h.call.asRhsAt size extras dst (Together.firstId scope callee.toNat ref.toNat) tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok)
@@ -244,7 +258,7 @@ def deliver (use : h.ThenReadCall ref fn)
     let program := use.sequence size extras tick one two keeps
     { code : statement //
       before.Covered ∧ CExpr.SequenceProof ctx (.deref dest) (storeRhs (converted dst callee a body))
-        (invoke ref (.deref dest) fn) none ∧ code = program.val ∧
+        (invoke ref (.deref addr) fn) none ∧ code = program.val ∧
       ∀ i xi ge f c e le m, before.entry i xi ge e le m →
         let start := state.State f code c e le m
         let stored := convertInt dst (y i)
@@ -253,19 +267,23 @@ def deliver (use : h.ThenReadCall ref fn)
             Mem.unchanged_on (fun b _ => Mem.valid_block m b) m prepared ∧
             Store (use.ids i) prepared (out i) (element i) stored changed ∧
             Initialized (use.ids i) changed (out i) (element i) stored ∧
+            Initialized (use.ids i) changed (other i) (cell i) (z i) ∧
             Mem.unchanged_on (fun b _ => Mem.valid_block changed b) changed after ∧
             Initialized (use.ids i) after (out i) (element i) stored ∧
+            Initialized (use.ids i) after (other i) (cell i) (z i) ∧
             Agrees (heap i) (h.updated i).contents (use.ids i) after ∧
             Ready path ((bindings i).inScope scope) (use.ids i) (out i) (first i) output after ∧
+            Ready next ((bindings i).inScope scope) (use.ids i) (other i) (origin i) output after ∧
             HoldsInt output (tempId scope.length) q (result i)) ∧
-          events xs = E0 ∧ Budget start xs last (maxTests tree + 2 * path.testsBound + 19)
+          events xs = E0 ∧ Budget start xs last (maxTests tree + path.testsBound + next.testsBound + 19)
             (max (bytes k) (bytes p)) 0 ∧ extras.Holds ctx.store (size i) start xs last } := by
   intro before program
   refine ⟨program.val,program.property.2.1,use.resources,rfl,?_⟩
   intro i xi ge f c e le m entry start stored
   apply Total.weaken (program.property.2.2.2.2.2 i xi ge f c e le m entry)
   rintro xs last ⟨⟨output,after,done,t,u,mid,changed,tr,lhs,rfl,same,_,kept,held⟩,charged⟩
-  obtain ⟨_,_,_,prepared,rfl,⟨⟨rfl,prior,_⟩,_⟩,rfl,_,store,ready,agree,_⟩ := lhs
+  obtain ⟨_,_,_,prepared,rfl,⟨⟨rfl,prior,_,preserved,_⟩,_⟩,rfl,rfl,store,ready,agree,_⟩ := lhs
+  have second := entry.2.2.preserved ready.world preserved
   have known : (h.updated i).contents (out i).id (element i).val = some stored :=
     ite_eq_left ⟨rfl,rfl⟩
   have final : Agrees (heap i) (h.updated i).contents (use.ids i) after := agree.unchanged same
@@ -273,10 +291,10 @@ def deliver (use : h.ThenReadCall ref fn)
     (required extras).Holds (withExtras charges ctx.store) (size i) start xs last)
     (use.bounds size extras tick one two)).mp charged
   obtain ⟨time,space,extra⟩ := actual
-  exact ⟨⟨_,_,_,_,done,prior,store,agree _ _ known,same,final _ _ known,final,
-    ready.unchanged same kept,held⟩,tr,⟨time,space.space,space.exit⟩,extra⟩
+  exact ⟨⟨_,_,_,_,done,prior,store,agree _ _ known,agree _ _ (use.known i),same,
+    final _ _ known,final _ _ (use.known i),final,ready.unchanged same kept,second.unchanged same kept,held⟩,tr,⟨time,space.space,space.exit⟩,extra⟩
 
-end ThenReadCall
+end ThenReadAt
 
 end PreparedCallStore
 end Pointer

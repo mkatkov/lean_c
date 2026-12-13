@@ -68,13 +68,16 @@ def sequence (checked : CExpr.SequenceProof ctx a left b right)
 /-- Recover the exact postcondition of a certificate when composing it. -/
 abbrev effects (_c : Certified ctx extras a origin size before p left) := p
 
-/-- Carry the surrounding linkage through the first instruction.
-A sequence using this certificate still needs coverage of the stronger
-entry condition. Its origin, statement, effects and costs are unchanged. -/
-def withLinks (c : Certified ctx extras a origin size before p left) (links : genv → env → Prop) :
+/-- Carry an additional assumption into a sequence without changing
+the code, costs or effects. The client of this rule must still prove
+coverage of the stronger entry condition. -/
+def withEntry (c : Certified ctx extras a origin size before p left) (extra : Entry I) :
     Certified ctx extras a origin size
-      (fun i xi ge e le m => before i xi ge e le m ∧ links ge e) p left :=
+      (fun i xi ge e le m => before i xi ge e le m ∧ extra i xi ge e le m) p left :=
   ⟨c.resources,c.code,c.bounds,c.original,fun i xi ge fn k e le m h =>
     c.execute i xi ge fn k e le m h.1⟩
+
+def withLinks (c : Certified ctx extras a origin size before p left) (links : genv → env → Prop) :=
+  c.withEntry (fun _ _ ge e _ _ => links ge e)
 
 end LeanC.Native.Resource.Certified

@@ -82,8 +82,10 @@ For this family [`Applied.prices`](../LeanC/StaticConstruction.lean#L569) derive
 | Same write and read with a U64 identity consumer | 16 | 1 | 5 in total |
 | [Write through a computed pointer, read the element and return it](../Examples/SourceCallStore.lean#L181) | 29 | 1 | None selected |
 | Same heap access with a second negation | 31 | 1 | None selected |
+| [Step back to write, step forward to read and negate again](../Examples/SourceCallStore.lean#L255) | 31 | 1 | None selected |
+| [Use the same write, read the first element and return it](../Examples/SourceCallStore.lean#L265) | 23 | 1 | None selected |
 
-[Smaller caps](../Examples/SourcePackedCall.lean#L316) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L324) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L194) for repeated negation, including both evaluations of the pointer. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
+[Smaller caps](../Examples/SourcePackedCall.lean#L316) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L324) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L194) for repeated negation, including both evaluations of the pointer. The first-element variant saves six units relative to the 29-unit identity case because the read needs only the base pointer. [Admission requires at least 23 units and one cell](../Examples/SourceCallStore.lean#L269) even on inputs where the two paths reach the same cell. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
 
 ### Separate evidence about the Clight lowering
 

@@ -197,6 +197,90 @@ theorem necessary {work cells : Nat}
     (admission : prior.ThenReadCall negateRef negative) :
     31 ≤ work ∧ 1 ≤ cells := admission.resources.accepted.2 0
 
+/-- Write by stepping back from one past the end. Read by stepping
+forward from the original base, using the same declared slot. -/
+theorem forwardRead : store.ThenReadAt readAt handle (fun _ => 0) index negateRef negative :=
+  store.thenReadAtConstant readAt handle (fun _ => 0) index negateRef negative
+    (readAt.defineAt handle (fun i => ⟨_,read_source i⟩))
+
+/-- The variable alone can denote the destination in isolation. It
+cannot simultaneously be the base of the first path for every input. -/
+theorem interior : Defined base bindings handle (fun i => (index i).val) (fun i => (index i).val) :=
+  base.defineAt handle (fun i => ⟨_,.var (Nat.le_of_lt (index i).isLt)⟩)
+
+theorem incompatible :
+    ¬ store.ThenReadAt base handle (fun i => (index i).val) index negateRef negative := by
+  intro bad
+  have agree := bad.roots ⟨3,by decide⟩
+  exact (by decide : (0 : Nat) ≠ 1) (agree rfl).2
+
+/-- The first element is outside the write when the length is three.
+The store does not supply a value for a read of that element. -/
+theorem missing {z result : Input → Int} (fn : Body .s64 .s64 z result) :
+    ¬ store.ThenReadAt base handle (fun _ => 0) first lengthRef fn := by
+  intro bad
+  have impossible := bad.known ⟨3,by decide⟩
+  simp [PreparedCallStore.updated,Heap.write,first,index,unknown] at impossible
+
+def initial (i : Input) := Heap.write (unknown i) (handle i) (first i) 123
+
+theorem initializedStore : PreparedCallStore limits writeAt handle (fun _ => 0) index initial
+    (.integer count.term) bindings (fun n => n.val) negateRef negate :=
+  prepareCallStoreConstant call storeReady.defined
+    (fun i => Heap.ValidContents.write (Heap.ValidContents.empty _) (handle i) (first i) (by change InRange .u16 123; decide))
+
+def observed (i : Input) := if (first i).val = (index i).val then stored i else 123
+
+def consumeFirst := argument observed (by
+  intro i
+  unfold observed
+  split
+  · exact range i
+  · decide)
+
+theorem baseReady : Defined base bindings handle (fun _ => 0) (fun i => (first i).val) :=
+  base.defineAt handle (fun _ => ⟨_,.var (Nat.zero_le _)⟩)
+
+theorem aliasOrNeighbor :
+    initializedStore.ThenReadAt base handle (fun _ => 0) first lengthRef consumeFirst :=
+  initializedStore.thenReadAtConstant base handle (fun _ => 0) first lengthRef consumeFirst baseReady
+    (known := by
+      intro i
+      simp [PreparedCallStore.updated,Heap.write,initial,observed,stored,apply_ite some])
+
+theorem different_results :
+    observed ⟨1,by decide⟩ = 65535 ∧ observed ⟨2,by decide⟩ = 65534 ∧
+      observed ⟨3,by decide⟩ = 123 := by decide +kernel
+
+theorem path_costs (n : Nat) :
+    forwardRead.resources.time.val n = 31 ∧ forwardRead.resources.cells.val n = 1 ∧
+    aliasOrNeighbor.resources.time.val n = 23 ∧ aliasOrNeighbor.resources.cells.val n = 1 :=
+  ⟨rfl,rfl,rfl,rfl⟩
+
+theorem limitedStore : PreparedCallStore (budget 23 1) writeAt handle (fun _ => 0) index initial
+    (.integer count.term) bindings (fun n => n.val) negateRef negate :=
+  prepareCallStore (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) negateRef negate)
+    storeReady.defined initializedStore.store.valid
+
+theorem limited : limitedStore.ThenReadAt base handle (fun _ => 0) first lengthRef consumeFirst :=
+  limitedStore.thenReadAt base handle (fun _ => 0) first lengthRef consumeFirst baseReady
+    (known := aliasOrNeighbor.known)
+
+theorem base_necessary {work cells : Nat}
+    {prior : PreparedCallStore (budget work cells) writeAt handle (fun _ => 0) index initial
+      (.integer count.term) bindings (fun n => n.val) negateRef negate}
+    (admission : prior.ThenReadAt base handle (fun _ => 0) first lengthRef consumeFirst) :
+    23 ≤ work ∧ 1 ≤ cells := admission.resources.accepted.2 0
+
+theorem stale : ¬ initializedStore.ThenReadAt base handle (fun _ => 0) first lengthRef
+    (argument (fun _ => 123) (by intro; decide)) := by
+  intro bad
+  have impossible : (123 : Int) = 65535 := by
+    have result := bad.observed ⟨1,by decide⟩
+    rw [ite_eq_left ⟨rfl,rfl⟩] at result
+    exact result
+  contradiction
+
 end Consume
 
 end Examples.HeapCall

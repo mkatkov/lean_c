@@ -33,6 +33,19 @@ def updatePost (slot : Nat) (first : Selection) (ce : composite_env) (a : expr) 
       PTree.get (tempId slot) e = some (b, annotation first) →
       ExactValue ge e temps after a (intValue (bitResultKind k w) (windowValue k.signed w x))
 
+/-- Fix the target of a packed write before choosing its right operand.
+The field certificate determines the assignment for both inline operands
+and temporaries produced by a call. -/
+def bitAssignment (cert : PathCorrect base source path u' tag v ds ce out)
+    (small : FitsPointer ce (annotation (root u' tag v ds)))
+    (ok : readable out.1 = some (.sliceRead k w)) :
+    {write : expr → statement //
+      PathCorrect base source path u' tag v ds ce out ∧
+      readable out.1 = some (.sliceRead k w) ∧ FitsPointer ce (annotation (root u' tag v ds)) ∧
+      write = statement.Sassign out.2} :=
+  ⟨statement.Sassign out.2,cert,ok,small,rfl⟩
+
+
 /-- The final assignment accepts any operand proved to deliver this
 integer in the current state. A call may have changed the memory and
 temporary environment before this step. -/
@@ -86,7 +99,10 @@ def certifyBitUpdateIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
         Mem.valid_access m (readChunk (.sliceRead k w)) i.2 (zOfInt off) .Writable)
       (fun i le m => updatePost base.toNat (root u' tag v ds) ce out.2 k w (value i.1) i.2 le m) := by
   have arg := integer_lowering rhs
-  refine ⟨resources.transfer rfl, .Sassign out.2 (lowerInteger rhs.term.tree), oneStepCosts, ⟨cert, ok, small, _, arg, rfl⟩, ?_⟩
+  let write := bitAssignment cert small ok
+  obtain ⟨valid,kind,fit,exactCode⟩ := write.property
+  refine ⟨resources.transfer rfl,write.val (lowerInteger rhs.term.tree),oneStepCosts,
+    ⟨valid,kind,fit,_,arg,congrFun exactCode _⟩,?_⟩
   rintro ⟨i,b⟩ xi ge fn c e le m ⟨matchesEnv,_,_,ready,writable⟩
   obtain ⟨inRange,_,eval⟩ := arg.evaluate i
   exact bitUpdateStep ctx extras (size i) cert small ok ready writable

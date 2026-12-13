@@ -259,6 +259,23 @@ theorem defineAt [Nonempty I] (p : Pointer d ptr)
     (separate : ∀ i, p.atRoot (env i) (fun r => env i r.toNat = none) := by intro; rfl) :
     Defined p env ref first atPos := ⟨inferInstance,separate,run⟩
 
+/-- Only the two selected roots need simultaneous bindings. If they
+use one slot it has one generation and one starting element. The final
+positions, tests and displacements can still differ. -/
+def RootsAgree (p : Pointer d ptr) (env : I → IntegerBindings)
+    (ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) (first : I → Nat)
+    {addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+    (q : Pointer d addr) {otherLen : I → Int}
+    (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩) (start : I → Nat) (i : I) :=
+  p.atRoot (env i) fun r => q.atRoot (env i) fun s =>
+    r.toNat = s.toNat → (ref i).id = (other i).id ∧ first i = start i
+
+theorem sameOrigin (p : Pointer d ptr) (env : I → IntegerBindings)
+    (ref : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,len i⟩) (first : I → Nat)
+    {addr : CExpr (ScopedDraft scope) (CPointerType d.type)} (q : Pointer d addr) :
+    ∀ i, p.RootsAgree env ref first q ref first i :=
+  fun _ => atRoot_all fun _ => atRoot_all fun _ _ => ⟨rfl,rfl⟩
+
 /-- A pointwise derivation can be composed on a guard's restricted
 domain. Only the final construction requires an inhabited domain. -/
 abbrev Computes (path : Pointer d ptr) (env : I → IntegerBindings)

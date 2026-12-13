@@ -64,13 +64,13 @@ def assignAt (h : field.PreparedCallUpdate ctx raw tree bindings x callee body)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (limits : (h.call.operand size extras id tick).KeepsLimits :=
       by intro _ _ _ _ ok; exact ok) :=
-  (h.call.operand size extras id tick).thenUse source h.resources
-    (.Sassign field.lower.val.2.2) oneStepCosts
-    (fun src write => PathCorrect base src path u' tag v ds field.lower.val.1 field.lower.val.2 ∧
+  let write := bitAssignment field.lower.property field.small field.readable_field
+  (h.call.operand size extras id tick).thenUse source h.resources write.val oneStepCosts
+    (fun src code => PathCorrect base src path u' tag v ds field.lower.val.1 field.lower.val.2 ∧
       readable field.lower.val.2.1 = some (.sliceRead dst w) ∧
       FitsPointer field.lower.val.1 (annotation (root u' tag v ds)) ∧
-      write = statement.Sassign field.lower.val.2.2)
-    ⟨field.lower.property,field.readable_field,field.small,rfl⟩
+      code = statement.Sassign field.lower.val.2.2)
+    write.property
     (fun i _ ge e _ m => field.Writable (raw i) ge e m (blocks i))
     y
     (fun i => updatePost base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
@@ -274,7 +274,7 @@ theorem implements (h : first.ThenCall other second)
         (withExtras (h.finish size extras tick two).bounds .nil) =
       Resource.costs ⟨fun _ => maxTests tree + maxTests arg + 22⟩
         ⟨fun _ => max (bytes k) (bytes p)⟩ CResource.zero := by
-    unfold beginAt finish linkedStart Certified.withLinks assign
+    unfold beginAt finish linkedStart Certified.withLinks Certified.withEntry assign
     dsimp only
     erw [first.bounds size extras _ h.blocks tick one,h.follow.bounds size extras _ h.blocks tick two]
     erw [released (maxTests tree + 10) (maxTests arg + 10) (bytes k) (bytes p)]

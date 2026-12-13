@@ -248,6 +248,24 @@ theorem ready :
       cases flag <;> rfl
   · exact fun flag => (storeReady.written (if flag then two else ⟨1,by decide⟩)).1
 
+/-- The left slot may hold a one-past pointer when the conditional
+reads through the right slot. Selecting the left slot forces its base. -/
+def leftBase := Heap.Pointer.var (d := element) left
+
+theorem leftDefined (pos : Bool → Nat) (bounds : ∀ b, pos b ≤ (cell b).count.toNat) :
+    Heap.Pointer.Defined leftBase env (fun b => (cell b).ref) pos pos :=
+  leftBase.defineAt _ (fun b => ⟨_,.var (bounds b)⟩)
+
+theorem agree_iff (flag : Bool) (pos : Bool → Nat) :
+    selected.RootsAgree env (fun b => (cell b).ref) (fun _ => 0)
+      leftBase (fun b => (cell b).ref) pos flag ↔ (flag = true → pos flag = 0) := by
+  unfold Heap.Pointer.RootsAgree
+  rw [root]
+  cases flag
+  · exact iff_of_true (fun eq => False.elim ((by decide : (2 : Nat) ≠ 1) eq)) (by simp)
+  · exact ⟨fun h _ => (h rfl).2.symm,fun h _ => ⟨rfl,(h rfl).symm⟩⟩
+
+
 end TwoSlots
 
 end Examples.NativeOffset

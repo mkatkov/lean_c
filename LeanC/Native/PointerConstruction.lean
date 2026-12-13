@@ -23,25 +23,65 @@ theorem freshResult (p : Pointer d ptr) (b : IntegerBindings) :
   refine ⟨atRoot_all fun r eq => ?_,b.fresh scope⟩
   exact Nat.ne_of_lt (List.getElem?_eq_some_iff.mp r.declared).1 (tempId_injective eq)
 
-/-- The assignment slot is chosen from the scope. The root pointer is
-installed alongside the finite integer bindings, preserving every one. -/
-theorem Defined.ready (h : Defined p env ref first atPos) (i : I)
-    {ids : Blocks} {m : mem} (world : Realizes (heap i) ids m) :
-    ∃ le, Ready p ((env i).inScope scope) ids (ref i) (first i) le m := by
-  let v := ptrValue d (ids (ref i).id) (first i)
-  let ints := (env i).temps scope.length
+/-- Installing one selected pointer preserves every declared integer
+input. Other pointer slots can have been initialized already. -/
+private theorem install {i : I} {ids : Blocks} {m : mem} (world : Realizes (heap i) ids m)
+    (h : Defined p env ref first atPos)
+    (slot : CVarRef (ScopedDraft scope) (CPointerType d.type))
+    (root : ∀ P, p.atRoot (env i) P ↔ P slot)
+    {le : temp_env} (matched : IntegerMatches ((env i).inScope scope) le) :
+    Ready p ((env i).inScope scope) ids (ref i) (first i)
+      (PTree.set (tempId slot.toNat) (ptrValue d (ids (ref i).id) (first i)) le) m := by
+  have separate := (root _).mp (h.separate i)
   obtain ⟨_,run⟩ := h.run i
-  obtain ⟨r,root⟩ := run.inScope.root
-  have separate : env i r.toNat = none :=
-    (root _).mp ((run.root_inScope _).mpr (h.separate i))
-  refine ⟨PTree.set (tempId r.toNat) v ints,world,?_,(root _).mpr (PTree.gss _ _ _)⟩
+  refine ⟨world,?_,(run.root_inScope _).mpr ((root _).mpr (PTree.gss _ _ _))⟩
   intro j kind z found
-  have apart : tempId j ≠ tempId r.toNat := by
+  have apart : tempId j ≠ tempId slot.toNat := by
     intro eq
     have some := (IntegerBindings.inScope_slot found).2
     rw [tempId_injective eq,separate] at some
     contradiction
-  exact (PTree.gso v ints apart).trans ((env i).initialized scope _ _ _ found)
+  exact (PTree.gso _ _ apart).trans (matched _ _ _ found)
+
+theorem Defined.ready (h : Defined p env ref first atPos) (i : I)
+    {ids : Blocks} {m : mem} (world : Realizes (heap i) ids m) :
+    ∃ le, Ready p ((env i).inScope scope) ids (ref i) (first i) le m := by
+  obtain ⟨_,run⟩ := h.run i
+  obtain ⟨r,root⟩ := run.root
+  exact ⟨_,install world h r root ((env i).initialized scope)⟩
+
+/-- This source condition characterizes simultaneous entry states in
+every realizing heap. An inconsistent shared slot cannot be hidden by
+vacuous target preconditions or by wrapping an address. -/
+theorem Defined.readyPair_iff {addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+    {q : Pointer d addr} {otherLen : I → Int} {start pos : I → Nat}
+    {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩}
+    (left : Defined p env ref first atPos) (right : Defined q env other start pos)
+    (i : I) {ids : Blocks} {m : mem} (world : Realizes (heap i) ids m) :
+    (∃ le, Ready p ((env i).inScope scope) ids (ref i) (first i) le m ∧
+      Ready q ((env i).inScope scope) ids (other i) (start i) le m) ↔
+    p.RootsAgree env ref first q other start i := by
+  obtain ⟨_,a⟩ := left.run i
+  obtain ⟨_,b⟩ := right.run i
+  obtain ⟨r,root⟩ := a.root
+  obtain ⟨s,next⟩ := b.root
+  have alias := world.alias_iff (ref i) (other i) a.bounds.1 b.bounds.1
+  rw [RootsAgree,root,next]
+  constructor
+  · rintro ⟨le,lhs,rhs⟩ eq
+    have one := (root _).mp ((a.root_inScope _).mp lhs.base)
+    have two := (next _).mp ((b.root_inScope _).mp rhs.base)
+    rw [eq] at one
+    exact alias.mp (Option.some.inj (one.symm.trans two))
+  · intro agree
+    obtain ⟨le,ready⟩ := left.ready i world
+    have installed := install world right s next ready.ints
+    refine ⟨_,⟨world,installed.ints,(a.root_inScope _).mpr ((root _).mpr ?_)⟩,installed⟩
+    by_cases eq : r.toNat = s.toNat
+    · rw [eq,alias.mpr (agree eq)]
+      exact PTree.gss _ _ _
+    · have apart : tempId r.toNat ≠ tempId s.toNat := fun h => eq (tempId_injective h)
+      exact (PTree.gso _ _ apart).trans ((root _).mp ((a.root_inScope _).mp ready.base))
 
 /-- Choose an evaluation derivation only for the logical certificate.
 The emitted code and transition bound are functions of the tree alone. -/

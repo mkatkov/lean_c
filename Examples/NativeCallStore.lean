@@ -117,8 +117,37 @@ theorem all_inputs (i : Input) :
   refine ⟨ge,e,le,m,entry.1.2.1,?_⟩
   intro xi fn k start
   apply Total.weaken (secondNegation.property.2.2.2 i xi ge fn k e le m entry)
-  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,live,_,_,held⟩,quiet,budget,_⟩
+  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,_,live,_,_,_,_,held⟩,quiet,budget,_⟩
   exact ⟨⟨_,_,done,live,held⟩,budget,quiet⟩
+
+def viaBase := forwardRead.deliver size .nil
+def firstElement := aliasOrNeighbor.deliver size .nil
+
+theorem cap_preserves_code : (limited.deliver size .nil).val = firstElement.val := rfl
+
+/-- The second argument may come from a different element. Both values
+remain available after the two calls, including when the indices agree. -/
+theorem first_result (i : Input) :
+    let ids := aliasOrNeighbor.ids i
+    ∃ ge e le m,
+      writeAt.Ready ((bindings i).inScope slots) ids (handle i) 0 le m ∧
+      base.Ready ((bindings i).inScope slots) ids (handle i) 0 le m ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let start := state.State fn firstElement.val k e le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Heap.Initialized ids after (handle i) (index i) (stored i) ∧
+            Heap.Initialized ids after (handle i) (first i) (observed i) ∧
+            HoldsInt out (tempId slots.length) .s64 (observed i)) ∧
+          Budget start xs last 20 8 0 ∧ events xs = E0 := by
+  intro ids
+  obtain ⟨_,ge,e,le,m,entry⟩ := firstElement.property.1.initialized i
+  refine ⟨ge,e,le,m,entry.1.2.1,entry.2.2,?_⟩
+  intro xi fn k start
+  apply Total.weaken (firstElement.property.2.2.2 i xi ge fn k e le m entry)
+  rintro xs last ⟨⟨_,_,_,_,done,_,_,_,_,_,put,got,_,_,_,held⟩,quiet,budget,_⟩
+  exact ⟨⟨_,_,done,put,got,held⟩,budget,quiet⟩
+
 
 end Consume
 

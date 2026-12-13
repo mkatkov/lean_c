@@ -49,6 +49,19 @@ def writeElement := (storeReady.covered size .nil).deliver
 def readElement := (readReady.covered size .nil).deliver
 
 def choiceElement := (choiceReady.covered size .nil).deliver
+namespace TwoSlots
+
+theorem shared_iff (flag : Bool) (pos : Bool → Nat)
+    (bounds : ∀ b, pos b ≤ (cell b).count.toNat) {ids : Heap.Blocks} {m : mem}
+    (world : Heap.Realizes (cell flag).heap ids m) :
+    (∃ le, selected.Ready ((env flag).inScope scope) ids (cell flag).ref 0 le m ∧
+      leftBase.Ready ((env flag).inScope scope) ids (cell flag).ref (pos flag) le m) ↔
+      (flag = true → pos flag = 0) :=
+  (ready.defined.readyPair_iff (leftDefined pos bounds) flag world).trans (agree_iff flag pos)
+
+
+end TwoSlots
+
 def differentSlots := (TwoSlots.ready.covered (fun _ => 0) .nil).deliver
 
 /-- The same continuation produces the same statement for both
