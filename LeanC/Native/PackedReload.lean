@@ -89,6 +89,95 @@ theorem Writable.after {ge e m b le tr mid after} {prior x : Int}
   obtain ⟨store,live⟩ := initialized_after (field := field) init post
   exact ⟨store,_,_,live,Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ perm⟩
 
+/-- A pure integer callee preserves the initialized carrier and the
+permission required by the following read-modify-write. -/
+theorem preserveCarrier {b off bf ge e m changed} {prior : Int}
+    (ready : InitializedAt base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
+      (.sliceRead k w) prior ge e m b off bf)
+    (writable : Mem.valid_access m (readChunk (.sliceRead k w)) b (zOfInt off) .Writable)
+    (same : Mem.unchanged_on (fun b _ => Mem.valid_block m b) m changed) :
+    InitializedAt base.toNat (root u' tag v ds) field.lower.val.1 field.lower.val.2.2
+      (.sliceRead k w) prior ge e changed b off bf ∧
+      Mem.valid_access changed (readChunk (.sliceRead k w)) b (zOfInt off) .Writable := by
+  obtain ⟨layout,range,bound,coord,loaded⟩ := ready
+  refine ⟨⟨layout,range,bound,coord,Mem.load_unchanged_on _ _ _ _ _ _ _ same ?_ loaded⟩,?_,writable.2⟩
+  · exact fun byte within => Mem.perm_valid_block _ _ _ _ _ (writable.1 byte within)
+  · intro byte within
+    have perm := writable.1 byte within
+    have valid := Mem.perm_valid_block _ _ _ _ _ perm
+    exact (same.unchanged_on_perm _ _ _ _ valid valid).mp perm
+
+theorem Writable.unchanged {ge e m after b x}
+    (ready : field.Writable x ge e m b)
+    (same : Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after) :
+    field.Writable x ge e after b := by
+  obtain ⟨off,bf,init,perm⟩ := ready
+  exact ⟨off,bf,preserveCarrier (field := field) init perm same⟩
+
+open CompCert4Lean.Common.Memdata (size_chunk)
+
+theorem carrierBytes (k : IntKind) (w : Nat) :
+    intOfZ (size_chunk (readChunk (.sliceRead k w))) = scalarObjectBytes (.scalarInt k) := by
+  cases k <;> rfl
+
+/-- Both fields live in the same block. Separation of the actual
+carrier byte ranges preserves all the bytes of the other load. -/
+theorem Separate.preserved (apart : field.Separate other) {ge e m after b old v'}
+    (ready : other.Writable old ge e m b)
+    (store : Mem.store (readChunk (.sliceRead k w)) m b (zOfInt field.point.1) v' = some after) :
+    other.Writable old ge e after b := by
+  obtain ⟨off,bf,⟨ce,ok,bind,coord,load⟩,perm⟩ := ready
+  have loc := congrArg Prod.fst (Option.some.inj ((other.located coord).symm.trans other.point_eq))
+  change off = other.point.1 at loc
+  subst off
+  refine ⟨_,_,⟨ce,ok,bind,coord,?_⟩,Mem.store_valid_access_1 _ _ _ _ _ _ store _ _ _ _ perm⟩
+  refine (Mem.load_store_other _ _ _ _ _ _ store _ _ _ ?_).trans load
+  apply Or.inr
+  change intOfZ (ZArith.BinInt.Z.add (zOfInt other.point.1) (size_chunk (readChunk (.sliceRead j n)))) ≤
+      intOfZ (zOfInt field.point.1) ∨
+    intOfZ (ZArith.BinInt.Z.add (zOfInt field.point.1) (size_chunk (readChunk (.sliceRead k w)))) ≤
+      intOfZ (zOfInt other.point.1)
+  rw [Layout.plus,Layout.plus,intOfZ_zOfInt,intOfZ_zOfInt,carrierBytes,carrierBytes]
+  exact apart.symm
+
+/-- The caller supplies an independent initial carrier only for
+a separate unit. A shared one is initialized by the first operation. -/
+def Prior (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (z : Int) (ge : genv) (e : env) (m : mem) (b : block) : Prop :=
+  field.Separate other → other.Writable z ge e m b
+
+variable {current : I → Int}
+
+/-- Construct both loads from one allocation. The disjoint case
+initializes a second unit without disturbing the first one. -/
+theorem CarrierAfter.initialize (h : field.CarrierAfter other value current)
+    (i : I) {ge : genv} {e : env} {initial m : mem}
+    (envEq : ge.genv_cenv = field.lower.val.1)
+    (alloc : alloc_variables ge empty_env initial
+      [(tempId base.toNat,annotation (root u' tag v ds))] e m)
+    {old : Int} (ok : rawRange (.sliceRead k w) old) :
+    ∃ after, field.Writable old ge e after initial.nextblock ∧
+      field.Prior other (current i) ge e after initial.nextblock := by
+  obtain ⟨off,bf,mid,_,write,init,perm⟩ :=
+    initialize_writable_field field.lower.property field.small field.readable_field envEq alloc
+      (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl ok
+  have first : field.Writable old ge e mid initial.nextblock := ⟨off,bf,init,perm⟩
+  cases h with
+  | same eq => exact ⟨mid,first,fun apart => (eq.not_separate apart).elim⟩
+  | separate apart known =>
+    obtain ⟨_,_,pos,bits,live⟩ := other.lower.property.live envEq other.small alloc
+      (List.nodup_cons.mpr ⟨List.not_mem_nil,.nil⟩) (n := 0) rfl
+    obtain ⟨after,put,next,loaded⟩ :=
+      (live.after_store write).initialize other.readable_field (known i)
+    have atOther := live.measured
+    rw [envEq] at atOther
+    have loc := congrArg Prod.fst (Option.some.inj ((other.located atOther).symm.trans other.point_eq))
+    change pos = other.point.1 at loc
+    subst pos
+    exact ⟨after,apart.symm.preserved first put,
+      fun _ => ⟨_,bits,⟨envEq,known i,init.2.2.1,atOther,loaded⟩,next.access other.readable_field .Writable⟩⟩
+
 open CompCert4Lean.Common.Events (E0)
 
 variable {extras : Rules ctx.rs} {size : I → Nat}
@@ -106,6 +195,35 @@ theorem Writable.loaded {ge e m b z} (ready : field.Writable z ge e m b) :
   rw [← show off = field.point.1 from eq]
   exact init.2.2.2.2
 
+/-- At a fixed state there is only one possible initial carrier,
+including for signed declarations with an unsigned stored word. -/
+theorem Writable.unique {ge e m b x y} (a : field.Writable x ge e m b)
+    (c : field.Writable y ge e m b) : x = y := by
+  have eq : val.Vint (word x) = val.Vint (word y) :=
+    Option.some.inj (a.loaded.symm.trans c.loaded)
+  have bits := congrArg (fun z => z.val) (val.Vint.inj eq)
+  obtain ⟨_,_,⟨_,ok,_,_,_⟩,_⟩ := a
+  obtain ⟨_,_,⟨_,valid,_,_,_⟩,_⟩ := c
+  have widthOk := (field.admits ok).1
+  have size : span k ≤ 4294967296 := by cases k <;> first | decide | contradiction
+  rw [word_bits,word_bits,Int.emod_eq_of_lt ok.1 (Int.lt_of_lt_of_le ok.2 size),
+    Int.emod_eq_of_lt valid.1 (Int.lt_of_lt_of_le valid.2 size)] at bits
+  exact (Int.toNat_of_nonneg ok.1).symm.trans
+    ((congrArg Int.ofNat bits).trans (Int.toNat_of_nonneg valid.1))
+
+/-- A second access cannot choose an easier argument by selecting
+another source witness for the same initial memory and write. -/
+theorem CarrierAfter.unique {written candidate : I → Int} {ge e m b} {i : I}
+    (a : field.CarrierAfter other value current)
+    (c : field.CarrierAfter other written candidate)
+    (eq : value i = written i)
+    (left : field.Prior other (current i) ge e m b)
+    (right : field.Prior other (candidate i) ge e m b) :
+    current i = candidate i := by
+  cases a with
+  | same same => rw [c.shared same]; exact eq
+  | separate apart _ => exact (left apart).unique (right apart)
+
 def Updated (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (raw value : I → Int) (bindings : I → IntegerBindings) (blocks : I → block)
     (i : I) (ge : genv) (e : env) (m : mem) : Post := fun tr mid changed =>
@@ -115,13 +233,35 @@ def Updated (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
       (carrier (.sliceRead k w) (field.updated raw value i)) = some changed) ∧
   field.Writable (field.updated raw value i) ge e changed (blocks i)
 
+/-- The same source case split accounts for both a plain operand
+and a call frame preceding the store. -/
+theorem CarrierAfter.writable (h : field.CarrierAfter other (field.updated raw value) current)
+    {i : I} {ge e m tr mid changed}
+    (prior : field.Prior other (current i) ge e m (blocks i))
+    (out : field.Updated raw value bindings blocks i ge e m tr mid changed) :
+    other.Writable (current i) ge e changed (blocks i) := by
+  cases h with
+  | same eq => exact eq.writable out.2.2.2
+  | separate apart _ =>
+    obtain ⟨prepared,unchanged,store⟩ := out.2.2.1
+    exact apart.preserved ((prior apart).unchanged unchanged) store
+
+/-- Strengthen only the entry requirement. The first assignment and
+its costs remain those of the original certificate. -/
+def CarrierAfter.start (_h : field.CarrierAfter other (field.updated raw value) current)
+    (first : Certified ctx extras source origin size pre post left) (blocks : I → block) :=
+  first.withEntry (fun i _ ge e _ m => field.Prior other (current i) ge e m (blocks i))
+
 /-- A consequence of the existing assignment certificate. The first
 operand can have its own call frame. The store itself must be at the
 source position and must leave the updated bytes writable. -/
 structure Updates (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (raw value : I → Int) (bindings : I → IntegerBindings) (blocks : I → block)
     (first : Certified ctx extras source origin size pre post left) : Prop where
-  covered : first.Covered
+  coveredAt : ∀ {β : Type} [IsCType β] {next : CExpr (ScopedDraft scope) β} {steps : List Nat}
+    {j : IntKind} {n : Nat} {other : FieldAccess base next steps u' tag v ds (.sliceRead j n)}
+    {current : I → Int} (use : field.CarrierAfter other (field.updated raw value) current),
+    (use.start first blocks).Covered
   initialized : ∀ i, rawRange (.sliceRead k w) (raw i)
   before : ∀ i xi ge e le m, pre i xi ge e le m → field.Writable (raw i) ge e m (blocks i)
   advance : ∀ i xi ge e le m, pre i xi ge e le m →
@@ -133,52 +273,65 @@ theorem PreparedUpdate.updates (h : field.PreparedUpdate ctx raw rhs)
     (initial : mem := Mem.empty) :
     field.Updates raw value bindings (fun _ => initial.nextblock)
       (h.assign size extras (fun _ => initial.nextblock)) := by
-  refine ⟨h.covered size extras initial,h.initialized,fun _ _ _ _ _ _ ready => ready.2,?_⟩
-  rintro i xi ge e le m ⟨temps,ready⟩ tr mid changed ⟨put,_⟩
-  obtain ⟨store,live⟩ := Writable.after (field := field) ready put
-  exact ⟨put.1,put.2.1.symm ▸ temps,⟨m,Mem.unchanged_on_refl _ _,store⟩,live⟩
+  refine ⟨?_,h.initialized,fun _ _ _ _ _ _ ready => ready.2,?_⟩
+  · intro _ _ _ _ _ _ _ _ use
+    refine ⟨h.domain,fun i => ?_⟩
+    obtain ⟨e,m,alloc⟩ := allocate_frame field.globals empty_env initial
+      [(tempId base.toNat,annotation (root u' tag v ds))]
+    obtain ⟨after,init,prior⟩ := use.initialize i rfl alloc (h.initialized i)
+    exact ⟨Main.noProviders,_,e,_,after,⟨(bindings i).initialized scope,init⟩,prior⟩
+  · rintro i xi ge e le m ⟨temps,ready⟩ tr mid changed ⟨put,_⟩
+    obtain ⟨store,live⟩ := Writable.after (field := field) ready put
+    exact ⟨put.1,put.2.1.symm ▸ temps,⟨m,Mem.unchanged_on_refl _ _,store⟩,live⟩
 
 namespace Updates
 
 variable (h : field.Updates raw value bindings blocks first)
-    [SupportsPure extras ctx.store]
 
-/-- The read uses the second declaration and the updated carrier.
+theorem covered (h : field.Updates raw value bindings blocks first) : first.Covered := by
+  have cov := h.coveredAt (.same (field.sameCarrier field rfl rfl))
+  refine ⟨cov.domain,fun i => ?_⟩
+  obtain ⟨xi,ge,e,le,m,ready,_⟩ := cov.initialized i
+  exact ⟨xi,ge,e,le,m,ready⟩
+
+variable [SupportsPure extras ctx.store]
+
+/-- The read uses the second declaration and its word after the store.
 The client can ask for a specific observation using a source proof. -/
-def readAs (same : field.SameCarrier other)
+def readAs (use : field.CarrierAfter other (field.updated raw value) current)
     (checked : CExpr.SequenceProof ctx source left next none)
-    (result : other.PreparedRead ctx (field.updated raw value) observed)
+    (result : other.PreparedRead ctx current observed)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
-  Certified.sequence checked first (result.assign size extras) h.covered
+  Certified.sequence checked (use.start first blocks) (result.assign size extras) (h.coveredAt use)
     (by
       intro i xi ge e le m ready tr mid changed out
-      have live := (h.advance i xi ge e le m ready tr mid changed out).2.2.2
-      obtain ⟨off,bf,init,_⟩ := same.writable live
+      have updated := h.advance i xi ge e le m ready.1 tr mid changed out
+      obtain ⟨off,bf,init,_⟩ := use.writable ready.2 updated
       exact ⟨_,off,bf,init⟩)
     tick keeps
 
-def read (same : field.SameCarrier other)
+def read (use : field.CarrierAfter other (field.updated raw value) current)
     (checked : CExpr.SequenceProof ctx source left next none)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
-  h.readAs same checked (same.read value h.covered.domain h.initialized checked.second) tick keeps
+  h.readAs use checked (use.read h.covered.domain h.initialized checked.second) tick keeps
 
 variable {decl : IntegerDecl} {z : I → Int} [Supports storeHistory extras ctx.store]
 
-/-- Derive the second store from the *new* carrier. The client supplies
-neither a second initialization nor a target precondition. -/
-def write (same : field.SameCarrier other)
+/-- Derive the second store from the selected word in post-memory.
+Coverage supplies any separate initialization in the same block. -/
+def write (use : field.CarrierAfter other (field.updated raw value) current)
     (arg : CheckedInteger (ScopedDraft scope) bindings decl z)
     (checked : CExpr.SequenceProof ctx source left next (storeRhs arg.term.expr))
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
-  let after := same.write value h.covered.domain h.initialized arg checked.second
-  Certified.sequence checked first (after.assign size extras blocks) h.covered
+  let after := use.write h.covered.domain h.initialized arg checked.second
+  Certified.sequence checked (use.start first blocks) (after.assign size extras blocks) (h.coveredAt use)
     (by
       intro i xi ge e le m ready tr mid changed out
-      obtain ⟨_,temps,_,live⟩ := h.advance i xi ge e le m ready tr mid changed out
-      exact ⟨temps,same.writable live⟩)
+      have updated := h.advance i xi ge e le m ready.1 tr mid changed out
+      exact ⟨updated.2.1,use.writable ready.2 updated⟩)
     tick keeps
 
 /-- A second assignment or read takes one transition, plus the two
@@ -188,16 +341,16 @@ def followingCosts (first : Certified ctx extras source origin size pre post lef
   withExtras (sequenceCost standard oneStepCosts (withExtras first.bounds .nil) oneStepCosts) ctx.store
 
 omit [SupportsPure extras ctx.store] in
-theorem write_result (same : field.SameCarrier other)
+theorem write_result (use : field.CarrierAfter other (field.updated raw value) current)
     (arg : CheckedInteger (ScopedDraft scope) bindings decl z)
     (checked : CExpr.SequenceProof ctx source left next (storeRhs arg.term.expr))
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :
     let intermediate := field.updated raw value
-    let final := other.updated intermediate z
-    ∀ i xi ge fn c e le m, pre i xi ge e le m →
+    let final := other.updated current z
+    ∀ i xi ge fn c e le m, (use.start first blocks).entry i xi ge e le m →
       Executes (required extras) (followingCosts first) (size i) xi ge fn c e le m
-        (h.write same arg checked tick keeps).val (fun tr output after =>
+        (h.write use arg checked tick keeps).val (fun tr output after =>
           tr = E0 ∧ IntegerMatches ((bindings i).inScope scope) output ∧
           (∃ prepared changed,
             Mem.unchanged_on (fun b _ => Mem.valid_block m b) m prepared ∧
@@ -205,38 +358,42 @@ theorem write_result (same : field.SameCarrier other)
               (carrier (.sliceRead k w) (intermediate i)) = some changed ∧
             Mem.store (readChunk (.sliceRead j n)) changed (blocks i) (zOfInt other.point.1)
               (carrier (.sliceRead j n) (final i)) = some after) ∧
-          other.Writable (final i) ge e after (blocks i)) := by
+          other.Writable (final i) ge e after (blocks i) ∧
+          (field.Separate other → field.Writable (intermediate i) ge e after (blocks i))) := by
   intro intermediate final i xi ge fn c e le m ready
-  apply Total.weaken ((h.write same arg checked tick keeps).property.2.2.2.2.2 i xi ge fn c e le m ready)
+  apply Total.weaken ((h.write use arg checked tick keeps).property.2.2.2.2.2 i xi ge fn c e le m ready)
   rintro xs last ⟨⟨output,after,done,t,u,mid,changed,tr,firstOut,put,_⟩,cost⟩
-  obtain ⟨rfl,temps,⟨prepared,untouched,written⟩,live⟩ :=
-    h.advance i xi ge e le m ready t mid changed firstOut
-  obtain ⟨stored,finalLive⟩ := (same.writable live).after put
+  have updated := h.advance i xi ge e le m ready.1 t mid changed firstOut
+  obtain ⟨stored,finalLive⟩ := (use.writable ready.2 updated).after put
+  obtain ⟨rfl,temps,⟨prepared,untouched,written⟩,live⟩ := updated
   rw [put.1] at tr
   exact ⟨⟨output,after,done,tr,put.2.1.symm ▸ temps,
-    ⟨prepared,changed,untouched,written,stored⟩,finalLive⟩,cost⟩
+    ⟨prepared,changed,untouched,written,stored⟩,finalLive,fun apart => apart.symm.preserved live stored⟩,cost⟩
 
 omit [Supports storeHistory extras ctx.store] in
-theorem read_result (same : field.SameCarrier other)
+theorem read_result (use : field.CarrierAfter other (field.updated raw value) current)
     (checked : CExpr.SequenceProof ctx source left next none)
-    (result : other.PreparedRead ctx (field.updated raw value) observed)
+    (result : other.PreparedRead ctx current observed)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :
-    ∀ i xi ge fn c e le m, pre i xi ge e le m →
+    ∀ i xi ge fn c e le m, (use.start first blocks).entry i xi ge e le m →
       Executes (required extras) (followingCosts first) (size i) xi ge fn c e le m
-        (h.readAs same checked result tick keeps).val (fun tr output after =>
+        (h.readAs use checked result tick keeps).val (fun tr output after =>
           tr = E0 ∧
           (∃ prepared, Mem.unchanged_on (fun b _ => Mem.valid_block m b) m prepared ∧
             Mem.store (readChunk (.sliceRead k w)) prepared (blocks i) (zOfInt field.point.1)
               (carrier (.sliceRead k w) (field.updated raw value i)) = some after) ∧
-          other.Writable (field.updated raw value i) ge e after (blocks i) ∧
+          field.Writable (field.updated raw value i) ge e after (blocks i) ∧
+          other.Writable (current i) ge e after (blocks i) ∧
           (CompCert4Lean.Lib.Maps.PTree.get (tempId scope.length) output).bind
             (readBack (resultOfRead (.sliceRead j n))) = some (observed i)) := by
   intro i xi ge fn c e le m ready
-  apply Total.weaken ((h.readAs same checked result tick keeps).property.2.2.2.2.2 i xi ge fn c e le m ready)
+  apply Total.weaken ((h.readAs use checked result tick keeps).property.2.2.2.2.2 i xi ge fn c e le m ready)
   rintro xs last ⟨⟨output,after,done,t,u,mid,changed,tr,firstOut,rfl,rfl,_,_,_,back⟩,cost⟩
-  obtain ⟨rfl,_,store,live⟩ := h.advance i xi ge e le m ready t mid after firstOut
-  exact ⟨⟨_,_,done,tr,store,same.writable live,back⟩,cost⟩
+  have updated := h.advance i xi ge e le m ready.1 t mid after firstOut
+  have atRead := use.writable ready.2 updated
+  obtain ⟨rfl,_,store,live⟩ := updated
+  exact ⟨⟨_,_,done,tr,store,live,atRead,back⟩,cost⟩
 
 end Updates
 
@@ -246,7 +403,7 @@ def PreparedUpdate.storeReload (h : field.PreparedUpdate ctx raw rhs)
     (initial : mem := Mem.empty)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
-  (h.updates size extras initial).readAs (field.sameCarrier field rfl rfl) checked
+  (h.updates size extras initial).readAs (.same (field.sameCarrier field rfl rfl)) checked
     (h.reload checked.second) tick keeps
 
 end LeanC.Native.Aggregate.FieldAccess

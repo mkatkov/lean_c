@@ -240,21 +240,21 @@ theorem before : dst.PreparedCallUpdate context carrierBefore (.integer arg.term
   dst.prepareCallUpdate carrierBefore store.initialized
     (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) ref negate)
 
-theorem sameDefinition (x y : Input → Int) :
-    Compatible ref (negateOn x) ref (negateOn y) :=
+theorem sameDefinition {scope : List Type} (slot : Callee scope .u8 .s32) (x y : Input → Int) :
+    Compatible slot (negateOn x) slot (negateOn y) :=
   .inr ⟨rfl,rfl,rfl,rfl⟩
 
 /-- One definition is called twice. The second argument is the actual
 signed three-bit read after the first call's five-bit store. -/
 theorem reused : before.ThenReadCall src ref (negateOn observed) :=
-  before.thenReadCall src ref shared (negateOn observed)
-    (linked := sameDefinition (fun i => i.2.val) observed)
+  before.thenReadCall src ref (.same shared) (negateOn observed)
+    (linked := sameDefinition ref (fun i => i.2.val) observed)
 
 def unsigned (x : Input → Int) : Body .u64 .u64 x (fun i => convertInt .u64 (x i)) :=
   .temp _ ⟨0,rfl⟩ (fun _ => rfl) (fun _ => convert_range _ _)
 
 theorem distinct : before.ThenReadCall src identityRef (unsigned observed) :=
-  before.thenReadCall src identityRef shared (unsigned observed)
+  before.thenReadCall src identityRef (.same shared) (unsigned observed)
 
 abbrev converted (i : Input) := -convertInt .u8 (observed i)
 def old (i : Input) := src.result (carrierBefore i) (shared.range (store.initialized i))
@@ -303,15 +303,15 @@ def fromPlain (i : Input) := src.result _
 
 theorem plainRead : dst.ReadCall plainCtx carrierBefore (fun i => i.2.val)
     (storeRhs arg.term.expr) src ref (negateOn fromPlain) :=
-  direct.thenReadCall src ref shared (negateOn fromPlain)
+  direct.thenReadCall src ref (.same shared) (negateOn fromPlain)
 
 theorem constantStore : dst.PreparedCallUpdate (CExpr.constantLimits slots) carrierBefore
     (.integer arg.term) bindings (fun i => i.2.val) ref negate :=
   dst.prepareCallUpdateConstant carrierBefore store.initialized call
 
 theorem constant : constantStore.ThenReadCall src ref (negateOn observed) :=
-  constantStore.thenReadCallConstant src ref shared (negateOn observed)
-    (linked := sameDefinition (fun i => i.2.val) observed)
+  constantStore.thenReadCallConstant src ref (.same shared) (negateOn observed)
+    (linked := sameDefinition ref (fun i => i.2.val) observed)
 
 theorem refused (time cells cap : Nat)
     (low : time < 18 ∨ cells < 1 ∨ cap < 5) :
@@ -329,3 +329,130 @@ theorem unaccounted (cap : Nat) :
 end Consume
 
 end Examples.PackedCall.Overlap
+
+namespace Examples.PackedCall.Separate
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+open LeanC.Native LeanC.Native.Aggregate LeanC.Native.IntegerCall
+open Examples.NativeComposite Examples.NativeUpdates Examples.NativeResources.Field
+open Examples.MemberCall
+open Examples.CopyIndex (counts countLaw leafCounts)
+
+/-- Select the same declared member in the direct record, while the
+first store still targets the record inside the union. -/
+def earlier : CExpr (ScopedDraft slots) CInt16Type :=
+  let container : Container := (CStructType.cons Record (.cons Alternatives .nil)).named 6
+  CExpr.bitfield (container.field (.var base) 0 (α := Record)) 2
+    (α := CUInt16Type) (n := 5) (valid := by decide) rfl
+
+theorem other : FieldAccess base earlier [0,2] false 6 false table (.sliceRead .u16 5) := by
+  letI : HasStructField Container 0 Record := ⟨rfl⟩
+  letI : HasStructField Record 2 Packed := ⟨rfl⟩
+  letI : CFieldResult Packed CInt16Type := .bitfield (inferInstance : CBitfieldCarrier CUInt16Type) 5 (by decide)
+  exact accessField (base := base) (source := earlier) false 6 false table
+    (.field (.field .here 0 Record) 2 Packed) ⟨⟨rfl,_,rfl,rfl,rfl,rfl⟩,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem offsets : selectedField.point = (10,0) ∧ other.point = (2,0) := ⟨rfl,rfl⟩
+
+theorem apart : selectedField.Separate other := by
+  unfold FieldAccess.Separate
+  rw [offsets.1,offsets.2]
+  decide
+
+def prices := counts fun slots site =>
+  if site.slot = negateRef.toNat then call.implementation.price call.implementation_exact.1 leafCounts
+  else leafCounts.invoke slots site
+
+abbrev limited (work cells extra : Nat) := (budget work cells).limiting prices countLaw ⟨extra⟩
+
+theorem start : selectedField.PreparedCallUpdate (limited 21 1 5) carrierBefore
+    (.integer rhs.term) bindings (fun i => i.2.val) negateRef negate :=
+  selectedField.prepareCallUpdate carrierBefore update.initialized
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) negateRef negate)
+
+variable (old : Input → Fin 65536)
+
+abbrev prior (i : Input) := raw (old i)
+abbrev changed := selectedField.updated carrierBefore (fun i => -low i)
+def observed (i : Input) := other.result (prior old i) (initialized (old i))
+
+theorem value (i : Input) : observed old i = prior old i % 32 := by
+  apply Option.some.inj
+  unfold observed prior
+  rw [← other.result_eq _ (initialized (old i))]
+  have orig := original (old i)
+  rw [FieldAccess.observe,selectedField.point_eq,offsets.1] at orig
+  rw [FieldAccess.observe,other.point_eq,offsets.2]
+  exact orig
+
+theorem words : selectedField.CarrierAfter other changed (prior old) :=
+  .separate apart (fun i => initialized (old i))
+
+theorem read : start.ThenReadCall other negateRef (negateOn (observed old)) (prior old) :=
+  start.thenReadCall other negateRef (words old) (negateOn (observed old))
+    (linked := Overlap.Consume.sameDefinition negateRef (fun i => i.2.val) (observed old))
+
+theorem constant : update.ThenReadCall other negateRef (negateOn (observed old)) (prior old) :=
+  update.thenReadCallConstant other negateRef (words old) (negateOn (observed old))
+    (linked := Overlap.Consume.sameDefinition negateRef (fun i => i.2.val) (observed old))
+
+theorem charges (n : Nat) :
+    (read old).use.resources.time.val n = 21 ∧ (read old).use.resources.cells.val n = 1 ∧
+      ((read old).use.resources.charges prices).val = 5 :=
+  ⟨rfl,rfl,rfl⟩
+
+theorem refused {work cells extra : Nat} (low : work < 21 ∨ cells < 1 ∨ extra < 5) :
+    ¬ ∃ first : selectedField.PreparedCallUpdate (limited work cells extra) carrierBefore
+        (.integer rhs.term) bindings (fun i => i.2.val) negateRef negate,
+      first.ThenReadCall other negateRef (negateOn (observed old)) (prior old) := by
+  rintro ⟨_,permit⟩
+  have time : 21 ≤ work := (permit.use.resources.accepted.2 0).1
+  have space : 1 ≤ cells := (permit.use.resources.accepted.2 0).2
+  have cap : 5 ≤ extra := permit.use.resources.additional.2
+  omega
+
+/-- An initialized zero at offset two cannot be replaced by the new
+five-bit result from offset ten when checking the argument. -/
+theorem wrong_unit :
+    ¬ start.ThenReadCall other negateRef (negateOn answer) (prior (fun _ => 0)) := by
+  intro h
+  have eq : answer (0,⟨1,by decide⟩) = observed (fun _ => 0) (0,⟨1,by decide⟩) := h.use.observed _
+  exact (by decide +kernel : answer (0,⟨1,by decide⟩) ≠ observed (fun _ => 0) (0,⟨1,by decide⟩)) eq
+
+theorem out_of_range :
+    ¬ selectedField.CarrierAfter other changed (fun _ => 65536) := by
+  intro h
+  have ok := h.ranges update.initialized (0,⟨1,by decide⟩)
+  exact (by decide : ¬ (65536 : Int) < 65536) ok.2
+
+theorem beforeBoth : selectedField.PreparedCallUpdate (limited 23 1 6) carrierBefore
+    (.integer rhs.term) bindings (fun i => i.2.val) negateRef negate :=
+  selectedField.prepareCallUpdate carrierBefore update.initialized
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) negateRef negate)
+
+theorem both : beforeBoth.ThenCall other beforeBoth.call (prior old) :=
+  beforeBoth.thenCall other beforeBoth.call (beforeBoth.resources.seq sourceResources)
+    (prior old) (words old)
+
+theorem bothCost (n : Nat) :
+    (both old).resources.time.val n = 23 ∧ (both old).resources.cells.val n = 1 ∧
+      ((both old).resources.charges prices).val = 6 :=
+  ⟨rfl,rfl,rfl⟩
+
+/-- Loading the member and assigning it directly use the same source
+paths. Only the second command and its own charge differ. -/
+theorem plainRead : CExpr.SequenceProof (limited 21 1 5)
+    term (storeRhs (invoke negateRef rhs.term.expr negate)) earlier none :=
+  start.resources.seq sourceResources
+
+theorem plainWrite : CExpr.SequenceProof (limited 21 1 5)
+    term (storeRhs (invoke negateRef rhs.term.expr negate)) earlier (storeRhs rhs.term.expr) :=
+  start.resources.seq sourceResources
+
+theorem afterDirect : selectedField.ReadCall (limited 21 1 5)
+    carrierBefore (fun i => i.2.val) (storeRhs rhs.term.expr) other negateRef
+    (negateOn (observed old)) (prior old) :=
+  (selectedField.prepareUpdate (limited 21 1 5) carrierBefore update.initialized rhs).thenReadCall
+    other negateRef (.separate apart (fun i => initialized (old i))) (negateOn (observed old))
+    (current := prior old)
+
+end Examples.PackedCall.Separate

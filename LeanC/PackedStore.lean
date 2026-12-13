@@ -241,6 +241,84 @@ theorem updated_range (value : I → Int) (init : ∀ i, rawRange (.sliceRead k 
     rawRange (.sliceRead j n) (field.updated raw value i) :=
   same.range (Packed.range (field.admits (init i)) _)
 
+end SameCarrier
+
+/-- The entire storage units are disjoint. The start of the second
+field alone is insufficient when the two units have different sizes. -/
+def Separate (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n)) : Prop :=
+  field.point.1 + scalarObjectBytes (.scalarInt k) ≤ other.point.1 ∨
+  other.point.1 + scalarObjectBytes (.scalarInt j) ≤ field.point.1
+
+theorem Separate.symm (h : field.Separate other) : other.Separate field := Or.symm h
+
+theorem SameCarrier.not_separate (same : field.SameCarrier other) : ¬field.Separate other := by
+  have l : 0 < scalarObjectBytes (.scalarInt k) := by cases k <;> decide
+  have r : 0 < scalarObjectBytes (.scalarInt j) := by cases j <;> decide
+  have eq := same.offset
+  unfold Separate
+  omega
+
+/-- Select the word seen by a later access to the same aggregate.
+A shared unit uses the computed store. An independent unit needs its
+own initialized word, with non-overlap derived from the two paths. -/
+inductive CarrierAfter (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (written : I → Int) : (I → Int) → Prop
+  | same (h : field.SameCarrier other) : CarrierAfter field other written written
+  | separate (apart : field.Separate other) {old : I → Int}
+      (init : ∀ i, rawRange (.sliceRead j n) (old i)) : CarrierAfter field other written old
+
+namespace CarrierAfter
+variable {current : I → Int}
+
+theorem shared (h : field.CarrierAfter other raw current)
+    (same : field.SameCarrier other) : current = raw := by
+  cases h with
+  | same => rfl
+  | separate apart _ => exact (same.not_separate apart).elim
+
+/-- These two layout cases exhaust this constructor's domain.
+A partial overlap of distinct units cannot use either case. -/
+theorem admissible_iff :
+    field.CarrierAfter other raw current ↔
+      (field.SameCarrier other ∧ current = raw) ∨
+      (field.Separate other ∧ ∀ i, rawRange (.sliceRead j n) (current i)) := by
+  constructor
+  · rintro (same | ⟨apart,init⟩)
+    · exact .inl ⟨same,rfl⟩
+    · exact .inr ⟨apart,init⟩
+  · rintro (⟨same,rfl⟩ | ⟨apart,init⟩)
+    · exact .same same
+    · exact .separate apart init
+
+theorem ranges (h : field.CarrierAfter other (field.updated raw value) current)
+    (init : ∀ i, rawRange (.sliceRead k w) (raw i)) (i : I) :
+    rawRange (.sliceRead j n) (current i) := by
+  cases h with
+  | same eq => exact eq.updated_range value init i
+  | separate _ ready => exact ready i
+
+theorem read (h : field.CarrierAfter other (field.updated raw value) current)
+    (domain : Nonempty I) (init : ∀ i, rawRange (.sliceRead k w) (raw i))
+    (resources : CExpr.ResourceProof ctx next := by exact sourceResources) :
+    other.PreparedRead ctx current (fun i => other.result _ (h.ranges init i)) :=
+  ⟨domain,fun _ => other.result_eq _ _,resources⟩
+
+theorem write {decl : IntegerDecl} {z : I → Int}
+    (h : field.CarrierAfter other (field.updated raw value) current)
+    (domain : Nonempty I) (init : ∀ i, rawRange (.sliceRead k w) (raw i))
+    (arg : CheckedInteger (ScopedDraft scope) bindings decl z)
+    (resources : CExpr.ResourceProof ctx next (storeRhs arg.term.expr) := by exact sourceResources) :
+    other.PreparedUpdate ctx current arg :=
+  ⟨domain,h.ranges init,resources⟩
+
+end CarrierAfter
+
+namespace SameCarrier
+variable (same : field.SameCarrier other)
+include same
+
 /-- The later access reads the actual updated bytes using its own
 position and signedness. This applies even to overlapping union members. -/
 theorem read (value : I → Int) (domain : Nonempty I)
@@ -248,14 +326,14 @@ theorem read (value : I → Int) (domain : Nonempty I)
     (resources : CExpr.ResourceProof ctx next := by exact sourceResources) :
     other.PreparedRead ctx (field.updated raw value)
       (fun i => other.result _ (same.updated_range value init i)) :=
-  ⟨domain,fun _ => other.result_eq _ _,resources⟩
+  (CarrierAfter.same same).read (value := value) domain init resources
 
 theorem write {decl : IntegerDecl} {z : I → Int} (value : I → Int) (domain : Nonempty I)
     (init : ∀ i, rawRange (.sliceRead k w) (raw i))
     (arg : CheckedInteger (ScopedDraft scope) bindings decl z)
     (resources : CExpr.ResourceProof ctx next (storeRhs arg.term.expr) := by exact sourceResources) :
     other.PreparedUpdate ctx (field.updated raw value) arg :=
-  ⟨domain,same.updated_range value init,resources⟩
+  (CarrierAfter.same same).write (value := value) domain init arg resources
 
 end SameCarrier
 

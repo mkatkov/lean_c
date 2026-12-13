@@ -86,12 +86,16 @@ For this family [`Applied.prices`](../LeanC/StaticConstruction.lean#L569) derive
 |---|---:|---:|---|
 | [Write the negation, read the overlapping field and negate again](../Examples/SourcePackedCall.lean#L281) | 18 | 1 | 5 stores, dispatches and returns in total |
 | Same write and read with a U64 identity consumer | 16 | 1 | 5 in total |
+| [Store in the nested record and call on the separate field](../Examples/SourcePackedCall.lean#L398) | 21 | 1 | 5 in total |
+| [Store call results in both records](../Examples/SourcePackedCall.lean#L436) | 23 | 1 | 6 in total |
 | [Write through a computed pointer, read the element and return it](../Examples/SourceCallStore.lean#L181) | 29 | 1 | None selected |
 | Same heap access with a second negation | 31 | 1 | None selected |
 | [Step back to write, step forward to read and negate again](../Examples/SourceCallStore.lean#L255) | 31 | 1 | None selected |
 | [Use the same write, read the first element and return it](../Examples/SourceCallStore.lean#L265) | 23 | 1 | None selected |
 
 [Smaller caps](../Examples/SourcePackedCall.lean#L316) exclude the first construction. [Underpricing the callee](../Examples/SourcePackedCall.lean#L324) also excludes it, even if the added cap is arbitrarily large. The heap proof covers [the exact numeric threshold](../Examples/SourceCallStore.lean#L194) for repeated negation, including both evaluations of the pointer. The first-element variant saves six units relative to the 29-unit identity case because the read needs only the base pointer. [Admission requires at least 23 units and one cell](../Examples/SourceCallStore.lean#L269) even on inputs where the two paths reach the same cell. The [Clight proof](clight.md#passing-an-updated-value-to-a-call) counts frame bytes and transitions separately.
+
+For [the two nested paths](clight.md#packed-fields-in-separate-storage-units), the first invocation and store cost 12 work units. The second invocation costs nine when it consumes a field read. [Lean rules out every smaller cap](../Examples/SourcePackedCall.lean#L403) for work, cells or the additional count. One store, two dispatches and two returns contribute five to that count. The second store variant has another assignment. The live parameter cell is reused. The existing object belongs to the caller’s entry state. [The Clight statement](../Examples/NativePackedCall.lean#L181) is identical under the finite limits and the constant growth requirements.
 
 ### Separate evidence about the Clight lowering
 
