@@ -545,10 +545,12 @@ def entry (ids : I → Blocks) : Entry I := fun i _ ge e le m =>
   ins.path.Ready ((ins.env i).inScope scope) (ids i) (out i) (ins.start cell i) le m ∧
   Agrees (heap i) (contents i) (ids i) m ∧ ins.supplied le (z i)
 
-def result (_ : Prepared ctx fn ins out cell contents z) (ids : I → Blocks) (i : I) (le : temp_env) (m : mem) : Post := fun tr last after =>
-  tr = E0 ∧ last = PTree.set (tempId scope.length) (scalarDatum d.kind (z i))
+/-- Only the two operand positions are available. The address scratch
+slot and the caller's bindings are outside this range. -/
+def resultAt (_ : Prepared ctx fn ins out cell contents z) (slot : Fin 2) (ids : I → Blocks) (i : I) (le : temp_env) (m : mem) : Post := fun tr last after =>
+  tr = E0 ∧ last = PTree.set (tempId (scope.length + slot.val)) (scalarDatum d.kind (z i))
     (ins.saved (ptrValue d (ids i (out i).id) (cell i).val) le) ∧
-  (PTree.get (tempId scope.length) last).bind (readBack d.kind) = some (z i) ∧
+  (PTree.get (tempId (scope.length + slot.val)) last).bind (readBack d.kind) = some (z i) ∧
   Effect (ids i) (out i) (cell i) (contents i) (z i) m after ∧
   ins.path.Ready ((ins.env i).inScope scope) (ids i) (out i) (ins.start cell i) last after
 
@@ -559,17 +561,17 @@ def Limits (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (ins : Actuals scop
       (invocationCost extras ctx.store ctx.store)) n s xs t →
     extras.Holds ctx.store n s xs t
 
-def code := ins.wrap (callCode (some (tempId scope.length)) h.symbol [ptrType d,scalarExprType d]
+def codeAt (slot : Fin 2) := ins.wrap (callCode (some (tempId (scope.length + slot.val))) h.symbol [ptrType d,scalarExprType d]
   (scalarExprType d) ins.registers)
 
 open LeanC.CExpr.ComputesScalar in
 omit [Supports (storeFrameHistory (bytes d)) extras ctx.store] in
-theorem single_call : directCalls h.code = some [h.symbol] := by
+theorem single_call_at (slot : Fin 2) : directCalls (h.codeAt slot) = some [h.symbol] := by
   cases ins with
   | locals => rfl
   | computed path first rhs =>
     exact calls_seq (path.emit_no_calls (.Sset (Actuals.addressId scope)) (fun _ => rfl))
-      (rfl : directCalls (callCode (some (tempId scope.length)) h.symbol [ptrType d,scalarExprType d]
+      (rfl : directCalls (callCode (some (tempId (scope.length + slot.val))) h.symbol [ptrType d,scalarExprType d]
         (scalarExprType d) (Actuals.computed path first rhs).registers) = some [h.symbol])
 
 def base (ins : Actuals scope d I) :=
@@ -587,7 +589,7 @@ theorem base_cost (ins : Actuals scope d I) :
 
 /-- Common call proof once the original inputs have supplied the exact
 pointer and scalar. Frame release preserves all selected root bindings. -/
-private theorem dispatch (ids : I → Blocks) (i : I) (size : Nat)
+private theorem dispatch (slot : Fin 2) (ids : I → Blocks) (i : I) (size : Nat)
     (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) size)
     {xi g f k e le m}
     (linked : Resolves g e h.symbol (.Internal h.definition) [ptrType d,scalarExprType d] (scalarExprType d))
@@ -600,8 +602,8 @@ private theorem dispatch (ids : I → Blocks) (i : I) (size : Nat)
       (withExtras (invocationCost standard oneStepCosts (storeFrameCosts (bytes d)))
         (invocationCost extras ctx.store ctx.store)) size xi g f k e
       (ins.saved (ptrValue d (ids i (out i).id) (cell i).val) le) m
-      (callCode (some (tempId scope.length)) h.symbol [ptrType d,scalarExprType d]
-        (scalarExprType d) ins.registers) (h.result ids i le m) := by
+      (callCode (some (tempId (scope.length + slot.val))) h.symbol [ptrType d,scalarExprType d]
+        (scalarExprType d) ins.registers) (h.resultAt slot ids i le m) := by
   rw [invocation_split]
   apply Executes.call tick linked args (calleeReturns (ctx := ctx) (extras := extras) ready.world agree
     (out i) (cell i) (h.range i) size xi g)
@@ -611,33 +613,33 @@ private theorem dispatch (ids : I → Blocks) (i : I) (size : Nat)
     erw [PTree.gss,Option.bind_some]
     exact read_back (h.range i)
   · exact (Pointer.Ready.mk effect.world ready.ints ready.base).keep
-      (Pointer.freshResult ins.path (ins.env i)) _
+      (Pointer.freshAt ins.path (ins.env i) _ (Nat.le_add_right _ _)) _
 
-def assign (ids : I → Blocks) (size : I → Nat)
+def assignAt (slot : Fin 2) (ids : I → Blocks) (size : I → Nat)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Limits ctx extras ins := by intro _ _ _ _ ok; exact ok)
-    (select : ins.Selection ctx extras := by first | exact trivial | exact ins.selection ctx extras) :
+    (select : ins.Selection ctx extras := by first | exact trivial | apply Actuals.selection) :
     Certified ctx extras (ins.invoke fn)
       (fun src code => src = ins.invoke fn ∧ MapsSlot (symbols fn.toNat h.symbol) fn.toNat h.symbol ∧
         ctx.coversCall scope (site fn) (charges d) ∧
         type_of_fundef (.Internal h.definition) = .Tfunction [ptrType d,scalarExprType d]
-          (scalarExprType d) CompCert4Lean.Common.AST.cc_default ∧ code = h.code)
-      size (h.entry ids) (h.result ids) := by
-  refine ⟨h.resources,h.code,base ins,⟨rfl,named _ _,h.accounted,rfl,rfl⟩,?_⟩
+          (scalarExprType d) CompCert4Lean.Common.AST.cc_default ∧ code = h.codeAt slot)
+      size (h.entry ids) (h.resultAt slot ids) := by
+  refine ⟨h.resources,h.codeAt slot,base ins,⟨rfl,named _ _,h.accounted,rfl,rfl⟩,?_⟩
   rintro i xi g f k e le m ⟨linked,ready,agree,supplied⟩
   have run : Executes (required extras)
       (withExtras (base ins) (ins.before extras ctx.store ctx.store
         (invocationCost extras ctx.store ctx.store))) (size i) xi g f k e le m
-      h.code (h.result ids i le m) := by
+      (h.codeAt slot) (h.resultAt slot ids i le m) := by
     cases ins with
     | locals p v =>
-      exact h.dispatch extras ids i _ (tick _) linked agree ready
+      exact h.dispatch extras slot ids i _ (tick _) linked agree ready
         (.cons (temp_exact _ ready.base) rfl (.cons (temp_exact _ supplied) (cast (h.range i) m) .nil))
     | @computed ptr env val path first rhs =>
       letI : SupportsPure extras ctx.store := select
       have ev := (h.defined.run i).choose_spec.inScope
       have steps := (Pointer.form ev ready (Actuals.addressId scope) xi g f
-        (.Kseq (callCode (some (tempId scope.length)) h.symbol [ptrType d,scalarExprType d]
+        (.Kseq (callCode (some (tempId (scope.length + slot.val))) h.symbol [ptrType d,scalarExprType d]
           (scalarExprType d) (Actuals.computed path first rhs).registers) k) e).2
       let addr := ptrValue d (ids i (out i).id) (cell i).val
       have fresh := Pointer.freshAt path (env i) _ (Nat.le_add_right _ 5)
@@ -650,10 +652,10 @@ def assign (ids : I → Blocks) (size : I → Nat)
           (scalarExprType d) m = some (scalarDatum d.kind (z i)) := by
         rw [show typeof (lowerScalarExpr rhs.term) = _ from arg.type_correct]
         exact cast (h.range i) m
-      have invoked := h.dispatch extras ids i (size i) (tick _) (xi := xi) (f := f) (k := k)
+      have invoked := h.dispatch extras slot ids i (size i) (tick _) (xi := xi) (f := f) (k := k)
         (le := le) linked agree saved
         (.cons (temp_exact _ (PTree.gss _ _ _)) rfl (.cons (eval saved.ints g e m) convert .nil))
-      unfold base code
+      unfold base codeAt
       simp only [Actuals.before,Actuals.wrap,sequence_split]
       apply Executes.seq (tick _) (testedValue (ctx := ctx) (extras := extras)
         (post := fun tr next mem => tr = E0 ∧ next = PTree.set (Actuals.addressId scope) addr le ∧ mem = m)
@@ -663,6 +665,20 @@ def assign (ids : I → Blocks) (size : I → Nat)
   apply Total.weaken run
   rintro xs t ⟨done,steps,space,more⟩
   exact ⟨done,steps,space,keeps _ _ _ _ more⟩
+
+
+def result := h.resultAt 0
+def code := h.codeAt 0
+
+open LeanC.CExpr.ComputesScalar in
+omit [Supports (storeFrameHistory (bytes d)) extras ctx.store] in
+theorem single_call : directCalls h.code = some [h.symbol] := h.single_call_at 0
+
+def assign (ids : I → Blocks) (size : I → Nat)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (keeps : Limits ctx extras ins := by intro _ _ _ _ ok; exact ok)
+    (select : ins.Selection ctx extras := by first | exact trivial | apply Actuals.selection) :=
+  h.assignAt extras 0 ids size tick keeps select
 
 /-- Realize the caller inputs after linking. The same construction
 works when additional functions precede the heap in memory. -/
@@ -690,7 +706,7 @@ the selected root and value inputs. There is no client-supplied Clight premise. 
 theorem covered (size : I → Nat)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Limits ctx extras ins := by intro _ _ _ _ ok; exact ok)
-    (select : ins.Selection ctx extras := by first | exact trivial | exact ins.selection ctx extras) :
+    (select : ins.Selection ctx extras := by first | exact trivial | apply Actuals.selection) :
     (h.assign extras h.blocks size tick keeps select).Covered := by
   refine ⟨h.domain,?_⟩
   intro i
@@ -760,6 +776,15 @@ theorem run (i : I) (xi : ExternalCalls) (g : genv) (f : function) (k : cont) (e
   erw [PTree.gso _ mid apart]
   exact read
 
+/-- Use the certified assignment itself as a scalar argument. -/
+def argumentAt (slot : Fin 2) (ids : I → Blocks) (size : I → Nat)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (keeps : Limits ctx extras ins) : Argument ctx extras size d :=
+  Argument.scalar (d := d) (ctx := ctx) (extras := extras) (extra := ctx.store)
+    (tempId (scope.length + slot.val)) (h.assignAt extras slot ids size tick keeps) (by
+      rintro i _ _ _ _ _ ⟨_,rfl,_⟩
+      exact ⟨z i,h.range i,PTree.gss _ _ _⟩)
+
 /-- Use the same two statements as ordered scalar operands. Their
 temporaries are distinct so the reload cannot erase the return value. -/
 def arguments (ids : I → Blocks)
@@ -767,10 +792,7 @@ def arguments (ids : I → Blocks)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Limits ctx extras ins := by intro _ _ _ _ ok; exact ok) :
     Arguments ctx extras (fun i => offset d (len i).toNat) (.cons d.type (.cons d.type .nil)) :=
-  .cons (Argument.scalar (d := d) (ctx := ctx) (extras := extras) (extra := ctx.store)
-    (tempId scope.length) (h.assign extras ids _ tick keeps) (by
-      rintro i _ _ _ _ _ ⟨_,rfl,_⟩
-      exact ⟨z i,h.range i,PTree.gss _ _ _⟩))
+  .cons (h.argumentAt extras 0 ids _ tick keeps)
     (.cons (Argument.scalar (d := d) (ctx := ctx) (extras := extras) (extra := ctx.store)
       (tempId (scope.length+1)) (h.reload extras ids both) (by
         rintro i _ _ _ _ _ ⟨_,_,rfl,_⟩
@@ -829,6 +851,190 @@ theorem executeArgs {ids : I → Blocks} {i xi g e le m f k}
   obtain ⟨rfl,effect,matched,rfl⟩ := h.evaluated extras both tick keeps run
   exact finish last after effect matched (run.exact g e)
 
+end Prepared
+
+
+namespace Prepared
+variable {ptr addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+    {path : Pointer d ptr} {q : Pointer d addr} {first start : I → Nat}
+    {otherLen : I → Int} {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩}
+    {second : ∀ i, Fin (otherLen i).toNat} {val value : I → d.Value}
+    {rhs : CheckedScalarExpr (ScopedDraft scope) bindings d val .x86_64}
+    {arg : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64}
+
+/-- A call preserves the inputs of an independent pointer calculation,
+even when both calculations will select the same object. -/
+theorem keepsReady (h : Prepared ctx fn ins out cell contents z)
+    {slot ids i le m tr mid changed}
+    (done : h.resultAt slot ids i le m tr mid changed)
+    (ready : q.Ready ((bindings i).inScope scope) (ids i) (other i) (start i) le m) :
+    q.Ready ((bindings i).inScope scope) (ids i) (other i) (start i) mid changed := by
+  obtain ⟨_,rfl,_,effect,_⟩ := done
+  have root := Pointer.Ready.mk effect.world ready.ints ready.base
+  apply Pointer.Ready.keep _ (Pointer.freshAt q (bindings i) _ (Nat.le_add_right _ _))
+  cases ins with
+  | locals => exact root
+  | computed => exact root.keep (Pointer.freshAt q (bindings i) _ (Nat.le_add_right _ 5)) _
+
+/-- The second slot can be written without clobbering the first.
+Both calls also preserve all of the original caller slots. -/
+theorem keepsSlot (h : Prepared ctx fn ins out cell contents z)
+    {slot ids i le m tr mid changed}
+    (done : h.resultAt slot ids i le m tr mid changed)
+    (j : Nat) (lt : j < scope.length + slot.val) :
+    PTree.get (tempId j) mid = PTree.get (tempId j) le := by
+  obtain ⟨_,rfl,_⟩ := done
+  refine (PTree.gso _ _ (fun eq => Nat.ne_of_lt lt (tempId_injective eq))).trans ?_
+  cases ins with
+  | locals => rfl
+  | computed => exact PTree.gso _ _ (fun eq =>
+      Nat.ne_of_lt (show j < scope.length + 5 by omega) (tempId_injective eq))
+
+namespace ThenWrite
+variable {h : Prepared ctx fn (.computed path first rhs) out cell contents z}
+    (use : h.ThenWrite q start arg other second)
+
+def entry (_ : h.ThenWrite q start arg other second) (ids : I → Blocks) : Entry I :=
+  fun i xi ge e le m => h.entry ids i xi ge e le m ∧
+    q.Ready ((bindings i).inScope scope) (ids i) (other i) (start i) le m
+
+theorem realize (i : I) (xi : ExternalCalls) (g : genv) (initial : mem)
+    (linked : Resolves g empty_env h.symbol (.Internal h.definition)
+      [ptrType d,scalarExprType d] (scalarExprType d)) :
+    ∃ le m, use.entry (fun _ => frameBlock initial.nextblock) i xi g empty_env le m := by
+  obtain ⟨m,world,agree⟩ :=
+    (contents_iff (Genv.to_senv g.genv_genv) initial).mp (h.valid i)
+  obtain ⟨le,ready,next⟩ := (h.actuals.1.readyPair_iff use.defined i world).mpr (use.roots i)
+  exact ⟨le,m,⟨linked,ready,agree,trivial⟩,next⟩
+
+theorem fromImage (i : I) (xi : ExternalCalls) :
+    ∃ le m, use.entry h.blocks i xi (globalenv h.image) empty_env le m :=
+  use.realize i xi _ h.initial
+    (function_resolves (fn := h.definition) rfl Pointer.callLayouts (PTree.gempty _ _))
+
+theorem advance {ids i xi g e le m tr mid changed}
+    (beginAt : use.entry ids i xi g e le m)
+    (done : h.resultAt 0 ids i le m tr mid changed) :
+    use.next.entry ids i xi g e mid changed :=
+  ⟨beginAt.1.1,h.keepsReady done beginAt.2,done.2.2.2.1.agree,trivial⟩
+
+variable (size : I → Nat) (extras : Rules ctx.rs)
+    [Supports (storeFrameHistory (bytes d)) extras ctx.store] [SupportsPure extras ctx.store]
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n)
+    (one : Limits ctx extras (.computed path first rhs))
+    (two : Limits ctx extras (.computed q start arg))
+
+
+/-- Both operand statements are exactly the assignments in the
+sequence. Argument execution also preserves the first saved result. -/
+def arguments (use : h.ThenWrite q start arg other second) (ids : I → Blocks) :
+    Arguments ctx extras size (.cons d.type (.cons d.type .nil)) :=
+  .cons (h.argumentAt extras 0 ids size tick one)
+    (.cons (use.next.argumentAt extras 1 ids size tick two) .nil)
+
+theorem ready {ids i xi g e le m} (initial : use.entry ids i xi g e le m) :
+    (use.arguments size extras tick one two ids).Ready i xi g e le m := by
+  refine ⟨initial.1,?_⟩
+  rintro _ _ _ _ ⟨firstDone,_⟩
+  refine ⟨Argument.ready_one _ (use.advance initial firstDone),?_⟩
+  intro _ _ _ _ run
+  obtain ⟨_,⟨secondDone,_⟩,_⟩ := Argument.eval_one _ run
+  exact use.next.keepsSlot secondDone _ (Nat.lt_succ_self _)
+
+theorem ordered {ids i le m tr last after vs}
+    (run : (use.arguments size extras tick one two ids).Eval i le m tr last after vs) :
+    tr = E0 ∧ vs = [scalarDatum d.kind (z i),scalarDatum d.kind (d.stored (value i))] ∧
+    Certified.sequencePost (h.resultAt 0 ids) (use.next.resultAt 1 ids) i le m tr last after := by
+  obtain ⟨_,mid,changed,_,_,_,⟨a,rx,hx⟩,more,_,rfl,rfl⟩ := run
+  obtain ⟨_,⟨b,ry,hy⟩,rfl⟩ := Argument.eval_one _ more
+  have left := a.2.2.1
+  have right := b.2.2.1
+  erw [hx,Option.bind_some,read_back rx] at left
+  erw [hy,Option.bind_some,read_back ry] at right
+  refine ⟨?_,?_,_,_,mid,changed,rfl,a,b⟩
+  · rw [a.1,b.1]
+    rfl
+  · rw [Option.some.inj left,Option.some.inj right]
+
+def beginAt (_ : h.ThenWrite q start arg other second) :=
+  (h.assign extras h.blocks size tick one).withEntry
+    (fun i _ _ _ le m => q.Ready ((bindings i).inScope scope) (h.blocks i) (other i) (start i) le m)
+
+theorem covered : (use.beginAt size extras tick one).Covered := by
+  refine ⟨h.domain,fun i => ?_⟩
+  exact ⟨Main.noProviders,globalenv h.image,empty_env,use.fromImage i Main.noProviders⟩
+
+def sequence (use : h.ThenWrite q start arg other second)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (one : Limits ctx extras (.computed path first rhs) := by intro _ _ _ _ ok; exact ok)
+    (two : Limits ctx extras (.computed q start arg) := by intro _ _ _ _ ok; exact ok)
+    (limits : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
+  Certified.sequence use.both (use.beginAt size extras tick one)
+    (use.next.assignAt extras 1 h.blocks size tick two)
+    (use.covered size extras tick one)
+    (fun _ _ _ _ _ _ initial _ _ _ result => use.advance initial result) tick limits
+
+variable (limits : Certified.KeepsLimits extras ctx.store)
+
+open LeanC.CExpr.ComputesScalar in
+theorem dispatches :
+    directCalls (use.sequence size extras tick one two limits).val = some [h.symbol,h.symbol] ∧
+    directCalls h.definition.fn_body = some [] :=
+  ⟨calls_seq h.single_call (use.next.single_call_at 1),rfl⟩
+
+theorem targetBounds (a b : Actuals scope d I) :
+    sequenceCost standard oneStepCosts (withExtras (base a) .nil) (withExtras (base b) .nil) =
+      Resource.costs ⟨fun _ => a.setupSteps + b.setupSteps + 16⟩ ⟨fun _ => bytes d⟩ CResource.zero := by
+  erw [base_cost,base_cost,released (a.setupSteps+7) (b.setupSteps+7) (bytes d) (bytes d),Nat.max_self]
+  rw [show a.setupSteps+7+(b.setupSteps+7)+2 = a.setupSteps+b.setupSteps+16 by omega]
+
+/-- Every matching entry executes both calls in order. A later store
+can replace the first cell, while both returned values stay available.
+Only one parameter frame is live at a time. -/
+theorem run (i : I) (xi : ExternalCalls) (g : genv) (f : function) (k : cont)
+    (e : env) (le : temp_env) (m : mem) (input : use.entry h.blocks i xi g e le m)
+    (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
+    (one : Limits ctx extras (.computed path first rhs) := by intro _ _ _ _ ok; exact ok)
+    (two : Limits ctx extras (.computed q start arg) := by intro _ _ _ _ ok; exact ok)
+    (limits : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :
+    let code := (use.sequence size extras tick one two limits).val
+    let initial := state.State f code k e le m
+    Total xi g initial fun xs last =>
+      (∃ final mid after, last = .State f .Sskip k e final after ∧
+        Effect (h.blocks i) (out i) (cell i) (contents i) (z i) m mid ∧
+        Effect (h.blocks i) (other i) (second i) (h.updated i).contents (d.stored (value i)) mid after ∧
+        Initialized (h.blocks i) after (out i) (cell i) (use.remaining i) ∧
+        Initialized (h.blocks i) after (other i) (second i) (d.stored (value i)) ∧
+        path.Ready ((bindings i).inScope scope) (h.blocks i) (out i) (first i) final after ∧
+        q.Ready ((bindings i).inScope scope) (h.blocks i) (other i) (start i) final after ∧
+        (PTree.get (tempId scope.length) final).bind (readBack d.kind) = some (z i) ∧
+        (PTree.get (tempId (scope.length+1)) final).bind (readBack d.kind) = some (d.stored (value i)) ∧
+        ∀ j, j < scope.length → PTree.get (tempId j) final = PTree.get (tempId j) le) ∧
+      events xs = E0 ∧ Budget initial xs last (path.testsBound + q.testsBound + 22) (bytes d) 0 ∧
+      extras.Holds ctx.store (size i) initial xs last := by
+  intro code initial
+  have pair := (use.sequence size extras tick one two limits).property
+  apply Total.weaken (pair.2.2.2.2.2 i xi g f k e le m input)
+  rintro xs last ⟨⟨_,_,done,_,_,_,_,tr,a,b⟩,charged⟩
+  have cost := targetBounds (.computed path first rhs) (.computed q start arg)
+  simp only [Actuals.setupSteps] at cost
+  rw [show path.testsBound + 3 + (q.testsBound + 3) + 16 =
+    path.testsBound + q.testsBound + 22 by omega] at cost
+  have actual := (congrArg (fun bound =>
+    (required extras).Holds (withExtras bound ctx.store) (size i) initial xs last) cost).mp charged
+  obtain ⟨steps,space,more⟩ := actual
+  have left := a.2.2.2.1
+  have right := b.2.2.2.1
+  refine ⟨⟨_,_,_,done,left,right,right.agree _ _ (use.known i),right.initialized,
+    use.next.keepsReady b a.2.2.2.2,b.2.2.2.2,?_,b.2.2.1,?_⟩,?_,⟨steps,space.space,space.exit⟩,more⟩
+  · rw [use.next.keepsSlot b _ (Nat.lt_succ_self _)]
+    exact a.2.2.1
+  · intro j lt
+    exact (use.next.keepsSlot b j (Nat.lt_succ_of_lt lt)).trans (h.keepsSlot a j lt)
+  · rw [tr,a.1,b.1]
+    rfl
+
+end ThenWrite
 end Prepared
 
 namespace Prepared.Applied

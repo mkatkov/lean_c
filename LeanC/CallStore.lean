@@ -374,6 +374,27 @@ theorem read_costs (n : Nat) :
     exprTimeFn (.deref args.address) n = args.readWork ∧ exprMemFn (.deref args.address) n = 0 :=
   ⟨congrArg Nat.succ (args.path.constant n).1,(args.path.constant n).2⟩
 
+theorem usage_of_path (fn : FunctionRef scope d) (i : I) (n w : Nat)
+    (path : args.path.pathCost (args.env i) n w 0) :
+    let write := w + exprTimeFn args.scalar 0 + 7 + 1
+    (args.invoke fn).usage n write 2 := by
+  intro write
+  have addr := args.path.pathCost_subset _ _ path
+  have scalar : args.scalar.usage n (exprTimeFn args.scalar 0) 0 := by
+    cases args with
+    | locals => exact ⟨rfl,rfl⟩
+    | computed _ _ rhs => exact ((rhs.term.scalarCost n).2.2 _ _).mpr ⟨rfl,rfl⟩
+  have activationPath :
+      (((location d).assignment (value d) n).seq ((location d).usage n)) 6 0 := by
+    change ((CExpr.Usage.unit.seq .unit).seq (CExpr.Usage.unit.seq .unit)).seq (CExpr.Usage.unit.seq .unit) 6 0
+    simp only [CExpr.Usage.unit,CExpr.Usage.seq_exact]
+    exact ⟨rfl,rfl⟩
+  have cost := (activation d n).2 (t := 7) (m := 2) ⟨6,0,activationPath,rfl,rfl⟩
+  change ((args.address.usage n).seq ((args.scalar.usage n).seq
+    (.call (time d n) (cells d n)))) write 2
+  exact ⟨w,0,exprTimeFn args.scalar 0 + 8,2,addr,⟨_,_,8,2,scalar,
+    ⟨7,2,1,0,cost,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩,by unfold write; omega,rfl⟩
+
 end Actuals
 
 def terms (p : CVarRef (ScopedDraft scope) (CPointerType d.type))
@@ -617,21 +638,7 @@ theorem usage_of_path (i : I) (n w : Nat)
     a.source.usage n work 2 ∧ work ≤ exprTimeFn a.source n := by
   intro write work
   have addr := args.path.pathCost_subset _ _ path
-  have scalar : args.scalar.usage n (exprTimeFn args.scalar 0) 0 := by
-    cases args with
-    | locals => exact ⟨rfl,rfl⟩
-    | computed _ _ rhs => exact ((rhs.term.scalarCost n).2.2 _ _).mpr ⟨rfl,rfl⟩
-  have activationPath :
-      (((location d).assignment (value d) n).seq ((location d).usage n)) 6 0 := by
-    change ((CExpr.Usage.unit.seq .unit).seq (CExpr.Usage.unit.seq .unit)).seq (CExpr.Usage.unit.seq .unit) 6 0
-    simp only [CExpr.Usage.unit,CExpr.Usage.seq_exact]
-    exact ⟨rfl,rfl⟩
-  have cost := (activation d n).2 (t := 7) (m := 2) ⟨6,0,activationPath,rfl,rfl⟩
-  have call : (args.invoke fn).usage n write 2 := by
-    change ((args.address.usage n).seq ((args.scalar.usage n).seq
-      (.call (time d n) (cells d n)))) write 2
-    exact ⟨w,0,exprTimeFn args.scalar 0 + 8,2,addr,⟨_,_,8,2,scalar,
-      ⟨7,2,1,0,cost,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩,by unfold write; omega,rfl⟩
+  have call := args.usage_of_path fn i n w path
   let f := CFunc.withParameters consumer a.ready
   let final := exprTimeFn consumer.term.expr 0 + 1
   have run : f.usage n final 2 := ((consumer.return_costs n).2.2 _ _).mpr ⟨rfl,rfl⟩
@@ -758,6 +765,144 @@ theorem limiting_iff (law : SourceLaw R) (limit : R) :
     exact price.symm ▸ law.refl _
 
 end Applied
+
+section Successive
+variable {rhs : CheckedScalarExpr (ScopedDraft scope) env d val .x86_64}
+    {addr : CExpr (ScopedDraft scope) (CPointerType d.type)}
+    {otherLen : I → Int} {start : I → Nat} {value : I → d.Value}
+    {other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩}
+    {second : ∀ i, Fin (otherLen i).toNat} {q : Pointer d addr}
+    {arg : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64}
+
+/-- Both operands use the same caller bindings and writer declaration.
+Only the roots have to agree at a shared slot. The selected cells may
+coincide on some inputs and differ on others. -/
+structure ThenWrite
+    (h : Prepared ctx fn (.computed path first rhs) out cell contents z)
+    (q : Pointer d addr) (start : I → Nat)
+    (arg : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64)
+    (other : ∀ i, CDynamicMemoryBlock (heap i) ⟨d,otherLen i⟩)
+    (second : ∀ i, Fin (otherLen i).toNat) : Prop where
+  defined : q.Defined env other start (fun i => (second i).val)
+  roots : ∀ i, path.RootsAgree env out first q other start i
+  both : CExpr.SequenceProof ctx ((Actuals.computed path first rhs).invoke fn) none
+    ((Actuals.computed q start arg).invoke fn) none
+
+theorem againConstant
+    (h : Prepared (CExpr.constantLimits scope) fn (.computed path first rhs) out cell contents z)
+    (defined : q.Defined env other start (fun i => (second i).val))
+    (arg : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64)
+    (roots : ∀ i, path.RootsAgree env out first q other start i) :
+    h.ThenWrite q start arg other second :=
+  ⟨defined,roots,h.resources.seqConstant (computeConstant fn defined h.validAfter arg).resources⟩
+
+namespace ThenWrite
+variable {h : Prepared ctx fn (.computed path first rhs) out cell contents z}
+    (use : h.ThenWrite q start arg other second)
+
+/-- Supply the first post-state as the second pre-state. No second
+initialization assumption or additional function contract is needed. -/
+theorem next (use : h.ThenWrite q start arg other second) :
+    Prepared ctx fn (.computed q start arg) other second (fun i => (h.updated i).contents)
+      (fun i => d.stored (value i)) :=
+  compute ctx fn use.defined h.validAfter arg use.both.second h.accounted
+
+def remaining (_ : h.ThenWrite q start arg other second) (i : I) :=
+  if (out i).id = (other i).id ∧ (cell i).val = (second i).val then d.stored (value i) else z i
+
+theorem known (i : I) :
+    (use.next.updated i).contents (out i).id (cell i).val = some (use.remaining i) := by
+  simp only [updated,Heap.write,remaining,ite_true,and_self]
+  split <;> rfl
+
+theorem observed (i : I) :
+    read? (use.next.updated i).contents (out i) (cell i).val = some (use.remaining i) ∧
+    read? (use.next.updated i).contents (other i) (second i).val = some (d.stored (value i)) :=
+  ⟨read_some.mpr ⟨cell i,rfl,use.known i⟩,(use.next.updated i).read⟩
+
+theorem costs (n : Nat) :
+    use.both.time.val n = (Actuals.computed path first rhs).work + (Actuals.computed q start arg).work ∧
+    use.both.cells.val n = 2 := by
+  let a := Actuals.computed path first rhs
+  let b := Actuals.computed q start arg
+  change ((a.invoke fn).resource CExpr.work).val n + ((b.invoke fn).resource CExpr.work).val n = _ ∧
+    max (((a.invoke fn).resource CExpr.scratch).val n) (((b.invoke fn).resource CExpr.scratch).val n) = 2
+  rw [((a.invoke fn).standard n).1,((a.invoke fn).standard n).2,
+    ((b.invoke fn).standard n).1,((b.invoke fn).standard n).2,
+    (a.costs fn n).1,(a.costs fn n).2,(b.costs fn n).1,(b.costs fn n).2]
+  exact ⟨rfl,rfl⟩
+
+include use in
+/-- Both branches are chosen on the original caller bindings. Each
+invocation pays only for the path taken in that operand. -/
+theorem selected_usage (i : I) :
+    let a := Actuals.computed path first rhs
+    let b := Actuals.computed q start arg
+    ∃ u v, ∀ n, path.pathCost (env i) n = CExpr.Usage.exactCost u 0 ∧
+      q.pathCost (env i) n = CExpr.Usage.exactCost v 0 ∧
+      ((a.invoke fn).usage n).seq ((b.invoke fn).usage n)
+        (u + exprTimeFn a.scalar 0 + 7 + 1 + (v + exprTimeFn b.scalar 0 + 7 + 1)) 2 := by
+  intro a b
+  obtain ⟨_,left⟩ := h.defined.run i
+  obtain ⟨_,right⟩ := use.defined.run i
+  obtain ⟨u,p⟩ := left.exactPath
+  obtain ⟨v,r⟩ := right.exactPath
+  refine ⟨u,v,fun n => ⟨p n,r n,_,_,_,_,a.usage_of_path fn i n u ?_,
+    b.usage_of_path fn i n v ?_,rfl,rfl⟩⟩
+  · exact (p n).symm ▸ (show CExpr.Usage.exactCost u 0 u 0 from ⟨rfl,rfl⟩)
+  · exact (r n).symm ▸ (show CExpr.Usage.exactCost v 0 v 0 from ⟨rfl,rfl⟩)
+
+include use in
+theorem fits_iff (work cells : Nat) :
+    (∃ prev : Prepared ((ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)) fn (.computed path first rhs) out cell contents z,
+      prev.ThenWrite q start arg other second) ↔
+      (Actuals.computed path first rhs).work + (Actuals.computed q start arg).work ≤ work ∧ 2 ≤ cells := by
+  constructor
+  · rintro ⟨_,admitted⟩
+    have bounds := admitted.both.admission.1.2 0
+    rw [(admitted.costs 0).1,(admitted.costs 0).2] at bounds
+    exact bounds
+  · rintro ⟨w,c⟩
+    let cap := (ScopedDraft.empty scope).requiring
+      (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+    have paid (a : Actuals scope d I) (le : a.work ≤ work) : CExpr.ResourceProof cap (a.invoke fn) := by
+      refine .derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)
+      change exprTimeFn _ n ≤ work ∧ exprMemFn _ n ≤ cells
+      rw [(a.costs fn n).1,(a.costs fn n).2]
+      exact ⟨le,c⟩
+    have prev : Prepared cap fn (.computed path first rhs) out cell contents z :=
+      ⟨h.domain,h.actuals,h.valid,h.range,paid _ (by omega),trivial⟩
+    refine ⟨prev,use.defined,use.roots,prev.resources.seq (paid _ (by omega)) ⟨trivial,fun n => ?_⟩⟩
+    change use.both.time.val n ≤ work ∧ use.both.cells.val n ≤ cells
+    rw [(use.costs n).1,(use.costs n).2]
+    exact ⟨w,c⟩
+
+variable {R : Type} [CResourceType R] [CResource R]
+
+/-- The same slot is priced once. Its charge enters the sequence twice,
+with a separate address and value expression on each use. -/
+theorem limiting_iff (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    (∃ prev : Prepared (ctx.limiting (prices fn base) law limit) fn (.computed path first rhs)
+      out cell contents z, prev.ThenWrite q start arg other second) ↔
+      law.covers (((Actuals.computed path first rhs).invoke fn).operationCharges none (prices fn base)) limit ∧
+      law.covers (((Actuals.computed q start arg).invoke fn).operationCharges none (prices fn base)) limit ∧
+      law.covers (use.both.charges (prices fn base)) limit := by
+  constructor
+  · rintro ⟨prev,admitted⟩
+    exact ⟨prev.resources.additional.2,admitted.both.second.additional.2,admitted.both.additional.2⟩
+  · rintro ⟨one,two,total⟩
+    have prev : Prepared (ctx.limiting (prices fn base) law limit) fn (.computed path first rhs)
+        out cell contents z :=
+      ⟨h.domain,h.actuals,h.valid,h.range,.derive h.resources.accepted ⟨h.resources.additional,one⟩,
+        h.accounted,by rw [← priced fn base]; exact law.refl _⟩
+    exact ⟨prev,use.defined,use.roots,prev.resources,
+      .derive use.both.second.accepted ⟨use.both.second.additional,two⟩,
+      use.both.accepted,use.both.additional,total⟩
+
+end ThenWrite
+end Successive
+
 end Prepared
 end Heap.WriteThrough
 end LeanC.Native

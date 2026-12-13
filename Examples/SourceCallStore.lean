@@ -487,6 +487,65 @@ theorem observation_limit (limit : Nat) : Nested (monitored limit) ↔ 7 ≤ lim
     Nat.le_trans (by decide : 1 ≤ 7) b,Nat.le_trans (by decide : 5 ≤ 7) b,
     Nat.zero_le _,Nat.le_trans (by decide : 1 ≤ 7) b,b⟩⟩
 
+namespace Successive
+open Examples.HeapCall (first)
+
+/-- The second pointer starts at the same root and stays there. Its
+value is computed from the length still in the caller's environment. -/
+def arg := (previous.cast .u16).scalar
+def lastValue (i : Input) := convertInt .u16 (i.val - 1)
+
+theorem pair : ready.ThenWrite base (fun _ => 0) arg handle first :=
+  ready.againConstant Examples.HeapCall.Consume.baseReady arg
+    (chooseAt.sameOrigin bindings handle (fun _ => 0) base)
+
+theorem second_value (i : Input) :
+    (pair.next.updated i).value = lastValue i := convert_idem .u16 (i.val-1)
+
+/-- The two selected cells coincide precisely for lengths one and two.
+The first return value must still be saved on those inputs. -/
+theorem remaining (i : Input) :
+    pair.remaining i = if i.val ≤ 2 then lastValue i else input i := by
+  unfold Heap.WriteThrough.Prepared.ThenWrite.remaining
+  rw [stored i]
+  by_cases le : i.val ≤ 2
+  · rw [ite_eq_left le,ite_eq_left (show (handle i).id = (handle i).id ∧
+      (index i).val = (first i).val from ⟨rfl,by simp only [index,first]; omega⟩)]
+    exact second_value i
+  · rw [ite_eq_right le,ite_eq_right (by simp only [index,first]; omega)]
+
+theorem observed (i : Input) :
+    Heap.read? (pair.next.updated i).contents (handle i) (index i).val =
+      some (if i.val ≤ 2 then lastValue i else input i) ∧
+    Heap.read? (pair.next.updated i).contents (handle i) (first i).val = some (lastValue i) :=
+  ⟨(pair.observed i).1.trans (congrArg some (remaining i)),
+    (pair.observed i).2.trans (congrArg some (second_value i))⟩
+
+abbrev Both (ctx : ScopedDraft slots) :=
+  ∃ h : Writes ctx, h.ThenWrite base (fun _ => 0) arg handle first
+
+theorem limits (work cells : Nat) : Both (cap work cells) ↔ 29 ≤ work ∧ 2 ≤ cells :=
+  pair.fits_iff work cells
+
+theorem denied : ¬ Both (cap 28 2) ∧ ¬ Both (cap 29 1) :=
+  ⟨fun h => (by decide : ¬ 29 ≤ 28) ((limits 28 2).mp h).1,
+    fun h => (by decide : ¬ 2 ≤ 1) ((limits 29 1).mp h).2⟩
+
+abbrev counted (limit : Nat) :=
+  (CExpr.constantLimits slots).limiting (Heap.WriteThrough.prices writer leafCounts) countLaw ⟨limit⟩
+
+theorem counted_iff (limit : Nat) : Both (counted limit) ↔ 6 ≤ limit := by
+  refine (pair.limiting_iff leafCounts countLaw ⟨limit⟩).trans ?_
+  have le : 3 ≤ 6 := by decide
+  exact ⟨fun h => h.2.2,fun b => ⟨Nat.le_trans le b,Nat.le_trans le b,b⟩⟩
+
+theorem underpriced (limit : Nat) :
+    ¬ Both ((CExpr.constantLimits slots).limiting leafCounts countLaw ⟨limit⟩) := by
+  rintro ⟨h,_⟩
+  exact (by decide : ¬ 2 ≤ 0) h.accounted.2
+
+end Successive
+
 end Computed
 
 end Examples.WriteThrough

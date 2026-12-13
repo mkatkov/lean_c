@@ -272,6 +272,60 @@ theorem all_inputs (i : Input) (xi : ExternalCalls) :
     rw [← stored i]
     exact got
 
+namespace Successive
+open Examples.HeapCall (first)
+
+def delivered := pair.sequence size .nil
+
+theorem sites :
+    CExpr.ComputesScalar.directCalls delivered.val = some [ready.symbol,ready.symbol] ∧
+    CExpr.ComputesScalar.directCalls ready.definition.fn_body = some [] :=
+  pair.dispatches size .nil standard_tick (fun _ _ _ _ ok => ok)
+    (fun _ _ _ _ ok => ok) (fun _ _ _ _ ok => ok)
+
+theorem available (work cells : Nat) :
+    (∃ h : Writes (cap work cells), ∃ a : h.ThenWrite base (fun _ => 0) arg handle first,
+      (a.sequence size .nil).val = delivered.val) ↔ 29 ≤ work ∧ 2 ≤ cells := by
+  refine Iff.trans ?_ (limits work cells)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+theorem monitored_iff (limit : Nat) :
+    (∃ h : Writes (counted limit), ∃ a : h.ThenWrite base (fun _ => 0) arg handle first,
+      (a.sequence size .nil).val = delivered.val) ↔ 6 ≤ limit := by
+  refine Iff.trans ?_ (counted_iff limit)
+  exact ⟨fun ⟨h,a,_⟩ => ⟨h,a⟩,fun ⟨h,a⟩ => ⟨h,a,rfl⟩⟩
+
+/-- For lengths one and two the first saved result can no longer be
+obtained by reloading its destination. Both calls share one function. -/
+theorem all_inputs (i : Input) (xi : ExternalCalls) :
+    let g := globalenv ready.image
+    ∃ le m, pair.entry ready.blocks i xi g empty_env le m ∧
+      ∀ (f : function) (k : cont),
+        let initial := state.State f delivered.val k empty_env le m
+        Total xi g initial fun xs last =>
+          (∃ output after, last = .State f .Sskip k empty_env output after ∧
+            Heap.Initialized (ready.blocks i) after (handle i) (index i)
+              (if i.val ≤ 2 then lastValue i else input i) ∧
+            Heap.Initialized (ready.blocks i) after (handle i) (first i) (lastValue i) ∧
+            (PTree.get (tempId slots.length) output).bind (readBack element.kind) = some (input i) ∧
+            (PTree.get (tempId (slots.length+1)) output).bind (readBack element.kind) = some (lastValue i)) ∧
+          events xs = E0 ∧ Budget initial xs last 23 10 0 := by
+  intro g
+  obtain ⟨le,m,start⟩ := pair.fromImage i xi
+  refine ⟨le,m,start,?_⟩
+  intro f k initial
+  apply Total.weaken (pair.run size .nil i xi g f k _ le m start)
+  rintro xs last ⟨⟨_,_,_,done,_,_,left,right,_,_,a,b,_⟩,quiet,budget,_⟩
+  rw [remaining i] at left
+  rw [stored i] at a
+  refine ⟨⟨_,_,done,left,?_,a,?_⟩,quiet,budget⟩
+  · rw [← second_value i]
+    exact right
+  · rw [← second_value i]
+    exact b
+
+end Successive
+
 end Computed
 
 end Examples.WriteThrough
