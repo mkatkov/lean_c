@@ -65,4 +65,16 @@ def sequence (checked : CExpr.SequenceProof ctx a left b right)
   rintro xs t ⟨post,time,space,extra⟩
   exact ⟨post,time,space,keeps _ _ _ _ extra⟩
 
+/-- Recover the exact postcondition of a certificate when composing it. -/
+abbrev effects (_c : Certified ctx extras a origin size before p left) := p
+
+/-- Carry the surrounding linkage through the first instruction.
+A sequence using this certificate still needs coverage of the stronger
+entry condition. Its origin, statement, effects and costs are unchanged. -/
+def withLinks (c : Certified ctx extras a origin size before p left) (links : genv → env → Prop) :
+    Certified ctx extras a origin size
+      (fun i xi ge e le m => before i xi ge e le m ∧ links ge e) p left :=
+  ⟨c.resources,c.code,c.bounds,c.original,fun i xi ge fn k e le m h =>
+    c.execute i xi ge fn k e le m h.1⟩
+
 end LeanC.Native.Resource.Certified

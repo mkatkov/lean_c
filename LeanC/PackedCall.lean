@@ -1,5 +1,5 @@
 import LeanC.PackedStore
-import LeanC.IntegerCall
+import LeanC.IntegerPair
 
 namespace LeanC.Native.Aggregate.FieldAccess
 open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel LeanC.Native.IntegerCall
@@ -46,5 +46,38 @@ theorem PreparedCallUpdate.reload (h : field.PreparedCallUpdate ctx raw tree bin
     (resources : CExpr.ResourceProof ctx source := by exact sourceResources) :
     field.PreparedRead ctx (field.updated raw y) (fun i => windowValue dst.signed w (y i)) :=
   field.afterUpdate y h.call.arg.domain h.initialized resources
+
+variable {β : Type} [IsCType β] {next : CExpr (ScopedDraft scope) β} {steps : List Nat}
+    {j : IntKind} {n : Nat} {other : FieldAccess base next steps u' tag v ds (.sliceRead j n)}
+    {sz' : CIntSize} {sg' : Bool} {b : CExpr (ScopedDraft scope) (CIntType sz' sg')}
+    {arg : Control b} {p q : IntKind} {z result : I → Int}
+    {ref : Callee scope p q} {fn : Body p q z result}
+    {first : field.PreparedCallUpdate ctx raw tree bindings x callee body}
+    {second : Prepared ctx arg bindings z ref fn}
+
+/-- Both stores must fit together. The second call must agree with
+the implementation of the first when they use the same slot. -/
+structure PreparedCallUpdate.ThenCall
+    (first : field.PreparedCallUpdate ctx raw tree bindings x callee body)
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (second : Prepared ctx arg bindings z ref fn) : Prop where
+  carrier : field.SameCarrier other
+  linked : Together first.call second
+  resources : CExpr.SequenceProof ctx source (storeRhs (invoke callee a body))
+    next (storeRhs (invoke ref b fn))
+
+theorem PreparedCallUpdate.thenCall
+    (first : field.PreparedCallUpdate ctx raw tree bindings x callee body)
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (second : Prepared ctx arg bindings z ref fn)
+    (resources : CExpr.SequenceProof ctx source (storeRhs (invoke callee a body))
+      next (storeRhs (invoke ref b fn)))
+    (same : field.SameCarrier other := by exact LeanC.Native.Aggregate.FieldAccess.sameCarrier _ _)
+    (linked : Together first.call second := by exact LeanC.Native.IntegerCall.Prepared.together _ _) :
+    first.ThenCall other second := ⟨same,linked,resources⟩
+
+theorem PreparedCallUpdate.ThenCall.follow (h : first.ThenCall other second) :
+    other.PreparedCallUpdate ctx (field.updated raw y) arg bindings z ref fn :=
+  other.prepareCallUpdate _ (h.carrier.updated_range y first.initialized) second h.resources.second
 
 end LeanC.Native.Aggregate.FieldAccess

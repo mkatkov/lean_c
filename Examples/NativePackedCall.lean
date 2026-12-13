@@ -44,25 +44,90 @@ theorem run (i : Input) :
             (PTree.get (tempId slots.length) output).bind (readBack (resultOfRead slice)) = some (answer i)) ∧
           Budget beginAt xs last 13 1 0 ∧ events xs = E0 := by
   intro slice next
-  obtain ⟨_,ge,e,le,m,pre⟩ := delivered.property.2.1.initialized i
-  obtain ⟨off,bf,init,writable⟩ := pre.2
-  have point := selectedField.located init.2.2.2.1
-  obtain ⟨rfl,_⟩ := Prod.mk.inj (Option.some.inj (point.symm.trans measured.2))
-  have coord := Option.some.inj (selectedField.point_eq.symm.trans measured.2)
-  refine ⟨ge,e,le,m,init.2.2.2.2,?_⟩
+  have effect := update.updates size .nil
+  obtain ⟨_,ge,e,le,m,pre⟩ := effect.covered.initialized i
+  refine ⟨ge,e,le,m,(effect.before _ _ _ _ _ _ pre).loaded,?_⟩
   intro xi fn k beginAt
-  apply Total.weaken (delivered.property.2.2.2.2.2 i xi ge fn k e le m pre)
-  rintro xs last ⟨⟨out,after,eq,t,u,mid,written,tr,store,read⟩,time,space,_⟩
-  obtain ⟨_,_,_,prepared,rfl,called,put⟩ := store
-  obtain ⟨⟨rfl,same,_⟩,_⟩ := called
-  have ready := (FieldAccess.preserveCarrier (field := selectedField) init writable same).1
-  have final := FieldAccess.initialized_after (field := selectedField) ready put
-  obtain ⟨rfl,rfl,_ ,_,_,back⟩ := read
-  rw [coord] at final
-  refine ⟨⟨prepared,_,out,same,final.1,final.2.2.2.2.2,eq,?_⟩,⟨time,space.space,space.exit⟩,?_⟩
-  · rw [← answer_eq]
-    exact back
-  · rw [tr,put.1]
-    rfl
+  have run := effect.read_result (selectedField.sameCarrier selectedField) checked (update.reload checked.second)
+  apply Total.weaken (run i xi ge fn k e le m pre)
+  rintro xs last ⟨⟨out,after,eq,quiet,⟨prepared,same,store⟩,live,back⟩,time,space,_⟩
+  refine ⟨⟨prepared,_,out,same,store,live.loaded,eq,?_⟩,⟨time,space.space,space.exit⟩,quiet⟩
+  rw [← answer_eq]
+  exact back
+
+namespace Overlap
+
+def loadAfter := (store.updates size .nil).read shared reading
+def writeAfter := (store.updates size .nil).write shared arg both
+
+def target := (IntegerCall.initial negate (tempId (slots.length+1)) dst.layouts).nextblock
+
+/-- Both continuations start from the same entry. The two assignments
+can use distinct field selectors while accessing exactly the same bytes. -/
+theorem executes (i : Input) :
+    let unit := FieldRead.sliceRead .u16 5
+    let view := FieldRead.sliceRead .s16 3
+    ∃ ge e le m,
+      Mem.load (readChunk unit) m target (zOfInt 0) = some (carrier unit (carrierBefore i)) ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let readStart := state.State fn loadAfter.val k e le m
+        let writeStart := state.State fn writeAfter.val k e le m
+        (Total xi ge readStart fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Mem.load (readChunk view) after target (zOfInt 0) = some (carrier view (intermediate i)) ∧
+            (PTree.get (tempId slots.length) out).bind (readBack (resultOfRead view)) = some (observed i)) ∧
+          Budget readStart xs last 13 1 0 ∧ events xs = E0) ∧
+        (Total xi ge writeStart fun xs last =>
+          (∃ prepared changed after out, last = .State fn .Sskip k e out after ∧
+            Mem.unchanged_on (fun b _ => Mem.valid_block m b) m prepared ∧
+            Mem.store (readChunk unit) prepared target (zOfInt 0) (carrier unit (intermediate i)) = some changed ∧
+            Mem.store (readChunk view) changed target (zOfInt 0) (carrier view (final i)) = some after ∧
+            Mem.load (readChunk view) after target (zOfInt 0) = some (carrier view (final i)) ∧
+            IntegerMatches ((bindings i).inScope slots) out) ∧
+          Budget writeStart xs last 13 1 0 ∧ events xs = E0) := by
+  intro unit view
+  have h := store.updates size .nil
+  obtain ⟨_,ge,e,le,m,pre⟩ := h.covered.initialized i
+  refine ⟨ge,e,le,m,(h.before _ _ _ _ _ _ pre).loaded,?_⟩
+  intro xi fn k readStart writeStart
+  constructor
+  · have run := h.read_result shared reading readReady
+    apply Total.weaken (run i xi ge fn k e le m pre)
+    rintro xs last ⟨⟨_,_,done,quiet,_,live,back⟩,time,space,_⟩
+    exact ⟨⟨_,_,done,live.loaded,back⟩,⟨time,space.space,space.exit⟩,quiet⟩
+  · have run := h.write_result shared arg both
+    apply Total.weaken (run i xi ge fn k e le m pre)
+    rintro xs last ⟨⟨_,_,done,quiet,temps,⟨_,_,same,a,b⟩,live⟩,time,space,_⟩
+    exact ⟨⟨_,_,_,_,done,same,a,b,live.loaded,temps⟩,⟨time,space.space,space.exit⟩,quiet⟩
+
+def bothCalls := throughCall.deliver size .nil
+def repeated := twice.deliver size .nil
+
+/-- Both callee frames are released. The identity call contributes the
+new low bits, preserving the bits just set by the first assignment. -/
+theorem two_calls (i : Input) :
+    let view := FieldRead.sliceRead .s16 3
+    ∃ ge e le m,
+      Mem.load (readChunk view) m (throughCall.blocks i) (zOfInt 0) =
+        some (carrier view (carrierBefore i)) ∧
+      ∀ (xi : ExternalCalls) (fn : function) (k : cont),
+        let start := state.State fn bothCalls.val k e le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State fn .Sskip k e out after ∧
+            Mem.load (readChunk view) after (throughCall.blocks i) (zOfInt 0) =
+              some (carrier view (final i)) ∧
+            IntegerMatches ((bindings i).inScope slots) out) ∧
+          Budget start xs last 22 8 0 ∧ events xs = E0 := by
+  intro view
+  have h := throughCall.ready size .nil (by exact standard_tick) (by intro _ _ _ _ ok; exact ok)
+  obtain ⟨_,ge,e,le,m,pre⟩ := h.covered.initialized i
+  refine ⟨ge,e,le,m,(h.before _ _ _ _ _ _ pre).loaded,?_⟩
+  intro xi fn k start
+  have run := throughCall.implements size .nil
+  apply Total.weaken (run i xi ge fn k e le m pre)
+  rintro xs last ⟨⟨_,_,_,_,_,done,_,_,_,_,live,temps⟩,quiet,bounds,_⟩
+  exact ⟨⟨_,_,done,live.loaded,temps⟩,bounds,quiet⟩
+
+end Overlap
 
 end Examples.PackedCall

@@ -201,12 +201,23 @@ variable {β : Type} [IsCType β] {next : CExpr (ScopedDraft scope) β} {steps :
     {j : IntKind} {n : Nat} {observed : I → Int}
     {other : FieldAccess base next steps u' tag v ds (.sliceRead j n)}
 
-/-- A disjoint field in the same declared storage unit can keep its
-original observation. Both paths must refer to the same root and layout. -/
-structure Neighbor (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+/-- Two accesses through the same root and declarations refer to the
+same storage unit. The bit positions, widths and signs may differ. -/
+structure SameCarrier (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
     (other : FieldAccess base next steps u' tag v ds (.sliceRead j n)) : Prop where
   offset : field.point.1 = other.point.1
   size : span k = span j
+
+theorem sameCarrier (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n))
+    (offset : field.point.1 = other.point.1 := by decide)
+    (size : span k = span j := by decide) : field.SameCarrier other := ⟨offset,size⟩
+
+/-- A disjoint field in the same declared storage unit can keep its
+original observation. Both paths must refer to the same root and layout. -/
+structure Neighbor (field : FieldAccess base source path u' tag v ds (.sliceRead k w))
+    (other : FieldAccess base next steps u' tag v ds (.sliceRead j n)) : Prop
+    extends SameCarrier field other where
   apart : field.point.2 + w ≤ other.point.2 ∨ other.point.2 + n ≤ field.point.2
 
 theorem Neighbor.read (h : field.Neighbor other) (value : I → Int)
@@ -218,6 +229,35 @@ theorem Neighbor.read (h : field.Neighbor other) (value : I → Int)
   have read := prior.read i
   rw [observe,other.point_eq,Option.bind_some] at read ⊢
   exact (Packed.neighbor (field.admits ok) (other.admits init) h.size h.apart _).trans read
+
+namespace SameCarrier
+variable (same : field.SameCarrier other)
+include same
+
+theorem range {z : Int} (ok : rawRange (.sliceRead k w) z) : rawRange (.sliceRead j n) z :=
+  ⟨ok.1,same.size ▸ ok.2⟩
+
+theorem updated_range (value : I → Int) (init : ∀ i, rawRange (.sliceRead k w) (raw i)) (i : I) :
+    rawRange (.sliceRead j n) (field.updated raw value i) :=
+  same.range (Packed.range (field.admits (init i)) _)
+
+/-- The later access reads the actual updated bytes using its own
+position and signedness. This applies even to overlapping union members. -/
+theorem read (value : I → Int) (domain : Nonempty I)
+    (init : ∀ i, rawRange (.sliceRead k w) (raw i))
+    (resources : CExpr.ResourceProof ctx next := by exact sourceResources) :
+    other.PreparedRead ctx (field.updated raw value)
+      (fun i => other.result _ (same.updated_range value init i)) :=
+  ⟨domain,fun _ => other.result_eq _ _,resources⟩
+
+theorem write {decl : IntegerDecl} {z : I → Int} (value : I → Int) (domain : Nonempty I)
+    (init : ∀ i, rawRange (.sliceRead k w) (raw i))
+    (arg : CheckedInteger (ScopedDraft scope) bindings decl z)
+    (resources : CExpr.ResourceProof ctx next (storeRhs arg.term.expr) := by exact sourceResources) :
+    other.PreparedUpdate ctx (field.updated raw value) arg :=
+  ⟨domain,same.updated_range value init,resources⟩
+
+end SameCarrier
 
 end FieldAccess
 end LeanC.Native.Aggregate

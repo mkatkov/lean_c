@@ -1,5 +1,6 @@
 import Examples.SourceCallStore
 import LeanC.PackedCall
+import Examples.SourceCall
 
 namespace Examples.PackedCall
 open LeanC LeanC.Clight LeanC.Clight.ObjectModel LeanC.Native LeanC.Native.Aggregate LeanC.Native.IntegerCall
@@ -57,3 +58,179 @@ theorem fits_iff (work cells : Nat) : Fits work cells ↔ 16 ≤ work ∧ 1 ≤ 
       ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
 
 end Examples.PackedCall
+
+namespace Examples.PackedCall.Overlap
+open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+open LeanC.Native LeanC.Native.Aggregate LeanC.Native.IntegerCall
+open Examples.NativeUpdates (Input bindings)
+open Examples.MemberCall (low negate)
+open Examples.NativeResources.Field (initialized)
+open Examples.CopyIndex (countLaw counts leafCounts)
+
+/-- Two views of the same 16-bit unit. Reuse the five-bit unsigned
+declaration and the checked unary callee from the nested example. -/
+abbrev Small := CBitfield CInt16Type 3
+abbrev Members := [Examples.NativeComposite.Packed, Small]
+abbrev Choice := CUnionType Members (some 9)
+abbrev views := (inferInstance : MemberEncodings Members)
+abbrev slots := [Choice, CUInt64Type, CFunctionType (params .u8) false CInt32Type,
+  CFunctionType (params .u64) false CUInt64Type]
+def base : CVarRef (ScopedDraft slots) Choice := ⟨0,rfl⟩
+def ref : Callee slots .u8 .s32 := ⟨2,rfl⟩
+
+def wide : CExpr (ScopedDraft slots) CInt16Type :=
+  CExpr.bitfield (.var base) 0 (α := CUInt16Type) (n := 5) (valid := by decide) rfl
+
+def narrow : CExpr (ScopedDraft slots) CInt16Type :=
+  CExpr.bitfield (.var base) 1 (α := CInt16Type) (n := 3) (valid := by decide) rfl
+
+theorem dst : FieldAccess base wide [0] true 9 false views (.sliceRead .u16 5) := by
+  letI : HasStructField Choice 0 Examples.NativeComposite.Packed := ⟨rfl⟩
+  letI : CFieldResult Examples.NativeComposite.Packed CInt16Type :=
+    .bitfield (inferInstance : CBitfieldCarrier CUInt16Type) 5 (by decide)
+  exact accessField (base := base) (source := wide) true 9 false views (.field .here 0 Examples.NativeComposite.Packed)
+    ⟨rfl,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem src : FieldAccess base narrow [1] true 9 false views (.sliceRead .s16 3) := by
+  letI : HasStructField Choice 1 Small := ⟨rfl⟩
+  letI : CFieldResult Small CInt16Type :=
+    .bitfield (inferInstance : CBitfieldCarrier CInt16Type) 3 (by decide)
+  exact accessField (base := base) (source := narrow) true 9 false views (.field .here 1 Small) ⟨rfl,_,rfl,rfl,rfl,rfl⟩ _
+
+theorem shared : dst.SameCarrier src := dst.sameCarrier src
+
+def arg : CheckedInteger (ScopedDraft slots) bindings (.fixed .u64) (fun i => i.2.val) :=
+  .temp _ ⟨1,rfl⟩ (fun _ => rfl) (fun i => i.2.property)
+
+theorem call : Prepared (CExpr.constantLimits slots) (.integer arg.term) bindings
+    (fun i => i.2.val) ref negate :=
+  prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked arg i⟩) ref negate
+
+def identityRef : Callee slots .u64 .u64 := ⟨3,rfl⟩
+
+def identity : Body .u64 .u64 (fun i : Input => i.2.val) (fun i => i.2.val) :=
+  .temp _ ⟨0,rfl⟩ (fun i => by
+    change some (IntKind.u64,convertInt .u64 i.2.val) = some (IntKind.u64,i.2.val)
+    rw [convert_preserves (show InRange .u64 i.2.val from i.2.property)])
+    (fun i => i.2.property)
+
+theorem secondCall : Prepared (CExpr.constantLimits slots) (.integer arg.term) bindings
+    (fun i => i.2.val) identityRef identity :=
+  prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked arg i⟩) identityRef identity
+
+def prices := counts fun slots site =>
+  if site.slot = ref.toNat then call.implementation.price call.implementation_exact.1 leafCounts
+  else if site.slot = identityRef.toNat then
+    secondCall.implementation.price secondCall.implementation_exact.1 leafCounts
+  else leafCounts.invoke slots site
+
+abbrev limited (time cells cap : Nat) :=
+  ((ScopedDraft.empty slots).requiring
+    (fun t m => ∀ n, t.val n ≤ time ∧ m.val n ≤ cells)).limiting prices countLaw ⟨cap⟩
+
+theorem store : dst.PreparedCallUpdate (limited 14 1 4) carrierBefore (.integer arg.term)
+    bindings (fun i => i.2.val) ref negate :=
+  dst.prepareCallUpdate carrierBefore (fun i => initialized i.1)
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) ref negate)
+
+abbrev Pair (ctx : ScopedDraft slots) :=
+  CExpr.SequenceProof ctx wide (storeRhs (invoke ref arg.term.expr negate))
+    narrow (storeRhs arg.term.expr)
+
+theorem both : Pair (limited 14 1 4) := store.resources.seq sourceResources
+
+theorem reading : CExpr.SequenceProof (limited 14 1 4) wide (storeRhs (invoke ref arg.term.expr negate))
+    narrow none := store.resources.seq sourceResources
+
+def intermediate := dst.updated carrierBefore (fun i => -low i)
+def final := src.updated intermediate (fun i => i.2.val)
+def observed (i : Input) := src.result (intermediate i)
+    (shared.updated_range (fun i => -low i) store.initialized i)
+
+theorem readReady : src.PreparedRead (limited 14 1 4) intermediate observed :=
+  shared.read _ store.call.arg.domain store.initialized reading.second
+
+theorem second : src.PreparedUpdate (limited 14 1 4) intermediate arg :=
+  shared.write _ store.call.arg.domain store.initialized arg both.second
+
+/-- A later load must see the negative signed value. A later
+assignment must preserve the two high bits of the previous write. -/
+theorem stale :
+    let i : Input := (0,⟨1,by decide⟩)
+    intermediate i = 31 ∧ observed i = -1 ∧ src.observe (carrierBefore i) = some 0 ∧
+    final i = 25 ∧ src.updated carrierBefore (fun i => i.2.val) i = 1 := by
+  decide +kernel
+
+private theorem larger {α : Type} [IsCType α] {a : CExpr (ScopedDraft slots) α}
+    {write : Option (StoreRhs slots)} {work cells cap : Nat}
+    (t : 14 ≤ work) (m : 1 ≤ cells) (e : 4 ≤ cap)
+    (old : CExpr.ResourceProof (limited 14 1 4) a write) :
+    CExpr.ResourceProof (limited work cells cap) a write := by
+  apply CExpr.ResourceProof.derive
+  · exact ⟨trivial,fun i => ⟨Nat.le_trans (old.accepted.2 i).1 t,Nat.le_trans (old.accepted.2 i).2 m⟩⟩
+  exact ⟨trivial,Nat.le_trans old.additional.2 e⟩
+
+theorem limits (work cells cap : Nat) :
+    (dst.PreparedCallUpdate (limited work cells cap) carrierBefore (.integer arg.term)
+        bindings (fun i => i.2.val) ref negate ∧ Pair (limited work cells cap)) ↔
+      14 ≤ work ∧ 1 ≤ cells ∧ 4 ≤ cap := by
+  constructor
+  · rintro ⟨_,pair⟩
+    exact ⟨(pair.accepted.2 0).1,(pair.accepted.2 0).2,pair.additional.2⟩
+  rintro ⟨t,m,e⟩
+  have input : Control.Prepared (limited work cells cap) (.integer arg.term) bindings
+      (fun i => i.2.val) :=
+    ⟨larger t m e store.call.arg.resources,call.arg.domain,call.arg.defined⟩
+  have charged := larger t m e both.first
+  exact ⟨dst.prepareCallUpdate carrierBefore store.initialized
+      (IntegerCall.prepare input ref negate (larger t m e store.call.resources)) charged,
+    charged.seq (larger t m e both.second) ⟨trivial,fun _ => ⟨t,m⟩⟩ ⟨trivial,e⟩⟩
+
+/-- The individual operations each fit. Their combination is refused. -/
+theorem separate :
+    let c := limited 14 1 3
+    CExpr.ResourceProof c wide (storeRhs (invoke ref arg.term.expr negate)) ∧
+    CExpr.ResourceProof c narrow (storeRhs arg.term.expr) ∧ ¬ Pair c := by
+  refine ⟨sourceResources,sourceResources,?_⟩
+  intro pair
+  exact (by decide : ¬ 4 ≤ 3) pair.additional.2
+
+abbrev calls := limited 18 1 6
+
+theorem firstStore : dst.PreparedCallUpdate calls carrierBefore (.integer arg.term)
+    bindings (fun i => i.2.val) ref negate :=
+  dst.prepareCallUpdate carrierBefore store.initialized
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) ref negate)
+
+theorem later : Prepared calls (.integer arg.term) bindings
+    (fun i => i.2.val) identityRef identity :=
+  IntegerCall.prepare firstStore.call.arg identityRef identity
+
+theorem throughCall : firstStore.ThenCall src later :=
+  firstStore.thenCall src later (firstStore.resources.seq sourceResources)
+
+theorem throughCosts (n : Nat) :
+    let left := storeRhs (invoke ref arg.term.expr negate)
+    let right := storeRhs (invoke identityRef arg.term.expr identity)
+    (CExpr.sequenceCost wide left narrow right CExpr.work ⟨fun _ => 1⟩).val n = 18 ∧
+    (CExpr.sequenceCost wide left narrow right CExpr.scratch CResource.zero).val n = 1 ∧
+    (SourceCosts.seq (wide.operationCharges left) (narrow.operationCharges right) prices).val = 6 :=
+  ⟨rfl,rfl,rfl⟩
+
+theorem required {time cells cap : Nat}
+    (permit : CExpr.SequenceProof (limited time cells cap)
+      wide (storeRhs (invoke ref arg.term.expr negate))
+      narrow (storeRhs (invoke identityRef arg.term.expr identity))) :
+    18 ≤ time ∧ 1 ≤ cells ∧ 6 ≤ cap :=
+  ⟨(permit.accepted.2 0).1,(permit.accepted.2 0).2,permit.additional.2⟩
+
+theorem startTwice : dst.PreparedCallUpdate (limited 20 1 6) carrierBefore (.integer arg.term)
+    bindings (fun i => i.2.val) ref negate :=
+  dst.prepareCallUpdate carrierBefore store.initialized
+    (IntegerCall.prepare (Control.prepare _ _ call.arg.defined) ref negate)
+
+/-- Reuse one definition. Each use still pays for its body. -/
+theorem twice : startTwice.ThenCall src startTwice.call :=
+  startTwice.thenCall src startTwice.call (startTwice.resources.seq sourceResources)
+
+end Examples.PackedCall.Overlap
