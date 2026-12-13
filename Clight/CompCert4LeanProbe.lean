@@ -2927,3 +2927,30 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.Registry.Frames.delivery_iff
 #print axioms Examples.NativeScalar.Registry.Frames.gatedCode
 #print axioms Examples.NativeScalar.Registry.Frames.gated_exits
+
+-- Ordered computed operands in stored calls.
+#print axioms LeanC.Native.IntegerCall.parameterTerms
+#print axioms LeanC.Native.IntegerCall.parameterTerms_map
+#print axioms LeanC.CExpr.ComputesInt.allArgs
+#print axioms LeanC.CExpr.ComputesInt.allArgs_iff
+#print axioms LeanC.CExpr.ComputesInt.Actual
+#print axioms LeanC.CExpr.ComputesInt.asArgument
+#print axioms LeanC.CExpr.ComputesInt.operands
+#print axioms LeanC.CExpr.ComputesInt.applyArgsAt
+#print axioms Examples.NativeScalar.Registry.Ordered.prior
+#print axioms Examples.NativeScalar.Registry.Ordered.installed
+#print axioms Examples.NativeScalar.Registry.Ordered.limits
+#print axioms Examples.NativeScalar.Registry.Ordered.inner
+#print axioms Examples.NativeScalar.Registry.Ordered.outer
+#print axioms Examples.NativeScalar.Registry.Ordered.tree
+#print axioms Examples.NativeScalar.Registry.Ordered.ready
+#print axioms Examples.NativeScalar.Registry.Ordered.admission
+#print axioms Examples.NativeScalar.Registry.Ordered.entry
+#print axioms Examples.NativeScalar.Registry.Ordered.program
+#print axioms Examples.NativeScalar.Registry.Ordered.checked
+#print axioms Examples.NativeScalar.Registry.Ordered.costs
+#print axioms Examples.NativeScalar.Registry.Ordered.delivered
+#print axioms Examples.NativeScalar.Registry.Ordered.exits
+#print axioms Examples.NativeScalar.Registry.Ordered.order
+#print axioms Examples.NativeScalar.Registry.Ordered.runs
+#print axioms Examples.NativeScalar.Registry.Ordered.delivery_iff

@@ -412,6 +412,30 @@ def terms (k : IntKind) (a : CExpr (ScopedDraft scope) (CIntType sz sg))
   match i with
   | ⟨0,_⟩ => (.cast a (.integer k.size k.signed) : CExpr (ScopedDraft scope) (CIntType k.size k.signed))
 
+/-- Reindex an operand family by the existing prototype. Every expression
+already has the type at its position, including the argument conversion. -/
+def parameterTerms : (ks : List IntKind) →
+    ((i : Fin ks.length) → CExpr (ScopedDraft scope) (IntegerDecl.fixed (ks.get i)).type) →
+    (i : Fin (parameterTypes ks).length) →
+    @CExpr (ScopedDraft scope) _ ((parameterTypes ks).get i) ((parameters ks).witnessAt i)
+  | [], _, i => Fin.elim0 i
+  | _ :: _, args, ⟨0,_⟩ => args 0
+  | _ :: ks, args, ⟨j+1,h⟩ =>
+    parameterTerms ks (fun i => args i.succ) ⟨j,Nat.lt_of_succ_lt_succ h⟩
+
+/-- All source traversals see exactly the ordered arguments used by the
+derivation. No conversion or operand is added during reindexing. -/
+theorem parameterTerms_map {β : Type u} {ks : List IntKind}
+    (args : (i : Fin ks.length) → CExpr (ScopedDraft scope) (IntegerDecl.fixed (ks.get i)).type)
+    (f : {α : Type} → [IsCType α] → CExpr (ScopedDraft scope) α → β) :
+    (List.ofFn fun i => @f ((parameterTypes ks).get i) ((parameters ks).witnessAt i)
+        (parameterTerms ks args i)) = List.ofFn (fun i => f (args i)) := by
+  induction ks with
+  | nil => rfl
+  | cons k ks ih =>
+    simp only [parameterTypes,List.length_cons,List.ofFn_succ]
+    exact congrArg (List.cons (f (args 0))) (ih (fun i => args i.succ))
+
 end Native.IntegerCall
 
 open Native.IntegerCall
@@ -449,17 +473,18 @@ inductive CExpr.ComputesInt : {globals : List Type} → (ctx : ScopedDraft globa
         false (IntegerDecl.fixed k).type)) :
       ComputesInt ctx k (fun i => y (input i))
         (.invoke ref (fun i => Fin.elim0 i) (CFunc.returnWork term) (exprMemFn term))
-  /-- Evaluate the actual argument in the caller, convert it to the formal
-  type and use the stored scalar derivation at exactly those bindings. -/
+  /-- Evaluate each converted argument in the caller. The input supplied to
+  the stored scalar proof must agree with every value in the prototype. -/
   | apply {globals : List Type} {ctx : ScopedDraft globals} {I J : Type v}
-      {k j r : IntKind} {x : I → Int} {a} {vs : J → ParamValues [j]} {y : J → Int}
-      {limits : ScopedDraft (parameterTypes [j])}
-      (arg : ComputesInt ctx k x a)
-      (b : ScalarBodyFor [j] (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
-      (input : I → J) (actual : ∀ i, vs (input i) = singleton j (x i))
-      (ref : CVarRef (ScopedDraft globals) (CFunctionType (params j) false (IntegerDecl.fixed r).type)) :
+      {ks : List IntKind} {r : IntKind} {xs : I → ParamValues ks}
+      {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (IntegerDecl.fixed (ks.get j)).type}
+      {vs : J → ParamValues ks} {y : J → Int} {limits : ScopedDraft (parameterTypes ks)}
+      (args : (j : Fin ks.length) → ComputesInt ctx (ks.get j) (fun i => (xs i j).val) (a j))
+      (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+      (input : I → J) (actual : ∀ i, vs (input i) = xs i)
+      (ref : CVarRef (ScopedDraft globals) (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type)) :
       ComputesInt ctx r (fun i => y (input i))
-        (.invoke ref (terms j a) (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr))
+        (.invoke ref (parameterTerms ks a) (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr))
   | convert {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesInt ctx k x a) :
       ComputesInt ctx dst (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
@@ -507,10 +532,11 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → In
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ cost _ _ _ _ _ _ => CResource.seqCombine (cost prices) prices.dispatch
   | .stored callee _ _ _ =>
     CResource.seqCombine (SourceCosts.activation callee.charges 0 prices) prices.dispatch
-  | @ComputesInt.apply _ _ _ _ _ j _ _ a _ _ _ arg b _ _ _ _ =>
-    CResource.seqCombine
-      (CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer j.size j.signed))))
-      (CResource.seqCombine (SourceCosts.activation (b.term.expr.operationCharges none) 1 prices) prices.dispatch)
+  | @ComputesInt.apply _ _ _ _ ks _ _ _ _ _ _ args b _ _ _ _ =>
+    (List.ofFn fun i => (args i).charges prices).foldr CResource.seqCombine
+      (CResource.seqCombine
+        (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length prices)
+        prices.dispatch)
   | @ComputesInt.convert _ _ _ _ _ a dst arg =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
   | @ComputesInt.unary _ _ _ _ _ _ a op wide arg _ =>
@@ -526,6 +552,19 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → In
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices))
       (localCharge prices (.binop (In := CIntType k.size k.signed) (Out := CInt32Type) CLorOp.lor a b))
 
+/-- Conjunction over a known prototype reduces to one obligation per
+position, including repeated references. -/
+def allArgs {n : Nat} (P : Fin n → Prop) : Prop := (List.ofFn P).foldr And True
+
+theorem allArgs_iff {n : Nat} {P : Fin n → Prop} : allArgs P ↔ ∀ i, P i := by
+  induction n with
+  | zero => exact ⟨fun _ i => Fin.elim0 i,fun _ => True.intro⟩
+  | succ n ih =>
+    have eq : allArgs P = (P 0 ∧ allArgs (fun i : Fin n => P i.succ)) := by
+      simp only [allArgs,List.ofFn_succ,List.foldr_cons]
+    rw [eq,ih]
+    exact ⟨fun h i => Fin.cases h.1 h.2 i,fun h => ⟨h 0,fun i => h i.succ⟩⟩
+
 /-- Every reference to a computed return must cover its activation under the
 caller’s resource models. Recurse in the callee's own context as well.
 Direct calls carry this evidence in their constructor. -/
@@ -536,11 +575,11 @@ def Accounted (proof : ComputesInt ctx k x e) : Prop := by
     exact paid ∧ caller.coversCall scope
       ⟨ref.toNat,CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (IntegerDecl.fixed j).type,
         CFunc.returnWork term,exprMemFn term⟩ (SourceCosts.activation callee.charges 0)
-  | @apply scope caller _ _ _ j r _ _ _ _ _ _ b _ _ _ ref paid =>
-    exact paid ∧ caller.coversCall scope
-      ⟨ref.toNat,CFunctionType (params j) false (IntegerDecl.fixed r).type,
+  | @apply scope caller _ _ ks r _ _ _ _ _ _ b _ _ _ ref paid =>
+    exact allArgs paid ∧ caller.coversCall scope
+      ⟨ref.toNat,CFunctionType (parameters ks) false (IntegerDecl.fixed r).type,
         CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩
-      (SourceCosts.activation (b.term.expr.operationCharges none) 1)
+      (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f

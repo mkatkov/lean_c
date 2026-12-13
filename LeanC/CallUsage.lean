@@ -141,7 +141,7 @@ theorem selectedPath (path : body.Chain n dt dm (@cost)) (i : body.inputs) :
 end CFunc.Body.Chain
 
 namespace CExpr.ComputesInt
-open Clight Clight.IntegerModel Native.Resource
+open Native.IntegerCall Clight Clight.IntegerModel Native.Resource
 
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {k : IntKind}
     {x : I → Int} {e : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type}
@@ -219,14 +219,18 @@ theorem fixed (proof : ComputesInt ctx k x e) (size : Nat) :
     change 0 + (exprTimeFn term size + 1) + 1 = 0 + (exprTimeFn term 0 + 1) + 1 ∧ exprMemFn term size = exprMemFn term 0
     rw [ih.1]
     exact ⟨rfl,ih.2⟩
-  | @apply _ _ _ _ _ _ _ _ a _ _ _ _ b _ _ _ _ ih =>
-    let t := b.term.expr
-    change exprTimeFn a size + 1 + 0 + (exprTimeFn t size + 1) + 1 =
-      exprTimeFn a 0 + 1 + 0 + (exprTimeFn t 0 + 1) + 1 ∧
-      max (exprMemFn a size) (exprMemFn t size + 1) = max (exprMemFn a 0) (exprMemFn t 0 + 1)
-    dsimp only [t]
-    rw [ih.1,ih.2,(b.term.scalarCost size).1,(b.term.scalarCost size).2.1,(b.term.scalarCost 0).2.1]
-    exact ⟨rfl,rfl⟩
+  | @apply _ _ _ _ ks _ _ a _ _ _ _ b _ _ _ _ ih =>
+    have time : (fun j => exprTimeFn (a j) size) = (fun j => exprTimeFn (a j) 0) :=
+      funext fun j => (ih j).1
+    have mem : (fun j => exprMemFn (a j) size) = (fun j => exprMemFn (a j) 0) :=
+      funext fun j => (ih j).2
+    simp only [exprTimeFn,exprMemFn]
+    rw [parameterTerms_map a (fun t => exprTimeFn t size),parameterTerms_map a (fun t => exprTimeFn t 0),
+      parameterTerms_map a (fun t => exprMemFn t size),parameterTerms_map a (fun t => exprMemFn t 0)]
+    have work : CFunc.returnWork b.term.expr size = CFunc.returnWork b.term.expr 0 :=
+      congrArg Nat.succ (b.term.scalarCost size).1
+    simp only [time,mem,work,CFunc.returnCells,
+      (b.term.scalarCost size).2.1,(b.term.scalarCost 0).2.1,and_self]
   | convert _ _ ih => exact ⟨congrArg Nat.succ ih.1,ih.2⟩
   | unary op wide _ _ ih =>
     rw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
@@ -269,8 +273,9 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → I
   | @ComputesInt.call _ _ _ _ _ _ body depth _ _ _ _ _ _ input _ _ =>
     ((body.pathCost (body.bindings (input i)) size).seq (.exactCost (1+2*depth) 0)).seq .unit
   | .stored callee _ input _ => ((callee.pathCost (input i) size).seq .unit).seq .unit
-  | .apply arg b _ _ _ _ =>
-    ((arg.pathCost i size).seq .unit).seq ((.exactCost (exprTimeFn b.term.expr 0 + 1) 1 : Usage).seq .unit)
+  | @ComputesInt.apply _ _ _ _ ks _ _ _ _ _ _ args b _ _ _ _ =>
+    (List.ofFn fun j => (args j).pathCost i size).foldr Usage.seq
+      ((Usage.exactCost (exprTimeFn b.term.expr 0 + 1) ks.length).seq .unit)
   | .convert _ a | .unary _ _ a _ => (a.pathCost i size).seq .unit
   | .binary _ l r _ => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
   | @ComputesInt.tern _ _ _ _ _ x _ _ _ _ _ g t f _ =>
@@ -282,6 +287,22 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → I
   | @ComputesInt.lor _ _ _ _ x _ _ _ l r =>
     if h : x i = 0 then ((l.pathCost i size).seq (r.pathCost ⟨i,h⟩ size)).seq .unit
     else (l.pathCost i size).seq .unit
+
+private theorem selectedArgs {n : Nat} (paths uses : Fin n → Nat → Usage)
+    (tail envelope : Nat → Usage)
+    (each : ∀ j, ∃ w m, ∀ size, paths j size = Usage.exactCost w m ∧ uses j size w m)
+    (last : ∃ w m, ∀ size, tail size = Usage.exactCost w m ∧ envelope size w m) :
+    ∃ w m, ∀ size, (List.ofFn fun j => paths j size).foldr Usage.seq (tail size) = Usage.exactCost w m ∧
+      (List.ofFn fun j => uses j size).foldr Usage.seq (envelope size) w m := by
+  induction n with
+  | zero => exact last
+  | succ n ih =>
+    obtain ⟨w,m,head⟩ := each 0
+    obtain ⟨v,p,rest⟩ := ih (fun j => paths j.succ) (fun j => uses j.succ) (fun j => each j.succ)
+    refine ⟨w+v,max m p,fun s => ?_⟩
+    simp only [List.ofFn_succ,List.foldr_cons]
+    rw [(head s).1,(rest s).1,Usage.seq_exact]
+    exact ⟨rfl,_,_,_,_,(head s).2,(rest s).2,rfl,rfl⟩
 
 theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     ∃ work cells, ∀ size, proof.pathCost i size = Usage.exactCost work cells ∧ e.usage size work cells := by
@@ -308,17 +329,19 @@ theorem selectedPath (proof : ComputesInt ctx k x e) (i : I) :
     refine ⟨?_,w+1,cells,1,0,⟨bound,((term.usage_fits n).2 run).2⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
     rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact]
     simp only [Nat.max_zero] <;> rfl
-  | apply arg b _ _ _ _ ih =>
-    obtain ⟨w,cells,selected⟩ := ih i
+  | @apply _ _ _ _ ks _ _ a _ _ _ args b _ _ _ _ ih =>
     let t := b.term.expr
-    refine ⟨w+1+(exprTimeFn t 0+1+1),max cells 1,fun n => ?_⟩
-    obtain ⟨eq,run⟩ := selected n
-    refine ⟨?_,w+1,cells,_,1,⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩,
-      ⟨exprTimeFn t 0+1,1,1,0,⟨?_,?_⟩,⟨rfl,rfl⟩,rfl,rfl⟩,rfl,rfl⟩
-    · rw [pathCost,eq,Usage.unit,Usage.seq_exact,Usage.seq_exact,Usage.seq_exact]
-      simp only [Nat.max_zero] <;> rfl
-    · exact Nat.le_of_eq (congrArg Nat.succ (b.term.scalarCost n).1.symm)
-    · exact Nat.le_add_left _ _
+    obtain ⟨w,m,selected⟩ := selectedArgs (fun j => (args j).pathCost i) (fun j => (a j).usage)
+      (fun _ => (Usage.exactCost (exprTimeFn t 0 + 1) ks.length).seq .unit)
+      (fun n => Usage.call (CFunc.returnWork t n) (CFunc.returnCells t n)) (fun j => ih j i)
+      (by
+        refine ⟨exprTimeFn t 0+1+1,ks.length,fun n => ⟨?_,_,ks.length,1,0,
+          ⟨Nat.le_of_eq (congrArg Nat.succ (b.term.scalarCost n).1.symm),?_⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩⟩
+        · rw [Usage.unit,Usage.seq_exact,Nat.max_zero]
+        · simp [CFunc.returnCells,parameterTypes,t,(b.term.scalarCost n).2.1])
+    refine ⟨w,m,fun n => ⟨(selected n).1,?_⟩⟩
+    rw [usage,parameterTerms_map a (fun t => t.usage n)]
+    exact (selected n).2
   | convert _ _ ih | unary _ _ _ _ ih =>
     obtain ⟨w,cells,selected⟩ := ih i
     refine ⟨w+1,cells,fun size => ?_⟩

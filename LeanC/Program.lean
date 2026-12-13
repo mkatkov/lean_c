@@ -97,7 +97,7 @@ def Linked (proof : ComputesInt ctx k x e) (p : CProgram.{v}) : Prop := by
   | stored callee _ _ ref _ =>
     exact ∃ ready : callee.Prepared, programFindFunc p ref.toNat = some (.withInteger callee ready)
   | apply _ b ready _ _ ref ih =>
-    exact ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
+    exact allArgs ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
@@ -130,7 +130,8 @@ theorem Linked.onSlots {proof : ComputesInt ctx k x e} {p q : CProgram.{v}}
     obtain ⟨ready,found⟩ := ok
     exact ⟨ready,keep (List.getElem?_eq_some_iff.mp ref.declared).choose found⟩
   | apply _ _ _ _ _ ref ih =>
-    exact ⟨ih ok.1 keep,keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
+    exact ⟨allArgs_iff.mpr (fun j => ih j (allArgs_iff.mp ok.1 j) keep),
+      keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
   | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
   | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
@@ -166,14 +167,13 @@ theorem Linked.resolves {proof : ComputesInt ctx k x e} {p : CProgram.{v}}
       List.mem_singleton.mp called
     subst s
     exact ⟨_,found,rfl,rfl,rfl⟩
-  | @apply _ _ _ _ _ j r _ a _ _ _ _ b ready _ _ ref ih =>
-    have split : s = ⟨ref.toNat,CFunctionType (Native.IntegerCall.params j) false (IntegerDecl.fixed r).type,
-      CFunc.returnWork b.term.expr,CFunc.returnCells b.term.expr⟩ ∨ s ∈ exprCalls a ++ [] :=
-        List.mem_cons.mp called
-    rcases split with rfl | inner
+  | @apply _ _ _ _ ks r _ a _ _ _ _ b ready _ _ ref ih =>
+    rw [exprCalls,Native.IntegerCall.parameterTerms_map a (fun e => exprCalls e),List.mem_cons] at called
+    rcases called with rfl | inner
     · exact ⟨_,ok.2,rfl,rfl,rfl⟩
-    · rw [List.append_nil] at inner
-      exact ih ok.1 inner
+    · obtain ⟨l,present,here⟩ := List.mem_flatten.mp inner
+      obtain ⟨j,rfl⟩ := List.mem_ofFn.mp present
+      exact ih j (allArgs_iff.mp ok.1 j) here
   | convert _ _ ih => exact ih ok called
   | unary op wide _ _ ih => rw [(unary_parts op wide _).1] at called; exact ih ok called
   | binary op _ _ _ l r =>
@@ -489,14 +489,16 @@ theorem charges_eq (proof : ComputesInt ctx k x e) (spec : ProgramMeetsSpec p)
     have eq := spec.lookupPrice base (f := .withInteger callee ready) (slot := ref.toNat)
       found .computed scope
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
-  | @apply scope _ _ _ _ j r _ a _ _ _ _ b ready _ _ ref ih =>
+  | @apply scope _ _ _ ks r _ a _ _ _ args b ready _ _ ref ih =>
     have price := spec.lookupPrice base (f := Native.IntegerCall.scalarDefinition b ready)
       (slot := ref.toNat) linked.2 .defined scope
-    have left := congrArg (fun c => CResource.seqCombine c
-      (localCharge base (.cast a (.integer j.size j.signed)))) (ih linked.1)
+    have left : (List.ofFn fun j => (args j).charges base) =
+        (List.ofFn fun j => (a j).operationCharges none (spec.prices base)) :=
+      congrArg List.ofFn (funext fun j => ih j (allArgs_iff.mp linked.1 j))
     have right := congrArg (fun c => CResource.seqCombine c base.dispatch) price.symm
-    have combined := congr (congrArg CResource.seqCombine left) right
-    exact combined
+    rw [charges,left,← Native.IntegerCall.parameterTerms_map a
+      (fun e => e.operationCharges none (spec.prices base))]
+    exact congrArg (fun c => List.foldr CResource.seqCombine c _) right
   | @convert _ _ _ _ _ a dst _ ih =>
     exact congrArg (fun x => CResource.seqCombine x
       (localCharge base (.cast a (.integer dst.size dst.signed)))) (ih linked)
@@ -535,9 +537,35 @@ def invokeAt {α : Type} [IsCType α] {term : CExpr DraftCtx α}
 /-- Extract the result function fixed by the source derivation. -/
 abbrev result (_proof : ComputesInt ctx k x e) := x
 
-open Native.IntegerCall in
-/-- The registry determines the callee, the prototype and all its charges.
-The caller only needs to identify the input that receives this argument. -/
+open Native.IntegerCall
+
+/-- A position in a prototype determines the type of its argument. The
+source derivation supplies both the computation and its in-range value. -/
+abbrev Actual (caller : ScopedDraft globals) (I : Type v) (j : IntKind) :=
+  Σ x : I → {z : Int // InRange j z}, Σ a : CExpr (ScopedDraft globals) (IntegerDecl.fixed j).type,
+    ComputesInt caller j (fun i => (x i).val) a
+
+def asArgument (j : IntKind) (a : ComputesInt ctx k x e) : Actual ctx I j :=
+  ⟨fun i => ⟨convertInt j (x i),convert_range j (x i)⟩,_,.convert j a⟩
+
+def operands {ks : List IntKind} (args : (j : Fin ks.length) → Actual ctx I (ks.get j))
+    (i : I) : ParamValues ks := fun j => (args j).1 i
+
+/-- The caller supplies the operands in prototype order. The input of the
+stored proof must give the same values, including each conversion. -/
+def applyArgsAt {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
+    {J : Type v} {ks : List IntKind} {r : IntKind} {vs : J → ParamValues ks} {y : J → Int}
+    {limits : ScopedDraft (parameterTypes ks)}
+    (slot : Nat) (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+    (args : (j : Fin ks.length) → Actual caller I (ks.get j))
+    (input : I → J) (actual : ∀ i, vs (input i) = operands args i := by intro; rfl)
+    (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
+  let binding : callResolves p slot (CFunctionType (parameters ks) false (IntegerDecl.fixed r).type)
+      (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
+  ComputesInt.apply (xs := operands args) (a := fun j => (args j).2.1)
+    (fun j => (args j).2.2) b ready input actual binding.ref
+
+/-- The one-argument convenience form uses the same derivation. -/
 def applyAt {src : IntKind} {caller : ScopedDraft ((programFuncs p).map CFunc.signature)}
     {J : Type v} {j r : IntKind} {x : I → Int} {a} {vs : J → ParamValues [j]} {y : J → Int}
     {limits : ScopedDraft (parameterTypes [j])}
@@ -545,9 +573,11 @@ def applyAt {src : IntKind} {caller : ScopedDraft ((programFuncs p).map CFunc.si
     (slot : Nat) (b : ScalarBodyFor [j] (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
     (input : I → J) (actual : ∀ i, vs (input i) = singleton j (x i) := by intro; rfl)
     (found : programFindFunc p slot = some (scalarDefinition b ready) := by rfl) :=
-  let binding : callResolves p slot (CFunctionType (params j) false (IntegerDecl.fixed r).type)
+  let binding : callResolves p slot (CFunctionType (parameters [j]) false (IntegerDecl.fixed r).type)
       (CFunc.returnWork b.term.expr) (CFunc.returnCells b.term.expr) := ⟨_,found,rfl,rfl,rfl⟩
-  ComputesInt.apply arg b ready input actual binding.ref
+  ComputesInt.apply (xs := fun i => singleton j (x i)) (a := fun i => match i with
+    | ⟨0,_⟩ => .cast a (.integer j.size j.signed))
+    (fun i => match i with | ⟨0,_⟩ => .convert j arg) b ready input actual binding.ref
 
 /-- The next caller gets its result, work, storage and typed reference from
 the admitted return at this position. The callee retains its own scope. -/

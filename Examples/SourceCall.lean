@@ -914,7 +914,8 @@ theorem selected (n : Nat) :
       (IntegerTerm.literal (Γ := ScopedDraft scope) .s32 i fit).expr.usage n =
         CExpr.Usage.exactCost 0 0 := rfl
   have nonzero : convertInt .u8 293 ≠ 0 := by decide +kernel
-  simp only [sum,applyAt,invokeAt,pathCost,CExpr.ComputesInt.result,CheckedInteger.literal,
+  simp only [sum,applyAt,← Fin.zero_eta,List.ofFn_succ,List.ofFn_zero,List.foldr_cons,List.foldr_nil,
+    invokeAt,pathCost,CExpr.ComputesInt.result,CheckedInteger.literal,
     dite_eq_right nonzero,seed,literal,CExpr.Usage.unit,CExpr.Usage.seq_exact]
   rfl
 
@@ -956,5 +957,68 @@ theorem gate_usage (n : Nat) :
     exact ⟨rfl,rfl⟩
 
 end Frames
+
+namespace Ordered
+open LeanC.Clight.IntegerModel CExpr.ComputesInt
+
+def prior := helpers 29 2
+
+theorem installed : prior.ScalarRegistry :=
+  (helper_iff _ _).mpr ⟨by decide,by decide⟩
+
+abbrev limits (work cells cap : Nat) :=
+  ((ScopedDraft.empty ((programFuncs prior).map CFunc.signature)).requiring
+    (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
+      (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+
+/-- Slot 0 returns 37. Moving the U64 literal between the two positions
+changes its conversion. The second function ignores its second formal,
+but that operand must still execute and be charged. -/
+def inner (work cells cap : Nat) (flip : Bool) (j : Fin Kinds.length) :
+    Actual (limits work cells cap) Unit (Kinds.get j) :=
+  let ctx := limits work cells cap
+  let seed := invokeAt (.base (body := entryBody)) prior ctx 0 .s32 (fun _ : Unit => ())
+  let big := CExpr.ComputesInt.pure (I := Unit) (ctx := ctx) (.literal .u64 300)
+  match j with
+  | ⟨0,_⟩ => if flip then asArgument .u8 big else asArgument .u8 seed
+  | ⟨1,_⟩ => if flip then asArgument .u16 seed else asArgument .u16 big
+
+def outer (work cells cap : Nat) (j : Fin Kinds.length) :
+    Actual (limits work cells cap) Unit (Kinds.get j) :=
+  match j with
+  | ⟨0,_⟩ =>
+    let args := inner work cells cap false
+    asArgument .u8 (applyArgsAt (p := prior) 2 IntegerSum.body.scalar IntegerSum.ready args (operands args))
+  | ⟨1,_⟩ =>
+    let args := inner work cells cap true
+    asArgument .u16 (applyArgsAt (p := prior) 3 first.scalar firstReady args (operands args))
+
+def tree (work cells cap : Nat) :=
+  applyArgsAt (p := prior) 2 IntegerSum.body.scalar IntegerSum.ready (outer work cells cap)
+    (operands (outer work cells cap))
+
+set_option maxHeartbeats 1600000 in
+theorem ready : (tree 29 2 11).Prepared := (tree 29 2 11).prepare
+
+set_option maxHeartbeats 1600000 in
+theorem admission (work cells cap : Nat) :
+    (tree work cells cap).Prepared ↔ 29 ≤ work ∧ 2 ≤ cells ∧ 11 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,(h.resources.accepted.2.2 0).2,
+    h.resources.additional.2.2⟩,fun ⟨w,m,c⟩ => ?_⟩
+  exact (tree work cells cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 28 ≤ 29) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 10 ≤ 11) c⟩,trivial,c⟩)
+
+def entry := CFunc.withInteger _ ready
+def program := prior.addEntry entry
+theorem checked : program.ScalarRegistry := installed.appendInteger _ ready
+
+theorem costs (n : Nat) :
+    (tree 29 2 11).result () = 125 ∧ entry.calls.map CallSite.slot = [2,2,0,3,0] ∧
+    entry.nested = [2,0,3,0] ∧ programWorstTime program n = 29 ∧ programWorstMem program n = 2 ∧
+    (entry.price .computed leafCounts).val = 11 := by
+  exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+
+end Ordered
 
 end Examples.NativeScalar.Registry

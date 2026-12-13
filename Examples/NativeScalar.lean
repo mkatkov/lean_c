@@ -214,6 +214,54 @@ theorem gated_exits (enabled : Bool) (xi : ExternalCalls) (tr r) :
 
 end Frames
 
+namespace Ordered
+
+def delivered := checked.deliverInteger ready
+
+/-- The left call returns 337, saved across the right call and then
+converted to U8. The right call returns 44. The result is 81 + 44. -/
+theorem exits (xi : ExternalCalls) (tr r) :
+    (∃ s n last, initial_state delivered.val s ∧
+      starN (step1 xi) (globalenv delivered.val) n s tr last ∧ final_state last r) ↔
+    tr = E0 ∧ r = word 125 :=
+  delivered.property.returns_iff () xi tr r
+
+theorem order :
+    CExpr.ComputesInt.directCalls ready.fn.fn_body =
+      some ([0,2,0,3,2].map (Static.poolId 0)) ∧ ready.fn.fn_temps.length = 5 :=
+  ⟨ready.call_sites,rfl⟩
+
+theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.val s) :
+    Total xi (globalenv delivered.val) s fun xs last =>
+      final_state last (word 125) ∧ events xs = E0 ∧
+      Mem.unchanged_on (fun b _ => Mem.valid_block (memoryOf s) b) (memoryOf s) (memoryOf last) ∧
+      Budget s xs last 32 3 0 := by
+  apply Total.weaken (delivered.property.runs () xi s start).2
+  rintro xs last ⟨done,quiet,old,budget,_⟩
+  exact ⟨done,quiet,old,budget⟩
+
+theorem delivery_iff (work cells cap : Nat) :
+    let proof := tree work cells cap
+    (∃ (admitted : proof.Prepared)
+      (registry : (prior.addEntry (.withInteger proof admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      registry.ImplementsInteger admitted code ∧
+        ∀ other, registry.ImplementsInteger admitted other → other = code) ↔
+      29 ≤ work ∧ 2 ≤ cells ∧ 11 ≤ cap := by
+  intro proof
+  have scope : ((programFuncs prior).map CFunc.signature).length ≤ (programFuncs prior).length :=
+    Nat.le_of_eq (List.length_map _)
+  refine (installed.integerDelivery_iff proof scope).trans
+    ((installed.integerAdmission proof scope).symm.trans ?_)
+  constructor
+  · rintro ⟨admitted,_⟩
+    exact (admission work cells cap).mp admitted
+  · intro fits
+    have admitted := (admission work cells cap).mpr fits
+    exact ⟨admitted,installed.appendInteger _ admitted⟩
+
+end Ordered
+
 end Registry
 
 end Examples.NativeScalar

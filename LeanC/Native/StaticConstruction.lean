@@ -702,7 +702,7 @@ def decisions {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → 
   | .pure _ => 0
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => 0
   | .stored _ _ _ _ => 0
-  | .apply a _ _ _ _ _ => a.decisions
+  | .apply args _ _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
   | .convert _ a | .unary _ _ a _ => a.decisions
   | .binary _ l r _ => l.decisions + r.decisions
   | .tern g t f _ => 1 + g.decisions + t.decisions + f.decisions
@@ -715,23 +715,36 @@ def slots {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int}
   | .pure _ => []
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ _ _
   | @ComputesInt.stored _ _ _ _ _ _ j _ _ _ _ _ _ => [.temp (.integer (.fixed j))]
-  | @ComputesInt.apply _ _ _ _ _ _ r _ _ _ _ _ arg _ _ _ _ _ =>
-    arg.slots ++ [.temp (.integer (.fixed r))]
+  | @ComputesInt.apply _ _ _ _ _ r _ _ _ _ _ args _ _ _ _ _ =>
+    (List.ofFn fun j => (args j).slots).flatten ++ [.temp (.integer (.fixed r))]
   | .convert _ a | .unary _ _ a _ => a.slots
   | .binary _ a b _ => a.slots ++ b.slots
   | @ComputesInt.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
     .temp (.integer (.fixed j)) :: (g.slots ++ t.slots ++ f.slots)
   | .land l r | .lor l r => .temp (.integer (.fixed .s32)) :: (l.slots ++ r.slots)
 
+private theorem argument_lengths {n : Nat} (temps : Fin n → List FrameDecl)
+    (calls : Fin n → List CallSite) (tests : Fin n → Nat)
+    (each : ∀ i, (temps i).length = (calls i).length + tests i) :
+    (List.ofFn temps).flatten.length = (List.ofFn calls).flatten.length + (List.ofFn tests).sum := by
+  induction n with
+  | zero => rfl
+  | succ n ih =>
+    have tail := ih (fun i => temps i.succ) (fun i => calls i.succ) (fun i => tests i.succ)
+      (fun i => each i.succ)
+    simp only [List.ofFn_succ,List.flatten_cons,List.length_append,List.sum_cons,each,tail]
+    omega
+
 theorem slots_length (proof : ComputesInt ctx k x e) :
     proof.slots.length = (exprCalls e).length + proof.decisions := by
   induction proof with
   | pure a => rw [a.term.no_calls]; rfl
   | call | stored => rfl
-  | @apply _ _ _ _ _ _ _ _ a _ _ _ arg _ _ _ _ _ ih =>
-    rw [slots,decisions,List.length_append,List.length_singleton,ih]
-    change _ = ((exprCalls a ++ []).length + 1) + arg.decisions
-    rw [List.append_nil]
+  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ ih =>
+    rw [slots,decisions,List.length_append,List.length_singleton,exprCalls,List.length_cons,
+      IntegerCall.parameterTerms_map a (fun t => exprCalls t),
+      argument_lengths (fun j => (args j).slots) (fun j => exprCalls (a j))
+        (fun j => (args j).decisions) ih]
     omega
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => rw [(unary_parts op wide _).1]; exact ih
@@ -758,7 +771,7 @@ def steps {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int}
   | .pure _ => 0
   | @ComputesInt.call _ _ _ _ _ _ body n _ _ _ _ _ _ _ _ _ => body.tests + (2 + 6*n) + 4
   | .stored callee _ _ _ => callee.steps + 2 + 4
-  | .apply arg _ _ _ _ _ => arg.steps + (2 + 4)
+  | .apply args _ _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
   | .convert _ a | .unary _ _ a _ => a.steps
   | .binary _ a b _ => a.steps + b.steps
   | .tern g t f _ => g.steps + (max t.steps f.steps + 1) + 3
@@ -771,8 +784,8 @@ def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} 
   match proof with
   | .pure _ | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => 0
   | .stored callee _ _ _ => callee.peak
-  | @ComputesInt.apply _ _ _ _ _ j _ _ _ _ _ _ arg _ _ _ _ _ =>
-    max arg.peak (IntegerCall.bytes j)
+  | @ComputesInt.apply _ _ _ _ ks _ _ _ _ _ _ args _ _ _ _ _ =>
+    max ((List.ofFn fun j => (args j).peak).foldr Nat.max 0) (IntegerCall.parameterBytes ks)
   | .convert _ a | .unary _ _ a _ => a.peak
   | .binary _ l r _ | .land l r | .lor l r => max l.peak r.peak
   | .tern g t f _ => max g.peak (max t.peak f.peak)
@@ -781,6 +794,15 @@ def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I → Int} 
 expression, including any further calls, occurs only once in the code. -/
 private def joinValue (slot : Nat) (j : IntKind) (body : statement) (use : expr → statement) :=
   statement.Ssequence body (use (.Etempvar (tempId slot) (intType j)))
+
+/-- Thread each operand's continuation into the next free range. This
+fold only composes consumers. The enclosing call supplies the statement. -/
+private def consumeMany : (n : Nat) → (Fin n → Nat → (expr → statement) → statement) →
+    (Fin n → Nat) → Nat → (List expr → statement) → statement
+  | 0, _, _, _, use => use []
+  | n+1, emit, width, start, use =>
+    emit 0 start fun a => consumeMany n (fun j => emit j.succ) (fun j => width j.succ)
+      (start + width 0) (fun rest => use (a :: rest))
 
 /-- The same operand order drives sequencing and temporary numbering.
 A decision assigns its result once and shares the remaining consumer. -/
@@ -791,10 +813,10 @@ private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : 
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ j _ _ ref _
   | @ComputesInt.stored _ _ _ _ _ _ j _ _ _ _ _ ref =>
     CFunc.Body.invokeThen (intType j) ref.toNat start use
-  | @ComputesInt.apply _ _ _ _ _ j r _ _ _ _ _ arg _ _ _ _ ref =>
-    arg.consume start fun value =>
-      CFunc.Body.invokeThen (intType r) ref.toNat (start + arg.slots.length) use
-        [intType j] [intCastCode j value]
+  | @ComputesInt.apply _ _ _ _ ks r _ _ _ _ _ args _ _ _ _ ref =>
+    consumeMany ks.length (fun j => (args j).consume) (fun j => (args j).slots.length) start fun values =>
+      CFunc.Body.invokeThen (intType r) ref.toNat
+        (start + (List.ofFn fun j => (args j).slots).flatten.length) use (ks.map intType) values
   | .convert dst a => a.consume start fun value => use (intCastCode dst value)
   | @ComputesInt.unary _ _ _ j _ _ _ op _ a _ =>
     a.consume start fun value => use (intUnaryCode op j value)
@@ -853,20 +875,30 @@ def dispatches {globals} {ctx : ScopedDraft globals} {I : Type v} {k} {x : I →
   | .pure _ => []
   | @ComputesInt.call _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ref _
   | @ComputesInt.stored _ _ _ _ _ _ _ _ _ _ _ _ ref => [poolId 0 ref.toNat]
-  | .apply a _ _ _ _ ref => a.dispatches ++ ([poolId 0 ref.toNat] : List ident)
+  | .apply args _ _ _ _ ref =>
+    (List.ofFn fun j => (args j).dispatches).flatten ++ ([poolId 0 ref.toNat] : List ident)
   | .convert _ a | .unary _ _ a _ => a.dispatches
   | .binary _ l r _ | .land l r | .lor l r => l.dispatches ++ r.dispatches
   | .tern g t f _ => g.dispatches ++ t.dispatches ++ f.dispatches
+
+private theorem argument_perm {n : Nat} (sites : Fin n → List ident) (calls : Fin n → List CallSite)
+    (each : ∀ j, (sites j).Perm ((calls j).map callId)) :
+    (List.ofFn sites).flatten.Perm ((List.ofFn calls).flatten.map callId) := by
+  induction n with
+  | zero => exact .refl _
+  | succ n ih =>
+    simp only [List.ofFn_succ,List.flatten_cons,List.map_append]
+    exact (each 0).append (ih (fun j => sites j.succ) (fun j => calls j.succ) (fun j => each j.succ))
 
 theorem dispatches_perm (proof : ComputesInt ctx k x e) :
     proof.dispatches.Perm ((exprCalls e).map callId) := by
   induction proof with
   | pure a => rw [a.term.no_calls]; exact .refl _
   | call | stored => exact .refl _
-  | @apply _ _ _ _ _ _ _ _ a _ _ _ _ _ _ _ _ ref ih =>
-    change List.Perm _ (poolId 0 ref.toNat :: (exprCalls a ++ []).map callId)
-    rw [List.append_nil,dispatches]
-    exact (ih.append_right _).trans List.perm_append_comm
+  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ ref ih =>
+    rw [exprCalls,IntegerCall.parameterTerms_map a (fun t => exprCalls t),dispatches]
+    have perm := argument_perm (fun j => (args j).dispatches) (fun j => exprCalls (a j)) ih
+    exact (perm.append_right _).trans List.perm_append_comm
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => rw [(unary_parts op wide _).1]; exact ih
   | binary op _ _ _ l r =>
@@ -875,6 +907,22 @@ theorem dispatches_perm (proof : ComputesInt ctx k x e) :
     simp only [exprCalls,List.map_append]; exact (g.append t).append f
   | land _ _ l r | lor _ _ l r =>
     simp only [exprCalls,List.map_append]; exact l.append r
+
+private theorem consumeMany_calls {n : Nat} (emit : Fin n → Nat → (expr → statement) → statement)
+    (width : Fin n → Nat) (sites : Fin n → List ident)
+    (each : ∀ j start use tail, (∀ v, directCalls (use v) = some tail) →
+      directCalls (emit j start use) = some (sites j ++ tail))
+    (start : Nat) (use : List expr → statement) (tail : List ident)
+    (rest : ∀ vs, directCalls (use vs) = some tail) :
+    directCalls (consumeMany n emit width start use) = some ((List.ofFn sites).flatten ++ tail) := by
+  induction n generalizing start use with
+  | zero => exact rest _
+  | succ n ih =>
+    rw [consumeMany,List.ofFn_succ,List.flatten_cons,List.append_assoc]
+    apply each
+    intro v
+    exact ih (fun j => emit j.succ) (fun j => width j.succ) (fun j => sites j.succ)
+      (fun j => each j.succ) _ (fun vs => use (v::vs)) (fun _ => rest _)
 
 private theorem consume_calls (proof : ComputesInt ctx k x e) (start : Nat)
     (use : expr → statement) (tail : List ident) (rest : ∀ v, directCalls (use v) = some tail) :
@@ -885,9 +933,9 @@ private theorem consume_calls (proof : ComputesInt ctx k x e) (start : Nat)
   | call | stored =>
     rw [consume,CFunc.Body.invokeThen,directCalls,rest]
     rfl
-  | apply arg _ _ _ _ ref ih =>
+  | apply args _ _ _ _ ref ih =>
     rw [consume,dispatches,List.append_assoc]
-    apply ih
+    refine consumeMany_calls _ _ _ ih _ _ _ ?_
     intro _
     rw [CFunc.Body.invokeThen,directCalls,rest]
     rfl
@@ -936,17 +984,13 @@ theorem dispatches_eq (proof : ComputesInt ctx k x e) (flat : exprNested e = [])
   induction proof with
   | pure a => rw [a.term.no_calls]; rfl
   | call | stored => rfl
-  | @apply _ _ _ _ _ _ _ _ a _ _ _ arg _ _ _ _ _ _ =>
-    have empty : exprCalls a = [] := by
-      change (exprCalls a ++ []).map CallSite.slot = [] at flat
-      simpa using flat
-    have size := arg.dispatches_perm.length_eq
-    rw [empty] at size
-    have absent := List.length_eq_zero_iff.mp size
-    rw [dispatches,absent,exprCalls]
-    simp only [List.ofFn_succ,List.ofFn_zero,List.flatten_cons,List.flatten_nil]
-    change _ = (_ :: (exprCalls a ++ [])).map callId
-    rw [empty]
+  | @apply _ _ _ _ _ _ _ a _ _ _ args _ _ _ _ _ _ =>
+    rw [exprNested,IntegerCall.parameterTerms_map a (fun t => exprCalls t),List.map_eq_nil_iff] at flat
+    have size := (argument_perm (fun j => (args j).dispatches) (fun j => exprCalls (a j))
+      (fun j => (args j).dispatches_perm)).length_eq
+    rw [flat] at size
+    rw [dispatches,List.length_eq_zero_iff.mp size,exprCalls,
+      IntegerCall.parameterTerms_map a (fun t => exprCalls t),flat]
     rfl
   | convert _ _ ih => exact ih flat
   | unary op wide _ _ ih =>
@@ -994,9 +1038,9 @@ def Links (proof : ComputesInt ctx k x e) (ge : genv) : Prop := by
   | @stored _ _ _ _ _ _ j _ _ callee _ _ ref ih =>
     exact ∃ ready : callee.Prepared,
       Resolves ge empty_env (poolId 0 ref.toNat) (.Internal ready.fn) [] (intType j) ∧ ih
-  | @apply _ _ _ _ _ j r _ _ _ _ _ _ b ready _ _ ref ih =>
-    exact ih ∧ Resolves ge empty_env (poolId 0 ref.toNat)
-      (.Internal (IntegerCall.deliverScalar b ready).val) [intType j] (intType r)
+  | @apply _ _ _ _ ks r _ _ _ _ _ _ b ready _ _ ref ih =>
+    exact (∀ j, ih j) ∧ Resolves ge empty_env (poolId 0 ref.toNat)
+      (.Internal (IntegerCall.deliverScalar b ready).val) (ks.map intType) (intType r)
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
@@ -1081,22 +1125,34 @@ theorem invoke {slot : Nat} {ty : Ctypes.type} {types : List Ctypes.type}
     (Main.resume_sequence xi ge fn ret k _ _ _) rfl
 
 open IntegerCall Parameters in
-theorem frame {J : Type v} {j r : IntKind} {vs : J → ParamValues [j]} {y : J → Int}
-    {limits : ScopedDraft (parameterTypes [j])}
-    (b : ScalarBodyFor [j] (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
+theorem frame {J : Type v} {ks : List IntKind} {r : IntKind} {vs : J → ParamValues ks} {y : J → Int}
+    {limits : ScopedDraft (parameterTypes ks)}
+    (b : ScalarBodyFor ks (.integer (.fixed r)) vs y) (ready : b.Prepared limits.forReturn)
     (i : J) (xi : ExternalCalls) (ge : genv) (m : mem) :
     InRange r (y i) ∧ ∃ after, ∀ saved, call_cont saved = saved →
-      Run xi ge 2 (bytes j)
+      Run xi ge 2 (parameterBytes ks)
         (.Callstate (.Internal (deliverScalar b ready).val) (actuals (bindingsFor (vs i) 0)) saved m)
         (.Returnstate (intValue r (y i)) saved after) := by
   obtain ⟨v,after,obs,kept,run⟩ := delivered_frame b ready i xi ge m
-  refine ⟨obs.1,after,fun saved contEq => ?_⟩
-  apply Total.weaken (run saved contEq)
-  rintro xs _ ⟨⟨w,last,rfl,quiet,rfl,rfl⟩,cost⟩
-  refine ⟨?_,quiet,standard_iff.mp cost,kept,?_⟩
-  · rw [obs.2.1]; rfl
-  · intro zero
-    cases j <;> contradiction
+  refine ⟨obs.1,?_⟩
+  cases ks with
+  | nil =>
+    refine ⟨m,fun saved contEq => ?_⟩
+    obtain ⟨n,bound,w,seen,steps⟩ := (CFunc.Body.scalar ready).closedReturns i xi ge saved m
+    have eq : n = 0 := Nat.eq_zero_of_le_zero bound
+    subst n
+    rw [CFunc.Body.closedScalar b ready,contEq,seen.2.1] at steps
+    exact .ofSilent steps
+  | cons j ks =>
+    refine ⟨after,fun saved contEq => ?_⟩
+    apply Total.weaken (run saved contEq)
+    rintro xs _ ⟨⟨w,last,rfl,quiet,rfl,rfl⟩,cost⟩
+    refine ⟨?_,quiet,standard_iff.mp cost,kept,?_⟩
+    · rw [obs.2.1]; rfl
+    · intro zero
+      have positive : 0 < bytes j := by cases j <;> decide
+      change bytes j + parameterBytes ks = 0 at zero
+      omega
 
 end Run
 
@@ -1130,6 +1186,45 @@ private def Evaluated (proof : ComputesInt ctx k x e) {ge : genv}
       Keeps start le after ∧ typeof a = intType k ∧ InRange k (x i) ∧
       ∀ last memory, Keeps (start + proof.slots.length) after last →
         ExactValue ge empty_env last memory a (intValue k (x i))
+
+open IntegerCall Parameters in
+/-- Once the last operand finishes, the entire list still evaluates to
+the values required by the stored body, in parameter order. -/
+private theorem evalMany {ks : List IntKind} {xs : I → ParamValues ks}
+    {a : (j : Fin ks.length) → CExpr (ScopedDraft globals) (IntegerDecl.fixed (ks.get j)).type}
+    (args : (j : Fin ks.length) → ComputesInt ctx (ks.get j) (fun i => (xs i j).val) (a j))
+    {ge : genv} (i : I) (xi : ExternalCalls) (caller : function) (c : cont)
+    (each : ∀ j m le start use, (args j).Evaluated (ge := ge) i xi caller c m le start use)
+    (m : mem) (le : temp_env) (start offset : Nat) (use : List expr → statement) :
+    ∃ values after final,
+      Run xi ge (List.ofFn fun j => (args j).steps).sum ((List.ofFn fun j => (args j).peak).foldr Nat.max 0)
+        (.State caller (consumeMany ks.length (fun j => (args j).consume)
+          (fun j => (args j).slots.length) start use) c empty_env le m)
+        (.State caller (use values) c empty_env after final) ∧
+      Keeps start le after ∧ ∀ last memory,
+        Keeps (start + (List.ofFn fun j => (args j).slots).flatten.length) after last →
+        ExactArgs ge empty_env last memory values (ks.map intType) (actuals (bindingsFor (xs i) offset)) := by
+  induction ks generalizing m le start offset use with
+  | nil => exact ⟨[],le,m,.ofSilent (.done _),fun _ _ => rfl,fun _ _ _ => .nil⟩
+  | cons j ks ih =>
+    let next := start + (args 0).slots.length
+    obtain ⟨v,mid,m',head,old,ty,fit,read⟩ := each 0 m le start (fun v =>
+      consumeMany ks.length (fun l => (args l.succ).consume) (fun l => (args l.succ).slots.length)
+        next (fun vs => use (v :: vs)))
+    obtain ⟨vs,after,final,tail,saved,reads⟩ := ih (xs := fun i l => xs i l.succ)
+      (a := fun l => a l.succ) (fun l => args l.succ) (fun l => each l.succ)
+      m' mid next (offset+1) (fun vs => use (v :: vs))
+    refine ⟨v :: vs,after,final,?_,?_,?_⟩
+    · simp only [List.length_cons,List.ofFn_succ,List.sum_cons,List.foldr_cons]
+      exact head.join tail
+    · exact fun p lt => (saved p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (old p lt)
+    · intro last memory keep
+      simp only [List.length_cons,List.ofFn_succ,List.flatten_cons,List.length_append,← Nat.add_assoc] at keep
+      have kept : Keeps next mid last := fun p lt =>
+        (keep p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved p lt)
+      refine ExactArgs.cons (read last memory kept) ?_ (reads last memory keep)
+      rw [ty]
+      exact (int_cast j j fit memory).trans (congrArg (fun z => some (intValue j z)) (convert_preserves fit))
 
 /-- The decision consumes a value immediately. Inside either arm, all
 temporaries below `first` still have their values from before the test. -/
@@ -1245,23 +1340,18 @@ private theorem evaluate (proof : ComputesInt ctx k x e) {ge : genv} (links : pr
       ready.finish (ge := ge) (input i) xi saved m (ih prior (input i) ready.fn saved m _ _ _)
     obtain ⟨kept,read⟩ := savedValue start le (intValue j (y (input i))) (intType j) ge
     exact ⟨a,_,final,Run.invoke resolved .nil caller c start (use a) run,kept,rfl,range,read⟩
-  | @apply _ _ _ _ src j r x a vs y _ arg b ready input actual ref ih =>
-    let dst := start + arg.slots.length
+  | @apply _ _ _ _ ks r xs a vs y _ args b ready input actual ref ih =>
+    let dst := start + (List.ofFn fun j => (args j).slots).flatten.length
     let result := expr.Etempvar (tempId dst) (intType r)
     let ret := use result
-    obtain ⟨v,mid,next,first,saved,ty,fit,read⟩ := ih links.1 i caller c m le start
-      (fun v => CFunc.Body.invokeThen (intType r) ref.toNat dst use [intType j] [intCastCode j v])
-    have args : ExactArgs ge empty_env mid next [intCastCode j v] [intType j]
-        (Parameters.actuals (IntegerCall.bindingsFor (vs (input i)) 0)) := by
-      rw [actual i]
-      have cast : Cop.sem_cast (intValue src (x i)) (typeof v) (intType j) next =
-          some (intValue j (convertInt j (x i))) := by rw [ty]; exact int_cast src j fit next
-      refine ExactArgs.cons (cast_exact _ (read mid next (fun _ _ => rfl)) cast) ?_ .nil
-      exact (int_cast j j (convert_range j (x i)) next).trans
-        (congrArg (fun z => some (intValue j z)) (convert_preserves (convert_range j (x i))))
+    obtain ⟨values,mid,next,first,saved,read⟩ := evalMany (xs := xs) (a := a) args i xi caller c
+      (fun j => ih j (links.1 j) i caller c) m le start 0
+      (fun values => CFunc.Body.invokeThen (intType r) ref.toNat dst use (ks.map intType) values)
+    have actuals := read mid next (fun _ _ => rfl)
+    rw [← actual i] at actuals
     obtain ⟨range,final,body⟩ := Run.frame b ready (input i) xi ge next
     let k := cont.Kcall (some (tempId dst)) caller empty_env mid (.Kseq ret c)
-    have call := Run.invoke links.2 args caller c dst ret (body k rfl)
+    have call := Run.invoke links.2 actuals caller c dst ret (body k rfl)
     obtain ⟨kept,after⟩ := savedValue dst mid (intValue r (y (input i))) (intType r) ge
     refine ⟨result,_,final,first.join call,?_,rfl,range,?_⟩
     · exact fun p lt => (kept p (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved p lt)
@@ -1633,7 +1723,7 @@ theorem integerLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft globa
     refine ⟨ready,resolvesFunction h.distinct (h.atSlot found) ready.signature,?_⟩
     exact ih (h.spec.linked _ (List.mem_of_getElem? found))
   | apply _ b ready _ _ ref ih =>
-    exact ⟨ih linked.1,(h.scalarAt b ready ref.toNat linked.2).1⟩
+    exact ⟨fun j => ih j (CExpr.ComputesInt.allArgs_iff.mp linked.1 j),(h.scalarAt b ready ref.toNat linked.2).1⟩
   | convert _ _ ih | unary _ _ _ _ ih => exact ih linked
   | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l linked.1,r linked.2⟩
   | tern _ _ _ _ g t f => exact ⟨g linked.1,t linked.2.1,f linked.2.2⟩
