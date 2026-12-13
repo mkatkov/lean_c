@@ -1,7 +1,7 @@
-import LeanC.Native.Argument
+import LeanC.Native.Arguments
 import LeanC.Native.OperationSequence
 
-namespace LeanC.Native.Resource.Argument
+namespace LeanC.Native.Resource
 open LeanC.Clight LeanC.Native.Aggregate
 open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Cfrontend
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
@@ -12,9 +12,43 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {scope : List Type} {I : Type u} {ctx : ScopedDraft scope}
     {d : ScalarDecl} {size : I → Nat} {extras : Rules ctx.rs}
 
+namespace Arguments
+variable {ts : List Type} {params : CVarScope ts}
+
+def KeepsLimits (as : Arguments ctx extras size params) :=
+  ∀ n s xs t, extras.Holds (as.extra ctx.store) n s xs t → extras.Holds ctx.store n s xs t
+
+/-- Use the result of an ordered list of operands in a consumer. For each
+possible outcome the consumer starts in the exact state left by that run.
+The two postconditions share this state and their traces concatenate. -/
+theorem thenUse (as : Arguments ctx extras size params) {i xi ge fn k e le m}
+    {code : statement} {bounds : RStore [StepCost, Storage]}
+    {result post : I → temp_env → mem → Post}
+    (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (ready : as.Ready i xi ge e le m) (limits : as.KeepsLimits)
+    (finish : ∀ tr mid changed vs, as.Eval i le m tr mid changed vs →
+      result i le m tr mid changed ∧ Executes (required extras) (withExtras bounds ctx.store)
+        (size i) xi ge fn k e mid changed code (post i mid changed)) :
+    Executes (required extras) (withExtras (as.bounds bounds) ctx.store)
+      (size i) xi ge fn k e le m (as.wrap code) (Certified.sequencePost result post i le m) := by
+  have run : Executes (required extras) (withExtras (as.bounds bounds) (as.extra ctx.store))
+      (size i) xi ge fn k e le m (as.wrap code) (Certified.sequencePost result post i le m) := by
+    apply as.execute (base := bounds) (more := ctx.store) tick ready
+    intro tr mid changed vs ev
+    obtain ⟨observed,next⟩ := finish tr mid changed vs ev
+    apply Total.weaken next
+    rintro xs last ⟨⟨le',after,done,written⟩,cost⟩
+    exact ⟨⟨le',after,done,_,_,mid,changed,rfl,observed,written⟩,cost⟩
+  apply Total.weaken run
+  rintro xs last ⟨out,time,space,extra⟩
+  exact ⟨out,time,space,limits _ _ _ _ extra⟩
+
+end Arguments
+
+namespace Argument
+
 def KeepsLimits (arg : Argument ctx extras size d) : Prop :=
-  ∀ n s xs t, extras.Holds (sequenceCost extras ctx.store arg.extra ctx.store) n s xs t →
-    extras.Holds ctx.store n s xs t
+  (Arguments.cons arg .nil).KeepsLimits
 
 /-- Execute a certified operand once, then consume the saved value. The
 continuation proof consumes the actual intermediate memory, temporaries,
@@ -40,27 +74,18 @@ def thenUse {α : Type} [IsCType α] {operation : Option (StoreRhs scope)} (arg 
       size (fun i xi ge e le m => arg.pre i xi ge e le m ∧ before i xi ge e le m)
       (Certified.sequencePost (fun i le m tr mid changed =>
         arg.post i le m tr mid changed (value i)) post) := by
-  refine ⟨resources,_,sequenceCost standard oneStepCosts arg.base bounds,
+  let args := Arguments.cons arg .nil
+  refine ⟨resources,args.wrap (use (.Etempvar arg.slot arg.register)),args.bounds bounds,
     ⟨arg.original,original,rfl⟩,?_⟩
   rintro i xi ge fn k e le m ⟨ready,init⟩
-  let put := use (.Etempvar arg.slot arg.register)
-  have run : Executes (required extras)
-      (withExtras (sequenceCost standard oneStepCosts arg.base bounds)
-        (sequenceCost extras ctx.store arg.extra ctx.store))
-      (size i) xi ge fn k e le m (.Ssequence arg.code put)
-      (Certified.sequencePost (fun i le m tr mid changed =>
-        arg.post i le m tr mid changed (value i)) post i le m) := by
-    rw [sequence_split]
-    apply Executes.seq (tick _) (arg.execute i xi ge fn _ e le m ready)
-    rintro tr mid changed ⟨x,out⟩
-    obtain ⟨range,raw,held,cast⟩ := arg.convert _ _ _ _ _ _ _ out
-    obtain ⟨rfl,step⟩ := finish i xi ge fn k e le m init tr mid changed x out range raw
-      (temp_exact arg.register held) (cast changed)
-    apply Total.weaken step
-    rintro xs last ⟨⟨le',after,done,written⟩,cost⟩
-    exact ⟨⟨le',after,done,_,_,mid,changed,rfl,out,written⟩,cost⟩
-  apply Total.weaken run
-  rintro xs last ⟨result,time,space,extra⟩
-  exact ⟨result,time,space,keeps _ _ _ _ extra⟩
+  apply args.thenUse (bounds := bounds)
+    (code := use (.Etempvar arg.slot arg.register)) (tick _) (arg.ready_one ready) keeps
+  intro tr mid changed vs ev
+  obtain ⟨x,out,_⟩ := arg.eval_one ev
+  obtain ⟨range,raw,held,cast⟩ := arg.convert _ _ _ _ _ _ _ out
+  obtain ⟨rfl,step⟩ := finish i xi ge fn k e le m init tr mid changed x out range raw
+    (temp_exact arg.register held) (cast changed)
+  exact ⟨out,step⟩
 
-end LeanC.Native.Resource.Argument
+end Argument
+end LeanC.Native.Resource

@@ -32,9 +32,9 @@ open BinaryInteger (Operand)
 variable (arg : Operand ctx extras size k)
 
 @[instance_reducible] def context :=
-  estimates ctx (sequenceCost extras ctx.store arg.extra ctx.store)
+  estimates ctx ((Arguments.cons arg .nil).extra ctx.store)
 
-def bounds := sequenceCost standard oneStepCosts arg.base oneStepCosts
+def bounds := (Arguments.cons arg .nil).bounds oneStepCosts
 
 theorem costs (s : Nat) :
     let cost := bounds arg
@@ -44,6 +44,7 @@ theorem costs (s : Nat) :
     space.peak.val s = max (old.peak.val s) (old.retained.val s) ∧
     space.retained.val s = old.retained.val s := by
   unfold bounds
+  rw [Arguments.bounds,Arguments.bounds]
   generalize arg.base = a
   cases a with | cons time rest =>
   cases rest with | cons bytes last =>
@@ -68,7 +69,7 @@ def Result (d : ScalarDecl) (dst : ident) (observe : Observation I n)
     (PTree.get dst last).bind (readBack d.kind) = some z
 
 def code (dst : ident) (load : expr → expr) :=
-  statement.Ssequence arg.code (.Sset dst (load (BinaryInteger.read arg)))
+  (Arguments.cons arg .nil).wrap (.Sset dst (load (BinaryInteger.read arg)))
 
 theorem execute (d : ScalarDecl) (dst : ident) (observe : Observation I n) (load : expr → expr)
     (i : I) (xi : CompCert4Lean.Common.ExternalCalls.ExternalCalls) (g : genv) (fn : function)
@@ -82,11 +83,10 @@ theorem execute (d : ScalarDecl) (dst : ident) (observe : Observation I n) (load
           ExactValue g e mid after (load ix) (scalarDatum d.kind z)) :
     Executes (required extras) (withExtras (bounds arg) (context arg).store)
       (size i) xi g fn cont e le m (code arg dst load) (Result arg d dst observe i le m) := by
-  unfold bounds context estimates code
-  dsimp only
-  rw [sequence_split]
-  apply Executes.seq tick (arg.execute i xi g fn _ e le m start)
-  rintro tr mid after ⟨x,out⟩
+  apply (Arguments.cons arg .nil).execute (base := oneStepCosts) (more := ctx.store)
+    (code := .Sset dst (load (BinaryInteger.read arg))) tick (arg.ready_one start)
+  intro tr mid after vs ev
+  obtain ⟨x,out,_⟩ := arg.eval_one ev
   obtain ⟨j,rfl,z,observed,range,read⟩ := ready _ _ _ _ out
   obtain ⟨fits,value⟩ := BinaryInteger.read_exact (a := arg) (last := mid) out rfl g e after
   apply Executes.set (read _ rfl fits value)
@@ -124,13 +124,15 @@ def certifyArrayAfterIn (cert : PathCorrect base source path u tag v ds ce out)
   obtain ⟨j,rfl,z,observed,init⟩ := safe _ _ _ _ outcome
   exact ⟨j,rfl,z,observed,init.2.1,fun _ ty fits eval => (cert.element_value small ok init).2 fits ty eval⟩
 
-/-- A literal global may also be indexed by an effectful operand. The
-caller proves that the literal still has its original contents on return. -/
+/-- Observe a global in the memory returned by the index. A table may
+have been modified. The observation can depend on that exact outcome. -/
 def certifyStaticAfterIn {γ : Type} [IsCType γ] (base : CExpr (ScopedDraft scope) γ)
     (lit : CheckedStaticLiteral) (arg : BinaryInteger.Operand ctx extras size k) (id dst : ident)
     (tick : ∀ i, Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
     (same : Static.resolve base = some lit.source := by rfl)
-    (resources : CExpr.ResourceProof ctx (Static.computedExpr base same arg.source)) :
+    (resources : CExpr.ResourceProof ctx (Static.computedExpr base same arg.source))
+    (observe : Index.Observation I lit.source.count :=
+      fun _ _ _ _ _ _ j z => z = Static.element lit.source j) :
     let load := fun ix => Static.indexed id lit.source (.Ecast ix (intType .u64))
     Certified (Index.context arg) extras (Static.computedExpr base same arg.source)
       (fun src stmt => src = Static.computedExpr base same arg.source ∧ arg.origin arg.source arg.code ∧
@@ -139,19 +141,20 @@ def certifyStaticAfterIn {γ : Type} [IsCType γ] (base : CExpr (ScopedDraft sco
       size (fun i xi ge e le m => arg.pre i xi ge e le m ∧
         ∀ tr mid after x, arg.post i le m tr mid after x →
           ∃ j : Fin lit.source.count, x = (j.val : Int) ∧
-            ∃ b, Static.Initialized ge id lit.source after b ∧ PTree.get id e = none)
-      (Index.Result arg (.integer lit.source.element) dst
-        (fun _ _ _ _ _ _ j z => z = Static.element lit.source j)) := by
+            ∃ b values, Static.Initialized ge id lit.source after b values ∧ PTree.get id e = none ∧
+              observe i le m tr mid after j (values j))
+      (Index.Result arg (.integer lit.source.element) dst observe) := by
   intro load
   refine ⟨resources.transfer rfl, _,Index.bounds arg,⟨rfl,arg.original,Static.storage_correct lit id,rfl⟩,?_⟩
   rintro i xi g fn cont e le m ⟨pre,safe⟩
   apply Index.execute arg _ dst _ load i xi g fn cont e le m (tick i) pre
   intro tr mid after x outcome
-  obtain ⟨j,rfl,b,init,visible⟩ := safe _ _ _ _ outcome
-  have read : Static.lookup lit.source j.val = some (Static.element lit.source j) :=
-    Static.lookup_iff.mpr ⟨j,rfl,rfl⟩
-  exact ⟨j,rfl,_,rfl,Static.lookup_range read,fun _ ty fits eval =>
-    (Static.computed_load lit init visible read ty fits eval).2.2.2⟩
+  obtain ⟨j,rfl,b,values,init,visible,observed⟩ := safe _ _ _ _ outcome
+  refine ⟨j,rfl,_,observed,?_,fun _ ty fits eval =>
+    (Static.computed_current lit init visible j ty fits eval).2.2.2⟩
+  change InRange lit.source.element.kind _
+  rw [← Static.kind]
+  exact init.range j
 
 theorem Index.delivers (arg : BinaryInteger.Operand ctx extras size k) (dst : ident)
     (observe : Index.Observation I n) (kind : IntKind) :

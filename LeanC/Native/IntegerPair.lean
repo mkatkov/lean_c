@@ -1,7 +1,7 @@
 import LeanC.IntegerPair
 import LeanC.Native.IntegerCall
 import LeanC.Native.CertifiedBinary
-import LeanC.Native.OperationSequence
+import LeanC.Native.OperandUse
 
 namespace LeanC.Native
 open LeanC.Clight LeanC.Clight.ObjectModel LeanC.Clight.IntegerModel LeanC.Native.Resource
@@ -176,8 +176,7 @@ theorem evaluated {i le m tr last after vs}
 
 def KeepsLimits (pair : Together one two)
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n) :=
-  ∀ n a xs b, extras.Holds ((pair.operands size extras tick).extra ctx.store) n a xs b →
-    extras.Holds ctx.store n a xs b
+  (pair.operands size extras tick).KeepsLimits
 
 /-- The same two calls can supply an operator or a store. Use the
 existing argument sequencing rule and retain the caller's limits. -/
@@ -212,19 +211,11 @@ def thenUse {α : Type} [IsCType α] {write : Option (StoreRhs scope)}
   have namesOk := namedBoth scope f.toNat g.toNat
   refine ⟨resources,args.wrap code,args.bounds bounds,⟨original,namesOk.1,namesOk.2,args.original,rfl⟩,?_⟩
   rintro i xi ge fn cont e le m ⟨links,inputs,start⟩
-  have run : Executes (required extras) (withExtras (args.bounds bounds) (args.extra ctx.store)) (size i)
-      xi ge fn cont e le m (args.wrap code) (Certified.sequencePost pair.Results post i le m) := by
-    apply Arguments.execute (as := args) (i := i) (base := bounds) (more := ctx.store)
-      (tick _) (pair.ready size extras tick links inputs)
-    intro tr mid changed vs ev
-    have result := pair.evaluated size extras tick ev
-    apply Total.weaken (finish i xi ge fn cont e le m start tr mid changed result)
-    rintro xs last ⟨⟨le',after,done,written⟩,cost⟩
-    exact ⟨⟨le',after,done,_,_,mid,changed,rfl,result,written⟩,cost⟩
-  apply Total.weaken run
-  rintro xs last ⟨result,time,space,extra⟩
-  exact ⟨result,time,space,limits _ _ _ _ extra⟩
-
+  apply args.thenUse (code := code) (bounds := bounds) (tick _)
+    (pair.ready size extras tick links inputs) limits
+  intro tr mid changed vs ev
+  have result := pair.evaluated size extras tick ev
+  exact ⟨result,finish i xi ge fn cont e le m start tr mid changed result⟩
 
 namespace Binary
 variable {op : BinaryInteger r s d} {pair : Together one two}

@@ -15,6 +15,23 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 variable {scope ts : List Type} {params : CVarScope ts} {I : Type u}
     {ctx : ScopedDraft scope} {extras : Rules ctx.rs} {size : I → Nat}
 
+/-- The resolved slot is unique at this identifier. Function signatures
+use the original argument scope, return type and variadic flag. -/
+def MapsSlot (symbols : Nat → Option ident) (slot : Nat) (id : ident) :=
+  symbols slot = some id ∧ ∀ other, symbols other = some id → other = slot
+
+@[instance_reducible] def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
+  estimates ctx (invocationCost extras ctx.store body)
+
+theorem invocation_split {Rs : List Type} (extras : Rules Rs) (tick body : RStore Rs)
+    (a : RStore [StepCost, Storage]) :
+    withExtras (invocationCost standard oneStepCosts a) (invocationCost extras tick body) =
+    invocationCost (required extras) (withExtras oneStepCosts tick) (withExtras a body) := by
+  cases a with | cons t rest =>
+  cases rest with | cons space tail =>
+  cases tail
+  rfl
+
 namespace Arguments
 
 variable {d : ScalarDecl}

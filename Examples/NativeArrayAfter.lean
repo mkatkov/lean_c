@@ -1,3 +1,4 @@
+import Examples.SourceObjects
 import LeanC.Native.CallIndex
 import Examples.SourceCall
 import LeanC.Construction
@@ -81,3 +82,39 @@ theorem all_inputs (vs : Values) (initial : mem) :
       (plain.index_range live.range small i) rfl (integerLiteral_exact .u64 i.val) v
 
 end Examples.NativeArrayAfter
+
+namespace Examples.CopyIndex
+open LeanC LeanC.Clight LeanC.Native LeanC.Native.Resource LeanC.Native.Static
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Events (E0)
+open CompCert4Lean.Common.Globalenvs
+open CompCert4Lean.Lib.Maps
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def delivered := (ready.covered Fin.val .nil).deliver
+
+/-- The actual declared initializer witnesses input 2 with no preparatory stores. -/
+theorem from_initializer :
+    let p := Copy.Prepared.linked slots.length lit src dst dst
+    let ge := globalenv p
+    ∃ m, Genv.init_mem (image p) = some m ∧
+      ∀ xi f c le, let start := state.State f delivered.val c empty_env le m
+        Total xi ge start fun xs last =>
+          (∃ after out, last = .State f .Sskip c empty_env out after ∧
+            HoldsInt out (tempId slots.length) .u16 2 ∧
+            Copy.written lit src dst (data 2) (tempId 0) m after ∧
+            Initialized ge (poolId slots.length 0) lit.source after (tempId 0)
+              (Copy.updated lit src dst (data 2))) ∧
+          events xs = E0 ∧ Budget start xs last 10 0 0 := by
+  intro p ge
+  obtain ⟨⟨m,init,live⟩,link⟩ := Copy.Prepared.initialized slots.length lit src dst dst
+  have eq : element lit.source = data 2 := funext changed.1
+  rw [eq] at live
+  refine ⟨m,init,?_⟩
+  intro xi f c le start
+  apply Total.weaken (ready.implements Fin.val .nil _ standard_tick xi f c le link (PTree.gempty _ _) live)
+  rintro xs last ⟨⟨_,done,write,next⟩,value,silent,bound,_⟩
+  exact ⟨⟨_,_,done,value,write,next⟩,silent,bound⟩
+
+end Examples.CopyIndex

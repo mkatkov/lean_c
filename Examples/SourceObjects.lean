@@ -117,3 +117,52 @@ theorem insufficient : ¬ PreparedRead tooSmall table lit guarded bindings answe
   omega
 
 end Examples.NativeIndex
+
+namespace Examples.CopyIndex
+open LeanC.Clight.IntegerModel Static.Copy
+
+def table : CExpr DraftCtx (CGlobalStaticMemoryBlock CUInt16Type 3) :=
+  .lit (.tableLit .I16 false 3 ⟨#[2,0,1],rfl⟩ rfl) rfl
+
+def lit := (fromExpr table).val
+def src : Fin lit.source.count := ⟨0,by decide⟩
+def dst : Fin lit.source.count := ⟨2,by decide⟩
+abbrev slots := [Signature]
+def callee : Callee slots := ⟨0,rfl⟩
+
+def contents (x : Int) (j : Fin lit.source.count) := if j = src then x else if j = dst then 1 else 0
+def data (i : Fin 3) := contents i.val
+
+/-- The copy changes the value returned by the call and the caller's
+load. Looking up the old index or loading from the old table is wrong. -/
+theorem changed :
+    (∀ j, element lit.source j = data 2 j) ∧
+    data 2 dst = 1 ∧ data 2 ⟨1,by decide⟩ = 0 ∧
+    updated lit src dst (data 2) dst = 2 ∧ result lit src dst data id 2 = 2 := by
+  decide +kernel
+
+theorem ready : Copy.Prepared lit src dst dst callee data id (constantContext slots) :=
+  Copy.prepare lit src dst dst callee data id (by intro eq; cases eq) (by decide) (by decide)
+
+abbrev budget (work cells : Nat) :=
+  (ScopedDraft.empty slots).requiring (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)
+
+theorem fits_iff (work cells : Nat) :
+    Copy.Prepared lit src dst dst callee data id (budget work cells) ↔ 12 ≤ work ∧ 3 ≤ cells := by
+  constructor
+  · exact fun h => h.resources.accepted.2 0
+  · rintro ⟨w,c⟩
+    exact ⟨ready.writable,ready.domain,ready.valid,ready.selected,
+      .derive ⟨trivial,fun _ => ⟨Nat.le_trans (show 10 ≤ 12 by decide) w,c⟩⟩,
+      .derive ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
+
+/-- The old index is valid. Copying 3 into its cell makes this invocation
+unsafe for a three-element array, regardless of the resource limit. -/
+theorem invalid (ctx : ScopedDraft slots) (index : Unit → Fin lit.source.count) :
+    ¬ Copy.Prepared lit src dst dst callee (fun _ => contents 3) index ctx := by
+  intro h
+  have eq : (3 : Int) = (index ()).val := h.selected ()
+  have lt : (index ()).val < 3 := (index ()).isLt
+  omega
+
+end Examples.CopyIndex

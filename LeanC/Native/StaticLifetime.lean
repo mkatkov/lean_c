@@ -52,20 +52,23 @@ theorem preserves_release {entries : List (block × Z × Z)}
         intro b off keep perm
         exact safe b off keep (Mem.perm_free_3 _ _ _ _ _ freed b off _ _ perm)
 
-theorem Initialized.preserve (lit : Initialized ge id s m b)
-    (same : Mem.unchanged_on (fun loc _ => loc = b) m after) : Initialized ge id s after b where
+variable {contents : Fin s.count → Int}
+
+theorem Initialized.preserve (lit : Initialized ge id s m b contents)
+    (same : Mem.unchanged_on (fun loc _ => loc = b) m after) : Initialized ge id s after b contents where
   symbol := lit.symbol
   definition := lit.definition
   valid := Mem.valid_block_unchanged_on _ _ _ _ same lit.valid
   permissions off k p := (same.unchanged_on_perm b off k p rfl lit.valid).symm.trans (lit.permissions off k p)
-  load item := Mem.load_unchanged_on _ _ _ _ _ _ _ same (fun _ _ => rfl) (lit.load item)
+  range := lit.range
+  read item := Mem.load_unchanged_on _ _ _ _ _ _ _ same (fun _ _ => rfl) (lit.read item)
 
-theorem Initialized.enter (lit : Initialized ge id s m b) (run : alloc_variables ge' e₀ m vars e after) :
-    Initialized ge id s after b :=
+theorem Initialized.enter (lit : Initialized ge id s m b contents) (run : alloc_variables ge' e₀ m vars e after) :
+    Initialized ge id s after b contents :=
   lit.preserve (preserves_entry run _)
 
-theorem Initialized.release (lit : Initialized ge id s m b) {entries : List (block × Z × Z)}
-    (released : Mem.free_list m entries = some after) : Initialized ge id s after b := by
+theorem Initialized.release (lit : Initialized ge id s m b contents) {entries : List (block × Z × Z)}
+    (released : Mem.free_list m entries = some after) : Initialized ge id s after b contents := by
   apply lit.preserve
   apply preserves_release released
   rintro _ off rfl perm

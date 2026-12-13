@@ -1,3 +1,4 @@
+import LeanC.Native.Main
 import LeanC.Native.ExternalCall
 
 namespace LeanC.Native.Resource
@@ -35,6 +36,42 @@ def Returns (rules : Rules Rs) (cost : RStore Rs) (size : Nat) (xi : ExternalCal
   ∀ k, call_cont k = k →
     rules.Guarantees cost size xi ge (.Callstate fd vs k m) fun xs last =>
       ∃ v after, last = .Returnstate v k after ∧ post (events xs) v after
+
+/-- Enter a parameterless I32 function, run the certified statement and
+evaluate its return expression in the resulting memory. The same resource
+laws apply to the four framing transitions and the statement's history. -/
+theorem Returns.afterStatement {action : statement} {read : expr} {post : Post}
+    {locals : List (ident × type)}
+    (unit : Tick rules tick size)
+    (run : ∀ f c, Executes rules bound size xi ge f c empty_env (create_undef_temps locals)
+      m action post)
+    (finish : ∀ tr le' after, post tr le' after →
+      ∃ raw v, ExactValue ge empty_env le' after read raw ∧
+        CompCert4Lean.Cfrontend.Cop.sem_cast raw (typeof read) (intType .s32) after = some v ∧
+        P tr v after) :
+    Returns rules (rules.seq tick (sequenceCost rules tick bound tick)) size xi ge
+      (.Internal (Main.functionOf locals (.Ssequence action (.Sreturn (some read))))) [] m P := by
+  intro k contEq
+  let ret := statement.Sreturn (some read)
+  let fn := Main.functionOf locals (.Ssequence action ret)
+  let done := fun tr last => ∃ v after, last = state.Returnstate v k after ∧ P tr v after
+  apply Tick.prepend (P := done) unit (Main.enter ge locals (.Ssequence action ret) m xi) rfl
+  apply Tick.prepend (P := done) unit (Main.begin_sequence xi ge fn action ret k _ _ _) rfl
+  apply Rules.compose (run fn (.Kseq ret k))
+  rintro xs _ ⟨last,after,rfl,out⟩
+  obtain ⟨raw,v,eval,cast,ok⟩ := finish _ _ _ out
+  simp only [events_append]
+  apply Tick.prepend (P := fun tr => done (CompCert4Lean.Common.Events.Eapp (events xs) tr))
+    unit (Main.resume_sequence xi ge fn ret k _ _ _) rfl
+  have exit := Main.return_value (c := k) fn eval cast xi
+  rw [contEq] at exit
+  refine .step ⟨_,_,(exit _ _).mpr ⟨rfl,rfl⟩⟩ ?_
+  intro tr lastState edge
+  obtain ⟨rfl,rfl⟩ := (exit _ _).mp edge
+  refine .done ⟨⟨v,after,rfl,?_⟩,unit _ _ rfl⟩
+  change P (CompCert4Lean.Common.Events.Eapp (events xs) E0) v after
+  rw [E0_right]
+  exact ok
 
 def invocationCost (rules : Rules Rs) (tick body : RStore Rs) :=
   rules.seq tick (rules.seq body tick)

@@ -1,4 +1,4 @@
-import LeanC.Native.CertifiedCall
+import LeanC.Native.CallResources
 import LeanC.Native.CertifiedVolatile
 
 namespace LeanC.Native.Resource

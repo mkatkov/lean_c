@@ -27,6 +27,23 @@ variable {ge : genv} {e : env} {le : temp_env} {m : mem} {b : block}
 
 /-- The proof of the bound precedes widening to the pointer-sized type.
 The resulting address is in the original block and has no wraparound. -/
+theorem computed_current (lit : CheckedStaticLiteral) {values : Fin lit.source.count → Int}
+    (ready : Initialized ge id lit.source m b values)
+    (fresh : PTree.get id e = none) (i : Fin lit.source.count)
+    {src : IntKind} {v : expr} (ty : typeof v = intType src) (fits : InRange src i.val)
+    (eval : ExactValue ge e le m v (intValue src i.val)) :
+    let wide := expr.Ecast v (intType .u64)
+    let addr := Ptrofs.repr (zOfInt (offset lit.source i.val))
+    typeof (indexed id lit.source wide) = intType lit.source.element.kind ∧
+    Ptrofs.unsigned addr = zOfInt (offset lit.source i.val) ∧
+    ExactLocation ge e le m (indexed id lit.source wide) b addr .Full ∧
+    ExactValue ge e le m (indexed id lit.source wide) (intValue lit.source.element.kind (values i)) := by
+  have cast := int_cast src .u64 fits m
+  rw [← ty, convert_preserves (representable lit (Nat.le_of_lt i.isLt)).1] at cast
+  dsimp only
+  rw [← kind]
+  exact ⟨rfl,index_current lit ready fresh i rfl (cast_exact _ eval cast)⟩
+
 theorem computed_load (lit : CheckedStaticLiteral) (ready : Initialized ge id lit.source m b)
     (fresh : PTree.get id e = none) (read : lookup lit.source x = some z)
     {src : IntKind} {v : expr} (ty : typeof v = intType src) (fits : InRange src x)
@@ -37,16 +54,10 @@ theorem computed_load (lit : CheckedStaticLiteral) (ready : Initialized ge id li
     Ptrofs.unsigned addr = zOfInt (offset lit.source x.toNat) ∧
     ExactLocation ge e le m (indexed id lit.source wide) b addr .Full ∧
     ExactValue ge e le m (indexed id lit.source wide) (intValue lit.source.element.kind z) := by
-  obtain ⟨i, rfl, rfl⟩ := lookup_iff.mp read
-  have safe := Nat.le_of_lt i.isLt
-  have cast := int_cast src .u64 fits m
-  rw [← ty, convert_preserves (representable lit safe).1] at cast
-  have wide := cast_exact (intType .u64) eval cast
-  obtain ⟨unsigned, location⟩ := address_exact lit ready.symbol fresh rfl wide safe
+  obtain ⟨i,rfl,rfl⟩ := lookup_iff.mp read
   dsimp only
-  rw [Int.toNat_natCast, ← kind]
-  exact ⟨rfl, unsigned, deref_exact _ location,
-    (index_exact lit ready fresh rfl wide (element_at lit.source i)).2⟩
+  rw [Int.toNat_natCast]
+  exact computed_current lit ready fresh i ty fits eval
 
 structure ComputedCorrect (base : CExpr Γ γ) (s : StaticLiteral) (same : resolve base = some s)
     (p : Control ix) (source : CExpr Γ s.element.type) (id dst : ident)

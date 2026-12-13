@@ -167,4 +167,23 @@ theorem storage_cons {d} (a : Argument ctx extras size d) (tail : Arguments ctx 
   simp [RStore.get]
 
 end Arguments
+
+namespace Argument
+variable {d : ScalarDecl} (a : Argument ctx extras size d)
+
+/-- A single saved value has no subsequent operand that could overwrite it. -/
+theorem ready_one {i xi ge e le m} (h : a.pre i xi ge e le m) :
+    (Arguments.cons a .nil).Ready i xi ge e le m := by
+  refine ⟨h,fun _ _ _ _ _ => ⟨trivial,?_⟩⟩
+  rintro _ _ _ _ ⟨_,rfl,_,_⟩
+  rfl
+
+theorem eval_one {i le m tr mid after vs}
+    (h : (Arguments.cons a .nil).Eval i le m tr mid after vs) :
+    ∃ x, a.post i le m tr mid after x ∧ vs = [scalarDatum d.kind x] := by
+  obtain ⟨_,_,_,x,_,_,out,⟨rfl,rfl,rfl,rfl⟩,_,rfl,rfl⟩ := h
+  rw [CompCert4Lean.Common.Events.E0_right]
+  exact ⟨x,out,rfl⟩
+
+end Argument
 end LeanC.Native.Resource

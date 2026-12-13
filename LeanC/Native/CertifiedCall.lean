@@ -1,6 +1,6 @@
 import LeanC.Func
 import LeanC.Native.CallResources
-import LeanC.Native.EffectfulBranch
+import LeanC.Native.TypedCall
 
 namespace LeanC.Native.Resource
 open LeanC.Clight LeanC.Clight.IntegerModel
@@ -13,11 +13,6 @@ open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof bi
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
 variable {scope : List Type} {I : Type u} {sz : CIntSize} {sg : Bool}
-
-/-- The resolved slot is unique at this identifier. Function signatures
-use the original argument scope, return type and variadic flag. -/
-def MapsSlot (symbols : Nat → Option ident) (slot : Nat) (id : ident) :=
-  symbols slot = some id ∧ ∀ other, symbols other = some id → other = slot
 
 def nullarySource (scope : List Type) (f : CFunc)
     (callee : CVarRef (ScopedDraft scope) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false (CIntType sz sg)))
@@ -34,18 +29,6 @@ theorem nullary_costs (scope : List Type) (f : CFunc)
   change 0 + f.declaredTime n + 1 = _ ∧ f.declaredMem n = _
   rw [Nat.zero_add]
   exact ⟨rfl,rfl⟩
-
-@[instance_reducible] def invocationContext (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (body : RStore ctx.rs) :=
-  estimates ctx (invocationCost extras ctx.store body)
-
-theorem invocation_split {Rs : List Type} (extras : Rules Rs) (tick body : RStore Rs)
-    (a : RStore [StepCost, Storage]) :
-    withExtras (invocationCost standard oneStepCosts a) (invocationCost extras tick body) =
-    invocationCost (required extras) (withExtras oneStepCosts tick) (withExtras a body) := by
-  cases a with | cons t rest =>
-  cases rest with | cons space tail =>
-  cases tail
-  rfl
 
 /-- A numeric result is part of the callee's contract, including its
 declared width. The caller receives a typed temporary and all effects. -/
@@ -81,15 +64,31 @@ def certifyNullaryIn (ctx : ScopedDraft scope) (extras : Rules ctx.rs) (size : I
         code = callCode (some dst) id [] (intType (.ofCType sz sg)) [])
       size (fun i xi ge e _ m => Resolves ge e id fd [] (intType (.ofCType sz sg)) ∧ pre i xi ge m)
       (returned (.ofCType sz sg) dst post) := by
-  refine ⟨resources.transfer rfl, callCode (some dst) id [] (intType (.ofCType sz sg)) [],
-    invocationCost standard oneStepCosts base, ⟨rfl,named,signature,rfl⟩,?_⟩
-  rintro i xi ge fn k e le m ⟨linked,ready⟩
-  unfold invocationContext estimates
-  dsimp only
-  rw [invocation_split]
-  apply Executes.call (tick i) linked .nil (body i xi ge m ready)
-  intro tr v after out
-  obtain ⟨z,range,rfl⟩ := result _ _ _ _ _ out
-  exact ⟨z,range,out,rfl⟩
+  obtain ⟨k,rfl,rfl,eq⟩ : {k : IntKind // sz = k.size ∧ sg = k.signed ∧ IntKind.ofCType sz sg = k} :=
+    ⟨.ofCType sz sg,by cases sz <;> cases sg <;> exact ⟨rfl,rfl,rfl⟩⟩
+  rw [eq] at result signature ⊢
+  let args : Arguments ctx extras size .nil := .nil
+  let d := ScalarDecl.integer (.fixed k)
+  have same : args.source (d := d) f callee agrees = nullarySource scope f callee agrees := by
+    unfold Arguments.source nullarySource
+    congr 1
+    funext i
+    exact Fin.elim0 i
+  let compiled := certifyCallIn (d := d) ctx extras size symbols f id dst callee agrees args
+    (by rw [same]; exact resources) fd named signature base extra
+    (fun i xi ge vs m => vs = [] ∧ pre i xi ge m)
+    (fun i _ m => post i m) tick
+    (by rintro i xi ge _ m ⟨rfl,ok⟩; exact body i xi ge m ok)
+    (fun i _ => result i)
+  refine ⟨resources.transfer rfl,compiled.code,compiled.bounds,
+    ⟨rfl,named,signature,compiled.original.2.2.2.2⟩,?_⟩
+  rintro i xi ge fn cont e le m ⟨link,start⟩
+  apply Total.weaken (compiled.execute i xi ge fn cont e le m ⟨link,trivial,?_⟩)
+  · rintro xs last ⟨⟨le',after,done,_,_,_,_,tr,z,⟨rfl,rfl,rfl,rfl⟩,range,out,eq,rfl⟩,cost⟩
+    change events xs = tr at eq
+    subst tr
+    exact ⟨⟨_,_,done,z,range,out,rfl⟩,cost⟩
+  · rintro _ _ _ _ ⟨_,_,rfl,rfl⟩
+    exact ⟨rfl,start⟩
 
 end LeanC.Native.Resource

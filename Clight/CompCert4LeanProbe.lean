@@ -1600,3 +1600,27 @@ end LeanCPortCheck
 #print axioms Examples.NativeBinary.operands_ready
 #print axioms Examples.NativeBinary.same_code
 #print axioms Examples.NativeBinary.charges_preserved
+
+#print axioms LeanC.Native.Resource.Argument.ready_one
+#print axioms LeanC.Native.Resource.Argument.eval_one
+#print axioms LeanC.Native.Resource.Arguments.thenUse
+#print axioms LeanC.Native.Resource.Returns.afterStatement
+#print axioms LeanC.Native.Static.Initialized.store
+#print axioms LeanC.Native.Static.Initialized.fill
+#print axioms LeanC.Native.Static.index_current
+#print axioms LeanC.Native.Static.computed_current
+#print axioms LeanC.Native.Static.Copy.prepare
+#print axioms LeanC.Native.Static.Copy.costs
+#print axioms LeanC.Native.Static.Copy.Prepared.returns
+#print axioms LeanC.Native.Static.Copy.Prepared.invoke
+#print axioms LeanC.Native.Static.Copy.Prepared.assign
+#print axioms LeanC.Native.Static.Copy.Prepared.ready
+#print axioms LeanC.Native.Static.Copy.Prepared.initialized
+#print axioms LeanC.Native.Static.Copy.Prepared.covered
+#print axioms LeanC.Native.Static.Copy.Prepared.implements
+#print axioms Examples.CopyIndex.changed
+#print axioms Examples.CopyIndex.ready
+#print axioms Examples.CopyIndex.fits_iff
+#print axioms Examples.CopyIndex.invalid
+#print axioms Examples.CopyIndex.delivered
+#print axioms Examples.CopyIndex.from_initializer

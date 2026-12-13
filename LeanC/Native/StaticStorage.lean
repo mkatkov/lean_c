@@ -21,26 +21,39 @@ abbrev image (prog : Clight.program) := program_of_program (F := function) prog
 def Installed (prog : Clight.program) (id : ident) (s : StaticLiteral) : Prop :=
   PTree.get id (prog_defmap (image prog)) = some (.Gvar (global s))
 
-/-- Full memory invariant for a global array, usable both at initialization
-and in a later state in which its bytes are still intact. -/
-structure Initialized (ge : genv) (id : ident) (s : StaticLiteral) (m : mem) (b : block) : Prop where
+/-- The global declaration fixes the type, size and permissions. Contents
+start at the declared initializer and can change on a writable table. -/
+structure Initialized (ge : genv) (id : ident) (s : StaticLiteral) (m : mem) (b : block)
+    (contents : Fin s.count → Int := element s) : Prop where
   symbol : Genv.find_symbol ge.genv_genv id = some b
   definition : Genv.find_var_info ge.genv_genv b = some (global s)
   valid : Mem.valid_block m b
   permissions : ∀ off mode p, Mem.perm m b off mode p ↔
     (0 ≤ intOfZ off ∧ intOfZ off < staticBytes (literalKind s.form) s.values) ∧ perm_order (access s) p
-  load : ∀ {i : Nat} {z : Int}, s.values[i]? = some z →
-    Mem.load (chunk (literalKind s.form)) m b (zOfInt (integerBytes (literalKind s.form) * (i : Int))) =
-      some (intValue (literalKind s.form) z)
+  range : ∀ i, InRange (literalKind s.form) (contents i)
+  read : ∀ i, Mem.load (chunk (literalKind s.form)) m b
+    (zOfInt (integerBytes (literalKind s.form) * (i.val : Int))) =
+      some (intValue (literalKind s.form) (contents i))
 
 variable {prog : Clight.program} {id : ident} {s : StaticLiteral} {m : mem} {b : block}
+
+theorem Initialized.load {ge : genv} (h : Initialized ge id s m b) {i : Nat} {z : Int}
+    (item : s.values[i]? = some z) :
+    Mem.load (chunk (literalKind s.form)) m b (zOfInt (integerBytes (literalKind s.form) * (i : Int))) =
+      some (intValue (literalKind s.form) z) := by
+  have inside : i < s.count := by
+    rw [← s.values_length]
+    exact (List.getElem?_eq_some_iff.mp item).choose
+  have same := Option.some.inj (item.symm.trans (element_at s ⟨i,inside⟩))
+  rw [same]
+  exact h.read ⟨i,inside⟩
 
 theorem global_initialized (installed : Installed prog id s) (started : Genv.init_mem (image prog) = some m) :
     ∃ b, Initialized (Clight.globalenv prog) id s m b := by
   obtain ⟨b, sym, defn⟩ := (Genv.find_def_symbol _ _ _ _ _).mp installed
   have info := (Genv.find_var_info_iff _ _ _ _ _).mpr defn
   obtain ⟨allowed, upper, loads, _⟩ := Genv.init_mem_characterization _ _ _ _ _ _ info started
-  refine ⟨b, sym, info, Genv.find_var_info_not_fresh _ _ _ _ _ _ started info, ?_, ?_⟩
+  refine ⟨b, sym, info, Genv.find_var_info_not_fresh _ _ _ _ _ _ started info, ?_, ?_, ?_⟩
   · have size := init_size (literalKind s.form) s.values
     change intOfZ (init_data_list_size (global s).gvar_init) = _ at size
     have modeEq : Genv.perm_globvar (global s) = access s := rfl
@@ -50,8 +63,9 @@ theorem global_initialized (installed : Installed prog id s) (started : Genv.ini
     · exact upper off mode p
     · rintro ⟨inside, order⟩
       exact Mem.perm_implies _ _ _ _ _ _ (Mem.perm_cur _ _ _ _ _ (allowed off inside)) order
-  · intro i z item
-    have loaded := initialized_element (values_range s) (loads rfl) item
+  · exact fun i => values_range _ _ (List.mem_of_getElem? (element_at s i))
+  · intro i
+    have loaded := initialized_element (values_range s) (loads rfl) (element_at s i)
     rw [show intOfZ .Z0 = 0 from rfl, Int.zero_add] at loaded
     exact loaded
 

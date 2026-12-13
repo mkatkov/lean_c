@@ -101,22 +101,35 @@ theorem deref_exact {p : expr} (ty : Ctypes.type) (ptr : ExactValue ge e le m p 
     exact .eval_Ederef _ _ _ _ ((ptr _).mpr rfl)
 
 
+/-- The current value at a checked position need not be the initializer. -/
+theorem index_current (lit : CheckedStaticLiteral) {values : Fin lit.source.count → Int}
+    (ready : Initialized ge id lit.source m b values) (fresh : PTree.get id e = none)
+    (i : Fin lit.source.count) (ty : typeof ix = intType .u64)
+    (eval : ExactValue ge e le m ix (.Vlong (longWord i.val))) :
+    let addr := Ptrofs.repr (zOfInt (offset lit.source i.val))
+    Ptrofs.unsigned addr = zOfInt (offset lit.source i.val) ∧
+    ExactLocation ge e le m (indexed id lit.source ix) b addr .Full ∧
+    ExactValue ge e le m (indexed id lit.source ix)
+      (intValue (literalKind lit.source.form) (values i)) := by
+  obtain ⟨unsigned,addr⟩ := address_exact lit ready.symbol fresh ty eval (Nat.le_of_lt i.isLt)
+  refine ⟨unsigned,deref_exact _ addr,
+    Aggregate.read_exact (deref_exact _ addr) (.deref_loc_value _ _
+      (element_layout ge.genv_cenv (literalKind lit.source.form) (values i)).mode ?_)⟩
+  rw [Mem.loadv,unsigned]
+  exact ready.read i
+
 theorem index_exact (lit : CheckedStaticLiteral) (ready : Initialized ge id lit.source m b)
     (fresh : PTree.get id e = none) (ty : typeof ix = intType .u64)
     (eval : ExactValue ge e le m ix (.Vlong (longWord n))) {z : Int}
     (atIndex : lit.source.values[n]? = some z) :
     InRange (literalKind lit.source.form) z ∧
     ExactValue ge e le m (indexed id lit.source ix) (intValue (literalKind lit.source.form) z) := by
-  have lt : n < lit.source.count := by
+  let i : Fin lit.source.count := ⟨n,by
     rw [← lit.source.values_length]
-    obtain ⟨bound,_⟩ := List.getElem?_eq_some_iff.mp atIndex
-    exact bound
-  obtain ⟨unsigned, addr⟩ := address_exact lit ready.symbol fresh ty eval (Nat.le_of_lt lt)
-  refine ⟨values_range _ _ (List.mem_of_getElem? atIndex),
-    Aggregate.read_exact (deref_exact _ addr) (.deref_loc_value _ _
-      (element_layout ge.genv_cenv (literalKind lit.source.form) z).mode ?_)⟩
-  rw [Mem.loadv, unsigned]
-  exact ready.load atIndex
+    exact (List.getElem?_eq_some_iff.mp atIndex).choose⟩
+  have same := Option.some.inj (atIndex.symm.trans (element_at lit.source i))
+  rw [same]
+  exact ⟨ready.range i,(index_current lit ready fresh i ty eval).2.2⟩
 
 /-- A one-past pointer is defined, but there is no memory access at that
 address in the initialized global block, even for a single byte. -/

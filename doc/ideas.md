@@ -37,6 +37,8 @@ Charge any conversions too. Use the callee's proved contract at the actual argum
 
 [The integer call example](../Examples/SourceCall.lean) derives the callee contract directly from its checked body. The source theorem `fits_iff` proves that a budget of 17 work units or zero scratch cells rules out construction of the full array read. [The client](../Examples/NativeCallIndex.lean) receives the same Clight code when its context also requires silence.
 
+A call may also change the state used by its consumer. Specify this dependency during source construction. In [the writable table example](program_as_proof_audit.md#which-table-does-the-subscript-read), the index comes from a cell that the call just wrote. Bounds must hold for that value. The implementation proof must carry precisely the resulting memory to the caller’s load. The same rule applies when an earlier argument changes a later argument’s input.
+
 [A store and reload through a computed pointer](../Examples/SourceCallStore.lean) illustrates repeated use. When the address expression calls a function, evaluating the address again must charge the function again. A proof for the write alone cannot authorize the pair.
 
 Memory has its own composition rule. Reusable temporary storage can take a maximum. When an earlier operand keeps storage live, include that storage while evaluating the next operand. Distinguish the peak from the amount still live at exit. A fixed-size access can reach a large allocation.

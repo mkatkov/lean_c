@@ -1,3 +1,4 @@
+import LeanC.Native.ArrayElement
 import LeanC.Native.Coverage
 import LeanC.Native.StaticPool
 
@@ -116,5 +117,101 @@ theorem PreparedRead.implements (h : PreparedRead ctx base lit tree env value)
   intro xs last run
   obtain ⟨⟨le',m',finish,silent,rfl,preserved,rfl,read⟩,budget,extra⟩ := run
   exact ⟨finish,read,preserved,silent,budget,extra⟩
+
+end LeanC.Native.Static
+
+namespace LeanC.Native.Static
+open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel LeanC.Native.Aggregate
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
+open CompCert4Lean.Common.AST (ident)
+open CompCert4Lean.Common.Memtype
+open CompCert4Lean.Foundation.Numbers.Rocq.Coq (zOfInt)
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+variable {ge : genv} {id : ident} {s : StaticLiteral} {m : mem} {b : block}
+    {contents : Fin s.count → Int}
+
+theorem Initialized.writable (h : Initialized ge id s m b contents)
+    (table : s.form ≠ .stringStorage) (i : Fin s.count) :
+    Mem.valid_access m (chunk (literalKind s.form)) b (zOfInt (offset s i.val)) .Writable := by
+  obtain ⟨allowed,aligned⟩ := Mem.load_valid_access _ _ _ _ _ (h.read i)
+  refine ⟨fun byte inside => (h.permissions _ _ _).mpr
+    ⟨((h.permissions _ _ _).mp (allowed byte inside)).1,?_⟩,aligned⟩
+  have mode : access s = .Writable := by
+    unfold access
+    cases eq : s.form with
+    | stringStorage => contradiction
+    | tableStorage => rfl
+  rw [mode]
+  exact .perm_refl _
+
+private theorem offset_eq (s : StaticLiteral) (i : Nat) :
+    offset s i = elementOffset (.integer (.fixed (literalKind s.form))) 0 i := by
+  simp only [offset,elementOffset,Heap.offset,Int.zero_add,Int.natCast_mul,Int.mul_comm (i : Int)]
+  cases literalKind s.form <;> rfl
+
+/-- A successful table store changes exactly the selected element.
+This is the same disjoint-element proof used by aggregate arrays. -/
+theorem Initialized.store (h : Initialized ge id s m b contents)
+    (table : s.form ≠ .stringStorage) (i : Fin s.count) {z : Int}
+    (range : InRange (literalKind s.form) z) :
+    ∃ after, Mem.store (chunk (literalKind s.form)) m b (zOfInt (offset s i.val))
+        (intValue (literalKind s.form) z) = some after ∧
+      Initialized ge id s after b (fun j => if j = i then z else contents j) := by
+  obtain ⟨after,write⟩ := Mem.valid_access_store _ _ _ _ (intValue (literalKind s.form) z)
+    (h.writable table i)
+  refine ⟨after,write,h.symbol,h.definition,Mem.store_valid_block_1 _ _ _ _ _ _ write _ h.valid,
+    fun off k p => Iff.trans ⟨Mem.perm_store_2 _ _ _ _ _ _ write _ _ _ _,
+      Mem.perm_store_1 _ _ _ _ _ _ write _ _ _ _⟩ (h.permissions off k p),?_,?_⟩
+  · intro j
+    split
+    · exact range
+    · exact h.range j
+  · intro j
+    change Mem.load _ _ _ (zOfInt (offset s j.val)) = _
+    split
+    · rename_i eq
+      subst j
+      rw [Mem.load_store_same _ _ _ _ _ _ write]
+      exact congrArg some (scalar_roundtrip (k := .scalarInt (literalKind s.form)) range)
+    · rename_i ne
+      rw [← h.read j]
+      change _ = Mem.load _ _ _ (zOfInt (offset s j.val))
+      rw [offset_eq] at write ⊢
+      exact load_other_element (d := .integer (.fixed (literalKind s.form)))
+        (off := 0) (fun same => ne (Fin.ext same)) write
+
+/-- Realize any permitted input by stores into the actual global block. -/
+theorem Initialized.fill (h : Initialized ge id s m b contents)
+    (table : s.form ≠ .stringStorage) (target : Fin s.count → Int)
+    (valid : ∀ i, InRange (literalKind s.form) (target i)) :
+    ∃ after, Initialized ge id s after b target := by
+  have fillTo : ∀ n, n ≤ s.count → ∃ after, Initialized ge id s after b
+      (fun j => if j.val < n then target j else contents j) := by
+    intro n
+    induction n with
+    | zero =>
+      intro _
+      simp only [Nat.not_lt_zero,ite_false]
+      exact ⟨_,h⟩
+    | succ n ih =>
+      intro lt
+      obtain ⟨_,old⟩ := ih (by omega)
+      obtain ⟨next,_,updated⟩ := old.store table ⟨n,lt⟩ (valid _)
+      refine ⟨next,?_⟩
+      have eq : (fun j : Fin s.count => if j = ⟨n,lt⟩ then target ⟨n,lt⟩
+          else if j.val < n then target j else contents j) =
+          (fun j => if j.val < n+1 then target j else contents j) := by
+        funext j
+        split
+        · next same => subst j; exact (ite_eq_left (Nat.lt_succ_self n)).symm
+        · rename_i diff
+          have ne : j.val ≠ n := fun eq => diff (Fin.ext eq)
+          split <;> split <;> first | rfl | omega
+      rw [eq] at updated
+      exact updated
+  simpa only [Fin.isLt,ite_true] using fillTo s.count (Nat.le_refl _)
 
 end LeanC.Native.Static

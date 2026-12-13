@@ -35,7 +35,7 @@ theorem standard_tick (size : Nat) : Tick standard pureCosts size := by
   rw [List.mem_singleton.mp hx]
   exact same.symm ▸ Extra.same (memoryOf t)
 
-private theorem prepend {P : trace → state → Prop} (unit : Tick rules tick size)
+theorem Tick.prepend {P : trace → state → Prop} (unit : Tick rules tick size)
     (step : ∀ tr u, step1 xi ge s tr u ↔ tr = E0 ∧ u = t)
     (same : memoryOf t = memoryOf s)
     (rest : rules.Guarantees right size xi ge t (fun ys last => P (events ys) last)) :
@@ -79,7 +79,7 @@ theorem Executes.seq (unit : Tick rules tick size)
       | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
     · rintro ⟨rfl,rfl⟩; exact .step_seq _ _ _ _ _ _ _
   let finish := fun tr last => ∃ le' m', last = state.State fn .Sskip k e le' m' ∧ Q tr le' m'
-  apply prepend (P := finish) unit enter rfl
+  apply Tick.prepend (P := finish) unit enter rfl
   refine Rules.compose first ?_
   rintro xs _ ⟨le', m', rfl, h⟩
   have resume : ∀ tr u, step1 xi ge (.State fn .Sskip (.Kseq q k) e le' m') tr u ↔
@@ -92,7 +92,7 @@ theorem Executes.seq (unit : Tick rules tick size)
       | step_skip_call _ _ _ _ _ _ call _ => cases call
     · rintro ⟨rfl,rfl⟩; exact .step_skip_seq _ _ _ _ _ _
   simp only [events_append]
-  exact prepend (P := fun tr => finish (Eapp (events xs) tr)) unit resume rfl (second _ _ _ h)
+  exact Tick.prepend (P := fun tr => finish (Eapp (events xs) tr)) unit resume rfl (second _ _ _ h)
 
 /-- An assignment of a pure result is the last operation in a binary
 lowering. A resource extension can charge for the actual operation here. -/

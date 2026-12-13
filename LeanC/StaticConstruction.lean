@@ -1,4 +1,5 @@
 import LeanC.StaticSource
+import LeanC.Func
 import LeanC.ControlConstruction
 
 namespace LeanC.Native.Static
@@ -193,3 +194,117 @@ theorem prepareFromControl {indices : I → Int}
   exact ⟨n,reads_result run (inside i)⟩
 
 end LeanC.Native.Static
+
+namespace LeanC.Native.Static.Copy
+open LeanC.Clight LeanC.Clight.IntegerModel LeanC.Clight.ObjectModel
+
+variable {scope : List Type} {ctx : ScopedDraft scope} {I : Type u}
+    (lit : CheckedStaticLiteral) (src dst pick : Fin lit.source.count)
+
+abbrev Signature := CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false CInt32Type
+abbrev Callee (scope : List Type) := CVarRef (ScopedDraft scope) Signature
+
+/-- One table occurrence in the literal pool. Source, destination and
+return read use its existing element type and checked extent. -/
+def returned : CExpr DraftCtx CInt32Type :=
+  .cast (lit.indexExpr DraftCtx pick) (by
+    cases lit.source with
+    | string => exact .charToInt .I32 true
+    | table => exact .integer .I32 true)
+
+def work :=
+  (lit.indexExpr DraftCtx dst).operationCost (storeRhs (lit.indexExpr DraftCtx src))
+    CExpr.work ⟨fun _ => 1⟩
+
+def cells :=
+  (lit.indexExpr DraftCtx dst).operationCost (storeRhs (lit.indexExpr DraftCtx src))
+    CExpr.scratch CResource.zero
+
+/-- Measure the return expression with the preceding assignment. This
+measurement alone cannot authorize either a certified invocation or a program. -/
+def contract :=
+  let r := returned lit pick
+  measureFunc (CFunctionType.mk : Signature) r
+    (CResource.seqCombine (work lit src dst) (returnTime (exprTimeCost r))).val
+    (CResource.seqCombine (cells lit src dst) (returnMem (exprMemCost r))).val
+    ⟨fun _ => Nat.le_trans (Nat.le_succ _) (Nat.le_add_left _ _),
+     fun _ => Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)⟩
+
+variable (callee : Callee scope)
+
+def call := (contract lit src dst pick).invoke callee rfl (fun i => Fin.elim0 i)
+
+def read := computedExpr (lit.expr (ScopedDraft scope)) (resolve_original lit _) (call lit src dst pick callee)
+
+/-- The read of the source cell precedes the write, including self-copy. -/
+def updated (values : Fin lit.source.count → Int) (j : Fin lit.source.count) :=
+  if j = dst then values src else values j
+
+variable (values : I → Fin lit.source.count → Int) (index : I → Fin lit.source.count)
+
+def result (i : I) := updated lit src dst (values i) (index i)
+
+/-- The returned index is read after the store and cast to the prototype's
+signed result type. Every input must select a live cell. -/
+structure Prepared (ctx : ScopedDraft scope) : Prop where
+  writable : lit.source.form ≠ .stringStorage
+  domain : Nonempty I
+  valid : ∀ i j, InRange (literalKind lit.source.form) (values i j)
+  selected : ∀ i, convertInt .s32 (updated lit src dst (values i) pick) = (index i).val
+  invocation : CExpr.ResourceProof ctx (call lit src dst pick callee)
+  resources : CExpr.ResourceProof ctx (read lit src dst pick callee)
+
+theorem prepare [Nonempty I]
+    (writable : lit.source.form ≠ .stringStorage)
+    (valid : ∀ i j, InRange (literalKind lit.source.form) (values i j))
+    (selected : ∀ i, convertInt .s32 (updated lit src dst (values i) pick) = (index i).val)
+    (invocation : CExpr.ResourceProof ctx (call lit src dst pick callee) := by exact sourceResources)
+    (resources : CExpr.ResourceProof ctx (read lit src dst pick callee) := by exact sourceResources) :
+    Prepared lit src dst pick callee values index ctx :=
+  ⟨writable,inferInstance,valid,selected,invocation,resources⟩
+
+theorem costs (n : Nat) :
+    (contract lit src dst pick).declaredTime n = 9 ∧
+    (contract lit src dst pick).declaredMem n = lit.source.count ∧
+    exprTimeFn (call lit src dst pick callee) n = 10 ∧
+    exprMemFn (call lit src dst pick callee) n = lit.source.count ∧
+    exprTimeFn (read lit src dst pick callee) n = 12 ∧
+    exprMemFn (read lit src dst pick callee) n = lit.source.count := by
+  have lhs := index_cost (lit := lit) (selects_original lit DraftCtx dst) n
+  have rhs := index_cost (lit := lit) (selects_original lit DraftCtx src) n
+  have ret := index_cost (lit := lit) (selects_original lit DraftCtx pick) n
+  have base := literal_cost (resolve_original lit (ScopedDraft scope)) n
+  have workEq : (work lit src dst).val n = 5 := by
+    change ((lit.indexExpr DraftCtx dst).resource CExpr.work).val n +
+      (((lit.indexExpr DraftCtx src).resource CExpr.work).val n + 1) = 5
+    rw [((lit.indexExpr DraftCtx dst).standard n).1,((lit.indexExpr DraftCtx src).standard n).1,lhs.1,rhs.1]
+  have memEq : (cells lit src dst).val n = lit.source.count := by
+    change max (((lit.indexExpr DraftCtx dst).resource CExpr.scratch).val n)
+      (max (((lit.indexExpr DraftCtx src).resource CExpr.scratch).val n) 0) = _
+    rw [((lit.indexExpr DraftCtx dst).standard n).2,((lit.indexExpr DraftCtx src).standard n).2,lhs.2,rhs.2]
+    simp
+  have t : (contract lit src dst pick).declaredTime n = 9 := by
+    change (work lit src dst).val n + (exprTimeFn (lit.indexExpr DraftCtx pick) n + 1 + 1) = _
+    rw [workEq,ret.1]
+  have m : (contract lit src dst pick).declaredMem n = lit.source.count := by
+    change max ((cells lit src dst).val n) (max (exprMemFn (lit.indexExpr DraftCtx pick) n) 0) = _
+    rw [memEq,ret.2]
+    simp
+  have ct : exprTimeFn (call lit src dst pick callee) n = 10 := by
+    change 0 + (contract lit src dst pick).declaredTime n + 1 = _
+    rw [t]
+  have cm : exprMemFn (call lit src dst pick callee) n = lit.source.count := m
+  refine ⟨t,m,ct,cm,?_,?_⟩
+  · change exprTimeFn (lit.expr (ScopedDraft scope)) n + exprTimeFn (call lit src dst pick callee) n + 1 = _
+    rw [base.1,ct]
+  · change max (exprMemFn (lit.expr (ScopedDraft scope)) n) (exprMemFn (call lit src dst pick callee) n) = _
+    rw [base.2,cm,Nat.max_self]
+
+theorem Prepared.indexRange {lit : CheckedStaticLiteral} {src dst pick : Fin lit.source.count}
+    {callee : Callee scope} {values : I → Fin lit.source.count → Int} {index : I → Fin lit.source.count}
+    (h : Prepared lit src dst pick callee values index ctx) (i : I) :
+    InRange .s32 (index i).val := by
+  rw [← h.selected i]
+  exact convert_range _ _
+
+end LeanC.Native.Static.Copy
