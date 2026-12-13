@@ -1452,6 +1452,75 @@ theorem float_builder_code {I : Type v} {env : I → IntegerBindings}
 
 #print axioms float_builder_code
 
+/-- Casting before or after embedding a checked integer gives the same
+source expression, admission decision and Clight node in all three paths. -/
+theorem integer_conversion_routes {scope : List Type} {I : Type v} {env : I → IntegerBindings}
+    {k : IntegerDecl} {f : I → Int}
+    (a : CheckedInteger (ScopedDraft scope) env k f) (dst : IntKind) (fmt : BinaryFloatFormat)
+    (ctx : ScopedDraft scope) :
+    let x := ScalarIntegerCode.ofInteger a
+    let i := a.scalar.intCast dst
+    let y := a.scalar.toFloat fmt
+    (a.cast dst).term.expr = i.term.expr ∧
+    (a.toFloat fmt).term.expr = y.term.expr ∧
+    ((a.cast dst).scalar.Prepared ctx ↔ i.Prepared ctx) ∧
+    ((a.toFloat fmt).scalar.Prepared ctx ↔ y.Prepared ctx) ∧
+    (x.cast dst).code = lowerInteger (a.cast dst).term.tree ∧
+    (x.cast dst).code = lowerScalarExpr i.term ∧
+    (x.toFloat fmt).code = lowerFloat (a.toFloat fmt).term ∧
+    (x.toFloat fmt).code = lowerScalarExpr y.term := by
+  cases k <;> exact ⟨rfl,rfl,
+    ⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.resources,h.domain⟩⟩,
+    ⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.resources,h.domain⟩⟩,rfl,rfl,rfl,rfl⟩
+
+/-- The two checked rules for a floating-to-integer conversion use different
+premises. When both apply, all paths construct the same cast. -/
+theorem float_conversion_routes {scope : List Type} {I : Type v} {env : I → IntegerBindings}
+    {fmt : BinaryFloatFormat} {f : I → FloatObservation}
+    (a : CheckedScalarExpr (ScopedDraft scope) env (.floating fmt) f) (k : IntKind) (result : I → Int)
+    (truncated : ∀ i, truncateFloat fmt (f i) = some (result i))
+    (fits : ∀ i, InRange k (result i)) (ctx : ScopedDraft scope) :
+    let x := FloatCode.ofScalar a
+    let ok : ∀ i, (floatToInt fmt k (f i)).isSome :=
+      fun i => Option.isSome_of_eq_some (floatToInt_exact (truncated i) (fits i))
+    let exactCast := a.toIntegerExact k result truncated fits
+    let cast := a.toInteger k ok
+    exactCast.term = cast.term ∧
+    (exactCast.Prepared ctx ↔ cast.Prepared ctx) ∧
+    (∀ i, (floatToInt fmt k (f i)).get (ok i) = result i) ∧
+    (x.toIntegerExact k result truncated fits).code = lowerScalarExpr exactCast.term ∧
+    (x.toInteger k ok).code = lowerScalarExpr exactCast.term :=
+  ⟨rfl,⟨fun h => ⟨h.resources,h.domain⟩,fun h => ⟨h.resources,h.domain⟩⟩,
+    fun i => Option.get_of_eq_some _ (floatToInt_exact (truncated i) (fits i)),
+    rfl,rfl⟩
+
+/-- This comparison covers arbitrary certified operand code. No assumption
+about which compiler produced either operand is required. -/
+theorem same_format_routes {I : Type v} {env : I → IntegerBindings}
+    {fmt : BinaryFloatFormat} {f g : I → FloatObservation}
+    {a : CheckedScalarExpr Γ env (.floating fmt) f}
+    {b : CheckedScalarExpr Γ env (.floating fmt) g}
+    (x : FloatCode a) (y : FloatCode b) (op : CmpOp) :
+    x.castSame = x.cast fmt ∧ FloatCode.compare op x y = FloatCode.compareMixed op x y :=
+  ⟨rfl,rfl⟩
+
+/-- The converse fails. Binary32 300.75 narrows to U8 44 after the
+register conversion. No U8 can equal the truncated integer 300. -/
+theorem narrowing_is_not_exact :
+    let x := FloatObservation.bitPattern 0x43966000
+    floatToInt .binary32 .u8 x = some 44 ∧
+      ¬ ∃ z, truncateFloat .binary32 x = some z ∧ InRange .u8 z := by
+  refine ⟨rfl,?_⟩
+  rintro ⟨z,h,fit⟩
+  change some (300 : Int) = some z at h
+  cases h
+  exact (by decide : ¬ InRange .u8 300) fit
+
+#print axioms narrowing_is_not_exact
+#print axioms integer_conversion_routes
+#print axioms float_conversion_routes
+#print axioms same_format_routes
+
 end LeanCPortCheck
 
 #print axioms LeanC.CExpr.DefinedI32.control

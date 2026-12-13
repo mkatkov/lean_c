@@ -188,4 +188,16 @@ def FloatCode.compareMixed (op : CmpOp)
     (l : FloatCode a) (r : FloatCode b) : ScalarIntegerCode (a.floatCompare op b) :=
   compareConverted op (a := a) (b := b) (l.cast _) (r.cast _)
 
+/-- Even equal formats carry explicit conversions in the source comparison.
+Use the mixed-format rule so these casts cannot drift apart. -/
+abbrev FloatCode.castSame {a : CheckedScalarExpr Γ bindings (.floating src) f}
+    (compiled : FloatCode a) : FloatCode (a.floatCast src) :=
+  compiled.cast src
+
+abbrev FloatCode.compare (op : CmpOp)
+    {a : CheckedScalarExpr Γ bindings (.floating src) f}
+    {b : CheckedScalarExpr Γ bindings (.floating src) g}
+    (l : FloatCode a) (r : FloatCode b) : ScalarIntegerCode (a.floatCompare op b) :=
+  compareMixed op l r
+
 end LeanC.Native

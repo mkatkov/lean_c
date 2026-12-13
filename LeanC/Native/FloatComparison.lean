@@ -92,20 +92,6 @@ theorem float_comparison (ce : Ctypes.composite_env) (m : CompCert4Lean.Common.M
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {bindings : Input → IntegerBindings}
     {f g : Input → FloatObservation}
 
-/-- An explicit identity cast is present even for two same-format operands
-in the existing checked comparison constructor. -/
-def FloatCode.castSame {a : CheckedScalarExpr Γ bindings (.floating fmt) f}
-    (compiled : FloatCode a) : FloatCode (a.floatCast fmt) := by
-  refine ⟨.Ecast compiled.code (floatType fmt), rfl, ?_⟩
-  intro i
-  obtain ⟨bits, source, operand⟩ := compiled.evaluate i
-  refine ⟨bits, ?_, ?_⟩
-  · cases fmt <;> exact source
-  · intro le init ge e m
-    apply cast_exact _ (operand init ge e m)
-    rw [compiled.type_correct]
-    cases fmt <;> rfl
-
 /-- Operands at their common precision, with certificates for both conversions. -/
 def FloatCode.compareConverted (op : CmpOp) {src dst : BinaryFloatFormat}
     {a : CheckedScalarExpr Γ bindings (.floating src) f}
@@ -125,12 +111,5 @@ def FloatCode.compareConverted (op : CmpOp) {src dst : BinaryFloatFormat}
     apply binary_exact _ (left init ge e m) (right init ge e m)
     rw [l.type_correct, r.type_correct]
     exact float_comparison _ _ op hx hy
-
-/-- All six comparisons on computed operands in the same format. -/
-def FloatCode.compare (op : CmpOp)
-    {a : CheckedScalarExpr Γ bindings (.floating fmt) f}
-    {b : CheckedScalarExpr Γ bindings (.floating fmt) g}
-    (l : FloatCode a) (r : FloatCode b) : ScalarIntegerCode (a.floatCompare op b) := by
-  cases fmt <;> exact compareConverted op (a := a) (b := b) l.castSame r.castSame
 
 end LeanC.Native

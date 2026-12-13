@@ -177,28 +177,31 @@ def FloatCode.toInteger (k : IntKind) (compiled : FloatCode a)
     ScalarIntegerCode (a.toInteger k defined) := by
   refine ⟨.Ecast compiled.code (intType k), rfl, ?_⟩
   intro i
-  obtain ⟨payload, source, operand⟩ := compiled.evaluate i
   have eq := (Option.some_get (defined i)).symm
   obtain ⟨z, _, _, result⟩ := floatToInt_some.mp eq
   constructor
   · rw [← result]
     exact convert_range _ _
-  · intro le init ge e m
-    apply cast_exact _ (operand init ge e m)
-    rw [compiled.type_correct, float_to_int k source]
-    exact congrArg (Option.map (intValue k)) eq
+  · intro le init ge e m v
+    rw [compiled.cast_evaluation k i init ge e m v]
+    constructor
+    · rintro ⟨x,found,rfl⟩
+      rw [Option.get_of_eq_some (defined i) found]
+      rfl
+    · exact fun h => ⟨_,eq,h⟩
 
+/-- The stronger source premises determine the value of the ordinary cast.
+Reuse its code and evaluation proof for the exact result. -/
 def FloatCode.toIntegerExact (k : IntKind) (compiled : FloatCode a) (result : Input → Int)
     (truncated : ∀ i, truncateFloat fmt (value i) = some (result i))
     (fits : ∀ i, InRange k (result i)) :
     ScalarIntegerCode (a.toIntegerExact k result truncated fits) := by
-  refine ⟨.Ecast compiled.code (intType k), rfl, ?_⟩
-  intro i
-  obtain ⟨payload, source, operand⟩ := compiled.evaluate i
-  refine ⟨fits i, ?_⟩
-  intro le init ge e m
-  apply cast_exact _ (operand init ge e m)
-  rw [compiled.type_correct, float_to_int k source, floatToInt_exact (truncated i) (fits i)]
-  rfl
+  have exactValue := fun i => floatToInt_exact (truncated i) (fits i)
+  have ok := fun i => Option.isSome_of_eq_some (exactValue i)
+  let cast := compiled.toInteger k ok
+  refine ⟨cast.code,cast.type_correct,fun i => ?_⟩
+  have run := cast.evaluate i
+  rw [Option.get_of_eq_some (ok i) (exactValue i)] at run
+  exact run
 
 end LeanC.Native
