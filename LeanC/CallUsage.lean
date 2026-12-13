@@ -164,6 +164,30 @@ theorem binary_parts {j d : IntKind} (op : BinaryInteger k j d)
     all_goals cases u <;> exact ⟨rfl,rfl,fun _ _ => rfl⟩
   | compare u _ => cases u <;> exact ⟨rfl,rfl,fun _ _ => rfl⟩
 
+/-- Both operands contribute all their call sites and their charges at
+the current registry prices. Floating comparison never short-circuits. -/
+theorem float_parts {fmt} (op : BinaryFloat fmt d)
+    (a b : CExpr (ScopedDraft globals) (CFloatType fmt.size)) :
+    exprCalls (op.source a b) = exprCalls a ++ exprCalls b ∧
+    exprNested (op.source a b) = exprNested a ++ exprNested b ∧
+    ∀ {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
+      (calls : List Type → CallSite → R),
+    let rates := {prices with invoke := calls}
+    (op.source a b).operationCharges none rates =
+      CResource.seqCombine (CResource.seqCombine (a.operationCharges none rates)
+        (b.operationCharges none rates)) (localCharge prices (op.source a b)) := by
+  cases op with
+  | ring f | compare f => cases f <;> exact ⟨rfl,rfl,fun _ _ => rfl⟩
+  | divide => exact ⟨rfl,rfl,fun _ _ => rfl⟩
+
+theorem float_charges {fmt} (op : BinaryFloat fmt d)
+    (l r : CExpr (ScopedDraft globals) (CFloatType fmt.size)) (n : Nat) :
+    exprTimeFn (op.source l r) n = exprTimeFn l n + exprTimeFn r n + 1 ∧
+    exprMemFn (op.source l r) n = max (exprMemFn l n) (exprMemFn r n) := by
+  cases op with
+  | ring f | compare f => cases f <;> exact ⟨rfl,rfl⟩
+  | divide => exact ⟨rfl,rfl⟩
+
 theorem unary_parts (op : UnaryIntOp) (wide : promoteInt k = k)
     (a : CExpr (ScopedDraft globals) (IntegerDecl.fixed k).type) :
     let node := IntegerTerm.unaryExpr op k wide a
@@ -237,6 +261,10 @@ theorem fixed (proof : ComputesScalar ctx d x e) (size : Nat) :
     erw [((unary_parts op wide _).2.2.1 size).1,((unary_parts op wide _).2.2.1 0).1,
       ((unary_parts op wide _).2.2.1 size).2.1,((unary_parts op wide _).2.2.1 0).2.1,ih.1,ih.2]
     exact ⟨rfl,rfl⟩
+  | floatBinary op _ _ l r =>
+    erw [(float_charges op _ _ size).1,(float_charges op _ _ 0).1,
+      (float_charges op _ _ size).2,(float_charges op _ _ 0).2,l.1,r.1,l.2,r.2]
+    exact ⟨rfl,rfl⟩
   | binary op _ _ _ l r =>
     erw [(op.charges _ _ size).1,(op.charges _ _ 0).1,(op.charges _ _ size).2,(op.charges _ _ 0).2,l.1,r.1,l.2,r.2]
     exact ⟨rfl,rfl⟩
@@ -265,6 +293,15 @@ private theorem binary_usage {j d : IntKind} (op : BinaryInteger k j d)
     cases k <;> try contradiction
     all_goals cases z <;> exact ⟨_,_,_,_,⟨_,_,_,_,l,r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
 
+private theorem float_usage {fmt} (op : BinaryFloat fmt d)
+    {a b : CExpr (ScopedDraft globals) (CFloatType fmt.size)} {n u v m p}
+    (l : a.usage n u m) (r : b.usage n v p) :
+    (op.source a b).usage n (u+v+1) (max m p) := by
+  cases op
+  case' ring f => cases f
+  case' compare f => cases f
+  all_goals exact ⟨_,_,_,_,⟨_,_,_,_,l,.inl r,rfl,rfl⟩,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
+
 /-- Follow the selected branch of each called body. A direct chain adds
 one return per activation and one dispatch per link, plus this invocation. -/
 def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x : I → d.Value} {e}
@@ -279,7 +316,8 @@ def pathCost {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl}
       ((Usage.exactCost (exprTimeFn b.term.expr 0 + 1) ks.length).seq .unit)
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => (a.pathCost i size).seq .unit
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ l r => ((l.pathCost i size).seq (r.pathCost i size)).seq .unit
   | @ComputesScalar.tern _ _ _ _ _kind x _ _ _ _ _ g t f _ =>
     (g.pathCost i size).seq
       ((if h : x i = 0 then f.pathCost ⟨i,h⟩ size else t.pathCost ⟨i,h⟩ size).seq .unit)
@@ -357,10 +395,11 @@ theorem selectedPath (proof : ComputesScalar ctx d x e) (i : I) :
       | exact ⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
       | erw [((unary_parts _ _ _).2.2.1 size).2.2]
         exact ⟨w,cells,1,0,run,⟨rfl,rfl⟩,rfl,(Nat.max_zero _).symm⟩
-  | binary op _ _ _ ihL ihR =>
+  | binary op _ _ _ ihL ihR | floatBinary op _ _ ihL ihR =>
     obtain ⟨u,p,left⟩ := ihL i
     obtain ⟨v,q,right⟩ := ihR i
-    refine ⟨u+v+1,max p q,fun n => ⟨?_,binary_usage op (left n).2 (right n).2⟩⟩
+    refine ⟨u+v+1,max p q,fun n => ⟨?_,by
+      first | exact binary_usage op (left n).2 (right n).2 | exact float_usage op (left n).2 (right n).2⟩⟩
     change (Usage.seq (Usage.seq _ _) .unit) = _
     have l := (left n).1
     have r := (right n).1

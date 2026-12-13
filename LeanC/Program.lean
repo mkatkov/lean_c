@@ -100,7 +100,7 @@ def Linked (proof : ComputesScalar ctx d x e) (p : CProgram.{v}) : Prop := by
     exact allArgs ih ∧ programFindFunc p ref.toNat = some (Native.IntegerCall.scalarDefinition b ready)
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
-  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
+  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
 theorem linked_of_no_calls (proof : ComputesScalar ctx d x e) {p : CProgram.{v}}
@@ -111,6 +111,9 @@ theorem linked_of_no_calls (proof : ComputesScalar ctx d x e) {p : CProgram.{v}}
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih none
   | unary op wide _ _ ih => exact ih ((unary_parts op wide _).1.symm.trans none)
+  | floatBinary op _ _ l r =>
+    erw [(float_parts op _ _).1,List.append_eq_nil_iff] at none
+    exact ⟨l none.1,r none.2⟩
   | binary op _ _ _ l r =>
     erw [(binary_parts op _ _).1,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
@@ -136,7 +139,7 @@ theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
       keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
-  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
+  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
   | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
 
 theorem Linked.mono {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
@@ -180,6 +183,9 @@ theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih ok called
   | unary op wide _ _ ih => erw [(unary_parts op wide _).1] at called; exact ih ok called
+  | floatBinary op _ _ l r =>
+    erw [(float_parts op _ _).1,List.mem_append] at called
+    exact called.elim (l ok.1) (r ok.2)
   | binary op _ _ _ l r =>
     erw [(binary_parts op _ _).1,List.mem_append] at called
     exact called.elim (l ok.1) (r ok.2)
@@ -522,6 +528,10 @@ theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x
       (localCharge base (IntegerTerm.unaryExpr op _ wide a))) (ih linked)) ?_
     exact ((unary_parts op wide a).2.2.2 base (spec.prices base).invoke).symm
+  | @floatBinary _ _ _ _ _ _ _ a b op _ _ l r =>
+    refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
+      (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_
+    exact ((float_parts op a b).2.2 base (spec.prices base).invoke).symm
   | @binary _ _ _ _ _ _ _ _ _ a b op _ _ _ l r =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
       (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_

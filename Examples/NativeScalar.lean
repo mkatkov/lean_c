@@ -301,6 +301,42 @@ theorem guarded_exits (xi : ExternalCalls) (tr r) :
     tr = E0 ∧ r = word 7 :=
   guardedCode.property.returns_iff () xi tr r
 
+namespace Pairs
+
+def delivered := checked.deliverInteger ready
+def nanCode := nanChecked.deliverInteger nanReady
+
+theorem order :
+    CExpr.ComputesScalar.directCalls ready.fn.fn_body = some ([2,3,3].map (Static.poolId 0)) ∧
+    CExpr.ComputesScalar.directCalls nanReady.fn.fn_body = some ([2,2,2,2].map (Static.poolId 0)) :=
+  ⟨ready.call_sites,nanReady.call_sites⟩
+
+/-- Both examples use the library result directly. The first calls a
+helper with a U64 parameter frame. The second uses no frame bytes. -/
+theorem runs (xi : ExternalCalls) {s : state} (start : initial_state delivered.val s) :
+    Total xi (globalenv delivered.val) s
+      (CProgram.ClosedExpressions.ExitAt (budget registry registered 31 1 11) 1 32 8 s) :=
+  (delivered.property.runs () xi s start).2
+
+theorem nanRuns (xi : ExternalCalls) {s : state} (start : initial_state nanCode.val s) :
+    Total xi (globalenv nanCode.val) s
+      (CProgram.ClosedExpressions.ExitAt (budget withInfinity infinityInstalled 18 0 9) 1 26 0 s) :=
+  (nanCode.property.runs () xi s start).2
+
+theorem delivery_iff (work cells cap : Nat) :
+    let proof := less work cells cap
+    (∃ (admitted : proof.Prepared)
+      (linked : (registry.addEntry (.withComputed proof admitted)).ScalarRegistry)
+      (code : CompCert4Lean.Cfrontend.Clight.program),
+      linked.ImplementsInteger admitted code ∧
+        ∀ other, linked.ImplementsInteger admitted other → other = code) ↔
+      31 ≤ work ∧ 1 ≤ cells ∧ 11 ≤ cap := by
+  intro proof
+  exact (registered.integerDelivery_prepared proof (fun h => registered.appendComputed _ h)).trans
+    (admission work cells cap)
+
+end Pairs
+
 end Floating
 
 end Registry

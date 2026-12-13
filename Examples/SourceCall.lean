@@ -1114,6 +1114,73 @@ theorem guardedReady : guarded.Prepared := guarded.prepare
 def guardedProgram := withInfinity.addEntry (.withComputed _ guardedReady)
 theorem guardedChecked : guardedProgram.ScalarRegistry := infinityInstalled.appendComputed _ guardedReady
 
+namespace Pairs
+
+/-- The two operands return different precisions. At 2^25 the preceding
+binary32 value is two units away, so doing the sum in binary32 would
+erase the decrement in the subsequent comparison. -/
+def large : ScalarBodyFor [] (.floating .binary64)
+    (fun _ : Unit => fun j => Fin.elim0 j) (fun _ => .bitPattern 0x4180000000000000) :=
+  (FloatLiteral.mk (fmt := .binary64) 0x4180000000000000).checked.scalar
+
+theorem largeReady : large.Prepared (CExpr.constantLimits (parameterTypes [])).forReturn :=
+  prepareScalarConstant large
+
+def registry := prior.addFunction (scalarDefinition large largeReady)
+theorem registered : registry.ScalarRegistry := installed.appendScalar large largeReady
+
+def high (work cells cap : Nat) :=
+  applyArgsAt (p := registry) (I := Unit) (caller := budget registry registered work cells cap)
+    3 large largeReady (fun j => Fin.elim0 j) (fun _ => ()) (by intro; funext j; exact Fin.elim0 j)
+
+def sum (work cells cap : Nat) :=
+  let v := helperReady.invoke registry (budget registry registered work cells cap) 2 (fun _ : Unit => ())
+  floatArithmetic .sumOp v (high work cells cap)
+
+def less (work cells cap : Nat) :=
+  floatCompare .lessThan (sum work cells cap) (high work cells cap)
+
+theorem precision :
+    (sum 31 1 11).result () = .bitPattern 0x417ffffff0000000 ∧
+    (less 31 1 11).result () = (1 : Int) := ⟨rfl,rfl⟩
+
+set_option maxHeartbeats 800000 in
+theorem ready : (less 31 1 11).Prepared := (less 31 1 11).prepare
+
+set_option maxHeartbeats 800000 in
+theorem admission (work cells cap : Nat) :
+    (less work cells cap).Prepared ↔ 31 ≤ work ∧ 1 ≤ cells ∧ 11 ≤ cap := by
+  refine ⟨fun h => ⟨(h.resources.accepted.2.2 0).1,(h.resources.accepted.2.2 0).2,
+    h.resources.additional.2.2⟩,fun ⟨w,m,c⟩ => ?_⟩
+  exact (less work cells cap).prepare (resources := .derive
+    ⟨⟨trivial,fun _ => ⟨Nat.le_trans (by decide : 30 ≤ 31) w,m⟩⟩,trivial,fun _ => ⟨w,m⟩⟩
+    ⟨⟨trivial,Nat.le_trans (by decide : 10 ≤ 11) c⟩,trivial,c⟩)
+
+def program := registry.addEntry (.withComputed _ ready)
+theorem checked : program.ScalarRegistry := registered.appendComputed _ ready
+
+/-- Both occurrences of the same quotient must execute. The x86-64
+result is a quiet NaN, unordered even with itself. -/
+def quotient :=
+  let inf := applyArgsAt (p := withInfinity) (I := Unit)
+    (caller := budget withInfinity infinityInstalled 18 0 9)
+    2 infinite infiniteReady (fun j => Fin.elim0 j) (fun _ => ()) (by intro; funext j; exact Fin.elim0 j)
+  floatDivide inf inf
+
+def unordered := floatCompare .differentFrom quotient quotient
+
+theorem nan :
+    quotient.result () = .bitPattern 0xfff8000000000000 ∧ unordered.result () = (1 : Int) := ⟨rfl,rfl⟩
+
+theorem nanNotInteger (dst : IntKind) : floatToInt .binary64 dst (quotient.result ()) = none := rfl
+
+theorem nanReady : unordered.Prepared := unordered.prepare
+
+def nanProgram := withInfinity.addEntry (.withComputed _ nanReady)
+theorem nanChecked : nanProgram.ScalarRegistry := infinityInstalled.appendComputed _ nanReady
+
+end Pairs
+
 end Floating
 
 end Examples.NativeScalar.Registry

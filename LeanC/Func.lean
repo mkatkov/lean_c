@@ -508,6 +508,12 @@ inductive CExpr.ComputesScalar : {globals : List Type} → (ctx : ScopedDraft gl
       {fmt} {x : I → FloatObservation} {a} (arg : ComputesScalar ctx (.floating fmt) x a) :
       ComputesScalar ctx (.integer (.fixed .s32)) (fun i => FloatModel.notFloat fmt (x i))
         (.unop (In := CFloatType fmt.size) (Out := CIntType .I32 true) CNotOp.not a)
+  /-- Use the existing scalar operation at the common precision. The
+  operands determine both the term and the value at each input. -/
+  | floatBinary {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
+      {fmt d} {x y : I → FloatObservation} {a b} (op : BinaryFloat fmt d)
+      (left : ComputesScalar ctx (.floating fmt) x a) (right : ComputesScalar ctx (.floating fmt) y b) :
+      ComputesScalar ctx d (fun i => op.value (x i) (y i)) (op.source a b)
   | convert {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
       {k} {x : I → Int} {a} (dst : IntKind) (arg : ComputesScalar ctx (.integer (.fixed k)) x a) :
       ComputesScalar ctx (.integer (.fixed dst)) (fun i => convertInt dst (x i)) (.cast a (.integer dst.size dst.signed))
@@ -556,6 +562,28 @@ end
 
 variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v}
 
+section
+variable {src dst : BinaryFloatFormat} {x y : I → FloatObservation} {a b}
+
+/-- Convert both operands in the source, as in CheckedScalarExpr.
+Each conversion then contributes to all selected resource models. -/
+def combineFloat {d : ScalarDecl} (op : BinaryFloat (commonFloatFormat src dst) d)
+    (l : ComputesScalar ctx (.floating src) x a) (r : ComputesScalar ctx (.floating dst) y b) :=
+  floatBinary op (l.floatCast (commonFloatFormat src dst)) (r.floatCast (commonFloatFormat src dst))
+
+def floatArithmetic (op : RingOp) (l : ComputesScalar ctx (.floating src) x a)
+    (r : ComputesScalar ctx (.floating dst) y b) :=
+  combineFloat (.ring op) l r
+
+def floatDivide (l : ComputesScalar ctx (.floating src) x a) (r : ComputesScalar ctx (.floating dst) y b) :=
+  combineFloat .divide l r
+
+def floatCompare (op : CmpOp) (l : ComputesScalar ctx (.floating src) x a)
+    (r : ComputesScalar ctx (.floating dst) y b) :=
+  combineFloat (.compare op) l r
+
+end
+
 /-- A fresh model can price even a repeated use of the same callee.
 The agreement with the original expression under registry pricing is
 proved in Program. -/
@@ -584,7 +612,8 @@ def charges {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} 
     CResource.seqCombine (arg.charges prices) (localCharge prices (.cast a (.integer dst.size dst.signed)))
   | @ComputesScalar.unary _ _ _ _kind _ _ a op wide arg _ =>
     CResource.seqCombine (arg.charges prices) (localCharge prices (IntegerTerm.unaryExpr op _ wide a))
-  | @ComputesScalar.binary _ _ _ _ _ _kind _ _ _ a b op l r _ =>
+  | @ComputesScalar.binary _ _ _ _ _ _kind _ _ _ a b op l r _
+  | @ComputesScalar.floatBinary _ _ _ _ _kind _ _ a b op l r =>
     CResource.seqCombine (CResource.seqCombine (l.charges prices) (r.charges prices)) (localCharge prices (op.source a b))
   | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ guard yes no _ =>
     CResource.seqCombine (guard.charges prices) (CResource.branchCombine (yes.charges prices) (no.charges prices))
@@ -627,7 +656,7 @@ def Accounted (proof : ComputesScalar ctx d value term) : Prop := by
       (SourceCosts.activation (b.term.expr.operationCharges none) (parameterTypes ks).length)
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
-  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
+  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
 structure Prepared (proof : ComputesScalar ctx d value term) : Prop where

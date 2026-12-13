@@ -705,7 +705,8 @@ def decisions {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl
   | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).decisions).sum
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.decisions
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ => l.decisions + r.decisions
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ l r => l.decisions + r.decisions
   | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => 1 + g.decisions + t.decisions + f.decisions
   | .land l r | .lor l r => 1 + l.decisions + r.decisions
 
@@ -720,7 +721,8 @@ def slots {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x
     (List.ofFn fun j => (args j).slots).flatten ++ [.temp r]
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.slots
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _ => a.slots ++ b.slots
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ a b => a.slots ++ b.slots
   | @ComputesScalar.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
     .temp (.integer (.fixed j)) :: (g.slots ++ t.slots ++ f.slots)
   | .land l r | .lor l r => .temp (.integer (.fixed .s32)) :: (l.slots ++ r.slots)
@@ -751,6 +753,9 @@ theorem slots_length (proof : ComputesScalar ctx d x e) :
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => erw [(unary_parts op wide _).1]; exact ih
+  | floatBinary op _ _ l r =>
+    erw [slots,decisions,(float_parts op _ _).1,List.length_append,List.length_append,l,r]
+    exact Nat.add_add_add_comm _ _ _ _
   | binary op _ _ _ l r =>
     erw [slots,decisions,(binary_parts op _ _).1,List.length_append,List.length_append,l,r]
     exact Nat.add_add_add_comm _ _ _ _
@@ -777,7 +782,8 @@ def steps {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x
   | @ComputesScalar.apply _ _ _ _ _ _d _ _ _ _ _ args _ _ _ _ _ => (List.ofFn fun j => (args j).steps).sum + (2 + 4)
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.steps
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _ => a.steps + b.steps
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ a b _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ a b => a.steps + b.steps
   | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => g.steps + (max t.steps f.steps + 1) + 3
   | .land l r | .lor l r => l.steps + (r.steps + 1 + 1) + 3
 
@@ -792,7 +798,8 @@ def peak {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDecl} {x 
     max ((List.ofFn fun j => (args j).peak).foldr Nat.max 0) (IntegerCall.parameterBytes ks)
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.peak
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ | .land l r | .lor l r => max l.peak r.peak
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ l r | .land l r | .lor l r => max l.peak r.peak
   | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => max g.peak (max t.peak f.peak)
 
 /-- A decision writes one result in either branch. The rest of the
@@ -808,6 +815,12 @@ private def consumeMany : (n : Nat) → (Fin n → Nat → (expr → statement) 
   | n+1, emit, width, start, use =>
     emit 0 start fun a => consumeMany n (fun j => emit j.succ) (fun j => width j.succ)
       (start + width 0) (fun rest => use (a :: rest))
+
+/-- A strict binary operation leaves the left result available while
+the right operand executes in the following temporary range. -/
+private def consumeBoth (left right : Nat → (expr → statement) → statement)
+    (width : Nat) (node : expr → expr → expr) (start : Nat) (use : expr → statement) :=
+  left start fun u => right (start + width) fun v => use (node u v)
 
 /-- The same operand order drives sequencing and temporary numbering.
 A decision assigns its result once and shares the remaining consumer. -/
@@ -832,8 +845,9 @@ private def consume {globals} {ctx : ScopedDraft globals} {I : Type v} {d : Scal
   | @ComputesScalar.unary _ _ _ j _ _ _ op _ a _ =>
     a.consume start fun value => use (intUnaryCode op j value)
   | @ComputesScalar.binary _ _ _ _ _ d _ _ _ _ _ op l r _ =>
-    l.consume start fun left => r.consume (start + l.slots.length) fun right =>
-      use (op.node left right)
+    consumeBoth l.consume r.consume l.slots.length op.node start use
+  | @ComputesScalar.floatBinary _ _ _ _ d _ _ _ _ op l r =>
+    consumeBoth l.consume r.consume l.slots.length (floatBinaryCode op) start use
   | @ComputesScalar.tern _ _ _ _ j _ _ _ _ _ _ g t f _ =>
     let first := start + 1 + g.slots.length
     let save := statement.Sset (tempId start)
@@ -890,7 +904,8 @@ def dispatches {globals} {ctx : ScopedDraft globals} {I : Type v} {d : ScalarDec
     (List.ofFn fun j => (args j).dispatches).flatten ++ ([poolId 0 ref.toNat] : List ident)
   | .fromFloat _ a _ | .floatCast _ a | @ComputesScalar.floatNeg _ _ _ _fmt _ _ a | .floatNot a
   | @ComputesScalar.convert _ _ _ _ _ _ _kind a | @ComputesScalar.unary _ _ _ _k _ _ _ _op _ a _ => a.dispatches
-  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _ | .land l r | .lor l r => l.dispatches ++ r.dispatches
+  | @ComputesScalar.binary _ _ _ _ _ _dst _ _ _ _ _ _ l r _
+  | @ComputesScalar.floatBinary _ _ _ _ _dst _ _ _ _ _ l r | .land l r | .lor l r => l.dispatches ++ r.dispatches
   | @ComputesScalar.tern _ _ _ _ _k _ _ _ _ _ _ g t f _ => g.dispatches ++ t.dispatches ++ f.dispatches
 
 private theorem argument_perm {n : Nat} (sites : Fin n → List ident) (calls : Fin n → List CallSite)
@@ -914,6 +929,8 @@ theorem dispatches_perm (proof : ComputesScalar ctx d x e) :
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih => exact ih
   | unary op wide _ _ ih => erw [(unary_parts op wide _).1]; exact ih
+  | floatBinary op _ _ l r =>
+    erw [(float_parts op _ _).1,List.map_append]; exact l.append r
   | binary op _ _ _ l r =>
     erw [(binary_parts op _ _).1,List.map_append]; exact l.append r
   | tern _ _ _ _ g t f =>
@@ -956,8 +973,8 @@ private theorem consume_calls (proof : ComputesScalar ctx d x e) (start : Nat)
   | convert _ _ ih => exact ih start _ tail (fun _ => rest _)
   | unary op wide _ _ ih =>
     exact ih start _ tail (fun _ => rest _)
-  | binary op _ _ _ l r =>
-    rw [dispatches,List.append_assoc,consume]
+  | binary op _ _ _ l r | floatBinary op _ _ l r =>
+    rw [dispatches,List.append_assoc,consume,consumeBoth]
     apply l
     intro _
     exact r _ _ tail (fun _ => rest _)
@@ -1012,6 +1029,10 @@ theorem dispatches_eq (proof : ComputesScalar ctx d x e) (flat : exprNested e = 
     erw [(unary_parts op wide _).2.1] at flat
     erw [(unary_parts op wide _).1]
     exact ih flat
+  | floatBinary op _ _ left right =>
+    erw [(float_parts op _ _).2.1,List.append_eq_nil_iff] at flat
+    erw [dispatches,(float_parts op _ _).1,List.map_append,left flat.1,right flat.2]
+    rfl
   | binary op _ _ _ left right =>
     erw [(binary_parts op _ _).2.1,List.append_eq_nil_iff] at flat
     erw [dispatches,(binary_parts op _ _).1,List.map_append,left flat.1,right flat.2]
@@ -1059,7 +1080,7 @@ def Links (proof : ComputesScalar ctx d x e) (ge : genv) : Prop := by
       (.Internal (IntegerCall.deliverScalar b ready).val) (ks.map intType) (scalarExprType r)
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih
-  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
+  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact l ∧ r
   | tern _ _ _ _ g t f => exact g ∧ t ∧ f
 
 /-- A bound for the actual Clight execution. A returned frame can advance
@@ -1349,6 +1370,48 @@ private theorem Prepared.finish {proof : ComputesScalar ctx d x e} (ready : proo
   exact run.finish (Main.return_value ready.fn
     (value (ge := ge) (e := empty_env) (le := after) (m := final) (fun _ _ => rfl)) cast xi) rfl
 
+private theorem keepScalar {a : expr} {d : ScalarDecl} {v : d.Value} {s t : Nat} {before after : temp_env}
+    (saved : Keeps s before after) (more : s ≤ t)
+    (run : ScalarRunIn (fun _ _ last _ => Keeps s before last) a d (d.observe v)) :
+    ScalarRunIn (fun _ _ last _ => Keeps t after last) a d (d.observe v) := by
+  have prior {last} (h : Keeps t after last) : Keeps s before last :=
+    fun j lt => (h j (Nat.lt_of_lt_of_le lt more)).trans (saved j lt)
+  cases d with
+  | integer k => exact ⟨run.1,fun h => run.2 (prior h)⟩
+  | floating fmt =>
+    obtain ⟨bits,obs,read⟩ := run
+    exact ⟨bits,obs,fun h => read (prior h)⟩
+
+/-- All strict scalar operations share the same evaluation order, temporary
+discipline, trace and memory proof. The node law only sees two typed values. -/
+private theorem evaluateBoth {ge : genv} {i : I} {xi : ExternalCalls} {caller : function}
+    {c : cont} {m : mem} {le : temp_env} {start : Nat} {use : expr → statement}
+    {j k : ScalarDecl} {y : I → j.Value} {z : I → k.Value} {a b}
+    {whole : ComputesScalar ctx d x e}
+    (left : ComputesScalar ctx j y a) (right : ComputesScalar ctx k z b) (node : expr → expr → expr)
+    (code : whole.consume start use =
+      consumeBoth left.consume right.consume left.slots.length node start use)
+    (space : whole.slots = left.slots ++ right.slots)
+    (time : whole.steps = left.steps + right.steps)
+    (peak : whole.peak = max left.peak right.peak)
+    (first : ∀ next, left.Evaluated (ge := ge) i xi caller c m le start next)
+    (second : ∀ mem temps next, right.Evaluated (ge := ge) i xi caller c mem temps
+      (start + left.slots.length) next)
+    (law : ∀ {P u v}, typeof u = scalarExprType j → typeof v = scalarExprType k →
+      ScalarRunIn P u j (j.observe (y i)) → ScalarRunIn P v k (k.observe (z i)) →
+      typeof (node u v) = scalarExprType d ∧ ScalarRunIn P (node u v) d (d.observe (x i))) :
+    whole.Evaluated (ge := ge) i xi caller c m le start use := by
+  obtain ⟨u,mid,next,run₁,saved,tyU,readU⟩ :=
+    first (fun u => right.consume (start + left.slots.length) fun v => use (node u v))
+  obtain ⟨v,after,final,run₂,kept,tyV,readV⟩ :=
+    second next mid (fun v => use (node u v))
+  unfold Evaluated
+  rw [code,space,time,peak,List.length_append,← Nat.add_assoc]
+  refine ⟨node u v,after,final,run₁.join run₂,?_,law tyU tyV ?_ readV⟩
+  · intro n lt
+    exact (kept n (Nat.lt_of_lt_of_le lt (Nat.le_add_right _ _))).trans (saved n lt)
+  · exact keepScalar kept (Nat.le_add_right _ _) readU
+
 private theorem evaluate (proof : ComputesScalar ctx d x e) {ge : genv} (links : proof.Links ge)
     (i : I) (xi : ExternalCalls) (caller : function) (c : cont) (m : mem)
     (le : temp_env) (start : Nat) (use : expr → statement) :
@@ -1425,21 +1488,19 @@ private theorem evaluate (proof : ComputesScalar ctx d x e) {ge : genv} (links :
     rw [ty]
     exact unary_int_correct memory op wide range (defined i)
   | @binary _ _ _ l r d y z out a b op left right defined ihL ihR =>
-    obtain ⟨u,mid,next,first,saved,tyU,rangeU,readU⟩ := ihL links.1 i caller c m le start
-      (fun u => right.consume (start + left.slots.length) fun v => use (op.node u v))
-    obtain ⟨v,after,final,second,kept,tyV,rangeV,readV⟩ := ihR links.2 i caller c next mid
-      (start + left.slots.length) (fun v => use (op.node u v))
-    obtain ⟨range,_⟩ := op.correct rangeU rangeV (defined i) ge.genv_cenv final
-    refine ⟨op.node u v,after,final,first.join second,?_,rfl,range,?_⟩
-    · intro j lt
-      exact (kept j (by omega)).trans (saved j lt)
-    · intro g env last memory keep
-      rw [slots,List.length_append,← Nat.add_assoc] at keep
-      have leftOk : Keeps (start + left.slots.length) mid last :=
-        fun j lt => (keep j (by omega)).trans (kept j lt)
-      apply binary_exact _ (readU leftOk) (readV keep)
-      rw [tyU,tyV]
-      exact (op.correct rangeU rangeV (defined i) g.genv_cenv memory).2
+    refine evaluateBoth left right op.node rfl rfl rfl rfl
+      (ihL links.1 i caller c m le start) (fun next mid => ihR links.2 i caller c next mid _) ?_
+    intro P u v tyU tyV lhs rhs
+    refine ⟨rfl,(op.correct lhs.1 rhs.1 (defined i) ge.genv_cenv m).1,?_⟩
+    intro g env last memory init
+    apply binary_exact _ (lhs.2 init) (rhs.2 init)
+    rw [tyU,tyV]
+    exact (op.correct lhs.1 rhs.1 (defined i) g.genv_cenv memory).2
+  | floatBinary op left right ihL ihR =>
+    refine evaluateBoth left right (floatBinaryCode op) rfl rfl rfl rfl
+      (ihL links.1 i caller c m le start) (fun next mid => ihR links.2 i caller c next mid _) ?_
+    intro P u v tyU tyV lhs rhs
+    exact ⟨floatBinaryCode_type op _ _,ScalarRunIn.floatBinary op tyU tyV lhs rhs⟩
   | @tern _ _ _ _ _ x _ _ _ _ _ g t f _ guard yes no =>
     refine merge (bound := g.steps + (max t.steps f.steps + 1)) (bytes := max g.peak (max t.peak f.peak)) rfl rfl rfl (Nat.succ_pos _) ?_
     apply Reaches.choose (guard links.1 i caller _ m le (start+1) _).immediate
@@ -1494,6 +1555,9 @@ private theorem pureCode (proof : ComputesScalar ctx d x e) (empty : proof.slots
   | call | stored | apply | tern | land | lor => simp [slots] at empty
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih =>
     exact False.elim (ih empty)
+  | floatBinary _ _ _ left _ =>
+    rw [slots,List.append_eq_nil_iff] at empty
+    exact False.elim (left empty.1)
   | convert dst arg ih =>
     obtain ⟨a,rfl,code⟩ := ih empty
     refine ⟨a.cast dst,rfl,fun start use => ?_⟩
@@ -1530,7 +1594,7 @@ private theorem pureCode (proof : ComputesScalar ctx d x e) (empty : proof.slots
         (defined i)⟩,rfl,?_⟩
     all_goals
       intro start use
-      erw [consume,first,second]
+      erw [consume,consumeBoth,first,second]
       simp only [IntegerTerm.tree,lowerInteger,lowerIntegerWith,BinaryInteger.node,BinaryInteger.target]
       try congr 3
     case ring.e_ty => exact (IntegerTerm.tree_kind (.ring f l w a.term b.term)).symm
@@ -1791,7 +1855,7 @@ theorem computedLinks (h : p.ScalarRegistry) {globals} {scope : ScopedDraft glob
     exact ⟨fun j => ih j (CExpr.ComputesScalar.allArgs_iff.mp linked.1 j),(h.scalarAt b ready ref.toNat linked.2).1⟩
   | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
   | convert _ _ ih | unary _ _ _ _ ih => exact ih linked
-  | binary _ _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l linked.1,r linked.2⟩
+  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l linked.1,r linked.2⟩
   | tern _ _ _ _ g t f => exact ⟨g linked.1,t linked.2.1,f linked.2.2⟩
 
 /-- The linked definition at any computed slot implements its result in

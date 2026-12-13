@@ -2999,3 +2999,78 @@ end LeanCPortCheck
 #print axioms Examples.NativeScalar.Registry.Floating.delivery_iff
 #print axioms Examples.NativeScalar.Registry.Floating.guardedCode
 #print axioms Examples.NativeScalar.Registry.Floating.guarded_exits
+
+-- Strict scalar operands share the pure operation, including x86-64 NaNs.
+#print axioms LeanC.Clight.BinaryFloat
+#print axioms LeanC.Clight.BinaryFloat.source
+#print axioms LeanC.Clight.BinaryFloat.term
+#print axioms LeanC.Clight.BinaryFloat.value
+#print axioms LeanC.Clight.BinaryFloat.agrees
+#print axioms LeanC.Native.floatBinaryCode
+#print axioms LeanC.Native.floatBinaryCode_type
+#print axioms LeanC.Native.ScalarRunIn.floatBinary
+#print axioms LeanC.Native.lower_binary_float
+#print axioms LeanC.CExpr.ComputesScalar.floatBinary
+#print axioms LeanC.CExpr.ComputesScalar.float_parts
+#print axioms LeanC.CExpr.ComputesScalar.float_charges
+#print axioms LeanC.CExpr.ComputesScalar.combineFloat
+#print axioms LeanC.CExpr.ComputesScalar.floatArithmetic
+#print axioms LeanC.CExpr.ComputesScalar.floatCompare
+#print axioms LeanC.CExpr.ComputesScalar.floatDivide
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.large
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.largeReady
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.registry
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.registered
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.high
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.sum
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.less
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.precision
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.ready
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.admission
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.program
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.checked
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.quotient
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.unordered
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nan
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanNotInteger
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanReady
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanProgram
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanChecked
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.delivered
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanCode
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.order
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.runs
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.nanRuns
+#print axioms Examples.NativeScalar.Registry.Floating.Pairs.delivery_iff
+
+namespace LeanCPortCheck
+open LeanC LeanC.Clight LeanC.Clight.FloatModel LeanC.CExpr.ComputesScalar
+
+/-- Compare both common-format casts against the source charge, call
+accounting, linkage and target temporary layout for arbitrary operands. -/
+theorem mixed_float_operands {globals} {ctx : ScopedDraft globals} {I : Type v}
+    {src dst : BinaryFloatFormat} {d : ScalarDecl} {x y : I → FloatObservation} {a b}
+    (op : BinaryFloat (commonFloatFormat src dst) d)
+    (l : CExpr.ComputesScalar ctx (.floating src) x a)
+    (r : CExpr.ComputesScalar ctx (.floating dst) y b) (n : Nat) (p : CProgram.{v}) :
+    let fmt := commonFloatFormat src dst
+    let term := op.source (.cast a (.floatFormat src fmt)) (.cast b (.floatFormat dst fmt))
+    let pair := combineFloat op l r
+    exprTimeFn term n = exprTimeFn a n + exprTimeFn b n + 3 ∧
+    exprMemFn term n = max (exprMemFn a n) (exprMemFn b n) ∧
+    (pair.Prepared ↔ Nonempty I ∧ CExpr.ResourceProof (ctx.forActivation 0) term ∧
+      l.Accounted ∧ r.Accounted) ∧
+    (pair.Linked p ↔ l.Linked p ∧ r.Linked p) ∧
+    pair.slots = l.slots ++ r.slots ∧ pair.dispatches = l.dispatches ++ r.dispatches ∧
+    pair.steps = l.steps + r.steps ∧ pair.peak = max l.peak r.peak := by
+  intro fmt term pair
+  refine ⟨?_,(float_charges op _ _ n).2,?_,Iff.rfl,rfl,rfl,rfl,rfl⟩
+  · unfold term
+    erw [(float_charges op _ _ n).1]
+    simp only [exprTimeFn]
+    omega
+  · exact ⟨fun h => ⟨h.domain,h.resources,h.accounted⟩,
+      fun h => ⟨h.1,h.2.1,h.2.2⟩⟩
+
+end LeanCPortCheck
+#print axioms LeanCPortCheck.mixed_float_operands

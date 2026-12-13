@@ -252,6 +252,49 @@ theorem Evaluates.correct {a : ScalarTerm Γ d} (h : a.Evaluates target env v) :
     simp only [tree, scalarMeaningFor, ih, Model.bind1, tree_kind, ScalarDecl.kind, castObservation, defn]
 end ScalarTerm
 
+/-- Select one of the existing scalar operations after both operands
+have reached the same precision. The choice fixes the result type. -/
+inductive BinaryFloat (fmt : BinaryFloatFormat) : ScalarDecl → Type where
+  | ring (op : RingOp) : BinaryFloat fmt (.floating fmt)
+  | divide : BinaryFloat fmt (.floating fmt)
+  | compare (op : CmpOp) : BinaryFloat fmt (.integer (.fixed .s32))
+
+namespace BinaryFloat
+variable {Γ : Type u} [CContext Γ] {fmt : BinaryFloatFormat} {d : ScalarDecl}
+
+def source (op : BinaryFloat fmt d) (l r : CExpr Γ (CFloatType fmt.size)) : CExpr Γ d.type :=
+  match op with
+  | .ring f => ScalarTerm.ringExpr f fmt l r
+  | .divide => ScalarTerm.arithmeticExpr CDivOp.div fmt l r
+  | .compare f => ScalarTerm.comparisonExpr f fmt l r
+
+def value (op : BinaryFloat fmt d) (x y : FloatObservation) : d.Value :=
+  match op with
+  | .ring f => floatRingFor .x86_64 f fmt x y
+  | .divide => floatQuotientFor .x86_64 fmt x y
+  | .compare f => compareFloat f fmt x y
+
+def term (op : BinaryFloat fmt d) (l r : ScalarTerm Γ (.floating fmt)) : ScalarTerm Γ d :=
+  match op with
+  | .ring f => .floatRing f l r
+  | .divide => .floatDivide l r
+  | .compare f => .floatCompare f l r
+
+/-- On scalar terms the operation recovers the same LeanC expression
+and mathematical observation as the pure evaluation judgment. -/
+theorem agrees (op : BinaryFloat fmt d) {env : IntegerBindings} {x y}
+    {l r : ScalarTerm Γ (.floating fmt)}
+    (left : l.Evaluates .x86_64 env (.floatResult x))
+    (right : r.Evaluates .x86_64 env (.floatResult y)) :
+    (op.term l r).expr = op.source l.expr r.expr ∧
+      (op.term l r).Evaluates .x86_64 env (d.observe (op.value x y)) := by
+  cases op with
+  | ring f => exact ⟨rfl,.floatRing f left right⟩
+  | divide => exact ⟨rfl,.floatDivide left right⟩
+  | compare f => exact ⟨rfl,.floatCompare f left right⟩
+
+end BinaryFloat
+
 structure CheckedScalarExpr (Γ : Type u) [CContext Γ] {Input : Type v} (env : Input → IntegerBindings)
     (d : ScalarDecl) (value : Input → d.Value) (target : FloatTarget := .x86_64) where
   term : ScalarTerm Γ d

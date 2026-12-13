@@ -17,20 +17,63 @@ def scalarExprType : ScalarDecl → Ctypes.type
 
 open CompCert4Lean.Common.Memory (mem)
 
+/-- Both pure trees and stored calls use the same operator, result type
+and value proof once their operands have the required precision. -/
+def floatBinaryCode {fmt} (op : BinaryFloat fmt d) (l r : expr) : expr :=
+  match op with
+  | .ring f => .Ebinop (ringOperator f) l r (floatType fmt)
+  | .divide => .Ebinop .Odiv l r (floatType fmt)
+  | .compare f => floatCompareCode f l r
+
+theorem floatBinaryCode_type {fmt} (op : BinaryFloat fmt d) (l r : expr) :
+    typeof (floatBinaryCode op l r) = scalarExprType d := by
+  cases op <;> rfl
+
+theorem ScalarRunIn.floatBinary {fmt P l r x y} (op : BinaryFloat fmt d)
+    (lt : typeof l = floatType fmt) (rt : typeof r = floatType fmt)
+    (left : ScalarRunIn P l (.floating fmt) (.floatResult x))
+    (right : ScalarRunIn P r (.floating fmt) (.floatResult y)) :
+    ScalarRunIn P (floatBinaryCode op l r) d (d.observe (op.value x y)) := by
+  cases op with
+  | compare f => exact ScalarRunIn.compare f lt rt left right
+  | ring f =>
+    obtain ⟨_, hl, lhs⟩ := left
+    obtain ⟨_, hr, rhs⟩ := right
+    refine ⟨_, hl.arithmetic f hr, ?_⟩
+    intro ge e le m init
+    apply binary_exact _ (lhs init) (rhs init)
+    rw [lt,rt]
+    exact float_arithmetic _ _ f _ _ _
+  | divide =>
+    obtain ⟨_, hl, lhs⟩ := left
+    obtain ⟨_, hr, rhs⟩ := right
+    refine ⟨_, hl.divide hr, ?_⟩
+    intro ge e le m init
+    apply binary_exact _ (lhs init) (rhs init)
+    rw [lt,rt]
+    exact float_division _ _ _ _ _
+
 /-- The slot convention is the only difference between scalar computations
 over caller temporaries and computations over parameters in a function frame. -/
 def lowerScalarExprWith (slot : Nat → IntKind → expr) : {d : ScalarDecl} → ScalarTerm Γ d → expr
   | _, .integer a => lowerIntegerWith slot a.tree
   | _, .floating a => lowerFloatWith slot a
   | .floating fmt, .floatDivide l r =>
-      .Ebinop .Odiv (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) (floatType fmt)
+      floatBinaryCode (fmt := fmt) .divide (lowerScalarExprWith slot l) (lowerScalarExprWith slot r)
   | .floating fmt, .floatRing op l r =>
-      .Ebinop (ringOperator op) (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) (floatType fmt)
-  | _, .floatCompare op l r => floatCompareCode op (lowerScalarExprWith slot l) (lowerScalarExprWith slot r)
+      floatBinaryCode (fmt := fmt) (.ring op) (lowerScalarExprWith slot l) (lowerScalarExprWith slot r)
+  | _, .floatCompare op (fmt := fmt) l r =>
+      floatBinaryCode (fmt := fmt) (.compare op) (lowerScalarExprWith slot l) (lowerScalarExprWith slot r)
   | .floating fmt, .floatNeg a => floatNegCode fmt (lowerScalarExprWith slot a)
   | _, .floatNot a => floatNotCode (lowerScalarExprWith slot a)
   | _, .intCast k a | _, .fromFloat k a => intCastCode k (lowerScalarExprWith slot a)
   | _, .floatCast fmt a | _, .fromInteger fmt a => floatCastCode fmt (lowerScalarExprWith slot a)
+
+theorem lower_binary_float (slot : Nat → IntKind → expr) {fmt} (op : BinaryFloat fmt d)
+    (l r : ScalarTerm Γ (.floating fmt)) :
+    lowerScalarExprWith slot (op.term l r) =
+      floatBinaryCode op (lowerScalarExprWith slot l) (lowerScalarExprWith slot r) := by
+  cases op <;> rfl
 
 def lowerScalarExpr (a : ScalarTerm Γ d) :=
   lowerScalarExprWith (fun i k => .Etempvar (tempId i) (intType k)) a
@@ -58,25 +101,11 @@ theorem scalar_expr_exact_with {lookup : IntegerBindings} {a : ScalarTerm Γ d} 
   | integer h => exact ScalarRunIn.integer typed matching h
   | floating h => exact float_exact_with typed matching h
   | floatRing op _ _ il ir =>
-    obtain ⟨l, hl, left⟩ := il
-    obtain ⟨r, hr, right⟩ := ir
-    refine ⟨_, hl.arithmetic op hr, ?_⟩
-    intro ge e le m init
-    rw [lowerScalarExprWith]
-    apply binary_exact _ (left init) (right init)
-    rw [lowerScalarExprWith_type typed, lowerScalarExprWith_type typed]
-    exact float_arithmetic _ _ op _ _ _
+    exact ScalarRunIn.floatBinary (.ring op) (lowerScalarExprWith_type typed _) (lowerScalarExprWith_type typed _) il ir
   | floatDivide _ _ il ir =>
-    obtain ⟨l, hl, left⟩ := il
-    obtain ⟨r, hr, right⟩ := ir
-    refine ⟨_, hl.divide hr, ?_⟩
-    intro ge e le m init
-    rw [lowerScalarExprWith]
-    apply binary_exact _ (left init) (right init)
-    rw [lowerScalarExprWith_type typed, lowerScalarExprWith_type typed]
-    exact float_division _ _ _ _ _
+    exact ScalarRunIn.floatBinary .divide (lowerScalarExprWith_type typed _) (lowerScalarExprWith_type typed _) il ir
   | floatCompare op _ _ il ir =>
-    exact ScalarRunIn.compare op (lowerScalarExprWith_type typed _) (lowerScalarExprWith_type typed _) il ir
+    exact ScalarRunIn.floatBinary (.compare op) (lowerScalarExprWith_type typed _) (lowerScalarExprWith_type typed _) il ir
   | floatNeg _ ih => exact ScalarRunIn.neg (lowerScalarExprWith_type typed _) ih
   | floatNot _ ih => exact ScalarRunIn.logicalNot (lowerScalarExprWith_type typed _) ih
   | intCast k _ ih => exact ScalarRunIn.castInt k (lowerScalarExprWith_type typed _) ih
