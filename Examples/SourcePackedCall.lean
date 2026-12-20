@@ -699,7 +699,7 @@ theorem limits (work cells : Nat) :
 theorem counted (limit : Nat) :
     Both ((CExpr.constantLimits slots).limiting (put.prices ref observations) countLaw ⟨limit⟩) ↔
       10 ≤ limit := by
-  rw [Both,pair.limiting_iff]
+  refine (pair.limiting_iff observations countLaw ⟨limit⟩).trans ?_
   change (9 ≤ limit ∧ 1 ≤ limit ∧ 10 ≤ limit) ↔ _
   omega
 
@@ -722,7 +722,8 @@ theorem no_stale_read : ¬ ∃ z, prepared.ThenRead (highAt localObject) (wholeA
   rcases FieldAccess.CarrierAfter.admissible_iff.mp bad.carrier with same | separate | mix
   · exact (widerAt localObject).1 same.1
   · exact (widerAt localObject).2 separate.1
-  · have eq := (mix.2 (37,⟨7,by decide⟩)).2 1 (by decide) (by decide)
+  · have eq := (mix.2 (37,⟨7,by decide⟩)).2 1 (by decide)
+      (by unfold FieldAccess.ContainsByte; decide +kernel)
     exact (by decide : (0 : Fin 256) ≠ 112) eq
 
 end Examples.PackedWriter.Word
