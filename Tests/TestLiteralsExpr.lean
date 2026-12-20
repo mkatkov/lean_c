@@ -1,5 +1,6 @@
 import LeanC.Printer
-import LeanC.Clight.SharedAggregates
+import LeanC.Clight.FieldReads
+import LeanC.Clight.StaticLiterals
 import LeanC.Types
 import LeanC.TypeClasses
 import LeanC.Arrays
@@ -449,12 +450,12 @@ private theorem selected : LocalSelection base term [1,0,1] := by
     .bitfield (inferInstance : CBitfieldCarrier Carrier) 3 (by decide)
   exact .field (.field (.field .here 1 Choice) 0 Inner) 1 Bits
 
-private abbrev pair {α β : Type} := @Prod.mk α β
-private abbrev declarationWord := CompositeEncoding.mk
-open List
-private def exampleRows : List CompositeEncoding := object_shared% "nestedFieldExample"
+private def exampleRows : List CompositeEncoding :=
+  [⟨false, "Q", [("F1", ""), ("b5", "11Q")]⟩,
+   ⟨true, "1Q", [("S", "Q"), ("F2", "")]⟩,
+   ⟨false, "10Q", [("F1", ""), ("U", "1Q")]⟩]
 
--- Both kernels use the same fixture. The rows come from the original source
+-- The expected rows come from the original source
 -- types and the field ordinals and result come from the actual source term.
 example : (selected.fromStruct outer).map FieldRequest.declarations = some exampleRows := rfl
 example : (selected.fromStruct outer).map (fun r => (r.selection.rootSlot, r.selection.path, r.result)) =
@@ -519,10 +520,8 @@ private def rightRead : FieldReadOf right := .field (.var root) 1 RightBits (.sl
 private theorem leftPath : LocalSelection root left [0] := .field .here 0 LeftBits
 private theorem rightPath : LocalSelection root right [1] := .field .here 1 RightBits
 
-private abbrev pair {α β : Type} := @Prod.mk α β
-private abbrev declarationWord := CompositeEncoding.mk
-open List
-private def rows : List CompositeEncoding := object_shared% "fieldReadExample"
+private def rows : List CompositeEncoding :=
+  [⟨false, "Q", [("B1", "11Q"), ("B0", "11Q")]⟩]
 
 example : (leftRead.fromStruct decl false leftPath).map (fun q => (q.declarations, q.root.tag,
     q.selection.rootSlot, q.selection.path, q.result, q.memberWord)) =

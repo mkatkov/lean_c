@@ -251,8 +251,8 @@ structure CheckedInteger (Γ : Type u) [CContext Γ] {Input : Type v}
 namespace CheckedInteger
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {env : Input → IntegerBindings}
 
-/-- Both kernels consume this exact ASCII word. The Rocq certificate's data
-projection is the lowering of the tree identified here. -/
+/-- Decoding the word recovers the tree, whose kind and value agree
+with the checked integer expression. -/
 theorem word_correct (a : CheckedInteger Γ env d f) :
     decodeInt a.term.tree.word = some a.term.tree ∧ integerKind a.term.tree = d.kind ∧
     ∀ x, intWordValue (env x) a.term.tree.word = some (f x) := by

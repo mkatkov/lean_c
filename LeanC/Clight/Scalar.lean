@@ -109,7 +109,7 @@ structure CheckedScalar (Γ : Type u) [CContext Γ] {Input : Type v}
 namespace CheckedScalar
 variable {Γ : Type u} [CContext Γ] {Input : Type v} {env : Input → Nat → Option Int}
 
-/-- Both kernels use this exact word, including the cast nodes and result kind. -/
+/-- The encoded scalar retains the cast nodes and result kind. -/
 theorem word_correct (a : CheckedScalar Γ env k f) :
     Model.decode a.tree.word = some a.tree ∧ Model.resultKind a.tree = k ∧
     ∀ x, Model.wordValue (env x) a.tree.word = some (f x) := by

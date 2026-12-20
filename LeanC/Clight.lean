@@ -24,19 +24,6 @@ def I32.toExpr {Γ} [CContext Γ] : I32 Γ → CExpr Γ CInt32Type
   | .div left right => .binop CDivOp.div left.toExpr right.toExpr
   | .rem left right => .binop CModOp.mod left.toExpr right.toExpr
 
-
-/-- Human-readable Rocq spelling. Certified lowering uses the shared word and CompCert AST. -/
-def I32.toClight {Γ} [CContext Γ] : I32 Γ → String
-  | .temp ref => s!"(Etempvar {ref.toNat + 1}%positive tint)"
-  | .literal value _ => s!"(Econst_int (Int.repr ({value})%Z) tint)"
-  | .neg t => s!"(Eunop Oneg {t.toClight} tint)"
-  | .add left right => s!"(Ebinop Oadd {left.toClight} {right.toClight} tint)"
-  | .sub left right => s!"(Ebinop Osub {left.toClight} {right.toClight} tint)"
-  | .mul left right => s!"(Ebinop Omul {left.toClight} {right.toClight} tint)"
-  | .div left right => s!"(Ebinop Odiv {left.toClight} {right.toClight} tint)"
-  | .rem left right => s!"(Ebinop Omod {left.toClight} {right.toClight} tint)"
-
-
 def I32.tree {Γ} [CContext Γ] : I32 Γ → Model.Tree
   | .temp ref => .slot ref.toNat
   | .literal z _ => .literal z
