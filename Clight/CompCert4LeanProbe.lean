@@ -3700,3 +3700,7 @@ end LeanCPortCheck
 #print axioms Examples.WriteThrough.Effects.delivery_iff
 #print axioms Examples.WriteThrough.Effects.counted_iff
 #print axioms Examples.WriteThrough.Effects.run
+
+#print axioms LeanC.Native.lossless_narrow_iff
+#print axioms Examples.BytePromotion.clight_results
+#print axioms Examples.BytePromotion.no_lossless_cast

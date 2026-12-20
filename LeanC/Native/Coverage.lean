@@ -461,4 +461,22 @@ theorem CFunc.Body.lowering {α : Type} [IsCType α] {ts : List Type} {params : 
   ⟨α,_,ts,params,proto,e,b,rfl,b.admitted.1,b.admitted.2.1,b.admitted.2.2.1,b.admitted.2.2.2,
     fun _ => ⟨rfl,rfl,rfl,rfl⟩,fun size extras _ => (b.deliver size extras).property⟩
 
+/-- A program asking to keep the original signed value across a byte cast
+must establish its range on the entire input domain. A wrapping cast
+has a different specification and needs no such premise. -/
+theorem Native.lossless_narrow_iff {bindings : I → Nat → Option Int} {result : I → Int}
+    (ctx : ScopedDraft scope) (a : CheckedScalar (ScopedDraft scope) bindings .signedInt result) :
+    (∃ code, ScalarCorrect (k := .unsignedByte) ctx a.narrow.expr bindings result code) ↔
+      Nonempty I ∧ ctx.admits a.narrow.expr ∧ ∀ i, 0 ≤ result i ∧ result i ≤ 255 := by
+  rw [scalar_certifiable_iff (k := .unsignedByte)]
+  constructor
+  · rintro ⟨domain, allowed, tree, runs⟩
+    exact ⟨domain, allowed, fun i => (runs i).byte_range⟩
+  · rintro ⟨domain, allowed, range⟩
+    refine ⟨domain, allowed, a.narrow.tree, fun i => ?_⟩
+    have run := a.narrow.evaluates i
+    change ScalarEval _ _ _ _ (result i % 256) at run
+    rw [Int.emod_eq_of_lt (range i).1 (Int.lt_of_le_of_lt (range i).2 (by decide))] at run
+    exact run
+
 end LeanC

@@ -55,3 +55,35 @@ def byteDelivery := (byteCode.property.covered (fun _ => 32) .nil).deliver
 theorem byte_delivered : byteDelivery.val = .Sset (tempId 1) byteCode.val := rfl
 
 end Examples.ClightAllocation
+
+namespace Examples.BytePromotion
+open LeanC LeanC.Clight LeanC.Native
+open CompCert4Lean.Cfrontend.Clight
+open CompCert4Lean.Flocq.IEEE754.Binary
+attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
+
+def sumBytes : CheckedScalar DraftCtx (fun (_ : Unit) _ => none) .signedInt (fun _ => 256) :=
+  (CheckedScalar.byteLit 255).add (CheckedScalar.byteLit 1)
+
+def promoted := certifyScalar (ctx := emptyDraft) sumBytes sourceResources
+def wrapped := certifyScalar (ctx := emptyDraft) sumBytes.narrow sourceResources
+
+/-- The same operands give signed 256 before the cast and unsigned byte 0
+after it, in every Clight environment and memory. -/
+theorem clight_results (ge : genv) (e : env) (le : temp_env) m :
+    typeof promoted.val = scalarType .signedInt ∧ Exact ge e le m promoted.val 256 ∧
+    typeof wrapped.val = scalarType .unsignedByte ∧ Exact ge e le m wrapped.val 0 := by
+  have init : Matches (CheckedScalar.inScope [] (fun _ => none)) le := by
+    intro i x found
+    simp [CheckedScalar.inScope] at found
+  exact ⟨promoted.property.type_correct, (promoted.property.evaluate () init ge e m).2,
+    wrapped.property.type_correct, (wrapped.property.evaluate () init ge e m).2⟩
+
+/-- No choice of resource context can certify the byte result as 256. -/
+theorem no_lossless_cast (ctx : DraftCtx) :
+    ¬ ∃ code, ScalarCorrect (k := .unsignedByte) ctx sumBytes.narrow.expr
+      (fun (_ : Unit) _ => none) (fun _ => 256) code := by
+  intro cert
+  exact (by decide : ¬ (256 : Int) ≤ 255) (((lossless_narrow_iff ctx sumBytes).mp cert).2.2 ()).2
+
+end Examples.BytePromotion
