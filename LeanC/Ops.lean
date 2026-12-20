@@ -1,6 +1,5 @@
 import LeanC.Types
 import LeanC.TypeClasses
-import LeanC.Values
 
 /-!
 # Operators — per-operation types + grouping classes (open extension)

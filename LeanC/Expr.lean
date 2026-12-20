@@ -140,11 +140,6 @@ example {Γ : Type v} [CContext Γ]
     CExpr Γ CUInt32Type :=
   CExpr.binop (Op := CAddOp) .add l r
 
-example {Γ : Type v} [CContext Γ]
-    (_ : CExpr Γ CUInt32Type) :
-    IsIntegerNonnegative CUInt32Type :=
-  inferInstance
-
 /-- `lt` returns signed `I32`, never the operand type. -/
 example {Γ : Type v} [CContext Γ]
     {α : Type} [IsCType α] [IsIntegerType α]

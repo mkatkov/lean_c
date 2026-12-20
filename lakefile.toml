@@ -22,7 +22,3 @@ globs = ["Examples.+"]
 [[lean_exe]]
 name = "test"
 globs = ["test.*"]
-
-[[lean_exe]]
-name = "emitScopedAllocation"
-root = "Examples.EmitScopedAllocation"

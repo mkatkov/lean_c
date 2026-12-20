@@ -1,4 +1,3 @@
-import LeanC.Printer
 import LeanC.Clight.FieldReads
 import LeanC.Clight.StaticLiterals
 import LeanC.Types
@@ -15,26 +14,7 @@ import LeanC.Clight.ScalarExpr
 import LeanC.Stmt
 import LeanC.Func
 
-open Lean IO
-
-/-!
-# Tests + stdlib pilot for literals + expressions (T6+T7)
-
-Location choice (T6 agent's choice, one place): `Tests/` (this file) —
-no new top-level `Stdlib/` dir to keep the draft's import closure small.
-See friction F7.
-
-Pilot (friction discovery, not coverage):
-- `add2`: pure `binop` (`1 + 2`).
-- `hello`: `strLit` in pool + a typed call.
-- `aget`: table access with an index in `Fin 4`.
-- `map_step`: single-iteration body `y = x + 1` via `emitAssign`.
-- Per-op typing: U32 `add` preserves, `lt` returns signed `I32`.
-
-Costs (if any) are assigned per resource type via `CContext.setResource`
-+ `CResource` instances (see `Examples/Resources.lean`) — no hardwired
-bounds here; this file checks syntax + emission.
--/
+/-! Source regressions for literal storage, arithmetic, calls and typed access. -/
 
 namespace TestLiteralsExpr
 
@@ -53,10 +33,21 @@ section
 open Clight Clight.IntegerModel Clight.IntegerModel.IntKind
 variable {Γ : Type} [CContext Γ] {Input : Type} {env : Input → IntegerBindings}
 
+-- The evaluation proof bounds the actual result on every input.
+example (a : CheckedInteger Γ env (.fixed u32) f) (x : Input) :
+    0 ≤ f x ∧ f x < 4294967296 := (a.evaluates x).range
+
+-- Conversion cases previously checked by running generated C.
+example : convertInt s16 (convertInt s8 1) = 1 := rfl
+example : convertInt s32 (convertInt s16 1) = 1 := rfl
+example : convertInt s64 (-1) = -1 := rfl
+example : convertInt u32 (-1) = 4294967295 := rfl
+example : FloatModel.integerObservation .binary32 (-1) = .roundedValue (-1) true := rfl
+
 /-- The public operator and the checked word agree on byte multiplication's result type. -/
 example (byte : CExpr Γ CUInt8Type) : CExpr Γ CInt32Type := .binop CMulOp.mul byte byte
-example (byte : CExpr Γ CUInt8Type) : True := by
-  fail_if_success have _ : CExpr Γ CUInt8Type := .binop CMulOp.mul byte byte
+example (_byte : CExpr Γ CUInt8Type) : True := by
+  fail_if_success have _ : CExpr Γ CUInt8Type := .binop CMulOp.mul _byte _byte
   trivial
 example (x : Input) : intWordValue (env x)
     ((CheckedInteger.literal (Γ := Γ) (env := env) u8 20).ring .productOp
@@ -295,24 +286,6 @@ example : floatQuotientFor .x86_64 .binary64 (.bitPattern 0) (.bitPattern 0) =
     .bitPattern 0xfff8000000000000 := rfl
 end FloatBits
 
-/-! ## Pilot: add2 (binop) -/
-
-/-- `add2` expr: `1 + 2` (signed I32). -/
-def add2Expr : CExpr DraftCtx (CIntType .I32 true) :=
-  CExpr.binop CAddOp.add
-    (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
-    (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 2 rfl) rfl)
-
-/-- Compute both charges from the same expression that proves the result. -/
-def add2Func : CFunc :=
-  mkFuncWithBody (CFunctionType.mk : CFunctionType .nil false CInt32Type)
-    (.signed (add2Expr.constructI32 (CExpr.constantLimits []).forReturn (bindings := fun _ : Unit => I32Bindings.empty)
-      (result := fun _ => 3) fun _ => .add (.literal (v := 1) rfl) (.literal (v := 2) rfl) rfl))
-
-example : add2Func.Executable := .defined
-example : add2Func.bodyTime 0 = 1 ∧ add2Func.declaredTime 0 = 2 ∧
-    add2Func.declaredMem 0 = 0 := ⟨rfl,rfl,rfl⟩
-
 /-! ## Per-op typing: U32 `add` preserves, `lt` returns signed `I32` -/
 
 /-- Unsigned `1u + 2u`: `add` on `CUInt32Type` yields `CUInt32Type`. -/
@@ -326,8 +299,6 @@ def ultExpr : CExpr DraftCtx (CIntType .I32 true) :=
   CExpr.binop CLtOp.lt
     (CExpr.lit (α := CUInt32Type) (.intLit .I32 false 1 rfl) rfl)
     (CExpr.lit (α := CUInt32Type) (.intLit .I32 false 2 rfl) rfl)
-
-example : (emitExpr ultExpr) = "(1u < 2u)" := rfl
 
 section BytePromotion
 open Clight
@@ -360,8 +331,6 @@ def i8One : CExpr DraftCtx (CIntType .I8 true) :=
 def i16FromI8 : CExpr DraftCtx (CIntType .I16 true) :=
   CExpr.cast i8One .widen8_16
 
-example : emitExpr i16FromI8 = "((int16_t)(((int8_t)1)))" := rfl
-
 /-- An extension declares its field types before it can supply a membership witness. -/
 inductive PairI32 where
 | mk : PairI32
@@ -375,8 +344,6 @@ def pairBase : CVarRef PairCtx PairI32 := ⟨0, rfl⟩
 def pairVar : CExpr PairCtx PairI32 := CExpr.var pairBase
 def pairField0 : CExpr PairCtx (CIntType .I32 true) :=
   CExpr.field pairVar 0
-
-example : emitExpr pairField0 = "x0.f0" := rfl
 
 namespace AggregateProjection
 open LeanC.Clight
@@ -544,7 +511,7 @@ private def table : CheckedStaticLiteral := ⟨.table .s16 #v[-32768, 2, 32767] 
 example : (StaticLiteral.string "é").values = [195, 169, 0] := rfl
 example : stringExtent "" = 1 := rfl
 example : stringBytes (String.ofList ['a', Char.ofNat 0, 'b']) = [97, 0, 98, 0] := rfl
-example : emitString (String.ofList [Char.ofNat 0, '7', '"', Char.ofNat 92]) = "\"\\0007\\042\\134\"" := rfl
+example : stringBytes (String.ofList [Char.ofNat 0, '7', '"', Char.ofNat 92]) = [0, 55, 34, 92, 0] := rfl
 example : ObjectModel.decodeStorage utf8.source.form utf8.source.words = some [195, 169, 0] := utf8.word_correct
 example : ObjectModel.staticElement utf8.source.form utf8.source.words (CheckedStaticLiteral.indexWord 2) = some 0 :=
   utf8.index_correct ⟨2, by decide⟩
@@ -585,14 +552,18 @@ example (n : Nat) : exprTimeBound helloCall n = 12 ∧ exprMemBound helloCall n 
 
 /-! ## Pilot: aget (guarded index, proof-required) -/
 
-/-- Array base: `{10,20,30,40}` as static table (4 × I32). -/
-def agetBase : CExpr DraftCtx
-    (CGlobalStaticMemoryBlock (CIntType .I32 true) 4) :=
-  CExpr.lit (α := CGlobalStaticMemoryBlock (CIntType .I32 true) 4)
-    (.tableLit .I32 true 4 ⟨#[10, 20, 30, 40], by decide⟩ rfl) rfl
+private def numbers : Clight.CheckedStaticLiteral :=
+  ⟨.table .s32 #v[10, 20, 30, 40] (by decide), by decide⟩
+
+def agetBase : CExpr DraftCtx (CGlobalStaticMemoryBlock CInt32Type 4) :=
+  numbers.expr DraftCtx
 
 def agetExpr : CExpr DraftCtx CInt32Type :=
   CExpr.index agetBase rfl ⟨2, by decide⟩
+
+example : Clight.ObjectModel.staticElement numbers.source.form numbers.source.words
+    (Clight.CheckedStaticLiteral.indexWord 2) = some 30 :=
+  numbers.index_correct ⟨2, by decide⟩
 
 -- Runtime index operands participate in every traversal, even for a raw
 -- call that still needs a callee contract before native certification.
@@ -600,8 +571,7 @@ example (n : Nat) (i : CExpr DraftCtx CUInt64Type) :
     let read : CExpr DraftCtx CInt32Type := .indexAt agetBase rfl i
     exprTimeFn read n = exprTimeFn agetBase n + exprTimeFn i n + 1 ∧
     exprMemFn read n = max (exprMemFn agetBase n) (exprMemFn i n) ∧
-    exprCalls read = exprCalls i ∧ exprNested read = exprNested i ∧
-    emitExpr read = s!"({emitExpr agetBase})[{emitExpr i}]" := ⟨rfl,rfl,rfl,rfl,rfl⟩
+    exprCalls read = exprCalls i ∧ exprNested read = exprNested i := ⟨rfl, rfl, rfl, rfl⟩
 
 example : True := by
   fail_if_success have _ : CExpr DraftCtx CUInt8Type := .indexAt agetBase rfl agetExpr
@@ -634,9 +604,10 @@ def mapIncr : CExpr MapCtx (CIntType .I32 true) :=
   CExpr.binop CAddOp.add (CExpr.var mapX)
     (CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl)
 
-def mapStepStmt : String := emitAssign mapY mapIncr
+example : CAssign [CInt32Type, CInt32Type] :=
+  { type := CInt32Type, dest := .var mapY, rhs := mapIncr }
 
-/-! ## T7 checks: tern + call + pool + emit -/
+/-! ## Conditional expression -/
 
 def ternGuard : CExpr DraftCtx (CIntType .I32 true) :=
   CExpr.lit (α := CIntType .I32 true) (.intLit .I32 true 1 rfl) rfl
@@ -647,34 +618,10 @@ def ternElse : CExpr DraftCtx (CIntType .I32 true) :=
 def ternEx : CExpr DraftCtx (CIntType .I32 true) :=
   CExpr.tern ternGuard ternThen ternElse
 
-def assertEq (expected actual : String) : IO Bool :=
-  if expected == actual then
-    IO.println s!"OK: {actual}" *> pure true
-  else
-    IO.eprintln s!"FAIL: expected {expected} but got {actual}" *> pure false
-
 def test : IO UInt32 := do
-  let mut ok := true
-  -- literal emitters
-  ok := (← assertEq "42" (emitLit (α := CIntType .I32 true) (.intLit .I32 true 42 rfl))) && ok
-  ok := (← assertEq "42u" (emitLit (α := CIntType .I32 false) (.intLit .I32 false 42 rfl))) && ok
-  ok := (← assertEq "\"hello\"" (emitLit helloLit)) && ok
-  -- expr emitters (Stage A→C sketches)
-  ok := (← assertEq "(1 + 2)" (emitExpr add2Expr)) && ok
-  ok := (← assertEq "fn_0(\"hello\")" (emitExpr helloCall)) && ok
-  ok := (← assertEq "(((int32_t[]){10, 20, 30, 40}))[2]" (emitExpr agetExpr)) && ok
-  ok := (← assertEq "(1 ? 2 : 3)" (emitExpr ternEx)) && ok
-  ok := (← assertEq "x1 = (x0 + 1);" mapStepStmt) && ok
-  -- pool accounting
-  ok := (← assertEq "1" (toString helloPool.length)) && ok
-  IO.println "OK: pure lit; str emit"
-  IO.println "OK: expr emitters (binop/tern/call/index)"
-  IO.println "OK: per-op typing (unsigned add preserves, lt returns I32)"
-  IO.println "OK: pool has 1 entry"
-  IO.println "OK: aget with Fin 4 index"
-  if ok then
-    IO.println "All literals+expr tests passed." *> pure 0
-  else
-    pure 1
+  if helloPool.length == 1 && helloEntry.cells == 6 then
+    IO.println "Checked the six-byte literal pool entry."
+    return 0
+  return 1
 
 end TestLiteralsExpr

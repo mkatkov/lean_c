@@ -99,11 +99,11 @@ These names specify a goal. No such Lean interface is assumed. The theorem must 
 * Preserve integer widths, signedness, casts, floating observations and sequenced effects. Retain the saved temporaries in the [ordered argument example](program_as_proof_audit.md#which-order-does-the-printer-preserve). Test the [two entry slots](../Examples/NativeControl.lean#L166) whose observable returns differ.
 * State any trusted front-end components. Recovery of verified Clight under this front end gives the requested Clight check. Claims about all C implementations or machine execution require their own semantics and proofs.
 
-[The prototype](../LeanC/Emit.lean#L23) starts from a source registry and returns zero. [The hosted experiment](../LeanC/Emit.lean#L56) uses its own decoder and interpreter. Neither recovers the delivered Clight program.
+The [retired output paths](removal_review.md) bypassed the delivered Clight program. One discarded entry results. The [hosted allocation experiment](scoped_allocation.md) used a separate decoder and interpreter.
 
 The first artifact is the Clight AST with its proof. The [pinned CompCert4Lean driver](https://github.com/fanlong/compcert4lean/blob/7bf26a4c66bd06d91c8dae9256e02415c7925c68/CompCert4Lean/Driver/Compiler.lean) exposes `transf_clight_program` from a Clight program to a result containing assembly or a compilation error. Its `print_Clight` hook returns unit. The [port's compiler description](https://github.com/fanlong/compcert4lean) distinguishes executable support from the remaining proof work. To claim a guarantee for machine code, review the pass proofs and the assembler, linker and runtime assumptions.
 
-[CompCert's `-dclight`](https://compcert.org/man/manual003.html) produces a C-like intermediate listing. A portable C source release would need a printer for the supported Clight subset and a proof connecting the printed program to the verified tree. Identifiers, declared C types, casts, evaluation order, layout and the treatment of temporaries are all part of that obligation. The existing LeanC prototype emitter does not provide this theorem. The same source construction and the same Clight lowering should serve both outputs.
+[CompCert's `-dclight`](https://compcert.org/man/manual003.html) produces a C-like intermediate listing. A portable C source release would need a printer for the supported Clight subset and a proof connecting the printed program to the verified tree. Identifiers, declared C types, casts, evaluation order, layout and the treatment of temporaries are all part of that obligation. The same source construction and the same Clight lowering should serve both outputs.
 
 ## Byte promotion and narrowing
 
@@ -573,7 +573,7 @@ The [registry theorem](../LeanC/Native/StaticConstruction.lean) distinguishes a 
 
 [The second linked program](../Examples/NativeArguments.lean) evaluates `combine(sample(), sample())`. For ordered observations `x` and `y`, the result is the sum of the low 8 bits of `x` and low 16 bits of `y`, promoted to signed I32. `initialized` constructs a valid start and `all_starts` covers every initial state. [LeanC derives](../Examples/SourceCall.lean) 31 work units, two live parameter cells and a bound of six events. `fits_iff` characterizes the permitted budgets before lowering. `charges_preserved` and `run` relate any such proof to the delivered call. Each converted sample costs 12, the callee costs six including its return, and the outer dispatch costs one. In Clight the two samples cost at most 28 steps, the two operand sequences add four, and dispatch, binding, return and resumption add four. With the outer entry and return sequence the bound is 40. The two parameters raise peak additional live storage to three bytes. Both the expression and program retain zero bytes and produce at most six events.
 
-These proofs fix evaluation order in the returned Clight statements. The C text printer provides no such proof for effectful arguments. Variadic calls, nonscalar parameters and general program export remain outside this interface.
+These proofs fix evaluation order in the returned Clight statements. A future printer must preserve this order for effectful arguments. Variadic calls, nonscalar parameters and general program export remain outside this interface.
 
 #### Binary operators with calls
 
@@ -743,7 +743,7 @@ Both occurrences of 293 convert to 37. The first one selects the true arm. The n
 
 [A further entry](../Examples/SourceCall.lean#L933) uses this entire stored computation as the right operand of logical AND. [Lean proves both results](../Examples/NativeScalar.lean#L231) for a family of programs indexed by the constant guard. The [selected source cost](../Examples/SourceCall.lean#L947) is two units and zero cells when skipped, or 26 units and one cell when taken.
 
-**Scope.** These are finite, acyclic computations over registered definitions. The recursive argument rule covers finite lists of [scalar parameters](#registered-calls-with-mixed-scalar-arguments) and scalar results. Caller-visible writes and volatile events within this family remain open. The order is the one implemented by the generated Clight statements. The prototype C printer has no corresponding preservation theorem. The [separate argument rule](#arguments-that-change-the-next-input) covers some of these cases under its own contracts.
+**Scope.** These are finite, acyclic computations over registered definitions. The recursive argument rule covers finite lists of [scalar parameters](#registered-calls-with-mixed-scalar-arguments) and scalar results. Caller-visible writes and volatile events within this family remain open. The order is the one implemented by the generated Clight statements. Preservation through C printing remains open. The [separate argument rule](#arguments-that-change-the-next-input) covers some of these cases under its own contracts.
 
 ### Floating results in stored computations
 
@@ -806,4 +806,4 @@ lake build
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
-The [probe](../Clight/CompCert4LeanProbe.lean) inspects theorem assumptions. The test executable includes hosted C examples. Those tests do not establish the [printer theorem](#output-after-clight).
+The [probe](../Clight/CompCert4LeanProbe.lean) inspects theorem assumptions. The test executable checks LeanC source properties. The [printer theorem](#output-after-clight) remains open.

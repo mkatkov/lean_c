@@ -22,6 +22,13 @@ def literal (v : Int) (fits : intFits .I32 true v = true) : CExpr DraftCtx CInt3
 
 def count : CExpr DraftCtx CInt32Type := CExpr.binop CMulOp.mul (literal 2 rfl) (literal 2 rfl)
 def selector : CExpr DraftCtx CInt32Type := CExpr.binop CSubOp.sub (literal 3 rfl) (literal 2 rfl)
+
+example : evalI32? selector = some 1 := rfl
+example : evalI32? count = some 4 := rfl
+example : evalI32? (.unop CNegOp.neg (literal (-1) rfl)) = some 1 := rfl
+example : evalI32? (.binop CDivOp.div (literal 7 rfl) (literal (-2) rfl)) = some (-3) := rfl
+example : evalI32? (.binop CModOp.mod (literal 7 rfl) (literal (-2) rfl)) = some 1 := rfl
+
 def selectElement (tag : Int) : Element := if tag = 1 then .word else .byte
 
 def computed := evaluatedI32Request selectElement initial (selector := selector) (count := count)

@@ -2,13 +2,13 @@
 
 **LeanC → verified Clight AST → verified C printer**
 
-LeanC establishes the source specification and resource bounds. The library lowers the program once and proves that the resulting Clight tree implements it. That tree is the input to the [planned C printer](doc/clight.md#output-after-clight). The existing direct C emitter is a prototype outside this proof chain.
+LeanC establishes the source specification and resource bounds. The library lowers the program once and proves that the resulting Clight tree implements it. That tree is the input to the [planned C printer](doc/clight.md#output-after-clight). The [old output prototypes](doc/removal_review.md) have been removed. The current implementation stops at Clight.
 
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
 **[Project intent and constructor checklist](doc/ideas.md)** · Prove computational complexity in LeanC before lowering. Every certified expression must derive time and memory bounds through `CResource`, including the cost of calls nested inside operands. The context can require additional resources. Clight proofs establish what the generated code does. Precise timing requires a separate hardware model.
 
-[Removal review](doc/removal_review.md) · [Architecture audit](doc/program_as_proof_audit.md#architecture-audit-of-all-lean-modules) · [Review from types to expressions](doc/program_as_proof_audit.md#from-types-to-expressions) · [Lowering and printer review](doc/program_as_proof_audit.md#reduction-from-leanc-to-clight) · [Search all Lean declarations](doc/lean_review.html) · [File-by-file audit](doc/program_as_proof_audit.md#file-inventory) · [Which files actually construct Clight?](doc/program_as_proof_audit.md#who-constructs-each-node) · [Lessons from Rocq](doc/rocq_lessons.md)
+[Native module breakdown](doc/program_as_proof_audit.md#why-are-there-162-files-in-leancnative) · [Removal record](doc/removal_review.md) · [Architecture audit](doc/program_as_proof_audit.md#architecture-audit-of-all-lean-modules) · [Review from types to expressions](doc/program_as_proof_audit.md#from-types-to-expressions) · [Lowering and printer review](doc/program_as_proof_audit.md#reduction-from-leanc-to-clight) · [Search all Lean declarations](doc/lean_review.html) · [File-by-file audit](doc/program_as_proof_audit.md#file-inventory) · [Which files actually construct Clight?](doc/program_as_proof_audit.md#who-constructs-each-node) · [Lessons from Rocq](doc/rocq_lessons.md)
 
 [Build the source construction](Examples/SourceComplexity.lean) before requesting code. For `x + 1`, Lean infers the expression from the variable, literal and addition proofs. `CExpr.constructI32` derives the resource proof under constant work and storage requirements. A one-unit work limit provably excludes this construction. A loop-free expression can still call a linear function. Lean proves that a nested call with that contract cannot produce a `Certified` value in the constant-time context. [One lowering theorem](LeanC/Native/Construction.lean) covers every expression with the signed-I32 source contract, including all matching inputs, and [the client](Examples/NativeResources.lean) invokes it without a per-expression Clight proof. [Scope and output formats](doc/clight.md#output-after-clight)
 
@@ -26,7 +26,7 @@ LeanC uses Lean 4 to construct typed programs. The verification target is **Comp
 
 [Guarded expressions](doc/clight.md#what-a-guarded-expression-proves) use the value of the guard to determine which inputs require an operand proof. For `n && (n / n)` the quotient only receives nonzero inputs. Lean rejects [the same quotient under logical OR](Examples/SourceObjects.lean#L81) on the full U64 domain. [Delivery](LeanC/Native/CertifiedLimits.lean#L147) retains the original source proof and requires a nonempty input type.
 
-Objects and functions share [typed context references](LeanC/Variables.lean). Every call retains its typed arguments. [Lean proves](LeanC/Func.lean) that each call found in an expression uses its declared slot and signature. The [printer](LeanC/Printer.lean) assigns textual identifiers and operator spellings.
+Objects and functions share [typed context references](LeanC/Variables.lean). Every call retains its typed arguments. [Lean proves](LeanC/Func.lean) that each call found in an expression uses its declared slot and signature. The [planned printer](doc/clight.md#output-after-clight) must preserve those bindings when choosing C identifiers.
 
 **The primary target is x86-64 Linux Clight in CompCert4Lean.** Lean checks the original signed-I32 arithmetic expressions and the checked U8/I32 constructors against the exact Clight expressions returned by the compiler interface. For each defined input the target has the declared type and a unique value. This includes truncating division and remainder, byte promotion and narrowing modulo 256. The theorem applies to the AST under the pinned semantics. Compiling printed C or running a binary involves additional steps. [Native proofs](doc/clight.md#clight-in-the-lean-kernel)
 
@@ -102,18 +102,13 @@ A [fixed Clight program](Examples/NativeVolatileMain.lean) reads a volatile flag
 
 [Additional target bounds](Examples/NativeGrowth.lean) use the existing growth classes to describe Clight executions. The nested calculation has constant bounds on steps, additional live storage and events. For the allocation example, Lean proves a linear space upper bound in the element count and a constant Clight step bound. Both proofs retain the concrete limits for small inputs.
 
-The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. Build the native proofs and inspect their assumptions with
-
-```bash
-lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComplexity +Examples.SourceScalar +Examples.SourceObjects +Examples.SourcePointers +Examples.SourceFields +Examples.SourceArrayField +Examples.SourceAllocation +Examples.SourceStore +Examples.NativeStore +Examples.SourceCall +Examples.NativeCallIndex +Examples.SourceCallStore +Examples.NativeCallStore
-lake env lean Clight/CompCert4LeanProbe.lean
-```
+The repository pins Lean 4.37.0-rc2 and CompCert4Lean at `7bf26a4`. [Build and inspect the native proofs](#testing-and-examples).
 
 ## Proof coverage after removing Rocq
 
 The build uses Lean and the pinned CompCert4Lean target. [What the Rocq proofs established](doc/rocq_lessons.md) records the earlier AArch64 results and their limits. The combined volatile allocation example with exact path lengths still needs a Lean proof. The [C printer contract](doc/clight.md#output-after-clight) also remains open.
 
-The previous hosted C99 experiment has Lean proofs about a local interpreter. Its instruction counts and allocator replies belong to that model. [C99 experiment](doc/scoped_allocation.md)
+The retired hosted C99 experiment had Lean proofs about a local interpreter. Its instruction counts and allocator replies belong to that model. [C99 experiment](doc/scoped_allocation.md)
 
 ## Project guide
 
@@ -127,13 +122,14 @@ The [program-as-proof audit](doc/program_as_proof_audit.md) covers every reposit
 
 ## Testing and examples
 
-Build the default target and run all six suites from the repository root.
+Build all six test modules, run the five runtime suites and inspect the assumptions of the native proofs from the repository root.
 
 ```bash
 lake build
-./.lake/build/bin/test
+lake exe test
+lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
-The runner stops at the first failure. The tests under `Tests/` also serve as usage examples. `TestEmit` invokes a system C compiler and runs the generated arithmetic demo. A second C99 harness checks observable arithmetic, cast and table-index results. [Runner](test.lean) · [C smoke test](Tests/TestEmit.lean)
+The [runner](test.lean) stops at the first failure. Lean checks the [program admission tests](Tests/TestProgram.lean) at build time, including the result 3 and rejection of a zero-work budget. The suites no longer invoke a system C compiler.
 
-To add a suite, define `test : IO UInt32` in its namespace in `Tests/MyExample.lean`, import the module in `test.lean`, and add `MyExample.test` to the list passed to `runAll`. Return zero for success.
+To add a runtime suite, define `test : IO UInt32` in its namespace in `Tests/MyExample.lean`, import the module in `test.lean`, and add `MyExample.test` to the list passed to `runAll`. Return zero for success.

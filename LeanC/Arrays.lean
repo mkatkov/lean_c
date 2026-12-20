@@ -1,7 +1,6 @@
 import LeanC.Allocation
 import LeanC.Types
 import LeanC.TypeClasses
-import LeanC.Values
 
 /-!
 Static blocks have an extent fixed by their type. A raw pointer carries no

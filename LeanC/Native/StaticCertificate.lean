@@ -1,4 +1,4 @@
-import LeanC.Native.StaticSource
+import LeanC.StaticSource
 import LeanC.Native.StaticIndex
 
 namespace LeanC.Native.Static
