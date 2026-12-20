@@ -1,10 +1,14 @@
 # lean_c
 
+**LeanC → verified Clight AST → verified C printer**
+
+LeanC establishes the source specification and resource bounds. The library lowers the program once and proves that the resulting Clight tree implements it. That tree is the input to the [planned C printer](doc/clight.md#output-after-clight). The existing direct C emitter is a prototype outside this proof chain.
+
 LeanC uses Lean 4 to construct typed programs. The verification target is **CompCert Clight**. The current milestone on `expressions` is to prove what the generated Clight expressions evaluate to under CompCert’s own rules. A publication artifact should eventually include the algorithm, its proofs and its implementation.
 
 **[Project intent and constructor checklist](doc/ideas.md)** · Prove computational complexity in LeanC before lowering. Every certified expression must derive time and memory bounds through `CResource`, including the cost of calls nested inside operands. The context can require additional resources. Clight proofs establish what the generated code does. Precise timing requires a separate hardware model.
 
-[File-by-file audit](doc/program_as_proof_audit.md#file-inventory) · [Which files actually construct Clight?](doc/program_as_proof_audit.md#who-constructs-each-node) · [Where Lean and Rocq duplicate lowering](doc/program_as_proof_audit.md#where-do-two-files-independently-choose-clight-syntax)
+[Removal review](doc/removal_review.md) · [Architecture audit](doc/program_as_proof_audit.md#architecture-audit-of-all-lean-modules) · [Review from types to expressions](doc/program_as_proof_audit.md#from-types-to-expressions) · [Lowering and printer review](doc/program_as_proof_audit.md#reduction-from-leanc-to-clight) · [Search all Lean declarations](doc/lean_review.html) · [File-by-file audit](doc/program_as_proof_audit.md#file-inventory) · [Which files actually construct Clight?](doc/program_as_proof_audit.md#who-constructs-each-node) · [Lessons from Rocq](doc/rocq_lessons.md)
 
 [Build the source construction](Examples/SourceComplexity.lean) before requesting code. For `x + 1`, Lean infers the expression from the variable, literal and addition proofs. `CExpr.constructI32` derives the resource proof under constant work and storage requirements. A one-unit work limit provably excludes this construction. A loop-free expression can still call a linear function. Lean proves that a nested call with that contract cannot produce a `Certified` value in the constant-time context. [One lowering theorem](LeanC/Native/Construction.lean) covers every expression with the signed-I32 source contract, including all matching inputs, and [the client](Examples/NativeResources.lean) invokes it without a per-expression Clight proof. [Scope and output formats](doc/clight.md#output-after-clight)
 
@@ -58,7 +62,7 @@ Objects and functions share [typed context references](LeanC/Variables.lean). Ev
 
 [A nested call can write while computing either argument](doc/clight.md#nested-writes-in-both-arguments). The three-call example needs 35 work units and two parameter cells. Lean checks that the second operand sees the first write and that the final call uses the saved address. [The audit](doc/program_as_proof_audit.md#can-one-writer-call-have-two-lowerings) shows where two lowering paths accept the same local call.
 
-[A callee can also write a nested bit-field](doc/clight.md#a-packed-field-reached-through-a-pointer-parameter) through a pointer to a caller’s aggregate. [The LeanC example](Examples/SourcePackedCall.lean#L618) requires 16 work units and two cells. [The Clight proof](Examples/NativePackedCall.lean#L307) returns the low five bits of a U64 input and preserves the other eleven bits of the caller’s U16 storage unit.
+[A callee can also write a nested bit-field](doc/clight.md#a-packed-field-reached-through-a-pointer-parameter) through a pointer to a caller’s aggregate. [The LeanC example](Examples/SourcePackedCall.lean#L634) requires 16 work units and two cells. [The Clight proof](Examples/NativePackedCall.lean#L307) returns the low five bits of a U64 input and preserves the other eleven bits of the caller’s U16 storage unit.
 
 [Allocation, resize and release](doc/allocation_contract.md#resource-proofs-before-lowering) have source proofs of work and live storage for fixed scalar layouts. [The source example](Examples/SourceAllocation.lean) proves a constant memory requirement when all granted requests fit 32 cells. [The Clight statements](LeanC/Native/AllocationConstruction.lean) come with reusable correctness proofs for the prepared requests.
 
@@ -105,22 +109,9 @@ lake build +Examples.NativeAllowed +Examples.NativeResize +Examples.SourceComple
 lake env lean Clight/CompCert4LeanProbe.lean
 ```
 
-## Coverage being migrated from Rocq
+## Proof coverage after removing Rocq
 
-The remaining AArch64 work uses separate Lean source and Rocq target proofs. Their common expression encoding leaves a mathematical correspondence obligation when combining them. The published allocation program has its own Rocq proof for its exact Clight AST. The [migration plan](doc/expression_hardening.md#retiring-the-rocq-build) tracks what must be preserved before deleting the `.v` files. [Proof boundary](doc/clight.md#how-the-two-kernels-interact)
-
-In the legacy build, checked integer and floating expressions support nested casts in both directions. The proofs cover nearest-even rounding, truncation, the exact failure domain and narrowing, including conversion between the two floating formats. Floating negation, logical negation, all six comparisons, addition, subtraction, multiplication and division are certified on arbitrary checked operands. [Floating literals and casts](doc/clight.md#floating-point-literals) · [Unary operators](doc/clight.md#floating-unary-operators) · [Comparisons](doc/clight.md#floating-comparisons) · [Arithmetic](doc/clight.md#floating-addition-subtraction-and-multiplication) · [Division](doc/clight.md#floating-division)
-
-A checked local address identifies the fresh block allocated by Clight and the extent released at scope exit. For structs and unions with ordinary scalar members, Lean field selection checks the declared member and Rocq certifies the resulting Clight declaration, qualified type, offset and live storage range. [Local addresses](doc/clight.md#addressable-locals) · [Member projections](doc/clight.md#struct-and-union-member-locations)
-
-The Rocq allocation constructor returns a CompCert Clight program paired with a proof of its behavior for every admissible input. The example reads a count, handles a denied request, and on success writes and reads `n % 127` in a freshly allocated block before freeing it. [Clight program and contract](doc/clight.md)
-
-```bash
-lake build Examples.ClightAllocation
-sh Clight/check.sh
-```
-
-To export the checked module, run `lake -q exe emitClightAllocation`.
+The build uses Lean and the pinned CompCert4Lean target. [What the Rocq proofs established](doc/rocq_lessons.md) records the earlier AArch64 results and their limits. The combined volatile allocation example with exact path lengths still needs a Lean proof. The [C printer contract](doc/clight.md#output-after-clight) also remains open.
 
 The previous hosted C99 experiment has Lean proofs about a local interpreter. Its instruction counts and allocator replies belong to that model. [C99 experiment](doc/scoped_allocation.md)
 
