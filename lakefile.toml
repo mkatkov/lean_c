@@ -1,6 +1,6 @@
 name = "lean_c"
 version = "0.1.0"
-defaultTargets = ["test", "LeanC", "Examples"]
+defaultTargets = ["test", "LeanC", "Examples", "Tests"]
 
 [[require]]
 name = "compcert4lean"
@@ -13,7 +13,7 @@ globs = ["LeanC.+"]
 
 [[lean_lib]]
 name = "Tests"
-globs = ["Tests.*"]
+globs = ["Tests.+"]
 
 [[lean_lib]]
 name = "Examples"

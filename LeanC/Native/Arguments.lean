@@ -101,6 +101,125 @@ def extra {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras si
   | .nil => body
   | .cons a tail => sequenceCost extras ctx.store a.extra (tail.extra body)
 
+/-- A split of the concrete history at the sequence boundaries used by
+argument evaluation. Each operand retains its entry state, converted
+result, actual path and its own complete resource proof. The suffix
+includes the consumer and begins in the operand's resulting state. -/
+def Segments {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras size params)
+    (i : I) (xi : ExternalCalls) (g : genv) (f : function) (k : cont) (e : env)
+    (le : temp_env) (m : mem) (code : statement) (xs : History) (last : state) : Prop :=
+  match as with
+  | .nil => True
+  | .cons a tail =>
+    let rest := tail.wrap code
+    let start := state.State f a.code (.Kseq rest k) e le m
+    a.pre i xi g e le m ∧
+    ∃ mid next first later x,
+      let stop := state.State f .Sskip (.Kseq rest k) e mid next
+      let resume := state.State f rest k e mid next
+      xs = (E0,start) :: (first ++ (E0,resume) :: later) ∧
+      Actual xi g start first stop ∧
+      a.post i le m (events first) mid next x ∧
+      (required extras).Holds (withExtras a.base a.extra) (size i) start first stop ∧
+      Actual xi g resume later last ∧
+      tail.Segments i xi g f k e mid next code later last
+
+/-- A client can strengthen the argument postconditions on the same
+execution that supplies the converted values. Each head explains how
+its observation combines with the observation of the suffix. -/
+def Observes {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras size params)
+    (i : I) (xi : ExternalCalls) (g : genv) (f : function) (k : cont) (e : env)
+    (code : statement) (observe : History → Prop) : Prop :=
+  match as with
+  | .nil => ∀ xs, observe xs
+  | .cons a tail =>
+    let rest := tail.wrap code
+    ∃ suffix : History → Prop, tail.Observes i xi g f k e code suffix ∧
+      ∀ le m, a.pre i xi g e le m →
+        ExecutesRecorded (required extras) (withExtras a.base a.extra) (size i)
+          xi g f (.Kseq rest k) e le m a.code fun first mid next =>
+            (∃ x, a.post i le m (events first) mid next x) ∧
+            ∀ later, suffix later → observe ((E0,.State f a.code (.Kseq rest k) e le m) ::
+              (first ++ (E0,.State f rest k e mid next) :: later))
+
+/-- Keep the exact history partition while passing the ordered values
+and trace to the consumer. All budget proofs use this same partition. -/
+theorem executeObserved {as : Arguments ctx extras size params} {i xi g f k e le m}
+    {base : RStore [StepCost, Storage]} {more : RStore ctx.rs} {code : statement} {Q : Post}
+    {observe : History → Prop} (observed : as.Observes i xi g f k e code observe)
+    (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (ready : as.Ready i xi g e le m)
+    (finish : ∀ tr last after vs, as.Eval i le m tr last after vs →
+      Executes (required extras) (withExtras base more) (size i) xi g f k e last after code
+        (fun rest => Q (Eapp tr rest))) :
+    (required extras).Guarantees (withExtras (as.bounds base) (as.extra more))
+      (size i) xi g (.State f (as.wrap code) k e le m) fun xs last =>
+        (∃ out after, last = .State f .Sskip k e out after ∧ Q (events xs) out after) ∧
+        as.Segments i xi g f k e le m code xs last ∧ observe xs := by
+  induction as generalizing le m Q observe with
+  | nil =>
+    apply Total.weaken (finish E0 le m [] ⟨rfl,rfl,rfl,rfl⟩)
+    exact fun _ _ done => ⟨⟨done.1,trivial,observed _⟩,done.2⟩
+  | @cons ts ps d a tail ih =>
+    obtain ⟨entry,permitted⟩ := ready
+    obtain ⟨suffix,tailObs,run⟩ := observed
+    rw [bounds, extra, sequence_split, wrap]
+    let rest := tail.wrap code
+    let start := state.State f (.Ssequence a.code rest) k e le m
+    let head := state.State f a.code (.Kseq rest k) e le m
+    have enter := Main.begin_sequence xi g f a.code rest k e le m
+    refine .step ⟨_,_,(enter _ _).mpr ⟨rfl,rfl⟩⟩ ?_
+    intro tr t edge
+    obtain ⟨rfl,rfl⟩ := (enter _ _).mp edge
+    apply Total.thenDo (Total.record (run le m entry))
+    rintro first _ ⟨path,⟨mid,next,rfl,⟨x,out⟩,combine⟩,cost⟩
+    obtain ⟨init,kept⟩ := permitted (events first) mid next x out
+    have resume := Main.resume_sequence xi g f rest k e mid next
+    refine .step ⟨_,_,(resume _ _).mpr ⟨rfl,rfl⟩⟩ ?_
+    intro tr t step
+    obtain ⟨rfl,rfl⟩ := (resume _ _).mp step
+    have remaining := ih (Q := fun tr => Q (Eapp (events first) tr)) tailObs init (by
+      intro tr last after vs run
+      have call := finish (Eapp (events first) tr) last after (scalarDatum d.kind x :: vs)
+        ⟨events first,mid,next,x,tr,vs,out,run,kept _ _ _ _ run,rfl,rfl⟩
+      simp only [CompCert4Lean.Common.Events.Eapp_assoc (events first) tr] at call
+      exact call)
+    apply Total.weaken (Total.record remaining)
+    rintro later last ⟨suffix,⟨⟨final,after,done,result⟩,segments,seen⟩,charge⟩
+    refine ⟨⟨⟨final,after,done,?_⟩,
+      ⟨entry,mid,next,first,later,x,rfl,path,out,cost,suffix,segments⟩,combine _ seen⟩,
+      Rules.seq_sound (tick start head rfl) (Rules.seq_sound cost
+        (Rules.seq_sound (tick (.State f .Sskip (.Kseq rest k) e mid next)
+          (.State f rest k e mid next) rfl) charge))⟩
+    rw [events,events_append]
+    exact result
+
+/-- Keep the exact history partition while passing the ordered values
+and trace to the consumer. All budget proofs use this same partition. -/
+theorem executeRecorded {as : Arguments ctx extras size params} {i xi g f k e le m}
+    {base : RStore [StepCost, Storage]} {more : RStore ctx.rs} {code : statement} {Q : Post}
+    (tick : Tick (required extras) (withExtras oneStepCosts ctx.store) (size i))
+    (ready : as.Ready i xi g e le m)
+    (finish : ∀ tr last after vs, as.Eval i le m tr last after vs →
+      Executes (required extras) (withExtras base more) (size i) xi g f k e last after code
+        (fun rest => Q (Eapp tr rest))) :
+    (required extras).Guarantees (withExtras (as.bounds base) (as.extra more))
+      (size i) xi g (.State f (as.wrap code) k e le m) fun xs last =>
+        (∃ out after, last = .State f .Sskip k e out after ∧ Q (events xs) out after) ∧
+        as.Segments i xi g f k e le m code xs last := by
+  have observed : as.Observes i xi g f k e code (fun _ => True) := by
+    clear ready finish
+    induction as with
+    | nil => exact fun _ => trivial
+    | cons a tail ih =>
+      refine ⟨_,ih,?_⟩
+      intro le m pre
+      apply Total.weaken (a.execute i xi g f (.Kseq (tail.wrap code) k) e le m pre)
+      rintro _ _ ⟨⟨mid,next,rfl,out⟩,cost⟩
+      exact ⟨⟨mid,next,rfl,out,fun _ _ => trivial⟩,cost⟩
+  apply Total.weaken (executeObserved observed tick ready finish)
+  exact fun _ _ run => ⟨⟨run.1.1,run.1.2.1⟩,run.2⟩
+
 /-- Each argument runs once in the state produced by its predecessors.
 The continuation receives the exact ordered values and trace. -/
 theorem execute {as : Arguments ctx extras size params} {i xi g f k e le m}
@@ -112,20 +231,8 @@ theorem execute {as : Arguments ctx extras size params} {i xi g f k e le m}
         (fun rest => Q (Eapp tr rest))) :
     Executes (required extras) (withExtras (as.bounds base) (as.extra more))
       (size i) xi g f k e le m (as.wrap code) Q := by
-  induction as generalizing le m Q with
-  | nil => exact finish E0 le m [] ⟨rfl,rfl,rfl,rfl⟩
-  | @cons ts ps d a tail ih =>
-    obtain ⟨start,permitted⟩ := ready
-    rw [bounds, extra, sequence_split, wrap]
-    apply Executes.seq tick (a.execute i xi g f _ e le m start)
-    rintro first mid mem' ⟨x,out⟩
-    obtain ⟨init,kept⟩ := permitted first mid mem' x out
-    apply ih init
-    intro rest last after vs run
-    have call := finish (Eapp first rest) last after (scalarDatum d.kind x :: vs)
-      ⟨first,mid,mem',x,rest,vs,out,run,kept _ _ _ _ run,rfl,rfl⟩
-    simp only [CompCert4Lean.Common.Events.Eapp_assoc first rest] at call
-    exact call
+  apply Total.weaken (executeRecorded tick ready finish)
+  exact fun _ _ run => ⟨run.1.1,run.2⟩
 
 /-- Sequence costs include both transitions for every Ssequence. -/
 def steps {ts : List Type} {params : CVarScope ts} (as : Arguments ctx extras size params) (n : Nat) : Nat :=

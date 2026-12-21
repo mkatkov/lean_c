@@ -224,6 +224,52 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Common.Values (val)
 
+/-- Check a particular proposed assignment against its original scalar
+expression and input contract. The origin uses the author's bindings.
+The library restricts them to declared slots when it realizes each input. -/
+theorem Native.scalar_expr_delivery_iff {d : ScalarDecl} (ctx : ScopedDraft scope)
+    (src : CExpr (ScopedDraft scope) d.type) (env : I → IntegerBindings)
+    (f : I → d.Value) (stmt : statement) (size : I → Nat)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    (Nonempty I ∧ ctx.admits src ∧ scalarOrigin d env f (tempId scope.length) src stmt) ↔
+      ∃ (a : CheckedScalarExpr (ScopedDraft scope) env d f .x86_64) (ready : a.Prepared ctx),
+        a.term.expr = src ∧ stmt = (ready.covered size extras).deliver.val := by
+  constructor
+  · rintro ⟨domain,allowed,code,rfl,correct⟩
+    obtain ⟨t,rfl,rfl,run⟩ := correct.source_term
+    exact ⟨⟨t,run⟩,⟨.ofAdmission allowed,domain⟩,rfl,rfl⟩
+  · rintro ⟨a,ready,rfl,rfl⟩
+    exact ⟨ready.domain,ready.resources.admission,ready.lower,ready.assign_exact size extras,
+      ready.correct⟩
+
+/-- A matching candidate has one typed result per input in every matching
+state. The pure step preserves memory and other slots. The same history
+meets all selected target resource laws. -/
+theorem Native.scalar_expr_delivery_behavior {d : ScalarDecl} {src : CExpr (ScopedDraft scope) d.type}
+    {env : I → IntegerBindings} {f : I → d.Value} {stmt : statement}
+    (h : Nonempty I ∧ ctx.admits src ∧ scalarOrigin d env f (tempId scope.length) src stmt)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    CExpr.ResourceProof ctx src ∧
+    ∃ code, stmt = .Sset (tempId scope.length) code ∧ typeof code = scalarExprType d ∧
+      ∀ i, let inputs := (env i).inScope scope
+        IntegerMatches inputs ((env i).temps scope.length) ∧
+        ∃ v, ScalarResult d (d.observe (f i)) v ∧
+          ∀ {le}, IntegerMatches inputs le →
+          ∀ (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont)
+            (e : CompCert4Lean.Cfrontend.Clight.env) (m : mem),
+            let out := PTree.set (tempId scope.length) v le
+            let start := state.State fn stmt k e le m
+            ExactValue ge e le m code v ∧ IntegerMatches inputs out ∧
+              (required extras).Guarantees (withExtras pureCosts ctx.store) (size i) xi ge start
+                (Resource.Pure start 1 (.State fn .Sskip k e out m)) := by
+  obtain ⟨a,ready,rfl,rfl⟩ := (scalar_expr_delivery_iff ctx src env f stmt size extras).mp h
+  refine ⟨ready.resources,ready.lower,rfl,ready.correct.type_correct,fun i => ?_⟩
+  obtain ⟨_,init,v,obs,run⟩ := ready.implements i
+  refine ⟨init,v,obs,?_⟩
+  intro le matched xi ge fn k e m
+  obtain ⟨eval,kept,step⟩ := run matched ge e m xi fn k (size i)
+  exact ⟨eval,kept,include_context (ctx := ctx) (extras := extras) step⟩
+
 /-- A single delivered statement for an integer control expression. The
 source witness fixes the result, test count and path charge for each input.
 The resulting assignment is exact in every matching Clight state. -/

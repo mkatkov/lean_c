@@ -200,19 +200,25 @@ def storeFrameCosts (bytes : Nat) := costs ⟨fun _ => 5⟩ ⟨fun _ => bytes⟩
 
 /-- The return expression sees the actual store. The same frame allocation,
 binding and return rules serve pure and writing callees. -/
-theorem Frame.storeReturns {scope : List Type} {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
+theorem Frame.storeReturnsRecorded {scope : List Type} {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
     {ty : Ctypes.type} {action : statement} {body : expr} {v out : val} {bytes : Nat}
-    {post : ReturnPost} {chunk b off x changed}
+    {post : History → val → mem → Prop} {chunk b off x changed}
     [Supports (storeFrameHistory bytes) extras ctx.store]
     (h : Frame g ps initial e m next after) (amount : frameBytes g (formals ps) = bytes)
     (store : Mem.store chunk next b off x = some changed)
     (read : ExactValue g e (create_undef_temps []) changed body v)
     (converted : Cop.sem_cast v (typeof body) ty changed = some out)
-    (result : ∀ final, Mem.unchanged_on (fun p _ => Mem.valid_block initial p) changed final →
-      post E0 out final) (size : Nat) (xi : ExternalCalls)
+    (result : ∀ k final, Mem.unchanged_on (fun p _ => Mem.valid_block initial p) changed final →
+      let ret := statement.Sreturn (some body)
+      let seq := statement.Ssequence action ret
+      let f := functionBody (formals ps) ty seq
+      let le := create_undef_temps []
+      post [(E0,.State f seq k e le next),(E0,.State f action (.Kseq ret k) e le next),
+        (E0,.State f .Sskip (.Kseq ret k) e le changed),(E0,.State f ret k e le changed),
+        (E0,.Returnstate out k final)] out final) (size : Nat) (xi : ExternalCalls)
     (assign : ∀ f k tr t, step1 xi g (.State f action k e (create_undef_temps []) next) tr t ↔
       tr = E0 ∧ t = .State f .Sskip k e (create_undef_temps []) changed) :
-    Returns (required extras) (withExtras (storeFrameCosts bytes) ctx.store) size xi g
+    ReturnsRecorded (required extras) (withExtras (storeFrameCosts bytes) ctx.store) size xi g
       (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some body)))))
       (actuals ps) initial post := by
   intro k contEq
@@ -228,7 +234,7 @@ theorem Frame.storeReturns {scope : List Type} {ctx : ScopedDraft scope} {extras
   let written := state.State f .Sskip (.Kseq ret k) e le changed
   let returning := state.State f ret k e le changed
   let stop := state.Returnstate out k final
-  let P := fun xs last => (∃ v after, last = state.Returnstate v k after ∧ post (events xs) v after) ∧
+  let P := fun xs last => (∃ v after, last = state.Returnstate v k after ∧ post xs v after) ∧
     storeFrameHistory bytes size start xs last
   have run : standard.Guarantees (storeFrameCosts bytes) size xi g start P := by
     have exit := exitBody (action := seq) (formals ps) free read converted xi k
@@ -251,11 +257,30 @@ theorem Frame.storeReturns {scope : List Type} {ctx : ScopedDraft scope} {extras
       · exact updated
       · exact updated
       · exact fun ys nodup all => Nat.le_trans (freed ys nodup all) (Nat.zero_le _)
-    exact .done ⟨⟨⟨_,_,rfl,result final preserved⟩,budget,entry,before,written,returning,_,_,_,_,rfl,h.entry_preserves,
+    exact .done ⟨⟨⟨_,_,rfl,result k final preserved⟩,budget,entry,before,written,returning,_,_,_,_,rfl,h.entry_preserves,
       store,preserved⟩,standard_iff.mpr budget⟩
   apply Total.weaken (include_history (ctx := ctx) (extras := extras) (storeFrameHistory bytes)
     run (fun _ _ h => h.2))
   exact fun _ _ h => ⟨h.1.1,h.2⟩
+
+theorem Frame.storeReturns {scope : List Type} {ctx : ScopedDraft scope} {extras : Rules ctx.rs}
+    {ty : Ctypes.type} {action : statement} {body : expr} {v out : val} {bytes : Nat}
+    {post : ReturnPost} {chunk b off x changed}
+    [Supports (storeFrameHistory bytes) extras ctx.store]
+    (h : Frame g ps initial e m next after) (amount : frameBytes g (formals ps) = bytes)
+    (store : Mem.store chunk next b off x = some changed)
+    (read : ExactValue g e (create_undef_temps []) changed body v)
+    (converted : Cop.sem_cast v (typeof body) ty changed = some out)
+    (result : ∀ final, Mem.unchanged_on (fun p _ => Mem.valid_block initial p) changed final →
+      post E0 out final) (size : Nat) (xi : ExternalCalls)
+    (assign : ∀ f k tr t, step1 xi g (.State f action k e (create_undef_temps []) next) tr t ↔
+      tr = E0 ∧ t = .State f .Sskip k e (create_undef_temps []) changed) :
+    Returns (required extras) (withExtras (storeFrameCosts bytes) ctx.store) size xi g
+      (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some body)))))
+      (actuals ps) initial post := by
+  exact h.storeReturnsRecorded (ctx := ctx) (extras := extras)
+    (post := fun xs => post (events xs)) amount store read converted
+    (fun _ => result) size xi assign
 
 theorem scalar_signature {K : Type} (decl : K → ScalarDecl) (ks : List K)
     (d : ScalarDecl) (code : expr) :

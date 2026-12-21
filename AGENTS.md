@@ -4,6 +4,8 @@ LeanC is a scientific research project. The goal is a principled system in which
 
 Read [the project intent and constructor checklist](doc/ideas.md) and check the [current milestone](doc/expression_hardening.md) before changing a proof or constructor.
 
+For C output, follow the [verified printer roadmap](doc/roadmap.md#verified-c-printer-in-lean) and [preservation contract](doc/clight.md#output-after-clight). The deliverable is portable ISO C source. Implement the printer and its proof in Lean. Take executable content only from the delivered Clight program, retain its source and implementation evidence, and state which C implementations the proof covers.
+
 ## How to choose the next step
 
 - Before implementing, including on autonomous continuations, state the mathematical question, the existing rule that should answer it, and what evidence would settle it. Check whether the previous step changed the answer.

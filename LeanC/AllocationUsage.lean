@@ -20,6 +20,33 @@ belong only to the admitted branch. Each resource supplies its own join. -/
 def guarded {R : Type} [CResourceType R] [CResource R] (guardCost body : R) : R :=
   CResource.seqCombine guardCost (CResource.branchCombine body CResource.zero)
 
+/-- The size function bounds granted counts at the caller's size.
+The model prices a reservation up to that bound, including conversion
+and scaling. Both the guard and the count use the original expressions. -/
+def freshCharges (_p : Control g) (y : IntegerTerm (ScopedDraft scope) b)
+    (d : ScalarDecl) (capacity : Nat → Nat) : SourceCosts := fun prices =>
+  guarded (g.operationCharges none prices)
+    (CResource.seqCombine (y.expr.operationCharges none prices) (prices.reserve d.type capacity))
+
+/-- The old pointer is a source operand. The granted path uses it to
+copy and retire the original object. Each model must cover all possible
+prefix lengths up to the byte capacity of the new allocation. -/
+def resizeCharges {prev : ScalarDecl} (_p : Control g)
+    (base : CVarRef (ScopedDraft scope) (CPointerType prev.type))
+    (x : IntegerTerm (ScopedDraft scope) a) (y : IntegerTerm (ScopedDraft scope) b)
+    (d : ScalarDecl) (capacity : Nat → Nat) : SourceCosts := fun prices =>
+  guarded (g.operationCharges none prices)
+    (CResource.seqCombine (x.expr.operationCharges none prices)
+      (CResource.seqCombine (y.expr.operationCharges none prices)
+        (CResource.seqCombine ((CExpr.var base).operationCharges none prices)
+          (CResource.seqCombine (prices.reserve d.type capacity)
+            (CResource.seqCombine (prices.copyPrefix prev.type d.type (fun n => offset d (capacity n)))
+              (prices.release prev.type))))))
+
+def releaseCharges {prev : ScalarDecl} (base : CVarRef (ScopedDraft scope) (CPointerType prev.type)) :
+    SourceCosts := fun prices =>
+  CResource.seqCombine ((CExpr.var base).operationCharges none prices) (prices.release prev.type)
+
 def paths (p : Control g) (env : IntegerBindings) (test : Int) (n : Nat) (body : Usage) :=
   (p.pathCost env n).seq (if test = 0 then .unit else body.seq .unit)
 

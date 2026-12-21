@@ -124,30 +124,6 @@ theorem linked_of_no_calls (proof : ComputesScalar ctx d x e) {p : CProgram.{v}}
     simp only [exprCalls,List.append_eq_nil_iff] at none
     exact ⟨l none.1,r none.2⟩
 
-theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
-    (ok : proof.Linked p)
-    (keep : ∀ {j f}, j < globals.length → programFindFunc p j = some f → programFindFunc q j = some f) :
-    proof.Linked q := by
-  induction proof with
-  | scalar => exact True.intro
-  | call _ _ _ ref _ => exact keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok
-  | stored _ _ _ ref _ =>
-    obtain ⟨ready,found⟩ := ok
-    exact ⟨ready,keep (List.getElem?_eq_some_iff.mp ref.declared).choose found⟩
-  | apply _ _ _ _ ref ih =>
-    exact ⟨allArgs_iff.mpr (fun j => ih j (allArgs_iff.mp ok.1 j) keep),
-      keep (List.getElem?_eq_some_iff.mp ref.declared).choose ok.2⟩
-  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
-  | convert _ _ ih | unary _ _ _ _ ih => exact ih ok keep
-  | binary _ _ _ _ l r | floatBinary _ _ _ l r | land _ _ l r | lor _ _ l r => exact ⟨l ok.1 keep,r ok.2 keep⟩
-  | tern _ _ _ _ g t f => exact ⟨g ok.1 keep,t ok.2.1 keep,f ok.2.2 keep⟩
-
-theorem Linked.mono {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
-    (ok : proof.Linked p)
-    (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
-    proof.Linked q :=
-  ok.onSlots (fun _ found => keep found)
-
 theorem intSignature {k : IntKind} {α : Type} [IsCType α] {term : CExpr DraftCtx α}
     {body : CFunc.Body.{v} [] term} {n dt dm} {cost : SourceCosts}
     (path : body.Chain n dt dm (@cost)) (kind : body.decl = .integer (.fixed k)) :
@@ -195,6 +171,69 @@ theorem Linked.resolves {proof : ComputesScalar ctx d x e} {p : CProgram.{v}}
   | land _ _ l r | lor _ _ l r =>
     simp only [exprCalls,List.mem_append] at called
     exact called.elim (l ok.1) (r ok.2)
+
+/-- Reusing a checked expression in another registry requires agreement
+only at the call sites actually present, including those in arguments. -/
+theorem Linked.iff_on_calls {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
+    (ok : proof.Linked p) :
+    proof.Linked q ↔ ∀ s ∈ exprCalls e, programFindFunc q s.slot = programFindFunc p s.slot := by
+  induction proof with
+  | scalar a =>
+    erw [a.term.no_calls]
+    exact iff_of_true True.intro (by simp)
+  | call path _ _ ref _ =>
+    simp [exprCalls]
+    rw [ok]
+    rfl
+  | stored callee _ _ ref _ =>
+    obtain ⟨ready,found⟩ := ok
+    simp [exprCalls]
+    rw [found]
+    exact ⟨fun ⟨_,eq⟩ => eq,fun eq => ⟨ready,eq⟩⟩
+  | @apply _ _ _ _ _ decl ks r _ a _ _ _ _ callee _ _ ref ih =>
+    rw [exprCalls,Native.IntegerCall.parameterTerms_map (decl := decl) (ks := ks) a
+      (fun t => exprCalls t),List.forall_mem_cons]
+    constructor
+    · rintro ⟨args,found⟩
+      refine ⟨found.trans ok.2.symm,fun s inside => ?_⟩
+      obtain ⟨l,present,here⟩ := List.mem_flatten.mp inside
+      obtain ⟨j,rfl⟩ := List.mem_ofFn.mp present
+      exact (ih j (allArgs_iff.mp ok.1 j)).mp (allArgs_iff.mp args j) s here
+    · rintro ⟨found,args⟩
+      refine ⟨allArgs_iff.mpr (fun j => (ih j (allArgs_iff.mp ok.1 j)).mpr ?_),found.trans ok.2⟩
+      intro s here
+      exact args s (List.mem_flatten.mpr ⟨_,List.mem_ofFn.mpr ⟨j,rfl⟩,here⟩)
+  | toFloat _ _ ih | fromFloat _ _ _ ih | floatCast _ _ ih | floatNeg _ ih | floatNot _ ih
+  | convert _ _ ih => exact ih ok
+  | unary op wide _ _ ih => erw [(unary_parts op wide _).1]; exact ih ok
+  | floatBinary op _ _ l r =>
+    erw [(float_parts op _ _).1,List.forall_mem_append]
+    exact and_congr (l ok.1) (r ok.2)
+  | binary op _ _ _ l r =>
+    erw [(binary_parts op _ _).1,List.forall_mem_append]
+    exact and_congr (l ok.1) (r ok.2)
+  | tern _ _ _ _ g t f =>
+    simp only [exprCalls,List.forall_mem_append,and_assoc]
+    exact and_congr (g ok.1) (and_congr (t ok.2.1) (f ok.2.2))
+  | land _ _ l r | lor _ _ l r =>
+    simp only [exprCalls,List.forall_mem_append]
+    exact and_congr (l ok.1) (r ok.2)
+
+theorem Linked.onSlots {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
+    (ok : proof.Linked p)
+    (keep : ∀ {j f}, j < globals.length → programFindFunc p j = some f → programFindFunc q j = some f) :
+    proof.Linked q := by
+  apply ok.iff_on_calls.mpr
+  intro s used
+  obtain ⟨f,found,_⟩ := ok.resolves used
+  have bound : s.slot < globals.length := (List.getElem?_eq_some_iff.mp (exprCalls_declared e used)).choose
+  exact (keep bound found).trans found.symm
+
+theorem Linked.mono {proof : ComputesScalar ctx d x e} {p q : CProgram.{v}}
+    (ok : proof.Linked p)
+    (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
+    proof.Linked q :=
+  ok.onSlots (fun _ found => keep found)
 
 end CExpr.ComputesScalar
 

@@ -1,4 +1,4 @@
-/- Import every suite so the build checks its proofs. TestProgram is proof-only. -/
+/- The Tests library also checks proof-only modules outside this runner. -/
 import Tests.TestMain
 import Tests.TestComplexity
 import Tests.TestLiteralsExpr

@@ -100,9 +100,9 @@ theorem poolFresh (ds : List FrameDecl) (slots pos : Nat) (room : ds.length ≤ 
   omega
 
 theorem differentBlocks {ge : genv} {m₁ m₂ : mem} {s t : StaticLiteral} {b c : block}
-    {i j : Nat} (distinct : i ≠ j)
-    (left : Initialized ge (poolId slots i) s m₁ b)
-    (right : Initialized ge (poolId slots j) t m₂ c) : b ≠ c := by
+    {i j : Nat} {x y} (distinct : i ≠ j)
+    (left : Initialized ge (poolId slots i) s m₁ b x)
+    (right : Initialized ge (poolId slots j) t m₂ c y) : b ≠ c := by
   intro eq
   subst c
   exact distinct (poolId_injective (ge.genv_genv.genv_vars_inj _ _ left.symbol right.symbol))

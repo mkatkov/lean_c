@@ -238,6 +238,10 @@ def prices (calls : List Type → CallSite → EventLimit) : SourceCharges Event
   dispatch := ⟨0⟩
   store _ := ⟨1⟩
   returning _ := ⟨0⟩
+  -- Heap primitives use ordinary storage, with no volatile access.
+  reserve _ _ := ⟨0⟩
+  copyPrefix _ _ _ := ⟨0⟩
+  release _ := ⟨0⟩
 
 def sampleEvents : EventLimit :=
   SourceCosts.seq (choice.operationCharges none)
@@ -412,6 +416,11 @@ def counts (calls : List Type → CallSite → ExactCount) : SourceCharges Exact
   dispatch := ⟨1⟩
   store _ := ⟨1⟩
   returning _ := ⟨1⟩
+  -- Reserve and release are atomic source primitives. The scalar
+  -- target bounds byte writes by size_t even for a size-independent cap.
+  reserve _ _ := ⟨0⟩
+  copyPrefix _ _ _ := ⟨UInt64.size - 1⟩
+  release _ := ⟨0⟩
 
 /-- Both bodies are call-free. Derive the call prices from the existing
 executable definitions. No operation counts are inputs to the model. -/
@@ -559,7 +568,10 @@ open Examples.NativeVolatile (reading eventLaw)
 /-- The same invocation under two source models. One counts observable
 events and the other counts dispatches in this call tree. -/
 def dispatches : SourceCharges ExactCount :=
-  {leafCounts with store := fun _ => ⟨0⟩, returning := fun _ => ⟨0⟩}
+  {leafCounts with
+    store := fun _ => ⟨0⟩
+    returning := fun _ => ⟨0⟩
+    copyPrefix := fun _ _ _ => ⟨0⟩}
 
 theorem stacked_iff (work cells events calls : Nat) :
     CExpr.ResourceProof ((limited (budget work cells) events).limiting dispatches countLaw ⟨calls⟩)

@@ -29,6 +29,13 @@ theorem Resolves.unique {id : ident} {fd' : fundef} {args args' : List type} {re
   cases ta.symm.trans tb
   exact ⟨rfl,rfl,rfl⟩
 
+/-- A call may expose the actual successors up to and including the matching return. -/
+def ReturnsRecorded (rules : Rules Rs) (cost : RStore Rs) (size : Nat) (xi : ExternalCalls)
+    (ge : genv) (fd : fundef) (vs : List val) (m : mem) (post : History → val → mem → Prop) :=
+  ∀ k, call_cont k = k →
+    rules.Guarantees cost size xi ge (.Callstate fd vs k m) fun xs last =>
+      ∃ v after, last = .Returnstate v k after ∧ post xs v after
+
 /-- A callee must prove progress, termination, result, effects and costs
 from the actual Callstate up to the matching Returnstate. -/
 def Returns (rules : Rules Rs) (cost : RStore Rs) (size : Nat) (xi : ExternalCalls)
@@ -78,14 +85,18 @@ def invocationCost (rules : Rules Rs) (tick body : RStore Rs) :=
 
 /-- Include argument evaluation, dispatch and resumption. Callee execution
 can change memory, emit events and have input-dependent cost. -/
-theorem Executes.call {id : ident} {dst : Option ident} {tys : List type} {ret : type}
-    {args : List expr} {Q : Post}
+theorem ExecutesRecorded.call {before : History → val → mem → Prop}
+    {id : ident} {dst : Option ident} {tys : List type} {ret : type}
+    {args : List expr} {result : History → temp_env → mem → Prop}
     (unit : Tick rules tick size)
     (linked : Resolves ge e id fd tys ret) (arguments : ExactArgs ge e le m args tys vs)
-    (body : Returns rules bound size xi ge fd vs m P)
-    (finish : ∀ tr v after, P tr v after → Q tr (set_opttemp dst v le) after) :
-    Executes rules (invocationCost rules tick bound) size xi ge fn k e le m
-      (callCode dst id tys ret args) Q := by
+    (body : ReturnsRecorded rules bound size xi ge fd vs m before)
+    (finish : ∀ xs v after, before xs v after →
+      result ((E0,.Callstate fd vs (.Kcall dst fn e le k) m) ::
+        (xs ++ [(E0,.State fn .Sskip k e (set_opttemp dst v le) after)]))
+        (set_opttemp dst v le) after) :
+    ExecutesRecorded rules (invocationCost rules tick bound) size xi ge fn k e le m
+      (callCode dst id tys ret args) result := by
   have enter := resolved_entry linked arguments xi fn k dst
   refine .step ⟨_,_,(enter _ _).mpr ⟨rfl,rfl⟩⟩ ?_
   intro tr mid step
@@ -100,10 +111,23 @@ theorem Executes.call {id : ident} {dst : Option ident} {tys : List type} {ret :
       (unit (.State fn (callCode dst id tys ret args) k e le m) (.Callstate fd vs (.Kcall dst fn e le k) m) rfl)
       (Rules.seq_sound cost (unit (.Returnstate v (.Kcall dst fn e le k) after)
         (.State fn .Sskip k e (set_opttemp dst v le) after) rfl))⟩
-    rw [events, events_append]
-    change Q (CompCert4Lean.Common.Events.Eapp (events xs) E0) _ _
-    rw [E0_right]
     exact finish _ _ _ out
+
+theorem Executes.call {id : ident} {dst : Option ident} {tys : List type} {ret : type}
+    {args : List expr} {Q : Post}
+    (unit : Tick rules tick size)
+    (linked : Resolves ge e id fd tys ret) (arguments : ExactArgs ge e le m args tys vs)
+    (body : Returns rules bound size xi ge fd vs m P)
+    (finish : ∀ tr v after, P tr v after → Q tr (set_opttemp dst v le) after) :
+    Executes rules (invocationCost rules tick bound) size xi ge fn k e le m
+      (callCode dst id tys ret args) Q := by
+  apply ExecutesRecorded.call (before := fun xs => P (events xs))
+    (result := fun xs => Q (events xs)) unit linked arguments body
+  intro xs v after out
+  rw [events,events_append]
+  change Q (CompCert4Lean.Common.Events.Eapp (events xs) E0) _ _
+  rw [E0_right]
+  exact finish _ _ _ out
 
 variable {extras : Rules Rs} {inner outer : RStore Rs} {n : Nat}
     {a b : RStore [StepCost, Storage]}

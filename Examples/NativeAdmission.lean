@@ -28,7 +28,7 @@ theorem agrees (i : Input) {action : CAllocationAction h}
   admission.agrees i outcome
 
 theorem monitored : Heap.PreparedFresh ctx check decision element count response requested id :=
-  ⟨fresh.decision,fresh.fits,fresh.accepted⟩
+  ⟨fresh.decision,fresh.fits,fresh.accepted,fresh.additional⟩
 
 def delivered := monitored.deliver rules
 def code := delivered.val

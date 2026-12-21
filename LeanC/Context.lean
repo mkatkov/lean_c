@@ -149,6 +149,15 @@ structure SourceCharges (R : Type) where
   dispatch : R
   store : Type → R
   returning : Nat → R
+  /-- Convert and scale the count, then reserve storage. The price must
+  cover every grant up to the supplied element capacity at each size. -/
+  reserve : (element : Type) → (capacity : Nat → Nat) → R
+  /-- Compute the common extent and copy the prefix. This prices any
+  length up to the byte bound, without assuming monotone prices. -/
+  copyPrefix : (previous element : Type) → (bytes : Nat → Nat) → R
+  /-- Release a live object, including any required pointer conversion.
+  A release may see any valid extent for this element declaration. -/
+  release : (element : Type) → R
 
 /-- A resource author proves these laws once. A smaller path charge is
 covered by a larger bound. A skipped operand costs zero and the selected

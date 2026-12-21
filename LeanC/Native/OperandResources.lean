@@ -35,17 +35,31 @@ theorem standard_tick (size : Nat) : Tick standard pureCosts size := by
   rw [List.mem_singleton.mp hx]
   exact same.symm ▸ Extra.same (memoryOf t)
 
-theorem Tick.prepend {P : trace → state → Prop} (unit : Tick rules tick size)
+theorem Tick.prependRecorded {P : History → state → Prop} (unit : Tick rules tick size)
     (step : ∀ tr u, step1 xi ge s tr u ↔ tr = E0 ∧ u = t)
     (same : memoryOf t = memoryOf s)
-    (rest : rules.Guarantees right size xi ge t (fun ys last => P (events ys) last)) :
-    rules.Guarantees (rules.seq tick right) size xi ge s (fun xs last => P (events xs) last) := by
+    (rest : rules.Guarantees right size xi ge t (fun ys => P ((E0,t)::ys))) :
+    rules.Guarantees (rules.seq tick right) size xi ge s P := by
   refine .step ⟨_, _, (step _ _).mpr ⟨rfl,rfl⟩⟩ ?_
   intro tr u actual
   obtain ⟨rfl,rfl⟩ := (step _ _).mp actual
   exact Total.weaken rest fun _ _ h => ⟨h.1, Rules.seq_sound (unit s u same) h.2⟩
 
+theorem Tick.prepend {P : trace → state → Prop} (unit : Tick rules tick size)
+    (step : ∀ tr u, step1 xi ge s tr u ↔ tr = E0 ∧ u = t)
+    (same : memoryOf t = memoryOf s)
+    (rest : rules.Guarantees right size xi ge t (fun ys last => P (events ys) last)) :
+    rules.Guarantees (rules.seq tick right) size xi ge s (fun xs last => P (events xs) last) := by
+  exact unit.prependRecorded (P := fun xs => P (events xs)) step same rest
+
 abbrev Post := trace → temp_env → mem → Prop
+
+/-- Keep the complete execution when a client observes internal steps. -/
+def ExecutesRecorded (rules : Rules Rs) (costs : RStore Rs) (size : Nat)
+    (xi : ExternalCalls) (ge : genv) (fn : function) (k : cont) (e : env) (le : temp_env) (m : mem)
+    (code : statement) (post : History → temp_env → mem → Prop) : Prop :=
+  rules.Guarantees costs size xi ge (.State fn code k e le m) fun xs last =>
+    ∃ le' m', last = .State fn .Sskip k e le' m' ∧ post xs le' m'
 
 /-- Every execution of the operand must reach its own continuation.
 The postcondition exposes results, observable events and the new memory. -/
@@ -63,12 +77,14 @@ variable {fn : function} {k : cont} {e : env} {le : temp_env} {m : mem}
 
 /-- Compose arbitrary operand code, accounting for Clight's entry into
 Ssequence and the transition from Sskip to the second statement. -/
-theorem Executes.seq (unit : Tick rules tick size)
-    (first : Executes rules left size xi ge fn (.Kseq q k) e le m p P)
-    (second : ∀ tr le' m', P tr le' m' →
-      Executes rules right size xi ge fn k e le' m' q
-        (fun tr' => Q (Eapp tr tr'))) :
-    Executes rules (sequenceCost rules tick left right) size xi ge fn k e le m (.Ssequence p q) Q := by
+theorem ExecutesRecorded.seq {before after : History → temp_env → mem → Prop}
+    (unit : Tick rules tick size)
+    (first : ExecutesRecorded rules left size xi ge fn (.Kseq q k) e le m p before)
+    (second : ∀ xs le' m', before xs le' m' →
+      ExecutesRecorded rules right size xi ge fn k e le' m' q
+        (fun ys => after ((E0,.State fn p (.Kseq q k) e le m) ::
+          (xs ++ (E0,.State fn q k e le' m') :: ys)))) :
+    ExecutesRecorded rules (sequenceCost rules tick left right) size xi ge fn k e le m (.Ssequence p q) after := by
   have enter : ∀ tr u, step1 xi ge (.State fn (.Ssequence p q) k e le m) tr u ↔
       tr = E0 ∧ u = .State fn p (.Kseq q k) e le m := by
     intro tr u
@@ -78,8 +94,8 @@ theorem Executes.seq (unit : Tick rules tick size)
       | step_seq => exact ⟨rfl, rfl⟩
       | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
     · rintro ⟨rfl,rfl⟩; exact .step_seq _ _ _ _ _ _ _
-  let finish := fun tr last => ∃ le' m', last = state.State fn .Sskip k e le' m' ∧ Q tr le' m'
-  apply Tick.prepend (P := finish) unit enter rfl
+  let finish := fun tr last => ∃ le' m', last = state.State fn .Sskip k e le' m' ∧ after tr le' m'
+  apply Tick.prependRecorded (P := finish) unit enter rfl
   refine Rules.compose first ?_
   rintro xs _ ⟨le', m', rfl, h⟩
   have resume : ∀ tr u, step1 xi ge (.State fn .Sskip (.Kseq q k) e le' m') tr u ↔
@@ -91,23 +107,44 @@ theorem Executes.seq (unit : Tick rules tick size)
       | step_skip_seq => exact ⟨rfl, rfl⟩
       | step_skip_call _ _ _ _ _ _ call _ => cases call
     · rintro ⟨rfl,rfl⟩; exact .step_skip_seq _ _ _ _ _ _
-  simp only [events_append]
-  exact Tick.prepend (P := fun tr => finish (Eapp (events xs) tr)) unit resume rfl (second _ _ _ h)
+  apply Tick.prependRecorded unit resume rfl
+  exact second xs le' m' h
+
+theorem Executes.seq (unit : Tick rules tick size)
+    (first : Executes rules left size xi ge fn (.Kseq q k) e le m p P)
+    (second : ∀ tr le' m', P tr le' m' →
+      Executes rules right size xi ge fn k e le' m' q
+        (fun tr' => Q (Eapp tr tr'))) :
+    Executes rules (sequenceCost rules tick left right) size xi ge fn k e le m (.Ssequence p q) Q := by
+  apply ExecutesRecorded.seq (before := fun xs => P (events xs))
+    (after := fun xs => Q (events xs)) unit first
+  intro xs le' m' valid
+  simp only [events,events_append]
+  exact second _ _ _ valid
 
 /-- An assignment of a pure result is the last operation in a binary
 lowering. A resource extension can charge for the actual operation here. -/
-theorem Executes.set {code : expr} {dst : ident} {v : val}
+theorem ExecutesRecorded.set {after : History → temp_env → mem → Prop}
+    {code : expr} {dst : ident} {v : val}
     (eval : ExactValue ge e le m code v)
     (charge : rules.Holds right size (.State fn (.Sset dst code) k e le m)
       [(E0,.State fn .Sskip k e (PTree.set dst v le) m)] (.State fn .Sskip k e (PTree.set dst v le) m))
-    (post : Q E0 (PTree.set dst v le) m) :
-    Executes rules right size xi ge fn k e le m (.Sset dst code) Q := by
+    (post : after [(E0,.State fn .Sskip k e (PTree.set dst v le) m)] (PTree.set dst v le) m) :
+    ExecutesRecorded rules right size xi ge fn k e le m (.Sset dst code) after := by
   have step := eval.step_set xi fn dst k
   refine .step ⟨_, _, (step _ _).mpr ⟨rfl,rfl⟩⟩ ?_
   intro tr next actual
   obtain ⟨rfl, eq⟩ := (step _ _).mp actual
   subst next
   exact .done ⟨⟨_, _, rfl, post⟩, charge⟩
+
+theorem Executes.set {code : expr} {dst : ident} {v : val}
+    (eval : ExactValue ge e le m code v)
+    (charge : rules.Holds right size (.State fn (.Sset dst code) k e le m)
+      [(E0,.State fn .Sskip k e (PTree.set dst v le) m)] (.State fn .Sskip k e (PTree.set dst v le) m))
+    (post : Q E0 (PTree.set dst v le) m) :
+    Executes rules right size xi ge fn k e le m (.Sset dst code) Q := by
+  exact ExecutesRecorded.set (after := fun xs => Q (events xs)) eval charge post
 
 def binaryCost (rules : Rules Rs) (tick left right operation : RStore Rs) :=
   sequenceCost rules tick left (sequenceCost rules tick right operation)

@@ -23,7 +23,7 @@ instance (cap : EventLimit) : HistoryLaw Heap.Copy.history observable cap where
 abbrev ctx := CContext.setResource (Heap.resizeLimits slots) (EventLimit.mk 0)
 
 theorem monitored : Heap.PreparedResize ctx check decision base old element count response requested id :=
-  ⟨resize.decision,resize.separate,resize.possible,resize.fits,resize.accepted⟩
+  ⟨resize.decision,resize.separate,resize.possible,resize.fits,resize.accepted,resize.additional⟩
 
 private theorem tick (size : Nat) :
     Tick (required rules) (withExtras oneStepCosts ctx.store) size := by

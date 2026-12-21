@@ -52,6 +52,7 @@ structure PreparedFresh (ctx : ScopedDraft scope) (p : Control g) (test : I → 
   decision : Decision p env test d count reply
   fits : ∀ i, cells test count i ≤ capacity (size i)
   accepted : within ctx (Usage.freshWork p y.term) (Usage.freshSpace p y.term) capacity
+  additional : ctx.requiresResources (Usage.freshCharges p y.term d capacity)
 
 /-- A resize has an existing live object of the given old size. This
 condition is required even on a refusal, which preserves that object. -/
@@ -65,6 +66,7 @@ structure PreparedResize (ctx : ScopedDraft scope) (p : Control g) (test : I →
   possible : ∀ i, Nonempty (CPreparedAllocation scalarTarget ⟨prev,old i⟩)
   fits : ∀ i, cells test count i ≤ capacity (size i)
   accepted : within ctx (Usage.resizeWork p x.term y.term d) (Usage.resizeSpace p x.term y.term) capacity
+  additional : ctx.requiresResources (Usage.resizeCharges p base x.term y.term d capacity)
 
 variable {base : CVarRef (ScopedDraft scope) (CPointerType prev.type)}
     {size : I → Nat} {capacity : Nat → Nat}
@@ -73,8 +75,10 @@ theorem Decision.prepareFresh (check : Decision p env test d count reply)
     (ctx : ScopedDraft scope) (y : CheckedInteger (ScopedDraft scope) env b count)
     (size : I → Nat) (capacity : Nat → Nat) (fits : ∀ i, cells test count i ≤ capacity (size i))
     (accepted : within ctx (Usage.freshWork p y.term) (Usage.freshSpace p y.term) capacity :=
+      by exact sourceCosts)
+    (additional : ctx.requiresResources (Usage.freshCharges p y.term d capacity) :=
       by exact sourceCosts) :
-    PreparedFresh ctx p test d y reply size capacity := ⟨check,fits,accepted⟩
+    PreparedFresh ctx p test d y reply size capacity := ⟨check,fits,accepted,additional⟩
 
 theorem Decision.prepareResize (check : Decision p env test d count reply)
     (ctx : ScopedDraft scope) (base : CVarRef (ScopedDraft scope) (CPointerType prev.type))
@@ -84,9 +88,11 @@ theorem Decision.prepareResize (check : Decision p env test d count reply)
     (size : I → Nat) (capacity : Nat → Nat) (fits : ∀ i, cells test count i ≤ capacity (size i))
     (separate : ∀ i, env i base.toNat = none := by intro; rfl)
     (accepted : within ctx (Usage.resizeWork p x.term y.term d) (Usage.resizeSpace p x.term y.term) capacity :=
+      by exact sourceCosts)
+    (additional : ctx.requiresResources (Usage.resizeCharges p base x.term y.term d capacity) :=
       by exact sourceCosts) :
     PreparedResize ctx p test base x d y reply size capacity :=
-  ⟨check,separate,possible,fits,accepted⟩
+  ⟨check,separate,possible,fits,accepted,additional⟩
 
 theorem PreparedFresh.bounds (q : PreparedFresh ctx p test d y reply size capacity) (i : I) :
     (Usage.freshPaths p y.term (env i) (test i) (cells test count i)).Fits
@@ -135,7 +141,7 @@ theorem Decision.fresh (check : Decision p env test d count reply)
   ⟨check,fits_request test count,⟨⟨True.intro,constant_work (Usage.freshWork p y.term)
     (Usage.freshSpace p y.term).peak (fun n => Nat.le_of_eq (Usage.fresh_constant p y.term n))⟩,
     Usage.linear_cells (s := Usage.freshSpace p y.term)
-      (fun n => (Usage.fresh_space p y.term n).1) (Usage.freshWork p y.term)⟩⟩
+      (fun n => (Usage.fresh_space p y.term n).1) (Usage.freshWork p y.term)⟩,trivial⟩
 
 theorem Decision.resize (check : Decision p env test d count reply)
     (base : CVarRef (ScopedDraft scope) (CPointerType prev.type))
@@ -147,7 +153,7 @@ theorem Decision.resize (check : Decision p env test d count reply)
   ⟨check,separate,possible,fits_request test count,⟨⟨True.intro,
     Usage.resize_linear p x.term y.term d (Usage.resizeSpace p x.term y.term).peak⟩,
     Usage.linear_cells (s := Usage.resizeSpace p x.term y.term)
-      (fun n => (Usage.resize_space p x.term y.term n).1) (Usage.resizeWork p x.term y.term d)⟩⟩
+      (fun n => (Usage.resize_space p x.term y.term n).1) (Usage.resizeWork p x.term y.term d)⟩,trivial⟩
 
 theorem PreparedFresh.live (q : PreparedFresh ctx p test d y reply size capacity) (i : I)
     (outcome : CAllocationResult (.fresh (heap := h)) ⟨d,count i⟩ (reply i) h') :
@@ -194,11 +200,63 @@ def releaseSpace (base : CVarRef (ScopedDraft scope) (CPointerType prev.type)) :
 structure PreparedRelease (ctx : ScopedDraft scope)
     (base : CVarRef (ScopedDraft scope) (CPointerType prev.type)) : Prop where
   accepted : ctx.requiresCost (releaseWork base) (releaseSpace base).peak
+  additional : ctx.requiresResources (Usage.releaseCharges base)
 
 theorem prepareRelease (ctx : ScopedDraft scope)
     (base : CVarRef (ScopedDraft scope) (CPointerType prev.type))
-    (accepted : ctx.requiresCost (releaseWork base) (releaseSpace base).peak := by exact sourceCosts) :
-    PreparedRelease ctx base := ⟨accepted⟩
+    (accepted : ctx.requiresCost (releaseWork base) (releaseSpace base).peak := by exact sourceCosts)
+    (additional : ctx.requiresResources (Usage.releaseCharges base) := by exact sourceCosts) :
+    PreparedRelease ctx base := ⟨accepted,additional⟩
+
+section
+open CExpr (Paths operationPaths operationPaths_fits)
+variable {R : Type} [CResourceType R] [CResource R] {prices : SourceCharges R}
+    {law : SourceLaw R} {limit : R}
+
+/-- A primitive may consume any charge covered by its source contract.
+This includes shorter copies. Relating measurements to such a charge
+is a separate obligation of the resource model. -/
+def Usage.covered (law : SourceLaw R) (bound : R) : Paths law :=
+  ⟨fun r => law.covers r bound⟩
+
+private theorem primitive (bound : R) : (Usage.covered law bound).Fits bound :=
+  ⟨⟨bound,law.refl _⟩, fun _ h => h⟩
+
+private theorem guarded {s t : Paths law} {u v : R} (hs : s.Fits u) (ht : t.Fits v) :
+    (Usage.guarded s t).Fits (Usage.guarded u v) :=
+  hs.seq (ht.choice (Paths.single_fits CResource.zero))
+
+/-- The same limit covers a refusal and every grant. Both pay for the
+guard. Only the granted path includes count evaluation and reservation. -/
+theorem PreparedFresh.paths
+    (q : PreparedFresh (ctx.limiting prices law limit) p test d y reply size capacity) :
+    (Usage.guarded (operationPaths law prices g none)
+      (CResource.seqCombine (operationPaths law prices y.term.expr none)
+        (Usage.covered law (prices.reserve d.type capacity)))).Fits limit :=
+  (guarded (operationPaths_fits law prices)
+    ((operationPaths_fits law prices).seq (primitive _))).weaken q.additional.2
+
+theorem PreparedResize.paths
+    (q : PreparedResize (ctx.limiting prices law limit) p test base x d y reply size capacity) :
+    (Usage.guarded (operationPaths law prices g none)
+      (CResource.seqCombine (operationPaths law prices x.term.expr none)
+        (CResource.seqCombine (operationPaths law prices y.term.expr none)
+          (CResource.seqCombine (operationPaths law prices (.var base) none)
+            (CResource.seqCombine (Usage.covered law (prices.reserve d.type capacity))
+              (CResource.seqCombine (Usage.covered law
+                (prices.copyPrefix prev.type d.type (fun n => offset d (capacity n))))
+                (Usage.covered law (prices.release prev.type)))))))).Fits limit :=
+  (guarded (operationPaths_fits law prices)
+    ((operationPaths_fits law prices).seq ((operationPaths_fits law prices).seq
+      ((operationPaths_fits law prices).seq ((primitive _).seq ((primitive _).seq (primitive _))))))).weaken
+        q.additional.2
+
+theorem PreparedRelease.paths (q : PreparedRelease (ctx.limiting prices law limit) base) :
+    (CResource.seqCombine (operationPaths law prices (.var base) none)
+      (Usage.covered law (prices.release prev.type))).Fits limit :=
+  ((operationPaths_fits law prices).seq (primitive _)).weaken q.additional.2
+
+end
 
 theorem PreparedRelease.bounds (_q : PreparedRelease ctx base) {len : Int}
     (ref : CDynamicMemoryBlock h ⟨prev,len⟩) (n : Nat) :
