@@ -37,6 +37,7 @@ instance : CResource TimeCost where
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
 
 instance : HasCost TimeCost where
+  supports axis := axis == .time
   cost := (·.val)
 
 /-- Example: memory as high-water mark. -/
@@ -52,6 +53,7 @@ instance : CResource MemCost where
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
 
 instance : HasCost MemCost where
+  supports axis := axis == .memory
   cost := (·.val)
 
 /-- Example: energy (new resource without touching core). -/
@@ -67,6 +69,7 @@ instance : CResource EnergyCost where
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
 
 instance : HasCost EnergyCost where
+  supports axis := axis == .time
   cost := (·.val)
 
 /-- Example: embedded exact count. -/
@@ -82,6 +85,7 @@ instance : CResource ExactCount where
   branchCombine a b := ⟨Nat.max a.val b.val⟩
 
 instance : HasCost ExactCount where
+  supports _ := true
   cost := fun e _ => e.val
 
 /-! ## Bridge: `seqCombine`/`branchCombine` preserve `BigO` envelopes.

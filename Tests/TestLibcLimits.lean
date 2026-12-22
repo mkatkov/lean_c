@@ -6,10 +6,10 @@ Do the mandatory caps and a separate read limit constrain the entire
 scan? Replace one byte probe by a two-buffer difference under the same
 resource interpretation. The pricing calculation has no target inputs.
 -/
-namespace Tests.LibcLimits
+namespace LeanC.LibcLimits
 open LeanC LeanC.BoundedScan
 open Examples.CopyIndex (countLaw)
-open Tests.LibcMemchr
+open LeanC.LibcMemchr
 
 def limits (n t m cap : Nat) :=
   ((ScopedDraft.empty slots).requiring (fun w s => w.val n ≤ t ∧ s.val n ≤ m)).limiting
@@ -54,7 +54,7 @@ example : ¬ Admitted (limits 3 32 1 3) probeExpr 3 := by rw [admission_iff]; de
 example : ¬ Admitted (limits 3 33 0 3) probeExpr 3 := by rw [admission_iff]; decide
 
 open LeanC.Clight.IntegerModel LeanC.Native.Heap
-open Tests.LibcLoop Tests.LibcBuffer Tests.LibcScan
+open LeanC.LibcLoop LeanC.LibcBuffer LeanC.LibcScan
 
 /-- The caller supplies a live slice and the C int argument. The
 allocation supplies the size bound. Every allowed traversal returns
@@ -82,4 +82,4 @@ theorem verified {h : CHeap scalarTarget} {count : Int} {n start : Nat}
   rintro r run rfl
   exact ⟨(reference ref xs fits run).2.1,run.2.1,(cert.history r run).2⟩
 
-end Tests.LibcLimits
+end LeanC.LibcLimits

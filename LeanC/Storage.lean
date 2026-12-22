@@ -9,7 +9,9 @@ structure Storage where
   retained : CellCost
 
 instance : CResourceType Storage where isResourceType := True
-instance : HasCost Storage where cost a := a.peak.val
+instance : HasCost Storage where
+  supports axis := axis == .memory
+  cost a := a.peak.val
 instance : CResource Storage where
   zero := ⟨CResource.zero, CResource.zero⟩
   seqCombine a b :=

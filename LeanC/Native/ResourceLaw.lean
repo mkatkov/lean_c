@@ -46,7 +46,7 @@ theorem envelope {R : Type} [CResourceType R] [CResource R] [HasCost R] {a : R}
     (sound : ∀ size s xs t, law.holds a size s xs t → measure s xs t ≤ HasCost.cost a size) :
     ∃ c threshold, ∀ size ≥ threshold, ∀ s xs t, law.holds a size s xs t →
       measure s xs t ≤ c * Nat.max (HasQuantRep.rep (axis := axis) (α := C) size) 1 := by
-  obtain ⟨c, threshold, bound⟩ := spec.toCostInClass
+  obtain ⟨c, threshold, bound⟩ := (costInClass_iff.mp spec.toCostInClass).2
   exact ⟨c, threshold, fun size large s xs t h => Nat.le_trans (sound size s xs t h) (bound size large)⟩
 
 def transitions : Law StepCost where

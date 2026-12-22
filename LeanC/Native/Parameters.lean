@@ -290,8 +290,6 @@ def frameLocals : List K → Nat → List (ident × Ctypes.type)
   | [], _ => []
   | k :: rest, start => (tempId start,scalarExprType (decl k)) :: frameLocals rest (start+1)
 
-def frameSize (ks : List K) := ks.foldr (fun k n => Heap.stride (decl k) + n) 0
-
 theorem frame_formals (vals : (j : Fin ks.length) → (decl (ks.get j)).Input) (start : Nat) :
     formals (frameBindings decl vals start) = frameLocals decl ks start := by
   induction ks generalizing start with

@@ -176,8 +176,8 @@ theorem contract (p : PreparedReturn decl keys values d out term) :
     p.definition.signature = CFunctionType (CVarScope.ofScalars decl keys) false d.type ∧
     p.definition.declaredTime = CFunc.returnWork term ∧
     p.definition.declaredMem = CFunc.returnCells term ∧
-    p.definition.sourceCharges = some (α := SourceCosts)
-      (SourceCosts.activation (term.operationCharges none) (keys.map fun k => (decl k).type).length) := by
+    p.definition.sourceCharges = some (α := Nat → SourceCosts) (fun _ =>
+      SourceCosts.activation (term.operationCharges none) (keys.map fun k => (decl k).type).length) := by
   cases p <;> exact ⟨rfl,rfl,rfl,rfl⟩
 
 end PreparedReturn
@@ -317,6 +317,6 @@ theorem prepareConstant [Nonempty I] (tree : Control a)
     (callee : IntegerCall.Callee scope k r) (body : Body k r x y) :
     Prepared (((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring
       (.memory MemoryComplexity_O1)) tree bindings x callee body := by
-  exact ⟨tree.prepareConstant run,fixedInvocation callee body tree.constant,True.intro⟩
+  exact ⟨tree.prepareConstant run,fixedInvocation callee body tree.constant,fun _ => True.intro⟩
 
 end LeanC.Native.IntegerCall

@@ -1,3 +1,4 @@
+import LeanC.Traversal
 import LeanC.Context
 import LeanC.Expr
 import LeanC.CostSpec
@@ -132,14 +133,6 @@ def CFunc.returnWork {ts : List Type} {α : Type} [IsCType α]
 
 def CFunc.returnCells {ts : List Type} {α : Type} [IsCType α]
     (body : CExpr (ScopedDraft ts) α) (n : Nat) := exprMemFn body n + ts.length
-
-/-- A return keeps its parameters live. Global declarations in scope
-are not parameter cells. The enclosing constructor fixes the arity. -/
-@[instance_reducible] def ScopedDraft.forActivation {ts : List Type} (ctx : ScopedDraft ts)
-    (arity : Nat) : ScopedDraft ts :=
-  {ctx.requiring (fun t m => ctx.requiresCost (returnTime t) ⟨fun n => m.val n + arity⟩) with
-    requiresResources := fun costs =>
-      ctx.requiresResources costs ∧ ctx.requiresResources (SourceCosts.activation costs arity)}
 
 /-- In a parameter-only body the scope determines the arity. -/
 @[instance_reducible] def ScopedDraft.forReturn {ts : List Type} (ctx : ScopedDraft ts) : ScopedDraft ts :=
@@ -763,6 +756,8 @@ inductive CFunc where
 | withSteps {lit : CheckedStaticLiteral} {update observe}
     (body : Returning lit update observe) {need : SourceRequirement}
     (ready : Admitted body need) : CFunc
+| withTraversal (op : Traversal) {ctx : Nat → ScopedDraft op.scope}
+    (ready : op.Ready ctx) : CFunc
 | measured {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     {ts : List Type} {params : CVarScope ts} (prototype : CFunctionType params false α)
     (body : CExpr Γ α)
@@ -792,7 +787,11 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
       {need : SourceRequirement} {ready : Admitted body need} :
       Executable (.withSteps body ready)
 
+  | traversal {op : Traversal} {ctx : Nat → ScopedDraft op.scope} {ready : op.Ready ctx} :
+      Executable (.withTraversal op ready)
+
 def CFunc.parameters : CFunc → List Type
+  | .withTraversal op _ => op.formals
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
   | @CFunc.withParameters ds _ _ _ _ _ _ _ => ds.map ScalarDecl.type
   | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ | .withSteps _ _ => []
@@ -801,6 +800,7 @@ def CFunc.parameters : CFunc → List Type
 
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
+| .withTraversal op _ => op.signature
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
 | @CFunc.withParameters ds _ _ d _ _ _ _ => CFunctionType (ScalarDecl.parameters ds) false d.type
 | @CFunc.withCall α _ _ _ _ _ _ _ _ => CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α
@@ -811,6 +811,7 @@ def CFunc.signature : CFunc → Type
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
 def CFunc.declaredTime : CFunc → Nat → Nat
+| .withTraversal op _ => op.work.val
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
 | .withParameters b _ => returnWork b.term.expr
 | @CFunc.withCall _ _ _ _ _ dt _ _ _ => dt
@@ -820,6 +821,7 @@ def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
+| .withTraversal op _ => op.cells.val
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
 | .withParameters b _ => returnCells b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ dm _ _ => dm
@@ -831,52 +833,59 @@ def CFunc.declaredMem : CFunc → Nat → Nat
 /-- Price the body in the caller's model. Parameter bindings stay live
 through the return. The parameterless sequence writes one declared table.
 A leaf has no body from which to derive prices and remains an assumption. -/
-def CFunc.sourceCharges : CFunc → Option SourceCosts
+def CFunc.sourceCharges : CFunc → Option (Nat → SourceCosts)
+  | .withTraversal op _ => some op.price
   | @CFunc.withBody _ _ ts _ _ body _ =>
-    some (α := SourceCosts) (SourceCosts.activation (body.operationCharges none) ts.length)
+    some (fun _ => (SourceCosts.activation (body.operationCharges none) ts.length))
   | @CFunc.withParameters ds _ _ _ _ _ b _ =>
-    some (α := SourceCosts) (SourceCosts.activation (b.term.expr.operationCharges none) (ds.map ScalarDecl.type).length)
-  | @CFunc.withCall _ _ _ _ _ _ _ cost _ => some (α := SourceCosts) cost
+    some (fun _ => (SourceCosts.activation (b.term.expr.operationCharges none) (ds.map ScalarDecl.type).length))
+  | @CFunc.withCall _ _ _ _ _ _ _ cost _ => some (fun _ => cost)
   | @CFunc.withComputed _ _ _ _ _ _ proof _ =>
-    some (α := SourceCosts) (SourceCosts.activation proof.charges 0)
+    some (fun _ => (SourceCosts.activation proof.charges 0))
   | @CFunc.withSteps lit _ _ body _ _ =>
-    some (α := SourceCosts) (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
-      (prices.store lit.source.element.type) (prices.returning 0))
+    some (fun _ => (fun prices => body.cost Write.assignment Observe.expression (CExpr.localCharge prices)
+      (prices.store lit.source.element.type) (prices.returning 0)))
   | @CFunc.measured _ _ _ _ ts _ _ body _ _ _ =>
-    some (α := SourceCosts) (SourceCosts.activation (fun prices => body.resource (CExpr.localCharge prices)) ts.length)
+    some (fun _ => (SourceCosts.activation (fun prices => body.resource (CExpr.localCharge prices)) ts.length))
   | @CFunc.leaf _ _ _ _ _ _ _ => none
 
 /-- For executable definitions the body is available. Price it directly
 under the model for its own scope. An external leaf cannot supply this proof. -/
 def CFunc.price {R : Type} [CResourceType R] [CResource R]
-    (f : CFunc) (implemented : f.Executable) (prices : SourceCharges R) : R :=
+    (f : CFunc) (implemented : f.Executable) (size : Nat) (prices : SourceCharges R) : R :=
   let has : f.sourceCharges.isSome := by cases implemented <;> rfl
-  (f.sourceCharges.get has) prices
+  (f.sourceCharges.get has) size prices
 
 theorem CFunc.price_exact {R : Type} [CResourceType R] [CResource R]
-    (f : CFunc) (implemented : f.Executable) (prices : SourceCharges R)
-    {body : SourceCosts} (eq : f.sourceCharges = some (α := SourceCosts) body) :
-    f.price implemented prices = body prices := by
+    (f : CFunc) (implemented : f.Executable) (size : Nat) (prices : SourceCharges R)
+    {body : Nat → SourceCosts} (eq : f.sourceCharges = some body) :
+    f.price implemented size prices = body size prices := by
   have has : f.sourceCharges.isSome := by cases implemented <;> rfl
-  exact congrArg (fun costs : SourceCosts => costs prices)
+  exact congrArg (fun costs : Nat → SourceCosts => costs size prices)
     (Option.some.inj ((Option.some_get has).trans eq))
 
 /-- An internal function cannot be priced below its derived body cost.
 The signature and both declared costs are the ones carried by invoke. -/
-def CFunc.Accounted {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot : Nat) : Prop :=
+def CFunc.AccountedAt {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot size : Nat) : Prop :=
   match f.sourceCharges with
   | some body =>
-    ctx.coversCall scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ body
+    ctx.coversCall scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ (body size)
   | none => True
+
+/-- A caller without an input-size witness needs coverage at every size. -/
+def CFunc.Accounted {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot : Nat) : Prop :=
+  ∀ n, f.AccountedAt ctx slot n
 
 theorem CFunc.accounted_iff {scope} (f : CFunc) (ctx : ScopedDraft scope) (slot : Nat)
     {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R)
-    (law : SourceLaw R) (limit : R) {body : SourceCosts} (defined : f.sourceCharges = some (α := SourceCosts) body) :
+    (law : SourceLaw R) (limit : R) {body : SourceCosts}
+    (defined : f.sourceCharges = some (α := Nat → SourceCosts) (fun _ => body)) :
     f.Accounted (ctx.limiting prices law limit) slot ↔ f.Accounted ctx slot ∧
       law.covers (body prices)
         (prices.invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩) := by
-  unfold Accounted
+  unfold Accounted AccountedAt
   rw [defined]
+  simp only [forall_const]
   rfl
 
 namespace CFunc.Body.Chain
@@ -902,7 +911,7 @@ theorem executable (path : body.Chain n dt dm (@cost)) : path.definition.Executa
 
 theorem contract (path : body.Chain n dt dm (@cost)) :
     path.definition.declaredTime = dt ∧ path.definition.declaredMem = dm ∧
-    path.definition.sourceCharges = some (α := SourceCosts) cost ∧
+    path.definition.sourceCharges = some (α := Nat → SourceCosts) (fun _ => cost) ∧
     path.definition.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false α := by
   cases path <;> exact ⟨rfl,rfl,rfl,rfl⟩
 
@@ -917,10 +926,10 @@ theorem price_step (path : body.Chain n dt dm (@cost)) {globals} (ctx : ScopedDr
     (ref : CVarRef (ScopedDraft globals) (CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false body.decl.type))
     (resources accounted) {R : Type} [CResourceType R] [CResource R] (prices : SourceCharges R) :
     let next := path.push ctx ref resources accounted
-    next.definition.price next.executable prices =
-      CResource.seqCombine (CResource.seqCombine (path.definition.price path.executable prices)
+    next.definition.price next.executable 0 prices =
+      CResource.seqCombine (CResource.seqCombine (path.definition.price path.executable 0 prices)
         prices.dispatch) (prices.returning 0) := by
-  rw [CFunc.price_exact _ path.executable prices path.contract.2.2.1]
+  rw [CFunc.price_exact _ path.executable 0 prices path.contract.2.2.1]
   rfl
 
 theorem costs (path : body.Chain n dt dm (@cost)) (size : Nat) :
@@ -937,6 +946,7 @@ theorem costs (path : body.Chain n dt dm (@cost)) (size : Nat) :
 end CFunc.Body.Chain
 
 def CFunc.bodyTime : CFunc → Nat → Nat
+| .withTraversal op _ => (BoundedScan.scanWork op.expr).val
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
 | .withParameters b _ => exprTimeBound b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprTimeBound call)
@@ -946,6 +956,7 @@ def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.bodyMem : CFunc → Nat → Nat
+| .withTraversal op _ => fun n => (BoundedScan.scanCells op.expr).val n + op.saved
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
 | .withParameters b _ => exprMemBound b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprMemBound call)
@@ -955,6 +966,7 @@ def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.calls : CFunc → List CallSite
+| .withTraversal op _ => exprCalls op.expr
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
 | .withParameters b _ => exprCalls b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprCalls call)
@@ -964,6 +976,7 @@ def CFunc.calls : CFunc → List CallSite
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 def CFunc.nested : CFunc → List Nat
+| .withTraversal op _ => exprNested op.expr
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
 | .withParameters b _ => exprNested b.term.expr
 | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.visit (fun call => exprNested call)
@@ -1006,7 +1019,7 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withParameters | withCall | withComputed | withSteps | measured | leaf => exact False.elim h
+  | withParameters | withCall | withComputed | withSteps | withTraversal | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
@@ -1019,6 +1032,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
     exact ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | @CFunc.withComputed _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
+  | .withTraversal _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 

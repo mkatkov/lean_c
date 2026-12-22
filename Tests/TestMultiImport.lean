@@ -59,7 +59,7 @@ private def useByte {j bound : Nat} (provider : Binding p j identitySpec)
     (fun | ⟨0,_⟩ => linked) (fun | ⟨0,_⟩ => priced)
     (fun _ _ bounds => ⟨trivial,fun n => ⟨Nat.le_trans (bounds n).1
       (Nat.le_trans (envelope n).1 fits),Nat.le_trans (bounds n).2 (envelope n).2⟩⟩)
-    (by intro f found sign; exact ⟨by cases f <;> trivial,trivial⟩)
+    (by intro f found sign; exact ⟨by intro n; cases f <;> trivial,trivial⟩)
   let call := provider.call args ok
   refine ⟨_,_,call,h.linked,h.accounted,?_,?_,fun n => ?_⟩
   · exact Eq.trans (h.checked.ensures _ ⟨(),rfl⟩) value

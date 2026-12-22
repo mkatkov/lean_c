@@ -71,11 +71,11 @@ theorem admission (prior : p.ScalarRegistry) (linked : helper.Linked p)
 pays for the original helper and dispatch under every resource model. -/
 theorem price {R : Type} [CResourceType R] [CResource R]
     (prices : SourceCharges R) (seed : ProgramMeetsSpec (base ok p)) :
-    (forward ok p ctx).expression.operationCharges none (seed.prices prices) =
-      CResource.seqCombine ((CFunc.withComputed helper ok).price .computed prices) prices.dispatch :=
+    (forward ok p ctx).expression.operationCharges none (seed.prices prices 0) =
+      CResource.seqCombine ((CFunc.withComputed helper ok).price .computed 0 prices) prices.dispatch :=
   ((forward ok p ctx).charges_eq seed
     (ok.invoke_linked (base ok p) ctx (programFuncs p).length (fun i : I => i)
-      (installed p _)) prices).symm
+      (installed p _)) prices 0).symm
 
 /-- The positions are determined by the actual number of preceding
 functions, independently of how they are grouped into modules. -/

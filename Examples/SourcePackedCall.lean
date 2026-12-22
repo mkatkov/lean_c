@@ -120,9 +120,9 @@ theorem secondCall : Prepared (CExpr.constantLimits slots) (.integer arg.term) b
   prepareConstant _ (fun i => ⟨_,Control.EvalIn.checked arg i⟩) identityRef identity
 
 def prices := counts fun slots site =>
-  if site.slot = ref.toNat then call.implementation.price call.implementation_exact.1 leafCounts
+  if site.slot = ref.toNat then call.implementation.price call.implementation_exact.1 0 leafCounts
   else if site.slot = identityRef.toNat then
-    secondCall.implementation.price secondCall.implementation_exact.1 leafCounts
+    secondCall.implementation.price secondCall.implementation_exact.1 0 leafCounts
   else leafCounts.invoke slots site
 
 abbrev limited (time cells cap : Nat) :=
@@ -276,7 +276,7 @@ theorem underpriced (cap : Nat) :
     ¬ (contract (negateOn observed)).Accounted
       (context.limiting leafCounts countLaw ⟨cap⟩) ref.toNat := by
   intro cheap
-  have bad : 1 ≤ 0 := cheap.2
+  have bad : 1 ≤ 0 := (cheap 0).2
   omega
 
 theorem charges (n : Nat) :
@@ -360,7 +360,7 @@ theorem apart : selectedField.Separate other := by
   decide
 
 def prices := counts fun slots site =>
-  if site.slot = negateRef.toNat then call.implementation.price call.implementation_exact.1 leafCounts
+  if site.slot = negateRef.toNat then call.implementation.price call.implementation_exact.1 0 leafCounts
   else leafCounts.invoke slots site
 
 abbrev limited (work cells extra : Nat) := (budget work cells).limiting prices countLaw ⟨extra⟩

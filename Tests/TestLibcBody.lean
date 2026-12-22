@@ -10,9 +10,11 @@ pointer semantics, extra resource, or lowering proof.
 namespace Tests.LibcBody
 open LeanC LeanC.Clight
 
-/-- A limitation of today's executable constructors. This concerns the
-declared functions of size, not the costs of individual execution paths. -/
-theorem fixed {f : CFunc.{u}} (ok : f.Executable) (n : Nat) :
+def Stored (f : CFunc.{u}) (op : Traversal) : Prop :=
+  ∃ ctx, ∃ ready : op.Ready ctx, f = .withTraversal op ready
+
+/-- Restrict the old obstruction to its original body families. -/
+theorem fixed {f : CFunc.{u}} (ok : f.Executable) (old : ¬ ∃ op, Stored f op) (n : Nat) :
     f.declaredTime n = f.declaredTime 0 ∧ f.declaredMem n = f.declaredMem 0 := by
   cases ok with
   | @defined _ _ _ _ _ _ b =>
@@ -31,36 +33,34 @@ theorem fixed {f : CFunc.{u}} (ok : f.Executable) (n : Nat) :
     have costs := Native.Static.Copy.body_costs body
     exact ⟨(costs n).1.trans (costs 0).1.symm,(costs n).2.trans (costs 0).2.symm⟩
 
-/-- Lookup in any checked program forces the caller's declared bounds
-to be constant in the size argument, including at zero. -/
-theorem resolved_fixed {p : CProgram.{u}} (valid : ProgramMeetsSpec p)
-    {slot : Nat} {sig : Type} {t m : Nat → Nat}
-    (resolved : callResolves p slot sig t m) (n : Nat) :
-    t n = t 0 ∧ m n = m 0 := by
-  obtain ⟨f,found,_,rfl,rfl⟩ := resolved
-  exact fixed (valid.definition found) n
+  | @traversal op ctx ready => exact False.elim (old ⟨op,ctx,ready,rfl⟩)
 
 open Tests.LibcRegister LeanC.BoundedScan
 
-/-- Neither cost contract can be resolved by replacing the declarations,
-moving slots, or even changing the requested prototype. -/
-theorem no_replacement {p : CProgram.{u}} (valid : ProgramMeetsSpec p)
-    (slot : Nat) (sig : Type) (m : Nat → Nat) :
-    ¬ callResolves p slot sig LibcRegistry.work m ∧
-    ¬ callResolves p slot sig compareWork m := by
-  constructor
-  · intro r
-    have eq := (resolved_fixed valid r 1).1
-    change (scanWork LibcMemchr.probeExpr).val 1 + 1 =
-      (scanWork LibcMemchr.probeExpr).val 0 + 1 at eq
-    rw [LibcLimits.exact_work,LibcLimits.exact_work] at eq
-    contradiction
-  · intro r
-    have eq := (resolved_fixed valid r 1).1
-    change (scanWork LibcLimits.difference).val 1 + 1 =
-      (scanWork LibcLimits.difference).val 0 + 1 at eq
-    rw [(LibcDifference.costs 1).1,(LibcDifference.costs 0).1] at eq
-    contradiction
+private theorem grows (op : Traversal) : op.work.val 1 ≠ op.work.val 0 := by
+  cases op <;> decide +kernel
+
+private theorem distinguish (op other : Traversal)
+    (eq : op.work.val 1 = other.work.val 1) : op = other := by
+  cases op <;> cases other <;> first | rfl | contradiction
+
+/-- Among the current executable families even the work bound alone
+determines which traversal was stored. Check ordinary program lookup,
+including substitution by an arbitrary checked provider. -/
+theorem resolved_traversal {p : CProgram.{u}} (valid : ProgramMeetsSpec p)
+    (op : Traversal) {slot : Nat} {sig : Type} {m : Nat → Nat}
+    (resolved : callResolves p slot sig op.work.val m) :
+    ∃ f, programFindFunc p slot = some f ∧ Stored f op := by
+  obtain ⟨f,found,_,work,_⟩ := resolved
+  refine ⟨f,found,?_⟩
+  by_cases h : ∃ other, Stored f other
+  · obtain ⟨other,ctx,ready,rfl⟩ := h
+    have eq := distinguish other op (congrFun work 1)
+    subst other
+    exact ⟨_,ready,rfl⟩
+  · have eq := (fixed (valid.definition found) h 1).1
+    rw [work] at eq
+    exact False.elim (grows op eq)
 
 /-- The lookup and resource part of substitution. A replacement at the
 same site must still satisfy all older obligations. For a new model, a
@@ -72,7 +72,7 @@ theorem substitute_price {scope : List Type} {ctx : ScopedDraft scope}
     {p : CProgram.{u}} {site : CallSite} {g : CFunc.{u}}
     (found : programFindFunc p site.slot = some g)
     (same : funcMatchesCall g site.signature site.declaredTime site.declaredMem)
-    (stored : g.sourceCharges = some (α := SourceCosts) body)
+    (stored : g.sourceCharges = some (α := Nat → SourceCosts) (fun _ => body))
     (prior : g.Accounted ctx site.slot)
     (covered : (ctx.limiting prices law limit).coversCall scope site cost)
     (fits : law.covers (body prices) (cost prices)) :
@@ -123,7 +123,7 @@ theorem price_passes (n : Nat) (fits : InRange .u64 n) :
   obtain ⟨count,paid,covered⟩ := (LibcPrice.compare_iff n n (n*2+1) fits).mpr ⟨rfl,Nat.le_refl _⟩
   refine ⟨rfl,count,paid,substitute_price (p := alternative) (g := candidate)
     (body := SourceCosts.activation (zero.expr.operationCharges none) 3)
-    rfl ⟨rfl,rfl,rfl⟩ rfl (by trivial) covered ?_⟩
+    rfl ⟨rfl,rfl,rfl⟩ rfl (fun _ => trivial) covered ?_⟩
   exact Nat.zero_le _
 
 /-- The stored return term evaluates to zero on every binding. For two

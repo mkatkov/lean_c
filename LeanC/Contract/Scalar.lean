@@ -185,7 +185,7 @@ theorem executable (h : VerifiedParameters ctx c b) : h.definition.Executable :=
 theorem checked (h : VerifiedParameters ctx c b) :
     CContext.Satisfies ctx c (fun _ _ => False) (graph vs y)
       ⟨h.definition.declaredTime⟩ ⟨h.definition.declaredMem⟩
-      (h.definition.sourceCharges.get rfl) :=
+      (h.definition.sourceCharges.get rfl 0) :=
   ⟨{h.expression.checked.toHolds with bounds := h.bounds},h.accepted,h.additional⟩
 
 /-- Recover the same constructor from an already prepared body. The full
@@ -407,7 +407,7 @@ theorem verify [Nonempty I] (f : Binding p slot c)
     | nil => exact (meets.bounds n).2
     | cons x xs ih => exact max_mono (Nat.le_refl _) ih
   obtain ⟨cost,other⟩ := extra _ f.found rfl
-  refine ⟨⟨allArgs_iff.mpr priced,cost⟩,.ofAdmission ((caller.admits_iff e).mpr
+  refine ⟨⟨allArgs_iff.mpr priced,cost 0⟩,.ofAdmission ((caller.admits_iff e).mpr
     ⟨accept _ _ bounds,other⟩),bounds,?_⟩
   intro q hq
   exact stable q hq _ _ (selected_run (y := f.y) (f.pick args allowed) (f.actual args allowed)) (meets.extensions q hq)

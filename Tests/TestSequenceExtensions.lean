@@ -103,7 +103,7 @@ theorem witness : ¬ Hereditary witnessed ∧ witnessed both := by
 
 def prices := TestContractContext.prices (fun _ site =>
   if site.slot = callee.toNat then
-    (CFunc.withSteps.{0} repeated admitted).price .steps
+    (CFunc.withSteps.{0} repeated admitted).price .steps 0
       (TestContractContext.prices (fun _ _ => ⟨0⟩))
   else ⟨0⟩)
 

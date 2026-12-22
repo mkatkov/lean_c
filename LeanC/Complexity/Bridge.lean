@@ -9,8 +9,8 @@ import LeanC.Complexity.Quant
 `Context` defines the generic mechanism (`CResource` combine ops,
 `HasCost` extraction). `Complexity` defines the class envelopes
 (`HasQuantRep` reps, `QuantLE`). This file is the seam between them:
-a resource *value* is in a class iff its extracted cost function is
-`BigO`-inside the class rep.
+A quantitative class requires a supported axis and a Big-O proof for the
+extracted resource function. Qualitative classes share the axis check.
 
 - `costInClass axis v C`: `BigO (cost v) (rep C)` — quantitative
   membership (only classes WITH a `HasQuantRep`: `O1/log/poly`, never
@@ -40,13 +40,33 @@ Per-resource preservation (`seqCombine`/`branchCombine` stay inside summed
 generic; no per-resource code here. -/
 namespace LeanC
 
-/-- WHAT `costInClass` is: a resource value `v : R` is in class `C`
-(quantitative, on `axis`) iff its cost function is `BigO`-inside `C`'s
-rep. WHY `BigO`, not equality: codegen may multiply steps by a constant;
-`=O` absorbs it, so `O1 + O1 = O1` holds for values too. -/
+/-- Both quantitative and qualitative claims use the same axis check.
+For a supported concrete resource this reduces to the original claim. -/
+def HasCost.onAxis (R : Type) [HasCost R] (axis : ResourceAxis) (claim : Prop) : Prop :=
+  if HasCost.supports (R := R) axis then claim else False
+
+theorem HasCost.onAxis_iff {R : Type} [HasCost R] {axis : ResourceAxis} {claim : Prop} :
+    HasCost.onAxis R axis claim ↔ HasCost.supports (R := R) axis = true ∧ claim := by
+  unfold HasCost.onAxis
+  split
+  · exact ⟨fun h => ⟨by assumption,h⟩, And.right⟩
+  · rename_i h
+    exact ⟨False.elim, fun h' => h h'.1⟩
+
+theorem HasCost.onAxis_mono {R : Type} [HasCost R] {axis : ResourceAxis} {P Q : Prop}
+    (f : P → Q) (h : HasCost.onAxis R axis P) : HasCost.onAxis R axis Q :=
+  let ⟨ha,hp⟩ := HasCost.onAxis_iff.mp h
+  HasCost.onAxis_iff.mpr ⟨ha,f hp⟩
+
 def costInClass {axis : ResourceAxis} (R : Type 0) [HasCost R]
     (C : Type) [HasQuantRep axis C] (v : R) : Prop :=
-  BigO (HasCost.cost v) (HasQuantRep.rep (axis := axis) (α := C))
+  HasCost.onAxis R axis (BigO (HasCost.cost v) (HasQuantRep.rep (axis := axis) (α := C)))
+
+theorem costInClass_iff {axis : ResourceAxis} {R : Type} [HasCost R]
+    {C : Type} [HasQuantRep axis C] {v : R} :
+    costInClass (axis := axis) R C v ↔ HasCost.supports (R := R) axis = true ∧
+      BigO (HasCost.cost v) (HasQuantRep.rep (axis := axis) (α := C)) :=
+  HasCost.onAxis_iff
 
 /-- WHY `mono`: class membership respects quantitative ordering — if `v`
 is in `C₁` and `C₁ ≤ C₂` (`QuantLE`), then `v` is in `C₂`. Proof is one
@@ -60,7 +80,7 @@ theorem costInClass_mono {axis : ResourceAxis} {R : Type 0} [HasCost R]
     costInClass (axis := axis) R C₁ v →
     QuantLE (axis := axis) C₁ C₂ →
     costInClass (axis := axis) R C₂ v :=
-  fun h12 hle => BigO.trans h12 hle
+  fun h12 hle => HasCost.onAxis_mono (fun h => BigO.trans h hle) h12
 
 /-- WHAT `costInZero` is: the ONLY `Zero` membership — pointwise `0`
 (`cost v = gZero`). WHY not `costInClass`: `Zero` has no `HasQuantRep`,
@@ -70,21 +90,21 @@ so `BigO (cost v) gZero` would also cover constant-`1` costs (via
 def costInZero (R : Type 0) [HasCost R] (v : R) : Prop :=
   HasCost.cost v = gZero
 
-/-- `Zero` promotes to `O1` on either axis (via `bigO_zero_le_one` after
+/-- `Zero` promotes to `O1` on a supported axis (via `bigO_zero_le_one` after
 unfolding the equality). The reverse does NOT hold — see
 `not_costInZero_const` in `Examples/Resources` / tests. -/
-theorem costInZero_to_o1_time {R : Type 0} [HasCost R] {v : R} :
-    costInZero R v →
+theorem costInZero_to_o1_time {R : Type 0} [HasCost R] {v : R}
+    (h : costInZero R v) (axis : HasCost.supports (R := R) .time = true := by rfl) :
     costInClass (axis := .time) R TimeComplexity_O1 v := by
-  intro h
+  refine costInClass_iff.mpr ⟨axis,?_⟩
   show BigO (HasCost.cost v) g1
   rw [h]
   exact bigO_zero_le_one
 
-theorem costInZero_to_o1_mem {R : Type 0} [HasCost R] {v : R} :
-    costInZero R v →
+theorem costInZero_to_o1_mem {R : Type 0} [HasCost R] {v : R}
+    (h : costInZero R v) (axis : HasCost.supports (R := R) .memory = true := by rfl) :
     costInClass (axis := .memory) R MemoryComplexity_O1 v := by
-  intro h
+  refine costInClass_iff.mpr ⟨axis,?_⟩
   show BigO (HasCost.cost v) g1
   rw [h]
   exact bigO_zero_le_one
@@ -122,17 +142,17 @@ theorem finite_not_divergent {c : Nat → Nat} :
 `UNBOUND`/`GROWING` = divergent; `UNDECIDABLE`/`UNKNOWN` = no claim
 (`True`, so both sides forget into it). -/
 def costInHalts (R : Type 0) [HasCost R] (v : R) : Prop :=
-  IsFiniteCost (HasCost.cost v)
+  HasCost.onAxis R .time (IsFiniteCost (HasCost.cost v))
 def costInBounded (R : Type 0) [HasCost R] (v : R) : Prop :=
-  IsFiniteCost (HasCost.cost v)
+  HasCost.onAxis R .memory (IsFiniteCost (HasCost.cost v))
 def costInUnbound (R : Type 0) [HasCost R] (v : R) : Prop :=
-  IsDivergentCost (HasCost.cost v)
+  HasCost.onAxis R .time (IsDivergentCost (HasCost.cost v))
 def costInGrowing (R : Type 0) [HasCost R] (v : R) : Prop :=
-  IsDivergentCost (HasCost.cost v)
+  HasCost.onAxis R .memory (IsDivergentCost (HasCost.cost v))
 def costInUndecidable (R : Type 0) [HasCost R] (_ : R) : Prop :=
-  True
+  HasCost.onAxis R .time True
 def costInUnknown (R : Type 0) [HasCost R] (_ : R) : Prop :=
-  True
+  HasCost.onAxis R .memory True
 
 /-- Quant→qual forgetting, value level: exhibiting any quantitative
 envelope places the value below `HALTS`/`BOUNDED`. This derives the
@@ -140,28 +160,28 @@ tag-table `True` rows `o1/log/poly → halts/bounded`. -/
 theorem costInClass_to_halts {R : Type 0} [HasCost R]
     {C : Type} [HasQuantRep .time C] {v : R} :
     costInClass (axis := .time) R C v → costInHalts R v :=
-  fun h => ⟨_, h⟩
+  HasCost.onAxis_mono (fun h => ⟨_, h⟩)
 
 theorem costInClass_to_bounded {R : Type 0} [HasCost R]
     {C : Type} [HasQuantRep .memory C] {v : R} :
     costInClass (axis := .memory) R C v → costInBounded R v :=
-  fun h => ⟨_, h⟩
+  HasCost.onAxis_mono (fun h => ⟨_, h⟩)
 
 /-- Forgetting into the top: finite and divergent both refine unknown. -/
 theorem halts_to_undecidable {R : Type 0} [HasCost R] {v : R} :
     costInHalts R v → costInUndecidable R v :=
-  fun _ => trivial
+  HasCost.onAxis_mono (fun _ => trivial)
 
 theorem unbound_to_undecidable {R : Type 0} [HasCost R] {v : R} :
     costInUnbound R v → costInUndecidable R v :=
-  fun _ => trivial
+  HasCost.onAxis_mono (fun _ => trivial)
 
 theorem bounded_to_unknown {R : Type 0} [HasCost R] {v : R} :
     costInBounded R v → costInUnknown R v :=
-  fun _ => trivial
+  HasCost.onAxis_mono (fun _ => trivial)
 
 theorem growing_to_unknown {R : Type 0} [HasCost R] {v : R} :
     costInGrowing R v → costInUnknown R v :=
-  fun _ => trivial
+  HasCost.onAxis_mono (fun _ => trivial)
 
 end LeanC

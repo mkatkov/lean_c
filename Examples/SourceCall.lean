@@ -61,7 +61,7 @@ theorem fits_iff (vs : Values) (work cells : Nat) :
     exact h.resources.accepted.2 0
   · rintro ⟨w,c⟩
     refine ⟨⟨⟨.derive ⟨trivial,fun _ => ⟨?_,?_⟩⟩,inferInstance,fun i => ⟨_,selected i⟩⟩,
-      .derive ⟨trivial,fun _ => ⟨?_,c⟩⟩,True.intro⟩,fun _ => rfl,(ready vs).read,
+      .derive ⟨trivial,fun _ => ⟨?_,c⟩⟩,(fun _ => True.intro)⟩,fun _ => rfl,(ready vs).read,
       .derive ⟨trivial,fun _ => ⟨w,c⟩⟩⟩
     · exact Nat.le_trans (by exact Nat.le_of_ble_eq_true rfl) w
     · exact Nat.zero_le _
@@ -151,7 +151,7 @@ theorem identityIndex (vs : Values) :
     (index := index) (fun i => convert_preserves (show InRange .s32 (clipped i) from (selected i).range))
     (Aggregate.ArrayAccess.reads (fun _ => data_valid vs))
   exact ⟨⟨⟨h.call.arg.resources.transfer rfl,h.call.arg.domain,h.call.arg.defined⟩,
-    h.call.resources.transfer rfl,True.intro⟩,h.selected,h.read,h.resources.transfer rfl⟩
+    h.call.resources.transfer rfl,(fun _ => True.intro)⟩,h.selected,h.read,h.resources.transfer rfl⟩
 
 end Examples.SourceCall
 
@@ -446,7 +446,7 @@ theorem underpriced (cap : Nat) :
     ¬ Copy.Applied data shifts both consume.scalar sumRef
       ((limited 39 3).limiting leafCounts countLaw ⟨cap⟩) := by
   intro h
-  have bad : 3 ≤ 0 := (h.accounted 0).2
+  have bad : 3 ≤ 0 := (h.accounted 0 0).2
   omega
 
 namespace Mixed
@@ -626,7 +626,7 @@ theorem counted : admitted.PreparedCall (countedCaller 2) 0 safeBody :=
 theorem underpriced (limit : Nat) :
     ¬ admitted.PreparedCall ((caller 4).limiting leafCounts countLaw ⟨limit⟩) 0 safeBody := by
   intro c
-  have impossible : 1 ≤ 0 := c.accounted.2
+  have impossible : 1 ≤ 0 := (c.accounted 0).2
   omega
 
 namespace Stored
@@ -636,7 +636,7 @@ abbrev counting (limit : Nat) :=
 
 /-- One dispatch and two returns. Even pricing the stored function
 directly with a zero default for callees recovers all three charges. -/
-theorem price : ((guardCall.store guardEntry.ready).price .caller leafCounts).val = 3 := rfl
+theorem price : ((guardCall.store guardEntry.ready).price .caller 0 leafCounts).val = 3 := rfl
 
 theorem count_iff (limit : Nat) :
     (∃ c : registry.PreparedCall (counting limit) 0 safeBody, c.Entry) ↔ 3 ≤ limit := by
@@ -647,18 +647,18 @@ theorem count_iff (limit : Nat) :
 theorem undercharged (limit : Nat) :
     ¬ ∃ c : registry.PreparedCall ((caller 5).limiting leafCounts countLaw ⟨limit⟩) 0 safeBody, c.Entry := by
   rintro ⟨c,_⟩
-  exact (by decide : ¬ (1 : Nat) ≤ 0) c.accounted.2
+  exact (by decide : ¬ (1 : Nat) ≤ 0) (c.accounted 0).2
 
 /-- Reprice the earlier caller in a new model. Lookup charges slot 3
 for the dispatch and two returns already present in that definition. -/
 abbrev nestedCounting (limit : Nat) :=
-  (outerContext 7).limiting (fourReady.spec.prices leafCounts) countLaw ⟨limit⟩
+  (outerContext 7).limiting (fourReady.spec.prices leafCounts 0) countLaw ⟨limit⟩
 
 def countedOuter := middle.call four (nestedCounting 5) 3
 
 theorem nested_price :
-    (countedOuter.definition.price countedOuter.executable leafCounts).val = 5 ∧
-    (outer.definition.price outer.executable leafCounts).val = 5 := ⟨rfl,rfl⟩
+    (countedOuter.definition.price countedOuter.executable 0 leafCounts).val = 5 ∧
+    (outer.definition.price outer.executable 0 leafCounts).val = 5 := ⟨rfl,rfl⟩
 
 theorem nested_short :
     ¬ CExpr.ResourceProof ((nestedCounting 4).forActivation 0)
@@ -670,14 +670,14 @@ theorem nested_short :
 theorem nested_underpriced (limit : Nat) :
     ¬ middle.definition.Accounted ((outerContext 7).limiting leafCounts countLaw ⟨limit⟩) 3 := by
   intro h
-  exact (by decide : ¬ (3 : Nat) ≤ 0) h.2
+  exact (by decide : ¬ (3 : Nat) ≤ 0) (h 0).2
 
 namespace Arithmetic
 
 open CExpr.ComputesScalar
 
 abbrev counted (cap : Nat) :=
-  (limits 18).limiting (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+  (limits 18).limiting (installed.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 def countedTotal (cap : Nat) :=
   difference
@@ -694,11 +694,11 @@ theorem count_iff (cap : Nat) : (countedTotal cap).Prepared ↔ 9 ≤ cap := by
 theorem countedReady : (countedTotal 9).Prepared := (countedTotal 9).prepare
 
 theorem price :
-    (entry.price .computed leafCounts).val = 9 ∧
-    ((CFunc.withComputed _ countedReady).price .computed leafCounts).val = 9 := ⟨rfl,rfl⟩
+    (entry.price .computed 0 leafCounts).val = 9 ∧
+    ((CFunc.withComputed _ countedReady).price .computed 0 leafCounts).val = 9 := ⟨rfl,rfl⟩
 
 abbrev twiceCounted (cap : Nat) :=
-  (budget 40).limiting (fiveReady.spec.prices leafCounts) countLaw ⟨cap⟩
+  (budget 40).limiting (fiveReady.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 /-- Two invocations of the computed return, each with nine internal
 charges and its own dispatch. The caller pays its return once. -/
@@ -717,13 +717,13 @@ theorem twice_underpriced (cap : Nat) :
   exact (by decide : ¬ (9 : Nat) ≤ 0) admitted.accounted.1.2.2
 
 theorem twice_price :
-    (twiceEntry.price .computed leafCounts).val = 21 ∧
-    ((CFunc.withComputed _ extraReady).price .computed leafCounts).val = 21 := ⟨rfl,rfl⟩
+    (twiceEntry.price .computed 0 leafCounts).val = 21 ∧
+    ((CFunc.withComputed _ extraReady).price .computed 0 leafCounts).val = 21 := ⟨rfl,rfl⟩
 
 open LeanC.Clight.IntegerModel
 
 abbrev controlBudget (work cap : Nat) :=
-  (budget work).limiting (fiveReady.spec.prices leafCounts) countLaw ⟨cap⟩
+  (budget work).limiting (fiveReady.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 def positive (work cap : Nat) (A : Type) :=
   invokeAt (.base (body := entryBody)) five (controlBudget work cap) 2 .s32 (fun _ : A => ())
@@ -769,7 +769,7 @@ The selected work includes the enclosing return. -/
 theorem guarded_costs (n : Nat) :
     controlEntry.calls.map CallSite.slot = [0,2,0,2,2,4,2] ∧
     programWorstTime controlProgram n = 40 ∧ programWorstMem controlProgram n = 0 ∧
-    (controlEntry.price .computed leafCounts).val = 21 ∧ controlEntry.usage n 16 0 := by
+    (controlEntry.price .computed 0 leafCounts).val = 21 ∧ controlEntry.usage n 16 0 := by
   refine ⟨rfl,rfl,rfl,rfl,?_⟩
   apply controlReady.usage_of_path () (work := 15)
   let z := ((safeBody.pathCost (safeBody.bindings ()) n).seq (.exactCost 1 0)).seq .unit
@@ -838,19 +838,19 @@ theorem slots_preserved (n : Nat) :
 open Examples.CopyIndex (leafCounts countLaw)
 
 abbrev counted (work cells cap : Nat) :=
-  (callerLimits work cells).limiting (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+  (callerLimits work cells).limiting (installed.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 theorem covered_price (work cells cap : Nat) :
     (scalarDefinition returning return_ready).Accounted (counted work cells cap) ref.toNat :=
   (installed.spec.scalarAccounted returning return_ready (slots_preserved 0).2.1
-    (callerLimits work cells) leafCounts countLaw ⟨cap⟩).mpr True.intro
+    (callerLimits work cells) leafCounts 0 countLaw ⟨cap⟩).mpr (fun _ => True.intro)
 
 /-- The caller pays one dispatch and the callee's return, in addition
 to meeting the original work and space requirements. -/
 theorem counted_iff (work cells cap : Nat) :
     CExpr.ResourceProof (counted work cells cap) invocation ↔
       (15 ≤ work ∧ 1 ≤ cells) ∧ 2 ≤ cap := by
-  exact (CExpr.ResourceProof.limiting_iff countLaw (installed.spec.prices leafCounts)).trans
+  exact (CExpr.ResourceProof.limiting_iff countLaw (installed.spec.prices leafCounts 0)).trans
     (and_congr_left' (call_fits _ _))
 
 theorem counted_argument : Native.Control.Prepared (counted 15 1 2) (.integer actual.term)
@@ -860,7 +860,7 @@ theorem counted_argument : Native.Control.Prepared (counted 15 1 2) (.integer ac
 theorem underpriced (cap : Nat) :
     ¬ (scalarDefinition returning return_ready).Accounted
       ((callerLimits 15 1).limiting leafCounts countLaw ⟨cap⟩) ref.toNat :=
-  fun paid => (by decide : ¬ (1 : Nat) ≤ 0) paid.2
+  fun paid => (by decide : ¬ (1 : Nat) ≤ 0) (paid 0).2
 
 
 namespace Frames
@@ -886,7 +886,7 @@ theorem installed : prior.ScalarRegistry :=
 abbrev limits (work cells cap : Nat) :=
   ((ScopedDraft.empty ((programFuncs prior).map CFunc.signature)).requiring
     (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
-      (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+      (installed.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 /-- Typed lookup fixes both the result and all charges. Each new frame
 starts after the previous argument has finished executing. -/
@@ -934,7 +934,7 @@ theorem selected (n : Nat) :
 theorem costs (n : Nat) :
     entry.calls.map CallSite.slot = [1,2,1,0,1] ∧ entry.nested = [1,0] ∧
     programWorstTime program n = 23 ∧ programWorstMem program n = 1 ∧
-    (entry.price .computed leafCounts).val = 11 ∧ entry.usage n 23 1 := by
+    (entry.price .computed 0 leafCounts).val = 11 ∧ entry.usage n 23 1 := by
   refine ⟨rfl,rfl,rfl,rfl,rfl,?_⟩
   apply ready.usage_of_path () (work := 22)
   rw [selected]
@@ -981,7 +981,7 @@ theorem installed : prior.ScalarRegistry :=
 abbrev limits (work cells cap : Nat) :=
   ((ScopedDraft.empty ((programFuncs prior).map CFunc.signature)).requiring
     (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
-      (installed.spec.prices leafCounts) countLaw ⟨cap⟩
+      (installed.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 /-- Slot 0 returns 37. Moving the U64 literal between the two positions
 changes its conversion. The second function ignores its second formal,
@@ -1028,7 +1028,7 @@ theorem checked : program.ScalarRegistry := installed.appendComputed _ ready
 theorem costs (n : Nat) :
     (tree 29 2 11).result () = (125 : Int) ∧ entry.calls.map CallSite.slot = [2,2,0,3,0] ∧
     entry.nested = [2,0,3,0] ∧ programWorstTime program n = 29 ∧ programWorstMem program n = 2 ∧
-    (entry.price .computed leafCounts).val = 11 := by
+    (entry.price .computed 0 leafCounts).val = 11 := by
   exact ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 end Ordered
@@ -1044,7 +1044,7 @@ theorem baseReady : baseProgram.ScalarRegistry :=
 abbrev budget (p : CProgram.{0}) (h : p.ScalarRegistry) (work cells cap : Nat) :=
   ((ScopedDraft.empty ((programFuncs p).map CFunc.signature)).requiring
     (fun t m => ∀ n, t.val n ≤ work ∧ m.val n ≤ cells)).limiting
-      (h.spec.prices leafCounts) countLaw ⟨cap⟩
+      (h.spec.prices leafCounts 0) countLaw ⟨cap⟩
 
 /-- The argument is the return of slot 0. Slot 1 computes the parity
 expression in binary64. The new helper returns its negation in binary32. -/
@@ -1085,7 +1085,7 @@ theorem checked : program.ScalarRegistry := installed.appendComputed _ ready
 theorem costs (n : Nat) :
     prior.main = 0 ∧ program.main = 3 ∧ entry.calls.map CallSite.slot = [2,2] ∧
     programWorstTime program n = 44 ∧ programWorstMem program n = 1 ∧
-    (entry.price .computed leafCounts).val = 13 := ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
+    (entry.price .computed 0 leafCounts).val = 13 := ⟨rfl,rfl,rfl,rfl,rfl,rfl⟩
 
 /-- The helper returns the infinity bit pattern unchanged. It has no
 parameters. A call is defined even though a subsequent cast may fail. -/
@@ -1310,7 +1310,7 @@ theorem checked : program.ScalarRegistry := registered.appendComputed _ ready
 
 theorem costs (n : Nat) :
     registry.main = 0 ∧ program.main = 4 ∧ programWorstTime program n = 42 ∧
-    programWorstMem program n = 4 ∧ (entry.price .computed leafCounts).val = 15 :=
+    programWorstMem program n = 4 ∧ (entry.price .computed 0 leafCounts).val = 15 :=
   ⟨rfl,rfl,rfl,rfl,rfl⟩
 
 end Mixed

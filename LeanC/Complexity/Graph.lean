@@ -520,16 +520,20 @@ theorem mem_poly_zero_inserted :
 theorem mem_log_inserted_sound :
     can_insert_quant_sound_below_qual (axis := .memory)
       MemoryComplexity_O1 MemoryComplexity_log baseTimeMem :=
-  ⟨bigO_one_le_log, strict_o1_log_mem, mem_log_inserted.2.2⟩
+  ⟨QuantEdges.singleton strict_o1_log_mem, rfl, rfl, mem_log_inserted.2.2⟩
 
 theorem mem_poly_zero_inserted_sound :
     can_insert_quant_sound_equal (axis := .memory)
       (MemoryComplexity_poly 0) MemoryComplexity_O1 baseTimeMem :=
-  ⟨quant_mem_poly0_le_o1, quant_mem_o1_le_poly0, mem_poly_zero_inserted.2.2⟩
+  ⟨QuantEdges.singleton ⟨quant_mem_poly0_le_o1, quant_mem_o1_le_poly0⟩, rfl, rfl,
+    mem_poly_zero_inserted.2.2⟩
 
 theorem mem_poly_inserted_sound {k : Nat} (hk : 1 ≤ k) :
     can_insert_quant_sound_below_qual (axis := .memory)
-      MemoryComplexity_O1 (MemoryComplexity_poly k) baseTimeMem :=
-  ⟨bigO_one_le_poly k, strict_o1_poly_mem hk, (mem_poly_inserted hk).2.2⟩
+      MemoryComplexity_O1 (MemoryComplexity_poly k) baseTimeMem := by
+  cases k with
+  | zero => contradiction
+  | succ => exact ⟨QuantEdges.singleton (strict_o1_poly_mem hk), rfl, rfl,
+      (mem_poly_inserted hk).2.2⟩
 
 end LeanC

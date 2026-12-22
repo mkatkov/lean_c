@@ -270,6 +270,7 @@ theorem programLinksOfNoCalls {p : CProgram} (none : programCallsComputed p = []
 /-- Every position carries a source definition. A registry used only for
 cost analysis cannot become an executable program by resolving its calls. -/
 structure ProgramMeetsSpec (p : CProgram) : Prop where
+  layout : p.pool = p.mods.flatMap CModule.pool
   defined : ∀ f ∈ programFuncs p, f.Executable
   cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩
   mainExists : ∃ f, programFindFunc p p.main = some f
@@ -338,18 +339,28 @@ theorem programWorstCovers (p : CProgram) :
   · show f.declaredMem n ≤ (programFuncs p).foldl _ 0
     exact mem_le_foldl_max_mem hf
 
-/-- Compare the declared cost maxima, supplied pool footprint and supplied
-stack usage with the device limits at input size `n`. -/
+/-- Numerical screening only. Reject inconsistent footprints even on raw
+programs. Full agreement of the ordered entries requires `ProgramMeetsSpec`.
+The caller still supplies stack usage and the interpretation of the units. -/
 def programFitsDevice (p : CProgram) (d : DeviceSpec) (n stackCells : Nat) : Bool :=
-  fitsBudget d (programWorstTime p n) (programWorstMem p n)
-    (programPoolCells p) stackCells
+  decide (programPoolCells p = poolCells (p.mods.flatMap CModule.pool)) &&
+    fitsBudget d (programWorstTime p n) (programWorstMem p n) (programPoolCells p) stackCells
+
+theorem ProgramMeetsSpec.device_query {p : CProgram} (h : ProgramMeetsSpec p)
+    (d : DeviceSpec) (n stackCells : Nat) :
+    programFitsDevice p d n stackCells =
+      fitsBudget d (programWorstTime p n) (programWorstMem p n)
+        (poolCells (p.mods.flatMap CModule.pool)) stackCells := by
+  have eq : programPoolCells p = poolCells (p.mods.flatMap CModule.pool) :=
+    congrArg poolCells h.layout
+  simp [programFitsDevice,eq]
 
 theorem programFitsDevice_true {p : CProgram} {d : DeviceSpec} {n sc : Nat}
     (h : programFitsDevice p d n sc = true) :
     programWorstTime p n ≤ d.maxCycles ∧ programWorstMem p n ≤ d.sram ∧
       programPoolCells p ≤ d.flash ∧ sc ≤ d.stack := by
-  simp only [programFitsDevice] at h
-  exact fitsBudget_true h
+  simp only [programFitsDevice,Bool.and_eq_true] at h
+  exact fitsBudget_true h.2
 
 /-- Charges are derived once from the stored body. -/
 theorem mkProgramMeetsSpec (p : CProgram)
@@ -358,9 +369,10 @@ theorem mkProgramMeetsSpec (p : CProgram)
     (hcalls : ProgramCallsResolve p)
     (hnested : ProgramNestedResolve p)
     (cost : p.requiresCost ⟨programWorstTime p⟩ ⟨programWorstMem p⟩ := by exact sourceCosts)
-    (linked : ∀ f ∈ programFuncs p, f.linkedIn p := by exact programLinksOfNoCalls rfl) :
+    (linked : ∀ f ∈ programFuncs p, f.linkedIn p := by exact programLinksOfNoCalls rfl)
+    (layout : p.pool = p.mods.flatMap CModule.pool := by rfl) :
     ProgramMeetsSpec p :=
-  { defined := definitions, cost := cost, mainExists := hmain, linked := linked,
+  { layout := layout, defined := definitions, cost := cost, mainExists := hmain, linked := linked,
     allBodiesFit := fun f _ => f.bodyLeDeclared, callsResolve := hcalls,
     nestedResolve := hnested, worstCovers := programWorstCovers p }
 
@@ -463,17 +475,17 @@ theorem CFunc.scalarParameters {I : Type u} {ks} {vs : I → ParamValues ks}
 /-- A certified registry can provide prices for another caller, even if
 some of its functions call other registered functions. -/
 def ProgramMeetsSpec.prices {p : CProgram} (h : ProgramMeetsSpec p)
-    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) : SourceCharges R :=
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat) : SourceCharges R :=
   {base with invoke := fun scope site =>
     match found : programFindFunc p site.slot with
-    | some f => f.price (h.definition found) base
+    | some f => f.price (h.definition found) size base
     | none => base.invoke scope site}
 
 theorem ProgramMeetsSpec.lookupPrice {p : CProgram.{u}} (h : ProgramMeetsSpec p)
-    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat)
     {f : CFunc.{u}} {slot : Nat} (found : programFindFunc p slot = some f) (ok : f.Executable)
     (scope : List Type) :
-    (h.prices base).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price ok base := by
+    (h.prices base size).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price ok size base := by
   unfold prices
   dsimp only
   split
@@ -484,18 +496,18 @@ theorem ProgramMeetsSpec.lookupPrice {p : CProgram.{u}} (h : ProgramMeetsSpec p)
 after the registry supplies the prices of other functions. This includes
 the model's cost for returning with its entire parameter frame. -/
 theorem ProgramMeetsSpec.bodyPrice {p : CProgram.{u}} (h : ProgramMeetsSpec p)
-    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat)
     {ts} {ps : CVarScope ts} {α : Type} [IsCType α] {term : CExpr (ScopedDraft ts) α}
     {proto : CFunctionType ps false α} {body : CFunc.Body.{u} ts term} {slot : Nat}
     (found : programFindFunc p slot = some (mkFuncWithBody proto body))
     (none : exprCalls term = []) (scope : List Type) :
     let f := mkFuncWithBody proto body
-    (h.prices base).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ =
-      f.price .defined (h.prices base) := by
+    (h.prices base size).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ =
+      f.price .defined size (h.prices base size) := by
   intro f
-  rw [h.lookupPrice base found .defined]
+  rw [h.lookupPrice base size found .defined]
   exact congrArg (fun x => CResource.seqCombine x (base.returning ts.length))
-    (term.resource_no_calls base (h.prices base).invoke none).symm
+    (term.resource_no_calls base (h.prices base size).invoke none).symm
 
 open Native.IntegerCall in
 /-- Registry pricing discharges coverage of the callee for every added
@@ -506,12 +518,12 @@ theorem ProgramMeetsSpec.scalarAccounted {p : CProgram.{u}} (h : ProgramMeetsSpe
     (b : ScalarBodyFor ks d vs out) (ready : b.Prepared limits.forReturn)
     {slot : Nat} (found : programFindFunc p slot = some (scalarDefinition b ready))
     {scope} (ctx : ScopedDraft scope)
-    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat) (law : SourceLaw R) (limit : R) :
     let f := scalarDefinition b ready
-    f.Accounted (ctx.limiting (h.prices base) law limit) slot ↔ f.Accounted ctx slot := by
+    f.Accounted (ctx.limiting (h.prices base size) law limit) slot ↔ f.Accounted ctx slot := by
   intro f
-  refine ⟨fun paid => paid.1,fun old => ⟨old,?_⟩⟩
-  have eq := h.bodyPrice base (proto := (CFunctionType.mk : CFunctionType (parameters ks) false d.type))
+  refine ⟨fun paid n => (paid n).1,fun old n => ⟨old n,?_⟩⟩
+  have eq := h.bodyPrice base size (proto := (CFunctionType.mk : CFunctionType (parameters ks) false d.type))
     (body := .scalar ready) found b.term.no_calls scope
   exact eq.symm ▸ law.refl _
 
@@ -523,32 +535,32 @@ variable {globals : List Type} {ctx : ScopedDraft globals} {I : Type v} {d : Sca
 /-- The expression cost obtained by following the actual bodies agrees
 with the original CExpr traversal using the linked registry prices. -/
 theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p)
-    (linked : proof.Linked p) {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) :
-    proof.charges base = e.operationCharges none (spec.prices base) := by
+    (linked : proof.Linked p) {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat) :
+    proof.charges base = e.operationCharges none (spec.prices base size) := by
   induction proof with
   | scalar a =>
-    exact (a.term.expr.resource_no_calls base (spec.prices base).invoke a.term.no_calls).symm
+    exact (a.term.expr.resource_no_calls base (spec.prices base size).invoke a.term.no_calls).symm
   | @call scope _ _ _ _ _ _ _ t m cost path j kind _ ref _ =>
-    have eq := spec.lookupPrice base (f := path.definition) (slot := ref.toNat) linked path.executable scope
+    have eq := spec.lookupPrice base size (f := path.definition) (slot := ref.toNat) linked path.executable scope
     rw [intSignature path kind,path.contract.1,path.contract.2.1,
-      CFunc.price_exact _ path.executable base path.contract.2.2.1] at eq
+      CFunc.price_exact _ path.executable size base path.contract.2.2.1] at eq
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
   | @stored scope _ _ _ _ _ _ _ _ callee _ _ ref _ =>
     obtain ⟨ready,found⟩ := linked
-    have eq := spec.lookupPrice base (f := .withComputed callee ready) (slot := ref.toNat)
+    have eq := spec.lookupPrice base size (f := .withComputed callee ready) (slot := ref.toNat)
       found .computed scope
     exact congrArg (fun x => CResource.seqCombine x base.dispatch) eq.symm
   | @apply scope _ _ _ _ decl ks r _ a _ _ _ args callee _ _ ref ih =>
-    have price := spec.lookupPrice base (f := callee.definition)
+    have price := spec.lookupPrice base size (f := callee.definition)
       (slot := ref.toNat) linked.2 callee.executable scope
     rw [callee.contract.1,callee.contract.2.1,callee.contract.2.2.1,
-      CFunc.price_exact _ callee.executable base callee.contract.2.2.2] at price
+      CFunc.price_exact _ callee.executable size base callee.contract.2.2.2] at price
     have left : (List.ofFn fun j => (args j).charges base) =
-        (List.ofFn fun j => (a j).operationCharges none (spec.prices base)) :=
+        (List.ofFn fun j => (a j).operationCharges none (spec.prices base size)) :=
       congrArg List.ofFn (funext fun j => ih j (allArgs_iff.mp linked.1 j))
     have right := congrArg (fun c => CResource.seqCombine c base.dispatch) price.symm
     rw [charges,left,← Native.IntegerCall.parameterTerms_map (decl := decl) (ks := ks) a
-      (fun e => e.operationCharges none (spec.prices base))]
+      (fun e => e.operationCharges none (spec.prices base size))]
     exact congrArg (fun c => List.foldr CResource.seqCombine c _) right
   | @toFloat _ _ _ k _ a dst _ ih =>
     exact congrArg (fun x => CResource.seqCombine x
@@ -571,15 +583,15 @@ theorem charges_eq (proof : ComputesScalar ctx d x e) (spec : ProgramMeetsSpec p
   | @unary _ _ _ _ _ _ a op wide _ _ ih =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x
       (localCharge base (IntegerTerm.unaryExpr op _ wide a))) (ih linked)) ?_
-    exact ((unary_parts op wide a).2.2.2 base (spec.prices base).invoke).symm
+    exact ((unary_parts op wide a).2.2.2 base (spec.prices base size).invoke).symm
   | @floatBinary _ _ _ _ _ _ _ a b op _ _ l r =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
       (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_
-    exact ((float_parts op a b).2.2 base (spec.prices base).invoke).symm
+    exact ((float_parts op a b).2.2 base (spec.prices base size).invoke).symm
   | @binary _ _ _ _ _ _ _ _ _ a b op _ _ _ l r =>
     refine Eq.trans (congrArg (fun x => CResource.seqCombine x (localCharge base (op.source a b)))
       (congr (congrArg CResource.seqCombine (l linked.1)) (r linked.2))) ?_
-    exact ((binary_parts op a b).2.2 base (spec.prices base).invoke).symm
+    exact ((binary_parts op a b).2.2 base (spec.prices base size).invoke).symm
   | tern _ _ _ _ g t f =>
     rw [charges,g linked.1,t linked.2.1,f linked.2.2]
     rfl
@@ -732,7 +744,7 @@ theorem Prepared.invoke_accounted_iff {proof : ComputesScalar ctx d x e} (ready 
     (found : programFindFunc p slot = some (.withComputed proof ready)) :
     (ready.invoke p caller slot input found).Accounted ↔
       (CFunc.withComputed proof ready).Accounted caller slot :=
-  ⟨fun h => h.2,fun h => ⟨ready.accounted,h⟩⟩
+  ⟨fun h => (fun _ => h.2),fun h => ⟨ready.accounted,h 0⟩⟩
 
 end CExpr.ComputesScalar
 
@@ -848,7 +860,8 @@ private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
       g ∈ programFuncs p ∨ g = f := by
     intro g member
     rwa [extended,List.mem_append,List.mem_singleton] at member
-  refine ⟨mkProgramMeetsSpec _ ⟨_,installed _ _⟩ ?_ ?_ ?_ fits ?_,?_,h.pool,?_⟩
+  refine ⟨mkProgramMeetsSpec _ ⟨_,installed _ _⟩ ?_ ?_ ?_ fits ?_
+    (by simp [addEntry,h.spec.layout]),?_,h.pool,?_⟩
   · intro g member
     rcases members g member with old | rfl
     · exact h.spec.defined g old
@@ -892,7 +905,7 @@ theorem keepEntry (h : p.ScalarRegistry) {f : CFunc.{u}}
     (ext : (p.addEntry f).ScalarRegistry) : (p.addFunction f).ScalarRegistry := by
   obtain ⟨entry,found⟩ := h.spec.mainExists
   refine ⟨mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.spec.defined ext.spec.callsResolve
-    ext.spec.nestedResolve ext.spec.cost ?_,ext.bodies,ext.pool,ext.modules⟩
+    ext.spec.nestedResolve ext.spec.cost ?_ ext.spec.layout,ext.bodies,ext.pool,ext.modules⟩
   intro g member
   exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
 
@@ -1065,7 +1078,7 @@ theorem prepareExpressions (p : CProgram.{u}) (b : CFunc.Body.{u} [] e)
 
 theorem ClosedExpressions.spec (h : p.ClosedExpressions b) : ProgramMeetsSpec p := by
   refine mkProgramMeetsSpec p ⟨_,h.entry⟩ (fun f member => (h.bodies f member).facts.1) ?_ ?_ h.cost
-    (fun f member => CFunc.linkedIn_of_no_calls (h.bodies f member).facts.2.1)
+    (fun f member => CFunc.linkedIn_of_no_calls (h.bodies f member).facts.2.1) ?_
   · intro s used
     obtain ⟨f,member,call⟩ := List.mem_flatMap.mp used
     rw [(h.bodies f member).facts.2.1] at call
@@ -1073,6 +1086,13 @@ theorem ClosedExpressions.spec (h : p.ClosedExpressions b) : ProgramMeetsSpec p 
   · intro slot used
     obtain ⟨f,member,call⟩ := List.mem_flatMap.mp used
     rw [(h.bodies f member).facts.2.2] at call
+    contradiction
+  · rw [h.pool]
+    symm
+    apply List.eq_nil_iff_forall_not_mem.mpr
+    intro e mem
+    obtain ⟨m,hm,inPool⟩ := List.mem_flatMap.mp mem
+    rw [h.modules m hm] at inPool
     contradiction
 
 theorem ClosedExpressions.registry (h : p.ClosedExpressions b) : p.ScalarRegistry :=
@@ -1122,7 +1142,7 @@ variable {R : Type} [CResourceType R] [CResource R]
 /-- Derive prices from every installed body. A registered call is priced
 from the body even when the base model assigns no cost to callees. -/
 def prices (h : p.ClosedExpressions b) (base : SourceCharges R) : SourceCharges R :=
-  h.spec.prices base
+  h.spec.prices base 0
 
 namespace PreparedCall
 variable {h : p.ClosedExpressions b}
@@ -1167,15 +1187,15 @@ call-free. The original caller obligations are preserved by limiting. -/
 theorem price (c : h.PreparedCall ctx slot body) (base : SourceCharges R) :
     let f := mkFuncWithBody (params := .nil) .mk body
     (h.prices base).invoke ((programFuncs p).map CFunc.signature)
-      ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price .defined (h.prices base) := by
-  exact h.spec.bodyPrice base c.found (h.bodies _ (List.mem_of_getElem? c.found)).facts.2.1 _
+      ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ = f.price .defined 0 (h.prices base) := by
+  exact h.spec.bodyPrice base 0 c.found (h.bodies _ (List.mem_of_getElem? c.found)).facts.2.1 _
 
 theorem limiting_iff (c : h.PreparedCall ctx slot body) (base : SourceCharges R)
     (law : SourceLaw R) (limit : R) :
     h.PreparedCall (ctx.limiting (h.prices base) law limit) slot body ↔
       law.covers ((invocation c.found).operationCharges none (h.prices base)) limit := by
   refine ⟨fun next => next.resources.additional.2,fun fits => ⟨c.found,
-    .derive c.resources.accepted ⟨c.resources.additional,fits⟩,c.accounted,?_⟩⟩
+    .derive c.resources.accepted ⟨c.resources.additional,fits⟩,(fun n => ⟨c.accounted n,?_⟩)⟩⟩
   rw [c.price base]
   exact law.refl _
 
@@ -1185,7 +1205,7 @@ abbrev Returning (c : h.PreparedCall ctx slot body) :=
   CExpr.ResourceProof (ctx.forActivation 0) (invocation c.found)
 
 def route (c : h.PreparedCall ctx slot body) (ready : c.Returning) :=
-  (CFunc.Body.Chain.base (body := body)).call p ctx slot c.found ready c.accounted
+  (CFunc.Body.Chain.base (body := body)).call p ctx slot c.found ready (c.accounted 0)
 
 def store (c : h.PreparedCall ctx slot body) (ready : c.Returning) : CFunc.{u} :=
   (c.route ready).definition
@@ -1199,13 +1219,13 @@ theorem stored_cost (c : h.PreparedCall ctx slot body) (ready : c.Returning) (n 
 price for an invocation. The result agrees with the registry lookup. -/
 theorem stored_price (c : h.PreparedCall ctx slot body) (ready : c.Returning)
     (base : SourceCharges R) :
-    (c.store ready).price .caller base =
+    (c.store ready).price .caller 0 base =
       SourceCosts.activation ((invocation c.found).operationCharges none) 0 (h.prices base) := by
   let f := mkFuncWithBody (params := .nil) .mk body
-  have eq := h.spec.lookupPrice base c.found .defined ((programFuncs p).map CFunc.signature)
+  have eq := h.spec.lookupPrice base 0 c.found .defined ((programFuncs p).map CFunc.signature)
   have sig : f.signature = CFunctionType (CVarScope.nil : CVarScope ([] : List Type)) false
       body.decl.type := (binding c.found).signature_eq c.found
-  change (h.prices base).invoke _ ⟨slot,f.signature,_,_⟩ = f.price .defined base at eq
+  change (h.prices base).invoke _ ⟨slot,f.signature,_,_⟩ = f.price .defined 0 base at eq
   rw [sig] at eq
   exact congrArg (fun x => CResource.seqCombine
     (CResource.seqCombine x base.dispatch) (base.returning 0)) eq.symm
@@ -1264,7 +1284,7 @@ activation. No monotonicity of a user-defined sequence is assumed. -/
 theorem Entry.limiting_iff (a : c.Entry) (base : SourceCharges R) (law : SourceLaw R) (limit : R) :
     (∃ next : h.PreparedCall (ctx.limiting (h.prices base) law limit) slot body, next.Entry) ↔
       law.covers ((invocation c.found).operationCharges none (h.prices base)) limit ∧
-      law.covers ((c.store a.ready).price .caller base) limit := by
+      law.covers ((c.store a.ready).price .caller 0 base) limit := by
   rw [c.stored_price a.ready base]
   constructor
   · rintro ⟨next,ok⟩

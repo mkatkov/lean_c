@@ -1,4 +1,5 @@
 import LeanC.TypeClasses
+import LeanC.Complexity.Classes
 import LeanC.Ops
 import LeanC.Literals
 
@@ -22,18 +23,12 @@ class CResource (R : Type 0) [CResourceType R] where
   seqCombine : R → R → R
   branchCombine : R → R → R
 
-/-- WHAT `HasCost` is: THE bridge hook from the extended resource model
-to `Complexity.BigO`. A resource value (e.g. `TimeCost ⟨fun n => …⟩`)
-extracts to a cost function `Nat → Nat` (input size → steps / peak live
-cells). WHY in core (`Context`, not `Examples`): every resource defines
-its own extraction once; the generic membership predicate
-(`costInClass` in `Complexity/Bridge.lean`) and the per-resource
-`BigO`-preservation lemmas (in the resource's own file) then speak one
-language. `HasCost` itself has no `BigO` dependency (keeps
-`Context` import-free of `Complexity`); the `BigO` statements live in
-`Bridge` + the resource files. -/
+/-- A numeric resource declares which growth axes describe its projection.
+A dimensionless count can support several. These labels alone establish
+no relation to a particular execution or machine. -/
 class HasCost (R : Type 0) where
   cost : R → (Nat → Nat)
+  supports : ResourceAxis → Bool
 
 /-- A work bound as a function of input size. -/
 structure StepCost where
@@ -48,6 +43,7 @@ instance : CResource StepCost where
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
 
 instance : HasCost StepCost where
+  supports axis := axis == .time
   cost := (·.val)
 
 /-- Peak reusable cells as a function of input size.
@@ -64,6 +60,7 @@ instance : CResource CellCost where
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
 
 instance : HasCost CellCost where
+  supports axis := axis == .memory
   cost := (·.val)
 
 /-- A requirement on the two source bounds of the same computation.

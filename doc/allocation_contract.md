@@ -75,7 +75,7 @@ For two accepted requests of `k` U16 elements, the same prepared statement execu
 
 ### Tracking live addresses through release
 
-[The lifetime experiment](../Tests/TestAllocationLifetimeHistory.lean) keeps a duplicate-free list of exactly the addresses accessible now that were inaccessible at entry. `Account.exit` gives the exact retained count. A separate peak records the largest such count along the history.
+[The lifetime proof](../LeanC/Native/Contract/Lifetime.lean) keeps a duplicate-free list of exactly the addresses accessible now that were inaccessible at entry. `Account.exit` gives the exact retained count. A separate peak records the largest such count along the history. `Account.budget_iff` characterizes the standard budget by the transition count, peak and retention together. [The release and reuse test](../Tests/TestAllocationLifetimeHistory.lean) applies it to a second grant after a free.
 
 - A fresh grant appends its disjoint payload and eight header bytes. With the region, frame and local peak evidence, the new peak is the maximum of the old peak and the new live count.
 - A release removes the addresses of the freed block and preserves the earlier peak. Freeing a block already live at entry removes no bytes from the list of additional addresses.

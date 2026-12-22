@@ -12,22 +12,29 @@ open Clight
 
 variable {host lib : CProgram.{u}} {slot : Nat} {f : CFunc.{u}}
 
-/-- Every executable result has an integer or floating declaration, even
-when the body modifies a table. Recover the original parameter scope too. -/
-theorem scalarResult (h : f.Executable) :
+/-- Search returns a pointer to the input or null. Other currently
+admitted bodies retain a scalar result. -/
+def supportedResult (f : CFunc) : Prop :=
+  (∃ ctx, ∃ ready : Traversal.search.Ready ctx, f = .withTraversal .search ready) ∨
     ∃ (ps : CVarScope f.parameters) (d : ScalarDecl),
-      f.signature = CFunctionType ps false d.type := by
+      f.signature = CFunctionType ps false d.type
+
+theorem resultOfExecutable (h : f.Executable) : supportedResult f := by
   cases h with
+  | @traversal op ctx ready =>
+    cases op with
+    | search => exact .inl ⟨ctx,ready,rfl⟩
+    | compare => exact .inr ⟨Traversal.compare.params,.integer (.fixed .s32),rfl⟩
   | @defined _ _ _ ps _ _ b =>
-    refine ⟨ps,b.decl,?_⟩
+    refine .inr ⟨ps,b.decl,?_⟩
     cases b with
     | @integer _ _ sz sg => cases sz <;> cases sg <;> rfl
     | floating | scalar => rfl
-  | @parameters ds _ _ d => exact ⟨ScalarDecl.parameters ds,d,rfl⟩
+  | @parameters ds _ _ d => exact .inr ⟨ScalarDecl.parameters ds,d,rfl⟩
   | @caller _ _ _ b _ _ _ _ path =>
-    exact ⟨.nil,b.decl,path.signature⟩
-  | @computed _ _ _ d => exact ⟨.nil,d,rfl⟩
-  | steps => exact ⟨.nil,.integer (.fixed .s32),rfl⟩
+    exact .inr ⟨.nil,b.decl,path.signature⟩
+  | @computed _ _ _ d => exact .inr ⟨.nil,d,rfl⟩
+  | steps => exact .inr ⟨.nil,.integer (.fixed .s32),rfl⟩
 
 /-- The library position is relative to its own function list. The host
 can import exactly the original signature and both charges at the shifted
@@ -43,10 +50,9 @@ theorem resolves_iff (host lib : CProgram.{u}) (slot : Nat) (sig : Type)
 with the original definition and one of the supported results. -/
 theorem checkedExport (checked : ProgramMeetsSpec (host.appendLibrary lib))
     (found : programFindFunc lib slot = some f) :
-    f.Executable ∧ ∃ (ps : CVarScope f.parameters) (d : ScalarDecl),
-      f.signature = CFunctionType ps false d.type := by
+    f.Executable ∧ supportedResult f := by
   have executable := checked.definition ((host.library_lookup lib slot).trans found)
-  exact ⟨executable,scalarResult executable⟩
+  exact ⟨executable,resultOfExecutable executable⟩
 
 section Invocation
 

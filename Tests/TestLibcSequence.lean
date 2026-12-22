@@ -8,7 +8,7 @@ is a single statement for all lengths, including an empty first slice.
 -/
 namespace Tests.LibcSequence
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel
-open Tests.LibcScan Tests.LibcRegister Tests.LibcLimits
+open LeanC.LibcScan Tests.LibcRegister LeanC.LibcLimits
 open Examples.CopyIndex (countLaw)
 
 abbrev lengthArg := LibcPrice.lengthTerm compareLib
@@ -25,33 +25,28 @@ theorem increment_value {env : IntegerBindings} (initial : LibcPrice.count compa
   change some (convertInt .u64 ((n : Int)+1)) = _
   rw [← Int.natCast_succ,convert_preserves fits]
 
-private theorem charged (k : Nat) :
-    (searchCall.usage k).Fits (8 + 10*k) 4 ∧
-    (LibcPrice.paths compareLib k).Fits ⟨k+1⟩ := by
-  have paid := (ScopedDraft.standardAdmits_iff ..).mp (searchPaid k).1.accepted
-  refine ⟨(searchCall.usage_fits k).relax paid.2.1 paid.2.2,?_⟩
-  unfold LibcPrice.paths
-  apply CExpr.Paths.Fits.weaken (CExpr.operationPaths_fits ..)
-  change (LibcPrice.cost compareLib k loads).val ≤ k+1
-  rw [LibcPrice.cost_value]
-  exact Nat.le_refl _
+abbrev Accepted (env : IntegerBindings) (k : Nat) :=
+  LibcPrice.Search compareLib env k (8+10*k) 4 (k+1)
 
 /-- Standard assignment charges include locating the count, reading
 it, addition and write. Integer literals cost zero. The additional
 model charges only the byte probes and dispatches. The caller's existing registers
 are outside the scratch-cell bound. -/
-theorem source_cost (n : Nat) :
+def SourceCost (n : Nat) : Prop :=
     ((searchCall.usage n).seq ((lengthArg.expr.assignment increment.expr n).seq
       (searchCall.usage (n+1)))).Fits (20 + 10*(n+(n+1))) 4 ∧
     (CResource.seqCombine (LibcPrice.paths compareLib n) (CResource.seqCombine
       (CExpr.operationPaths countLaw loads lengthArg.expr (storeRhs increment.expr))
-      (LibcPrice.paths compareLib (n+1)))).Fits ⟨n+(n+1)+2⟩ := by
+      (LibcPrice.paths compareLib (n+1)))).Fits ⟨n+(n+1)+2⟩
+
+theorem source_cost {before after : IntegerBindings}
+    (first : Accepted before n) (second : Accepted after (n+1)) : SourceCost n := by
   have update : (lengthArg.expr.assignment increment.expr n).Fits 4 0 :=
     lengthArg.expr.assignment_fits increment.expr n
   have extra : (CExpr.operationPaths countLaw loads lengthArg.expr (storeRhs increment.expr)).Fits
       ⟨0⟩ := CExpr.operationPaths_fits ..
-  obtain ⟨a,x⟩ := charged n
-  obtain ⟨b,y⟩ := charged (n+1)
+  obtain ⟨a,x⟩ := first.fits
+  obtain ⟨b,y⟩ := second.fits
   refine ⟨(a.seq (update.seq b)).relax (by omega) (by decide), (x.seq (extra.seq y)).weaken ?_⟩
   change (n+1)+(0+(n+1+1)) ≤ n+(n+1)+2
   omega
@@ -186,8 +181,8 @@ theorem executes {needle : Int}
     let ge := globalenv (linked s c)
     Resource.Executes standard (targetBound n) n xi ge caller k e le m code
       (fun tr out after =>
-        LibcPrice.count compareLib (observeLength le countSlot) n ∧
-        LibcPrice.count compareLib (observeLength out countSlot) (n+1) ∧
+        Accepted (observeLength le countSlot) n ∧
+        Accepted (observeLength out countSlot) (n+1) ∧ SourceCost n ∧
         answer ge e ref (shorter xs) ids start needle m 5 tr out after ∧
         answer ge e ref xs ids start needle m 6 tr out after) := by
   intro ge
@@ -198,8 +193,8 @@ theorem executes {needle : Int}
   have big : InRange .u64 (n+1 : Nat) := by
     change 0 ≤ ((n+1 : Nat) : Int) ∧ ((n+1 : Nat) : Int) < 18446744073709551616
     omega
-  have initial := ((search_count_iff small held n (n+1)).mpr ⟨rfl,Nat.le_refl _⟩).1
-  have value := increment_value initial big
+  have initial := (search_count_iff small held n (n+1)).mpr ⟨rfl,Nat.le_refl _⟩
+  have value := increment_value initial.count big
   have first := (search s c (xs := shorter xs) (by omega) (fun j => range j.castSucc)
     arg world (restrict agree) visible held xi caller (.Kseq (.Ssequence update (invokeCode 6)) k)
     (tempId 5)).2.2.2
@@ -214,13 +209,13 @@ theorem executes {needle : Int}
   refine Resource.Executes.seq (standard_tick n) step ?_
   rintro _ _ _ ⟨rfl,rfl,rfl⟩
   have fresh := updated (v := v) held
-  have actual := ((search_count_iff big fresh (n+1) (n+1+1)).mpr ⟨rfl,Nat.le_refl _⟩).1
+  have actual := (search_count_iff big fresh (n+1) (n+1+1)).mpr ⟨rfl,Nat.le_refl _⟩
   have second := (search s c fits range arg (world.unchanged a.2.2.1)
     (agree.unchanged a.2.2.1) visible fresh xi caller k (tempId 6)).2.2.2
   refine Total.weaken (atCount (n := n) second) ?_
   rintro log last ⟨⟨_,after,done,w,rfl,b⟩,cost⟩
   have both := survive fits range world agree a b
-  refine ⟨⟨_,after,done,initial,?_,?_⟩,cost⟩
+  refine ⟨⟨_,after,done,initial,?_,source_cost initial actual,?_⟩,cost⟩
   · have eq : observeLength (PTree.set (tempId 6) w next) countSlot = observeLength next countSlot := by
       funext i
       unfold observeLength

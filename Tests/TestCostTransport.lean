@@ -29,9 +29,10 @@ The exact functions in the two models remain distinct. -/
 theorem transport {R S : Type} [HasCost R] [HasCost S] {axis : ResourceAxis}
     {C : Type} [HasQuantRep axis C] {r : R} {s : S} {a b : Nat}
     (bound : ∀ n, HasCost.cost s n ≤ a * HasCost.cost r n + b)
-    (source : costInClass (axis := axis) R C r) :
+    (source : costInClass (axis := axis) R C r)
+    (target : HasCost.supports (R := S) axis = true := by rfl) :
     costInClass (axis := axis) S C s :=
-  (growth_iff _ _).mpr ⟨a,b,bound⟩ _ source
+  costInClass_iff.mpr ⟨target, (growth_iff _ _).mpr ⟨a,b,bound⟩ _ (costInClass_iff.mp source).2⟩
 
 /-- The smallest uniform additive allowance for summing two independently
 bounded runs. This says nothing about overhead shared by a fused run. -/

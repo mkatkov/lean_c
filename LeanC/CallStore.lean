@@ -177,7 +177,7 @@ theorem thenReadAtConstant
       exprMemFn (.deref addr) n = 0 :=
     fun n => ⟨congrArg Nat.succ (next.constant n).1,(next.constant n).2⟩
   exact h.thenReadAt next other origin cell ref fn defined roots known linked
-    (CExpr.constantResources fixed) trivial (h.store.resources.seqConstant (fixedInvocation ref fn fixed))
+    (CExpr.constantResources fixed) (fun _ => trivial) (h.store.resources.seqConstant (fixedInvocation ref fn fixed))
 
 /-- Reading through the original path needs no further pointer or value proof. -/
 abbrev ThenReadCall
@@ -823,7 +823,7 @@ theorem consumePairConstant (h : Prepared (CExpr.constantLimits scope) fn args o
     h.Applied consumer ref input tail := by
   letI : Nonempty J := h.domain.elim fun i => ⟨input i⟩
   have ready := consumer.prepareReturnConstant
-  refine ⟨distinct,actual,pair,ready,trivial,CExpr.fixedResources (fun n => ?_)⟩
+  refine ⟨distinct,actual,pair,ready,(fun _ => trivial),CExpr.fixedResources (fun n => ?_)⟩
   have cost := application_costs consumer ref fn args (ctx := CExpr.constantLimits scope) ready tail
   exact ⟨(cost n).1.trans (cost 0).1.symm,(cost n).2.trans (cost 0).2.symm⟩
 
@@ -948,7 +948,7 @@ theorem fits_iff (a : h.Applied consumer ref input tail) (work cells : Nat) :
       (consumer.return_fits_iff work cells).mpr ⟨a.ready.domain,by omega,c⟩
     refine ⟨next,a.distinct,a.actual,
       a.pair.rebase next (paid.seq right ⟨trivial,fun n => ?_⟩),
-      ready,trivial,.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)⟩
+      ready,(fun _ => trivial),.derive ((ScopedDraft.standardAdmits_iff _ _).mpr ⟨trivial,fun n => ?_⟩)⟩
     · change ((args.invoke fn).resource CExpr.work).val n +
         ((tail.term fn).resource CExpr.work).val n ≤ work ∧
         max (((args.invoke fn).resource CExpr.scratch).val n)
@@ -967,7 +967,7 @@ variable {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
 own typed slot and charges a separate dispatch for each invocation. -/
 def prices (a : h.Applied consumer ref input tail) (base : SourceCharges R) : SourceCharges R :=
   {base with invoke := fun scope slot =>
-    if slot.slot = ref.toNat then (CFunc.withParameters consumer a.ready).price .parameters base
+    if slot.slot = ref.toNat then (CFunc.withParameters consumer a.ready).price .parameters 0 base
     else (WriteThrough.prices fn base).invoke scope slot}
 
 theorem writer_price : (a.prices base).invoke scope (site fn) = charges d (a.prices base) := by
@@ -978,7 +978,7 @@ theorem writer_price : (a.prices base).invoke scope (site fn) = charges d (a.pri
 theorem consumer_price :
     let f := CFunc.withParameters consumer a.ready
     (a.prices base).invoke scope ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
-      f.price .parameters (a.prices base) := by
+      f.price .parameters 0 (a.prices base) := by
   dsimp only [prices]
   rw [ite_eq_left rfl]
   exact congrArg (fun c => CResource.seqCombine c (base.returning 2))
@@ -993,7 +993,7 @@ theorem limiting_iff (law : SourceLaw R) (limit : R) :
       law.covers ((tail.term fn).operationCharges none (a.prices base)) limit ∧
       law.covers (a.both.charges (a.prices base)) limit ∧
       law.covers (consumer.term.expr.operationCharges none (a.prices base)) limit ∧
-      law.covers ((CFunc.withParameters consumer a.ready).price .parameters (a.prices base)) limit ∧
+      law.covers ((CFunc.withParameters consumer a.ready).price .parameters 0 (a.prices base)) limit ∧
       law.covers (a.source.operationCharges none (a.prices base)) limit := by
   constructor
   · rintro ⟨next,ext⟩
@@ -1011,7 +1011,7 @@ theorem limiting_iff (law : SourceLaw R) (limit : R) :
     refine ⟨next,a.distinct,a.actual,
       a.pair.rebase next ⟨next.resources,.derive a.both.second.accepted ⟨a.both.second.additional,read⟩,
         a.both.accepted,a.both.additional,both⟩,ready,
-      ⟨a.accounted,?_⟩,.derive a.resources.accepted ⟨a.resources.additional,whole⟩⟩
+      (fun n => ⟨a.accounted n,?_⟩),.derive a.resources.accepted ⟨a.resources.additional,whole⟩⟩
     have price := a.consumer_price base
     dsimp only at price
     exact price.symm ▸ law.refl _

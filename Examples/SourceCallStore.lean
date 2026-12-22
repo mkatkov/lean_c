@@ -149,7 +149,7 @@ theorem pair_fits_iff (work cells : Nat) :
         (fun n => n.val) negateRef negate :=
       ⟨⟨.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,Nat.zero_le _⟩⟩,
           call.arg.domain,call.arg.defined⟩,
-        .derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩,True.intro⟩
+        .derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩,(fun _ => True.intro)⟩
     have destination := CallOffset.prepare pastReady.defined allowed backToStart.step backToStart.inside
       (.derive ⟨trivial,fun _ => ⟨Nat.le_trans (Nat.le_of_ble_eq_true rfl) w,c⟩⟩)
     have stored := destination.prepareStore writeFirst.valid narrow
@@ -399,7 +399,7 @@ theorem missing_consumer (limit : Nat) :
     ¬ Nested ((CExpr.constantLimits scope).limiting (Heap.WriteThrough.prices fn leafCounts)
       countLaw ⟨limit⟩) := by
   rintro ⟨_,a⟩
-  exact (by decide : ¬ 1 ≤ 0) a.accounted.2
+  exact (by decide : ¬ 1 ≤ 0) (a.accounted 0).2
 
 namespace Computed
 
@@ -595,7 +595,7 @@ theorem nested_counted_iff (limit : Nat) : Nested (monitored limit) ↔ 8 ≤ li
 
 theorem missing_consumer (limit : Nat) : ¬ Nested (counted limit) := by
   rintro ⟨_,a⟩
-  exact (by decide : ¬ 1 ≤ 0) a.accounted.2
+  exact (by decide : ¬ 1 ≤ 0) (a.accounted 0).2
 
 end Successive
 

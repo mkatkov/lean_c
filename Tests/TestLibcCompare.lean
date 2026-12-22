@@ -1,14 +1,15 @@
 import Tests.TestLibcScan
 import LeanC.Native.BoundedScan
 import LeanC.Native.ByteProbe
+import LeanC.Native.Traversal
 
 /-!
 Can the identical Clight loop stop at the first mismatch between two
 buffers? Both reads use the same memory. The test deliberately allows
 aliasing. Reaching that cursor alone cannot determine the sign of memcmp.
 -/
-namespace Tests.LibcCompare
-open Tests.LibcScan LeanC LeanC.BoundedScan LeanC.Clight.IntegerModel
+namespace LeanC.LibcCompare
+open LeanC.LibcScan LeanC LeanC.BoundedScan LeanC.Clight.IntegerModel
 open LeanC.Native LeanC.Native.Heap LeanC.Native.Aggregate
 open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Common.Values CompCert4Lean.Common.Memory
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
@@ -18,28 +19,6 @@ attribute [local instance] binary64_normalize_certificate_proof binary32_normali
 
 variable {n : Nat} {slot : ident} {ge : genv} {e : env} {le : temp_env} {m : mem}
     {extent a b : expr} {xs ys : Bytes n}
-
-/-- A read-only view of one parameter in this environment. Block and
-offset may coincide with those of another view. -/
-def readable (ge : genv) (e : env) (le : temp_env) (m : mem) (slot : ident)
-    (base : expr) (xs : Bytes n) :=
-  typeof base = voidPtr ∧ ∃ (blk : block) (start : Nat),
-    start + n ≤ 18446744073709551615 ∧
-    ∀ i : Fin n, InRange .u8 (xs i) ∧
-      ExactValue ge e (Copy.remaining le slot i.val) m base (.Vptr blk (sizeWord start)) ∧
-      Mem.loadv .Mint8unsigned m (ptrValue Copy.byte blk (start+i.val)) =
-        some (scalarDatum Copy.byte.kind (xs i))
-
-def readAt (slot : ident) (base : expr) :=
-  Pointer.loadCode Copy.byte (Scan.byteAddress base (Copy.counter slot))
-
-theorem read_exact (ok : readable ge e le m slot a xs) (i : Fin n) :
-    InRange .u8 (xs i) ∧ ExactValue ge e (Copy.remaining le slot i.val) m
-      (readAt slot a) (intValue .u8 (xs i)) := by
-  obtain ⟨ty,blk,start,cap,each⟩ := ok
-  obtain ⟨range,base,load⟩ := each i
-  exact ⟨range,Scan.load_byte (Scan.address_exact ty rfl base
-    (Copy.counter_value _ _ le _ slot i.val) (by omega)) load⟩
 
 def mismatch (slot : ident) (a b : expr) :=
   Scan.compareBytes .differentFrom (readAt slot a) (readAt slot b)
@@ -86,4 +65,4 @@ theorem cursor_insufficient (out : Bool → Nat → Int) :
   rw [hit 1 0 (by decide)] at more
   exact (by decide : ¬ (1:Int) - 0 < 0) (more.mp (less.mpr (by decide)))
 
-end Tests.LibcCompare
+end LeanC.LibcCompare

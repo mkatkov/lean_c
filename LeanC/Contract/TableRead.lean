@@ -95,19 +95,19 @@ theorem CExpr.VerifiedTableRead.limiting_iff
     let ref := reference found
     let f := CFunc.withSteps.{0} b h.prepared.admitted
     CExpr.VerifiedTableRead (ctx.limiting prices law limit) c found values index ↔
-      law.covers (f.price .steps prices)
+      law.covers (f.price .steps 0 prices)
         (prices.invoke (scopeOf p) ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩) ∧
       law.covers ((Copy.call b h.prepared.admitted ref).operationCharges none prices) limit ∧
       law.covers ((Copy.read b h.prepared.admitted ref).operationCharges none prices) limit := by
   intro ref f
   constructor
   · intro use
-    exact ⟨use.prepared.accounted.2,use.prepared.invocation.additional.2,
+    exact ⟨(use.prepared.accounted 0).2,use.prepared.invocation.additional.2,
       use.prepared.resources.additional.2⟩
   · rintro ⟨price,call,read⟩
     have k := h.prepared
     exact ⟨h.published,h.allowed,⟨k.admitted,k.domain,k.valid,k.selected,
-      .derive k.invocation.accepted ⟨k.invocation.additional,call⟩,⟨k.accounted,price⟩,
+      .derive k.invocation.accepted ⟨k.invocation.additional,call⟩,(fun n => ⟨k.accounted n,price⟩),
       .derive k.resources.accepted ⟨k.resources.additional,read⟩⟩,
       ⟨h.checked.toHolds,h.checked.accepted,h.checked.additional,read⟩⟩
 

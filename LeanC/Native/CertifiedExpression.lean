@@ -28,9 +28,9 @@ def withExtras (base : RStore [StepCost, Storage]) (extra : RStore Rs) :
 and callee preconditions can constrain the full matching environment. -/
 abbrev Entry (I : Type v) := I → ExternalCalls → genv → env → temp_env → mem → Prop
 
-/-- A certificate is indexed by the client's expression and the precise
-source correctness theorem. Every admitted input and matching state must
-reach the continuation with the promised result and the entire budget. -/
+/-- Low-level execution evidence for composition. `correct`, `pre` and `post`
+are parameters, so this alone cannot identify the computation. A source
+delivery must fix them through the prepared assignment for that source. -/
 structure Certified {α : Type} [IsCType α] (ctx : ScopedDraft scope) (extras : Rules ctx.rs)
     (source : CExpr (ScopedDraft scope) α)
     (correct : CExpr (ScopedDraft scope) α → statement → Prop)

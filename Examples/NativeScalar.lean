@@ -82,7 +82,7 @@ theorem mixed_return (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.Extern
   exact ⟨⟨v,after,done,quiet,by rw [eq]; exact observe_float.mp read,same⟩,bound⟩
 
 def mixedCall :=
-  (scalar_covered (fun _ => 64) .nil actual_ready returning return_ready ref call_ready True.intro (tempId 2)).deliver
+  (scalar_covered (fun _ => 64) .nil actual_ready returning return_ready ref call_ready (fun _ => True.intro) (tempId 2)).deliver
 
 /-- The verified callable definition is the very one used by the caller.
 A concrete memory and a resolution witness come from mixedFunction.property.installed. -/
@@ -99,7 +99,7 @@ theorem mixed_call (n : Input) (xi : CompCert4Lean.Common.ExternalCalls.External
       events xs = E0 ∧ Budget start xs last 7 8 0 := by
   intro start
   apply Total.weaken (scalar_implements (ctx := callerLimits 15 1) (fun _ => 64) Rules.nil actual_ready returning return_ready
-    ref call_ready True.intro (tempId 2) standard_tick n xi f c m link matched)
+    ref call_ready (fun _ => True.intro) (tempId 2) standard_tick n xi f c m link matched)
   rintro xs last ⟨⟨_,_,done,held,other,kept⟩,silent,cost,_⟩
   have bits := scalar_stored (d := .floating .binary64) (x := .bitPattern (expected n).toNat)
     (v := floatValue .binary64 (expected n)) ⟨expected n,rfl,observe_float.mpr rfl⟩

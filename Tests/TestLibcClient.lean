@@ -6,7 +6,7 @@ the callee's frame has been released. -/
 namespace Tests.LibcClient
 open LeanC LeanC.BoundedScan LeanC.Clight.IntegerModel LeanC.Native
 open LeanC.Native.Heap LeanC.Native.Aggregate LeanC.Native.Resource
-open Tests.LibcScan Tests.LibcFunction
+open LeanC.LibcScan LeanC.LibcFunction
 open CompCert4Lean.Cfrontend.Clight CompCert4Lean.Lib.Maps
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
 open CompCert4Lean.Common.AST (ident)

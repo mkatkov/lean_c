@@ -53,7 +53,7 @@ def saved := localPlace LibcMemcmp.savedId (intType .s32)
 def compareProbe := statement.Ssequence (wrapped (.Sassign saved LibcRecoveredProbe.delta))
   (wrapped (.Sifthenelse saved (exitAt saved) .Sskip))
 
-open Tests.LibcFunction in
+open LeanC.LibcFunction in
 set_option maxRecDepth 7000 in
 theorem search_body {ctx : Nat → ScopedDraft LibcMemchr.slots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext) :
@@ -65,7 +65,7 @@ theorem search_body {ctx : Nat → ScopedDraft LibcMemchr.slots}
   rfl
 
 def zero := intCastCode .s32 (integerLiteral .u64 0)
-open Tests.LibcMemcmp in
+open LeanC.LibcMemcmp in
 set_option maxRecDepth 7000 in
 theorem compare_body {ctx : Nat → ScopedDraft LibcLimits.pairSlots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext) :
@@ -287,7 +287,7 @@ private theorem replay {exports names fresh input original key qs fn before afte
   rw [← size]
   exact paid.frame_le
 
-open Tests.LibcFunction in
+open LeanC.LibcFunction in
 theorem memchr {ctx : Nat → ScopedDraft LibcMemchr.slots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext)
     (b : block) (start : Nat) {c : Int} (arg : InRange .s32 c) :
@@ -300,7 +300,7 @@ theorem memchr {ctx : Nat → ScopedDraft LibcMemchr.slots}
   change [baseId,needleId,extentId,cursorId].Nodup
   decide
 
-open Tests.LibcMemcmp in
+open LeanC.LibcMemcmp in
 theorem memcmp {ctx : Nat → ScopedDraft LibcLimits.pairSlots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext)
     (a b : block) (start off : Nat) :

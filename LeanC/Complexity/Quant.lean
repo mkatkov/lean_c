@@ -49,6 +49,8 @@ instance : CComplexityRelationship .time TimeComplexity_X where
 --    forgetting).
 -- 7. Prove `can_insert_quant_to_list` memberships (preds/succs/equalities
 --    in your list) with `List.Mem.head` / `List.Mem.tail` constructors.
+--    Finish with the corresponding `can_insert_quant_sound_*` proof
+--    using the declarations and growth facts from steps 4–6.
 ```
 
 ### WHY the recipe is shaped this way (four traps it dodges)
@@ -250,42 +252,96 @@ abbrev can_insert_quant_to_list {axis : ResourceAxis} (τ : Type)
     (target : List Type) : Prop :=
   can_insert_quant_memberships_to_list (axis := axis) τ target
 
-/-- SOUND open insertion between two quantitative neighbours
-(Fix 3 — the bundle callers must prove): `Lo < New < Hi` with growth
-evidence (`QuantLE` + `StrictQuantBelow` both sides) AND memberships.
-Example: `linear` between `O1` and `poly 2` (see
-`Examples/ComplexityLinear.lean:linear_inserted_sound`). -/
+/-- A dictionary for every entry of a quantitative neighbour list.
+The index rules out skipping entries. Resolve these instances on the
+concrete declaration before quantifying over neighbours (recipe note 1).
+The conditional instance supports parameterized declarations such as
+`poly k`. -/
+class inductive QuantEdges (axis : ResourceAxis) : List Type → Type 1 where
+  | empty : QuantEdges axis []
+  | cons {x : Type} {xs : List Type} (rep : HasQuantRep axis x) (rest : QuantEdges axis xs) :
+    QuantEdges axis (x :: xs)
+
+instance {axis} : QuantEdges axis [] := .empty
+instance {axis} {x : Type} {xs : List Type} [r : HasQuantRep axis x] [rs : QuantEdges axis xs] :
+    QuantEdges axis (x :: xs) := .cons r rs
+
+instance {axis} {p : Prop} [Decidable p] {xs ys : List Type} [a : QuantEdges axis xs]
+    [b : QuantEdges axis ys] : QuantEdges axis (if p then xs else ys) := by
+  split
+  · exact a
+  · exact b
+
+/-- Preserve both the marker and the resolved envelope when checking
+the named edge. Marker equality alone does not identify an instance. -/
+def QuantEdges.entries {axis} {xs : List Type} (rs : QuantEdges axis xs) :
+    List (Type × (Nat → Nat)) :=
+  match rs with
+  | .empty => []
+  | @QuantEdges.cons _ x _ r rest => (x, r.rep) :: rest.entries
+
+/-- The named endpoint must occur and every declared edge must hold. -/
+def QuantEdges.check {axis} {xs : List Type} (rs : QuantEdges axis xs)
+    (x : Type) [r : HasQuantRep axis x] (edge : (Nat → Nat) → Prop) : Prop :=
+  (x, r.rep) ∈ rs.entries ∧ ∀ e ∈ rs.entries, edge e.2
+
+theorem QuantEdges.singleton {axis} {x : Type} [r : HasQuantRep axis x]
+    {edge : (Nat → Nat) → Prop} (h : edge r.rep) :
+    (QuantEdges.cons r .empty).check x edge := by
+  refine ⟨.head _, ?_⟩
+  intro e he
+  cases he with
+  | head => exact h
+  | tail _ h => cases h
+
+theorem QuantEdges.named {axis} {xs : List Type} {rs : QuantEdges axis xs}
+    {x : Type} [r : HasQuantRep axis x] {edge : (Nat → Nat) → Prop}
+    (h : rs.check x edge) : edge r.rep :=
+  h.2 _ h.1
+
+/-- All strict neighbours are quantitative. Additional neighbours on
+either side require the same strictness evidence as the named ones. -/
 def can_insert_quant_sound_between {axis : ResourceAxis}
     (Lo New Hi : Type)
-    [HasQuantRep axis Lo] [HasQuantRep axis New] [HasQuantRep axis Hi]
-    [CComplexity axis New] [CComplexityRelationship axis New]
-    (target : List Type) : Prop :=
-  QuantLE (axis := axis) Lo New ∧ StrictQuantBelow (axis := axis) Lo New ∧
-  QuantLE (axis := axis) New Hi ∧ StrictQuantBelow (axis := axis) New Hi ∧
-  can_insert_quant_memberships_to_list (axis := axis) New target
+    [HasQuantRep axis Lo] [n : HasQuantRep axis New] [HasQuantRep axis Hi]
+    [CComplexity axis New] [d : CComplexityRelationship axis New]
+    (target : List Type)
+    (lo : QuantEdges axis d.minimalStrictlySmaller := by
+      dsimp [CComplexityRelationship.minimalStrictlySmaller]; infer_instance)
+    (hi : QuantEdges axis d.minimalStrictlyLarger := by
+      dsimp [CComplexityRelationship.minimalStrictlyLarger]; infer_instance) : Prop :=
+  lo.check Lo (fun g => BigO g n.rep ∧ ¬ BigO n.rep g) ∧
+  hi.check Hi (fun g => BigO n.rep g ∧ ¬ BigO g n.rep) ∧
+  d.equalTo = [] ∧ can_insert_quant_memberships_to_list (axis := axis) New target
 
-/-- SOUND open insertion below a qualitative ceiling (Fix 3): `Lo < New`,
-`New` below `HALTS`/`BOUNDED` by forgetting (no `HasQuantRep` on the
-ceiling, so no `QuantLE`/`StrictQuantBelow` against it — value-level
-shadow is `costInClass_to_halts/bounded`). Caller proves the
-quant–quant growth + memberships; forgetting is cited, not proved. -/
+/-- Qualitative successors have no quantitative representative. The
+only promotion supplied here is forgetting to the axis's finite class. -/
+def quantitativeCeiling : ResourceAxis → Type
+  | .time => TimeComplexity_HALTS
+  | .memory => MemoryComplexity_BOUNDED
+
 def can_insert_quant_sound_below_qual {axis : ResourceAxis}
     (Lo New : Type)
-    [HasQuantRep axis Lo] [HasQuantRep axis New]
-    [CComplexity axis New] [CComplexityRelationship axis New]
-    (target : List Type) : Prop :=
-  QuantLE (axis := axis) Lo New ∧ StrictQuantBelow (axis := axis) Lo New ∧
-  can_insert_quant_memberships_to_list (axis := axis) New target
+    [HasQuantRep axis Lo] [n : HasQuantRep axis New]
+    [CComplexity axis New] [d : CComplexityRelationship axis New]
+    (target : List Type)
+    (lo : QuantEdges axis d.minimalStrictlySmaller := by
+      dsimp [CComplexityRelationship.minimalStrictlySmaller]; infer_instance) : Prop :=
+  lo.check Lo (fun g => BigO g n.rep ∧ ¬ BigO n.rep g) ∧
+  d.minimalStrictlyLarger = [quantitativeCeiling axis] ∧
+  d.equalTo = [] ∧ can_insert_quant_memberships_to_list (axis := axis) New target
 
-/-- SOUND equality insertion (Fix 3): `New = Eq` via mutual `BigO`
-(`poly 0 = O1` pattern). Must NOT prove `StrictQuantBelow` (that would
-contradict equality). -/
+/-- An equality declaration has no strict edges. Every declared equal
+class must have the same envelope up to mutual Big-O. -/
 def can_insert_quant_sound_equal {axis : ResourceAxis}
     (New Eq : Type)
-    [HasQuantRep axis New] [HasQuantRep axis Eq]
-    [CComplexity axis New] [CComplexityRelationship axis New]
-    (target : List Type) : Prop :=
-  QuantLE (axis := axis) New Eq ∧ QuantLE (axis := axis) Eq New ∧
+    [n : HasQuantRep axis New] [HasQuantRep axis Eq]
+    [CComplexity axis New] [d : CComplexityRelationship axis New]
+    (target : List Type)
+    (eqs : QuantEdges axis d.equalTo := by
+      dsimp [CComplexityRelationship.equalTo]; infer_instance) : Prop :=
+  eqs.check Eq (fun g => BigO n.rep g ∧ BigO g n.rep) ∧
+  d.minimalStrictlySmaller = [] ∧ d.minimalStrictlyLarger = [] ∧
   can_insert_quant_memberships_to_list (axis := axis) New target
 
 end LeanC

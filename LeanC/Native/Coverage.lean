@@ -79,7 +79,15 @@ variable {c : Certified ctx extras source correct size pre post write}
 /-- Recover the precise entry predicate of a derived certificate. -/
 abbrev entry (_c : Certified ctx extras source correct size pre post write) : Entry I := pre
 
-def Covered.deliver (h : c.Covered) :=
+/-- Execution at the certificate's own entry, bounds and context limits.
+Public assignment rules below fix `c` to the prepared source's assignment. -/
+abbrev AtBounds (c : Certified ctx extras source correct size pre post write)
+    (code : statement) : Prop :=
+  c.Delivered pre c.steps c.space ctx.store c.time c.cells code
+
+/-- Low-level elimination of coverage. This preserves any supplied origin
+predicate, including a vacuous one. -/
+def Covered.deliver (h : c.Covered) : {code : statement // c.AtBounds code} :=
   letI := h.domain
   c.deliver pre h.initialized (fun _ _ _ _ _ _ ready => ready)
 
@@ -146,6 +154,71 @@ theorem FloatControl.Prepared.covered {fmt : BinaryFloatFormat}
   ⟨h.domain,fun i =>
     ⟨Main.noProviders,emptyGlobals,empty_env,_,Mem.empty,(bindings i).initialized scope⟩⟩
 
+namespace Native.Control
+variable {sz sg} {src : CExpr (ScopedDraft scope) (CIntType sz sg)} {tree : Control src}
+
+/-- A candidate statement for this source, with the author's bindings and
+result. The same prepared tree fixes evaluation, entry states, observations,
+the fresh destination and every bound in the execution proof. -/
+def Delivery (ctx : ScopedDraft scope) (src : CExpr (ScopedDraft scope) (CIntType sz sg))
+    (bindings : I → IntegerBindings) (result : I → Int)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (code : statement) : Prop :=
+  ∃ (tree : Control src) (h : Prepared ctx tree bindings result),
+    (h.assign size extras).AtBounds code
+
+/-- Keep the actual preparation in the result so that a caller reusing
+the statement can invoke its execution proof without recovering a tree. -/
+def Prepared.deliver (h : Prepared ctx tree bindings result)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    {code : statement // (h.assign size extras).AtBounds code} :=
+  (h.covered size extras).deliver
+
+theorem Prepared.delivery (h : Prepared ctx tree bindings result)
+    (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    Delivery ctx src bindings result size extras (h.deliver size extras).val :=
+  ⟨tree,h,(h.deliver size extras).property⟩
+
+/-- A fixed candidate is accepted exactly when it is the emission of a
+single tree evaluating the source on the whole inhabited input domain. -/
+theorem delivery_iff (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store]
+    (code : statement) :
+    Delivery ctx src bindings result size extras code ↔
+      Nonempty I ∧ ctx.admits src ∧ ∃ p : Control src,
+        code = p.emit (.Sset (tempId scope.length) ·) ∧
+        ∀ i, ∃ n, EvalIn (bindings i) p (result i) n := by
+  constructor
+  · rintro ⟨p,h,proof⟩
+    exact ⟨proof.inputs,proof.resources.admission,p,proof.exactCode,h.defined⟩
+  · rintro ⟨domain,allowed,p,rfl,run⟩
+    have h : Prepared ctx p bindings result := ⟨.ofAdmission allowed,domain,run⟩
+    exact h.delivery size extras
+
+end Native.Control
+
+def CExpr.DefinedI32.deliver {a : CExpr (ScopedDraft scope) CInt32Type}
+    {inputs : I → I32Bindings (ScopedDraft scope)}
+    (h : a.DefinedI32 ctx inputs result) (size : I → Nat)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    {code : statement // (h.assign size extras).AtBounds code} :=
+  h.control.deliver size extras
+
+def FloatControl.Prepared.deliver {fmt : BinaryFloatFormat}
+    {a : CExpr (ScopedDraft scope) (CFloatType fmt.size)} {tree : FloatControl fmt a}
+    {value : I → FloatModel.FloatObservation}
+    (h : FloatControl.Prepared ctx tree bindings value) (size : I → Nat)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    {code : statement // (h.assign size extras).AtBounds code} :=
+  (h.covered size extras).deliver
+
+def Clight.CheckedScalarExpr.Prepared.deliver
+    {d : ScalarDecl} {value : I → d.Value}
+    {a : CheckedScalarExpr (ScopedDraft scope) bindings d value .x86_64}
+    (h : CheckedScalarExpr.Prepared ctx a) (size : I → Nat)
+    (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
+    {code : statement // (h.assign size extras).AtBounds code} :=
+  (h.covered size extras).deliver
+
 open CompCert4Lean.Common.Events (E0)
 variable {k : Model.Kind} {source : CExpr (ScopedDraft scope) (ScalarType k)}
     {lookup : I → Nat → Option Int} {value : I → Int} {body : expr}
@@ -206,8 +279,8 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
       ScalarExprCorrect d source (fun i => (env i).inScope scope) f (certifyScalarExpr a ready).val ∧
       (∀ i, IntegerMatches ((env i).inScope scope) ((env i).temps scope.length)) ∧
       ∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
-        ∃ h : (ready.assign size extras).Covered,
-          h.deliver.val = .Sset (tempId scope.length) (certifyScalarExpr a ready).val) ↔
+        (ready.assign size extras).AtBounds
+          (.Sset (tempId scope.length) (certifyScalarExpr a ready).val)) ↔
     Nonempty I ∧ ctx.admits source ∧
       ∃ t : ScalarTerm (ScopedDraft scope) [] d, t.expr = source ∧
         ∀ i, t.Evaluates .x86_64 (env i) (d.observe (f i)) := by
@@ -219,7 +292,7 @@ theorem Native.scalar_expr_coverage {d : ScalarDecl} (ctx : ScopedDraft scope)
     have ready : a.Prepared ctx := ⟨.ofAdmission allowed,domain⟩
     exact ⟨a,ready,rfl,(certifyScalarExpr a ready).property.2.2,
       fun i => (env i).initialized scope,
-      fun size extras _ => ⟨ready.covered size extras,ready.assign_exact size extras⟩⟩
+      fun size extras _ => (ready.deliver size extras).property⟩
 
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Common.Values (val)
@@ -233,7 +306,7 @@ theorem Native.scalar_expr_delivery_iff {d : ScalarDecl} (ctx : ScopedDraft scop
     (extras : Rules ctx.rs) [SupportsPure extras ctx.store] :
     (Nonempty I ∧ ctx.admits src ∧ scalarOrigin d env f (tempId scope.length) src stmt) ↔
       ∃ (a : CheckedScalarExpr (ScopedDraft scope) env d f .x86_64) (ready : a.Prepared ctx),
-        a.term.expr = src ∧ stmt = (ready.covered size extras).deliver.val := by
+        a.term.expr = src ∧ stmt = (ready.deliver size extras).val := by
   constructor
   · rintro ⟨domain,allowed,code,rfl,correct⟩
     obtain ⟨t,rfl,rfl,run⟩ := correct.source_term
@@ -278,7 +351,7 @@ theorem Native.control_coverage {sz sg} (ctx : ScopedDraft scope)
     (f : I → Int) :
     (∃ (p : Control src) (h : Control.Prepared ctx p env f) (code : statement),
       (∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
-        ∃ w : (h.assign size extras).Covered, w.deliver.val = code) ∧
+        (h.assign size extras).AtBounds code) ∧
       ∀ i, ∃ n work,
         (∀ y m, Control.EvalIn (env i) p y m ↔ y = f i ∧ m = n) ∧
         (∀ size, p.pathCost (env i) size = CExpr.Usage.exactCost work 0 ∧
@@ -299,8 +372,7 @@ theorem Native.control_coverage {sz sg} (ctx : ScopedDraft scope)
     exact ⟨h.domain,h.resources.admission,p,h.defined⟩
   · rintro ⟨dom,ok,p,run⟩
     have h : Control.Prepared ctx p env f := ⟨.ofAdmission ok,dom,run⟩
-    refine ⟨p,h,h.lower,fun size extras _ =>
-      ⟨h.covered size extras,h.assign_exact size extras⟩,?_⟩
+    refine ⟨p,h,h.lower,fun size extras _ => (h.deliver size extras).property,?_⟩
     intro i
     obtain ⟨n,r⟩ := run i
     obtain ⟨work,path⟩ := r.exactPath
@@ -322,7 +394,7 @@ theorem Native.float_control_coverage {fmt : BinaryFloatFormat} (ctx : ScopedDra
     (f : I → FloatModel.FloatObservation) :
     (∃ (p : FloatControl fmt src) (h : FloatControl.Prepared ctx p env f) (code : statement),
       (∀ (size : I → Nat) (extras : Rules ctx.rs) [SupportsPure extras ctx.store],
-        ∃ w : (h.assign size extras).Covered, w.deliver.val = code) ∧
+        (h.assign size extras).AtBounds code) ∧
       ∀ i, ∃ work,
         (∀ y, p.Evaluates (env i) y ↔ y = f i) ∧
         (∀ size, p.pathCost (env i) size = CExpr.Usage.exactCost work 0 ∧
@@ -341,8 +413,7 @@ theorem Native.float_control_coverage {fmt : BinaryFloatFormat} (ctx : ScopedDra
     exact ⟨h.domain,h.resources.admission,p,h.defined⟩
   · rintro ⟨dom,ok,p,run⟩
     have h : FloatControl.Prepared ctx p env f := ⟨.ofAdmission ok,dom,run⟩
-    refine ⟨p,h,h.lower,fun size extras _ =>
-      ⟨h.covered size extras,h.assign_exact size extras⟩,?_⟩
+    refine ⟨p,h,h.lower,fun size extras _ => (h.deliver size extras).property,?_⟩
     intro i
     obtain ⟨work,path⟩ := (run i).exactPath
     obtain ⟨_,_,v,obs,selected,ty,n,cap,all⟩ := h.implements i 0
@@ -366,13 +437,13 @@ def Implements (b : CFunc.Body scope e) :
   match b with
   | .integer h => fun size extras support code =>
     letI := support
-    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+    (h.assign size extras).AtBounds code
   | .floating h => fun size extras support code =>
     letI := support
-    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+    (h.assign size extras).AtBounds code
   | .scalar h => fun size extras support code =>
     letI := support
-    ∃ w : (h.assign size extras).Covered, w.deliver.val = code
+    (h.assign size extras).AtBounds code
 
 /-- Reuse each family's compiler and proof. No client-supplied target
 expression, destination or proof of generated instructions is involved. -/
@@ -382,8 +453,7 @@ def deliver (b : CFunc.Body scope e) (size : b.inputs → Nat)
   cases b with
   | integer h | floating h | scalar h =>
     letI := support
-    let w := h.covered size extras
-    exact ⟨w.deliver.val,w,rfl⟩
+    exact h.deliver size extras
 
 /-- A stored expression selects a typed value for its consumer. Changing
 the consumer preserves the original expression and its choice of arm. -/
@@ -396,10 +466,16 @@ def consume (b : CFunc.Body scope e) (use : expr → statement) : statement :=
 /-- Standalone delivery consumes the result in the first fresh temporary. -/
 def assignment (b : CFunc.Body scope e) := b.consume (.Sset (tempId scope.length) ·)
 
+theorem Implements.exact {b : CFunc.Body scope e} {size : b.inputs → Nat}
+    {extras : Rules b.context.rs} {support : SupportsPure extras b.context.store}
+    {code : statement} (impl : b.Implements size extras support code) :
+    code = b.assignment := by
+  cases b <;> exact impl.exactCode
+
 theorem deliver_exact (b : CFunc.Body scope e) (size : b.inputs → Nat)
     (extras : Rules b.context.rs) [SupportsPure extras b.context.store] :
-    (b.deliver size extras).val = b.assignment := by
-  cases b <;> rfl
+    (b.deliver size extras).val = b.assignment :=
+  (b.deliver size extras).property.exact
 
 def tests (b : CFunc.Body scope e) : Nat :=
   match b with
@@ -471,8 +547,7 @@ theorem Implements.behavior {b : CFunc.Body scope e} {size : b.inputs → Nat}
         events xs = CompCert4Lean.Common.Events.E0 ∧
         (∀ edge ∈ xs, memoryOf edge.2 = m) ∧ Budget start xs last (b.tests+1) 0 0 ∧
         extras.Holds b.context.store (size i) start xs last := by
-  have same : code = b.assignment := by
-    cases b <;> obtain ⟨_,rfl⟩ := impl <;> rfl
+  have same := impl.exact
   subst code
   obtain ⟨unique,path⟩ := b.activation prototype i
   refine ⟨unique,path,IntegerBindings.initialized _ _,?_⟩

@@ -22,7 +22,7 @@ it exercises both edge directions (above `log`, below `poly₂`).
 2. `CComplexity .time` instance — registers the axis.
 3. `HasQuantRep .time` with `rep := glinear` — the envelope.
 4. `CComplexityRelationship` with `smaller := [O1]`,
-   `larger := [HALTS]` — declares intent (mirrors `log`).
+   `larger := [poly 2]` — the strict edges proved below.
 5. Three `BigO` facts on explicit reps — the evidence (no typeclass
    lookup on variables, so no coherence trap; see recipe note 1).
 6. `can_insert_quant_to_list` memberships via `Mem.head`/`Mem.tail` —
@@ -35,9 +35,8 @@ distinct single-constructor inductives are unprovable, so the open path
 does not ask for them). Tags stay base-only on purpose — quantitative
 order needs only reps (`QuantLE`), and `linear ≤ HALTS` additionally
 holds by forgetting: `linear ≤ poly₂` (proved below) and `poly₂ ≤ HALTS`
-(base table) chain to it. Strictness (`log < linear`, `linear < poly`
-proper, by the same diagonal argument as `not_bigO_log_le_one`) is left
-as future work — see `linear_strictness_note` below.
+(base table) chain to it. The declared edges are strict. The additional comparison with
+`log` is non-strict here, as explained in `linear_strictness_note`.
 -/
 
 namespace LeanC
@@ -69,14 +68,10 @@ instance : CComplexity .time TimeComplexity_linear where
 instance : HasQuantRep .time TimeComplexity_linear where
   rep := glinear
 
--- Step 4. WHAT: declares intent — linear sits between `O1` and `HALTS`.
--- WHY honest, not `[]`: an empty predecessor list would claim "nothing
--- is below linear", contradicting the `O1 ≤ linear` proof in step 5.
--- Mirrors `log` deliberately: a second class in the same gap shows the
--- gap accepts many insertions without disturbing existing rows.
+-- Step 4. Declare the neighbours whose strictness is proved in step 5.
 instance : CComplexityRelationship .time TimeComplexity_linear where
   minimalStrictlySmaller := [TimeComplexity_O1]
-  minimalStrictlyLarger := [TimeComplexity_HALTS]
+  minimalStrictlyLarger := [TimeComplexity_poly 2]
   equalTo := []
 
 -- Step 5, edge 1. WHAT: `O1 ≤ linear` (`1 =O n`). WHY this proof shape:
@@ -180,7 +175,7 @@ theorem linear_inserted :
     cases hs with
     | head as =>
       simp only [linearList]
-      exact List.Mem.tail _ (List.Mem.tail _ halts_mem_base)
+      exact List.Mem.tail _ (.head _)
     | tail b h =>
       cases h
   · intro e he
@@ -192,9 +187,8 @@ theorem linear_inserted_sound :
     can_insert_quant_sound_between (axis := .time)
       TimeComplexity_O1 TimeComplexity_linear (TimeComplexity_poly 2)
       linearList :=
-  ⟨linear_above_o1, strict_o1_linear,
-   linear_below_poly2, strict_linear_poly2,
-   linear_inserted.2.2.2⟩
+  ⟨QuantEdges.singleton strict_o1_linear, QuantEdges.singleton strict_linear_poly2,
+    rfl, linear_inserted.2.2.2⟩
 
 -- NOTE (`linear_strictness_note`): `O1 < linear` and `linear < poly₂`
 -- strictness ARE proved above (`strict_o1_linear`, `strict_linear_poly2`).
@@ -203,6 +197,6 @@ theorem linear_inserted_sound :
 -- exponential-vs-linear diagonal (for every `c`, exhibit `n` with
 -- `n > c * log2(n+1)`), unlike the linear-vs-constant/quadratic cases
 -- above which squeeze via `(c+1)*n ≤ n*n`. Orthogonal to insertion
--- (which needs `≤` only); proving it would not change any API.
+-- as `log` is outside the declared neighbour lists.
 
 end LeanC

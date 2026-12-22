@@ -148,7 +148,7 @@ theorem PreparedCallUpdate.thenReadCallConstant
     (kind : bitResultKind j n = IntKind.ofCType sz' sg' := by rfl)
     (linked : Compatible callee body ref fn := by first | exact .inr ⟨rfl,rfl,rfl,rfl⟩ | exact .inl (by decide)) :
     first.ThenReadCall input ref fn current :=
-  first.thenReadCall input ref carrier fn kind linked (CExpr.constantResources input.constant) trivial
+  first.thenReadCall input ref carrier fn kind linked (CExpr.constantResources input.constant) (fun _ => trivial)
     (first.resources.seqConstant (fixedInvocation ref fn input.constant))
 
 variable {d : IntegerDecl} {rhs : CheckedInteger (ScopedDraft scope) bindings d y}

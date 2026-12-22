@@ -88,7 +88,7 @@ theorem client {p : CProgram.{0}} {slot : Nat} (pub : Published p slot promise)
         (fun | ⟨0,_⟩ => trivial) (fun | ⟨0,_⟩ => trivial)
         (fun _ _ bound => ⟨trivial,fun n =>
           ⟨Nat.le_trans (bound n).1 (Nat.le_succ 5),(bound n).2⟩⟩)
-        (by intro f found sign; exact ⟨by cases f <;> trivial, trivial⟩)
+        (by intro f found sign; exact ⟨by intro n; cases f <;> trivial, trivial⟩)
     exact ⟨_,_,_,_,_,_,found,pick,actual,h,h.checked.ensures _ ⟨(),rfl⟩⟩
 
 theorem replacements :

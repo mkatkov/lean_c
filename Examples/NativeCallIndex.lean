@@ -31,7 +31,7 @@ theorem monitored (vs : Values) :
       bindings clipped reverseRef reverseBody reversed (fun i => data vs (reversed i)) := by
   have h := ready vs
   exact ⟨⟨⟨h.call.arg.resources.transfer rfl,h.call.arg.domain,h.call.arg.defined⟩,
-    h.call.resources.transfer rfl,True.intro⟩,h.selected,h.read,h.resources.transfer rfl⟩
+    h.call.resources.transfer rfl,(fun _ => True.intro)⟩,h.selected,h.read,h.resources.transfer rfl⟩
 
 private theorem tick (n : Nat) : Tick (required rules) (withExtras oneStepCosts quiet.store) n := by
   intro s t same

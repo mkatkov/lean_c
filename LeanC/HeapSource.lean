@@ -129,4 +129,10 @@ theorem read_resized (original : CDynamicMemoryBlock h ⟨prev,old⟩)
 end
 
 end Heap
+
+/-- Scalar parameter bytes in the source layout. Count unused declarations
+as well. The Clight allocation proof uses this same fold. -/
+def Parameters.frameSize {K : Type} (decl : K → ScalarDecl) (ks : List K) :=
+  ks.foldr (fun k n => Heap.stride (decl k) + n) 0
+
 end LeanC.Native

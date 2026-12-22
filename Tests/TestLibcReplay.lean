@@ -9,7 +9,7 @@ namespace Tests.LibcReplay
 open LeanC LeanC.BoundedScan LeanC.Clight LeanC.Clight.IntegerModel
 open LeanC.Native LeanC.Native.Heap LeanC.Native.Aggregate LeanC.Native.Parameters
 open LeanC.Native.Resource Tests.LibcLocals Tests.LibcReader Tests.LibcRecovery Tests.LibcWalk
-open Tests.LibcScan Tests.LibcDifference
+open LeanC.LibcScan LeanC.LibcDifference
 open CompCert4Lean.Cfrontend CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.AST (ident)
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
@@ -20,7 +20,7 @@ open Copy (Runs)
 variable {n start off : Nat} {h : CHeap scalarTarget} {count count' c : Int}
     {ids : Blocks} {m : mem} {ge : genv} {fn : function} {tr : List Nat}
 
-open Tests.LibcFunction in
+open LeanC.LibcFunction in
 private theorem search (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩) (xs : Bytes n)
     (fits : start+n ≤ count.toNat) (ok : LibcMemchr.domain c xs)
     (world : Realizes h ids m) (agree : Agrees h (LibcBuffer.contents ref xs start) ids m) :
@@ -41,12 +41,12 @@ private theorem search (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩)
 variable {w : Contents} {xs ys : Bytes n} {a : CDynamicMemoryBlock h ⟨byte,count⟩}
     {b : CDynamicMemoryBlock h ⟨byte,count'⟩}
 
-open Tests.LibcMemcmp in
+open LeanC.LibcMemcmp in
 private def pair (x y : block) (start off : Nat) (fits : InRange .u64 n) : List Binding :=
   [.address leftId .Tvoid x (sizeWord start),.address rightId .Tvoid y (sizeWord off),
     word extentId n fits]
 
-open Tests.LibcMemcmp in
+open LeanC.LibcMemcmp in
 private theorem compare (ok : ValidContents h w)
     (sa : Slice w a start xs) (sb : Slice w b off ys)
     (world : Realizes h ids m) (agree : Agrees h w ids m)
@@ -119,7 +119,7 @@ private theorem replay {exports names fresh input original key qs before after t
   exact ⟨_,_,_,readFile,translated,found,run,fun xi => run.budget_iff size xi n,
     fun xi => (run.budget_iff size xi n _ _ _).mpr ⟨steps_le price r,Nat.le_refl _⟩⟩
 
-open Tests.LibcFunction in
+open LeanC.LibcFunction in
 theorem memchr {ctx : Nat → ScopedDraft LibcMemchr.slots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext)
     (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩) (xs : Bytes n)
@@ -146,7 +146,7 @@ theorem memchr {ctx : Nat → ScopedDraft LibcMemchr.slots}
     unfold LibcScan.memchr
     cases scan (matchByte xs c) 0 <;> rfl
 
-open Tests.LibcMemcmp in
+open LeanC.LibcMemcmp in
 theorem memcmp {ctx : Nat → ScopedDraft LibcLimits.pairSlots}
     (d : {p : program // Implements ctx p}) (fresh : SimplExpr.FreshIdentContext)
     (ok : ValidContents h w) (sa : Slice w a start xs) (sb : Slice w b off ys)

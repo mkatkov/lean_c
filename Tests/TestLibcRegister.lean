@@ -6,27 +6,23 @@ import LeanC.Native.IntegerPair
 /-!
 Can one client select the right executable definition and price at
 each of two pointer-taking declarations? Reuse appendLibrary, poolId
-and pairImage. The CFunc entries here are external declarations. The
-proof must establish their actual implementations separately.
+and pairImage. Both slots now store admitted source bodies.
 -/
 namespace Tests.LibcRegister
 
-open LeanC LeanC.BoundedScan LeanC.Tests.LibcLink Tests.LibcLimits
+open LeanC LeanC.BoundedScan LeanC.Tests.LibcLink LeanC.LibcLimits
 open Examples.CopyIndex (countLaw)
 
-abbrev compareFormals := [Memchr.ConstVoidPtr,Memchr.ConstVoidPtr,CUInt64Type]
-def compareParams : CVarScope compareFormals :=
-  .cons Memchr.ConstVoidPtr (.cons Memchr.ConstVoidPtr (.cons CUInt64Type .nil))
+abbrev compareFormals := Traversal.compare.formals
+abbrev compareParams := Traversal.compare.params
 
-def compareWork := (returnTime (scanWork LibcLimits.difference)).val
-def compareCells (n : Nat) := (scanCells LibcLimits.difference).val n + 1 + compareFormals.length
+def compareWork := Traversal.compare.work.val
+def compareCells := Traversal.compare.cells.val
 
-def compareDecl : CFunc.{0} :=
-  .leaf (params := compareParams) (α := CInt32Type) .mk compareWork compareCells
-
+def compareDecl : CFunc.{0} := .withTraversal .compare LibcDifference.ready
+def searchDecl : CFunc.{0} := .withTraversal .search LibcFunction.ready
 def compareLib : CProgram.{0} := { mods := [⟨[compareDecl],[]⟩], main := 0, pool := [] }
-abbrev searchDecl := Memchr.declaration LibcRegistry.work LibcRegistry.cells
-abbrev searchLib := Memchr.library LibcRegistry.work LibcRegistry.cells
+def searchLib : CProgram.{0} := { mods := [⟨[searchDecl],[]⟩], main := 0, pool := [] }
 def declarations := compareLib.appendLibrary searchLib
 
 theorem compareFound : programFindFunc declarations 0 = some compareDecl :=
@@ -34,6 +30,15 @@ theorem compareFound : programFindFunc declarations 0 = some compareDecl :=
 
 theorem searchFound : programFindFunc declarations 1 = some searchDecl :=
   (compareLib.library_lookup searchLib 0).trans rfl
+
+theorem registered : ProgramMeetsSpec declarations := by
+  refine mkProgramMeetsSpec _ ⟨_,compareFound⟩ ?_ ?_ ?_
+  · intro f h
+    change f ∈ [compareDecl,searchDecl] at h
+    simp only [List.mem_cons,List.not_mem_nil,or_false] at h
+    rcases h with rfl | rfl <;> exact .traversal
+  · intro _ h; cases h
+  · intro _ h; cases h
 
 abbrev compareScope := (programFuncs declarations).map CFunc.signature ++ compareFormals
 
@@ -86,8 +91,8 @@ theorem comparePaid (n : Nat) :
   refine ⟨.derive ?_ ⟨trivial,?_⟩,?_⟩
   · rw [ScopedDraft.standardAdmits_iff]
     change True ∧ 3 + ((scanWork LibcLimits.difference).val n + 1) + 1 ≤ 8 + 12*n ∧
-      Nat.max 0 (Nat.max 0 (Nat.max 0 (compareCells n))) ≤ 5
-    simp only [compareCells,LibcDifference.costs,Nat.zero_max]
+      Nat.max 0 (Nat.max 0 (Nat.max 0 ((scanCells LibcLimits.difference).val n + 1 + 3))) ≤ 5
+    simp only [LibcDifference.costs,Nat.zero_max]
     exact ⟨trivial,by omega,by decide⟩
   · change 0 + (0 + (0 + (((SizedCall.quote compareSite.slot
       (SizedCall.activation LibcLimits.difference 3) id n loads).invoke compareScope compareSite).val + 1))) ≤ _
@@ -190,7 +195,7 @@ theorem invoke {p : program} {site : CallSite} {fn : function} {ps : List Bindin
   Resource.Executes.call (standard_tick _) (checkedImport_resolves distinct found visible)
     (LibcRegistry.saved_exact ps matching held) body (fun _ _ _ done => ⟨_,rfl,done⟩)
 
-open Tests.LibcScan
+open LeanC.LibcScan
 variable {n start : Nat} {h : CHeap scalarTarget} {count : Int}
     {ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩} {xs : Bytes n}
     {ids : Blocks} {m : mem} {e : env} {le : temp_env}

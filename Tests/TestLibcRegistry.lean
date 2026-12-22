@@ -8,7 +8,7 @@ activation, even though a leaf's Accounted predicate alone is vacuous.
 -/
 namespace Tests.LibcRegistry
 open LeanC LeanC.BoundedScan LeanC.Tests.LibcLink
-open Tests.LibcMemchr Tests.LibcLimits
+open LeanC.LibcMemchr LeanC.LibcLimits
 open Examples.CopyIndex (countLaw)
 
 def work := (returnTime (scanWork probeExpr)).val
@@ -29,9 +29,9 @@ theorem body_loads (n : Nat) : (body n loads).val = n := by
 /-- At one fixed ExactCount model, an installed body's one price cannot
 both cover the length-one load and meet the length-zero cap. Both lengths
 are representable. This does not rule out size-indexed models. -/
-theorem fixed_price_insufficient (f : CFunc.{u}) (ok : f.Executable) :
-    ¬ (countLaw.covers (body 1 loads) (f.price ok loads) ∧
-      countLaw.covers (f.price ok loads) (body 0 loads)) := by
+theorem fixed_price_insufficient (f : CFunc.{u}) (ok : f.Executable) (size : Nat) :
+    ¬ (countLaw.covers (body 1 loads) (f.price ok size loads) ∧
+      countLaw.covers (f.price ok size loads) (body 0 loads)) := by
   intro both
   have le : (body 1 loads).val ≤ (body 0 loads).val := countLaw.trans both.1 both.2
   rw [body_loads,body_loads] at le
@@ -189,7 +189,7 @@ theorem saved_exact {ge : genv} {e : env} {le : temp_env} {m : mem}
         subst arg
         exact .cons (temp_exact a.type held.1) (cast a m) (ih more held.2)
 
-open Tests.LibcMemchr Tests.LibcFunction Tests.LibcScan Tests.LibcLimits
+open LeanC.LibcMemchr LeanC.LibcFunction LeanC.LibcScan LeanC.LibcLimits
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 variable (client : CProgram.{0}) {ctx : Nat → ScopedDraft slots} {p : program}
 
@@ -234,7 +234,7 @@ theorem underquoted (n : Nat) (pos : 0 < n) :
       (Memchr.declaration work cells).Accounted ctx (site client).slot ∧
       ¬ ctx.coversCall (callerScope client) (site client) (body n) := by
   intro ctx
-  refine ⟨(expression_iff ..).mpr ?_,trivial,fun bad => Nat.not_le.mpr pos ((covers_iff ..).mp bad)⟩
+  refine ⟨(expression_iff ..).mpr ?_,(fun _ => trivial),fun bad => Nat.not_le.mpr pos ((covers_iff ..).mp bad)⟩
   have exactPrice := (expression_iff ..).mp (caller_paid client n).1
   exact ⟨exactPrice.1,exactPrice.2.1,by omega⟩
 

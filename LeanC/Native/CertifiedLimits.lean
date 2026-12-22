@@ -141,9 +141,9 @@ theorem fitsAt_sound [Rules.Check extras] {stepLimit : StepCost} {space : Storag
   obtain ⟨steps,bytes,additional⟩ := Rules.Check.sound (rules := required extras) ok h.2
   exact ⟨h.1,⟨steps,bytes.space,bytes.exit⟩,additional⟩
 
-/-- The delivered statement retains the source admission and a realizable
-input domain. A branch with no selected inputs can still be an operand,
-but vacuous evaluation cannot justify delivery on its own. -/
+/-- The exact code of this certificate on a realizable domain. The origin
+claim is only as strong as `correct` in the indexed certificate. For public
+delivery the source family must select the certificate itself. -/
 structure Delivered (domain : Entry I) (stepLimit : StepCost) (space : Storage)
     (limits : RStore ctx.rs) (work : StepCost) (cells : CellCost) (code : statement) : Prop where
   exactCode : code = c.code

@@ -1,3 +1,4 @@
+import LeanC.Native.Traversal
 import LeanC.Native.HeapAssignment
 import LeanC.Native.EffectfulBranch
 import LeanC.Native.CallResources
@@ -1742,6 +1743,7 @@ end CExpr.ComputesScalar
 /-- Each call names the exact prior definition. A registry with all
 of those implementations satisfies the execution premise. -/
 def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
+  | .withTraversal op ready => op.Implements (op.lower ready)
   | @CFunc.withCall _ _ _ body n _ _ _ path =>
     path.linkedIn p ∧ ∀ ge, path.Links ge →
     ∀ i xi k m, ∃ tests, tests ≤ body.tests ∧ ∃ v, ScalarResult body.decl (body.decl.observe (body.value i)) v ∧
@@ -1762,6 +1764,7 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
     f.ExpressionLowering ∨ f.StepsLowering ∨ f.CallLowering p := by
   have link := spec.linked f (List.mem_of_getElem? found)
   cases spec.definition found with
+  | @traversal op ctx ready => exact .inr (.inr (op.lowering ready))
   | defined => exact .inl (CFunc.Body.lowering _ _)
   | @parameters _ _ _ _ _ _ b ready => exact .inr (.inr (IntegerCall.deliverParameters b ready).property)
   | caller => exact .inr (.inr ⟨link,fun _ links => CFunc.Body.Chain.run _ links⟩)
@@ -1781,7 +1784,7 @@ def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : functi
   | withParameters b ready => exact (IntegerCall.deliverParameters b ready).val
   | withCall _ path => exact path.fn
   | withComputed _ ready => exact ready.fn
-  | withSteps | measured | leaf => exact False.elim closed
+  | withTraversal | withSteps | measured | leaf => exact False.elim closed
 
 open IntegerCall in
 theorem CFunc.ReturnsScalar.scalar_eq {I : Type u} {ks} {vs : I → ParamValues ks}

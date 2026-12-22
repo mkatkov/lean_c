@@ -313,7 +313,7 @@ theorem prepareConstant [Nonempty I]
     Prepared body callee values index (constantContext scope) := by
   have admitted := admitConstant body scope writable
   have all := fun n => (costs body admitted callee n).2.2
-  refine ⟨admitted,inferInstance,valid,selected,CExpr.fixedResources ?_,True.intro,CExpr.fixedResources ?_⟩
+  refine ⟨admitted,inferInstance,valid,selected,CExpr.fixedResources ?_,(fun _ => True.intro),CExpr.fixedResources ?_⟩
   · exact fun n => ⟨(all n).1.trans (all 0).1.symm,(all n).2.1.trans (all 0).2.1.symm⟩
   · exact fun n => ⟨(all n).2.2.1.trans (all 0).2.2.1.symm,(all n).2.2.2.trans (all 0).2.2.2.symm⟩
 
@@ -339,7 +339,7 @@ theorem fits_iff (work cells : Nat) :
       refine ⟨writable,trivial,fun n => ?_⟩
       rw [(body_costs body n).1,(body_costs body n).2]
       exact ⟨by omega,space⟩
-    refine ⟨admitted,domain,valid,selected,.derive ((ctx.standardAdmits_iff _).mpr ⟨trivial,?_⟩),True.intro,
+    refine ⟨admitted,domain,valid,selected,.derive ((ctx.standardAdmits_iff _).mpr ⟨trivial,?_⟩),(fun _ => True.intro),
       .derive ((ctx.standardAdmits_iff _).mpr ⟨trivial,?_⟩)⟩
     · intro n
       change exprTimeFn _ _ ≤ _ ∧ exprMemFn _ _ ≤ _
@@ -497,7 +497,7 @@ theorem applyConstant [Nonempty I]
   have admitted := fun j => admitConstant (ps j).body scope writable
   have ready := prepareScalarConstant consumer
   have whole := application_costs values ps pick consumer ref (ctx := constantContext scope) admitted ready
-  refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ => trivial,trivial,CExpr.fixedResources ?_⟩
+  refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ _ => trivial,(fun _ => trivial),CExpr.fixedResources ?_⟩
   · intro j
     have args := fun size => (costs (ps j).body (admitted j) (ps j).slot size).2.2
     exact CExpr.fixedResources fun size =>
@@ -537,7 +537,7 @@ theorem applied_iff (work cells : Nat) :
       omega
     have ready : consumer.Prepared (parameterContext c ks).forReturn :=
       (scalar_fits_iff consumer work cells).mpr ⟨domain,by omega,mo⟩
-    refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ => trivial,trivial,
+    refine ⟨unique,distinct,writable,admitted,valid,ready,?_,fun _ _ => trivial,(fun _ => trivial),
       .derive ((c.standardAdmits_iff _).mpr ⟨trivial,?_⟩)⟩
     · intro j
       refine .derive ((c.standardAdmits_iff _).mpr ⟨trivial,fun size => ?_⟩)
@@ -568,9 +568,9 @@ at its slot. Both kinds of definition are call-free. Unrelated slots
 retain their original model. -/
 def prices (h : Applied vs ps pick consumer ref ctx) (base : SourceCharges R) : SourceCharges R :=
   {base with invoke := fun slots site =>
-    if site.slot = ref.toNat then (scalarDefinition consumer h.ready).price .defined base
+    if site.slot = ref.toNat then (scalarDefinition consumer h.ready).price .defined 0 base
     else match (List.finRange n).find? (fun j => (ps j).slot.toNat == site.slot) with
-      | some j => (CFunc.withSteps.{0} (ps j).body (h.admitted j)).price .steps base
+      | some j => (CFunc.withSteps.{0} (ps j).body (h.admitted j)).price .steps 0 base
       | none => base.invoke slots site}
 
 private theorem writes_price {f : Contents lit → Contents lit}
@@ -586,7 +586,7 @@ private theorem writes_price {f : Contents lit → Contents lit}
 theorem producer_price (j : Fin n) :
     let f := CFunc.withSteps.{0} (ps j).body (h.admitted j)
     (h.prices base).invoke scope ⟨(ps j).slot.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
-      f.price .steps (h.prices base) := by
+      f.price .steps 0 (h.prices base) := by
   have found : (List.finRange n).find? (fun k => (ps k).slot.toNat == (ps j).slot.toNat) = some j := by
     cases eq : (List.finRange n).find? (fun k => (ps k).slot.toNat == (ps j).slot.toNat) with
     | none => exact (List.find?_eq_none.mp eq j (List.mem_finRange j) (beq_self_eq_true _)).elim
@@ -596,8 +596,8 @@ theorem producer_price (j : Fin n) :
   dsimp only [prices]
   rw [ite_eq_right (h.distinct j),found]
   have same (u : Producer scope lit) (ok : Admitted u.body ctx.requiresCost) :
-      (CFunc.withSteps.{0} u.body ok).price .steps base =
-        (CFunc.withSteps.{0} u.body ok).price .steps (h.prices base) := by
+      (CFunc.withSteps.{0} u.body ok).price .steps 0 base =
+        (CFunc.withSteps.{0} u.body ok).price .steps 0 (h.prices base) := by
     obtain ⟨_,action,result⟩ := u
     cases result with
     | cell i =>
@@ -609,7 +609,7 @@ theorem producer_price (j : Fin n) :
 theorem consumer_price :
     let f := scalarDefinition consumer h.ready
     (h.prices base).invoke scope ⟨ref.toNat,f.signature,f.declaredTime,f.declaredMem⟩ =
-      f.price .defined (h.prices base) := by
+      f.price .defined 0 (h.prices base) := by
   dsimp only [prices]
   rw [ite_eq_left rfl]
   exact congrArg (fun c => CResource.seqCombine c (base.returning (parameterTypes ks).length))
@@ -625,7 +625,7 @@ theorem limiting_iff :
       (∀ j, law.covers ((call (ps j).body (h.admitted j) (ps j).slot).operationCharges none
         (h.prices base)) limit) ∧
       law.covers (consumer.term.expr.operationCharges none (h.prices base)) limit ∧
-      law.covers ((scalarDefinition consumer h.ready).price .defined (h.prices base)) limit ∧
+      law.covers ((scalarDefinition consumer h.ready).price .defined 0 (h.prices base)) limit ∧
       law.covers ((application vs ps pick consumer ref (ctx := ctx) h.admitted h.ready).operationCharges
         none (h.prices base)) limit := by
   constructor
@@ -640,7 +640,7 @@ theorem limiting_iff :
         h.ready.domain⟩
     refine ⟨h.unique,h.distinct,h.writable,h.admitted,h.valid,ready,
       fun j => .derive (h.invocation j).accepted ⟨(h.invocation j).additional,args j⟩,
-      fun j => ⟨h.accounted j,?_⟩,⟨h.consumerAccounted,?_⟩,
+      fun j n => ⟨h.accounted j n,?_⟩,(fun n => ⟨h.consumerAccounted n,?_⟩),
       .derive h.resources.accepted ⟨h.resources.additional,whole⟩⟩
     · have price := h.producer_price base j
       dsimp only at price

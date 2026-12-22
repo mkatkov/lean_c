@@ -33,7 +33,7 @@ def sampleIn (need : SourceRequirement) (more : SourceCosts → Prop)
     (symbols : Nat → Option CompCert4Lean.Common.AST.ident)
     (named : MapsSlot symbols 5 (tempId 5)) (dst : Nat) :=
   certifyNullaryIn (resources := permit) {ctx 0 with requiresCost := need, requiresResources := more, coversCall := calls} rules size symbols sampleContract
-  (tempId 5) (tempId dst) ⟨5,rfl⟩ rfl True.intro (.Internal fn) named rfl fnCost (ctx 3).store
+  (tempId 5) (tempId dst) ⟨5,rfl⟩ rfl (fun _ => True.intro) (.Internal fn) named rfl fnCost (ctx 3).store
   (fun _ _ g m => Ready g empty_env m) (fun _ => fnPost) (fun _ => tick)
   (fun _ xi _ _ ready => fn_returns xi ready)
   (by rintro _ _ _ _ _ ⟨_,z,obs,rfl⟩; exact ⟨z,obs.range,rfl⟩)

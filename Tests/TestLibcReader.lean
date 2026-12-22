@@ -266,7 +266,7 @@ theorem utf (s : String) : String.fromUTF8? s.toUTF8 = some s := by
   | ofByteArray bytes h => simp [String.fromUTF8?,h]
 
 section Search
-open Tests.LibcFunction
+open LeanC.LibcFunction
 def searchNames : Char → Option ident
   | 's' => some baseId
   | 'c' => some needleId
@@ -290,7 +290,7 @@ theorem memchr {ctx : Nat → ScopedDraft LibcMemchr.slots}
 end Search
 
 section Compare
-open Tests.LibcMemcmp
+open LeanC.LibcMemcmp
 def compareNames : Char → Option ident
   | 'a' => some leftId
   | 'b' => some rightId

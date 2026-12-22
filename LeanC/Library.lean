@@ -61,6 +61,7 @@ theorem CFunc.Executable.linked_iff {f : CFunc.{u}} (defined : f.Executable)
       | @scalar _ _ _ _ _ a _ => exact a.term.no_calls
     | @withParameters _ _ _ _ _ _ b _ => exact this b.term.no_calls
     | @withSteps _ _ _ b _ _ => exact this b.no_calls
+    | withTraversal op _ => apply this; cases op <;> rfl
     | withCall body path =>
       cases path with
       | @push _ t m _ prior _ _ ref _ _ =>
@@ -153,6 +154,7 @@ theorem _root_.LeanC.ProgramMeetsSpec.appendLibrary_iff (host : ProgramMeetsSpec
   rintro ⟨bind,cap⟩
   obtain ⟨_,entry⟩ := host.mainExists
   refine mkProgramMeetsSpec _ ⟨_,host_lookup q entry⟩ ?_ ?_ ?_ ?_ ?_
+    (by simp only [appendLibrary,List.flatMap_append,host.layout,lib.layout])
   · intro g present
     exact ((members g).mp present).elim (host.defined g) (lib.defined g)
   · intro s used
@@ -204,14 +206,14 @@ theorem ScalarRegistry.appendLibrary_iff (host : p.ScalarRegistry) (lib : q.Scal
 
 /-- Any resource model supplied by a caller gets the original function's
 price at its new position. No extra constraint on that model is needed. -/
-theorem library_price {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R)
+theorem library_price {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat)
     (lib : ProgramMeetsSpec q) (joined : ProgramMeetsSpec (p.appendLibrary q))
     {slot f} (found : programFindFunc q slot = some f) (scope : List Type) :
-    (joined.prices base).invoke scope
+    (joined.prices base size).invoke scope
       ⟨(programFuncs p).length + slot,f.signature,f.declaredTime,f.declaredMem⟩ =
-    (lib.prices base).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ := by
+    (lib.prices base size).invoke scope ⟨slot,f.signature,f.declaredTime,f.declaredMem⟩ := by
   have moved := (library_lookup p q slot).trans found
-  rw [joined.lookupPrice base moved (lib.definition found),lib.lookupPrice base found (lib.definition found)]
+  rw [joined.lookupPrice base size moved (lib.definition found),lib.lookupPrice base size found (lib.definition found)]
 
 end CProgram
 end LeanC

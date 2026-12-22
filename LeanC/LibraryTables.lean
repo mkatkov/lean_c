@@ -13,7 +13,6 @@ Only writer positions use `owner`. Several writers may intentionally use
 one object. A lowering must still realize this particular assignment. -/
 structure Tables (p : CProgram.{u}) (data : List CheckedStaticLiteral) (owner : Nat → Nat) : Prop where
   spec : ProgramMeetsSpec p
-  modules : p.pool = p.mods.flatMap CModule.pool
   entries : p.pool = data.map cellEntry
   lookup : ∀ {slot} {lit : CheckedStaticLiteral} {update observe}
     {body : Returning lit update observe} {need} {ready : Admitted body need},
@@ -49,8 +48,7 @@ requirements. Every library writer moves with its own object. -/
 theorem appendLibrary_iff (h : Tables p data left) (k : Tables q extra right) :
     Tables (p.appendLibrary q) (data ++ extra) (appendOwner p left right) ↔
       ProgramMeetsSpec (p.appendLibrary q) := by
-  refine ⟨fun ok => ok.spec,fun spec => ⟨spec,?_,?_,?_⟩⟩
-  · simp only [appendLibrary,List.flatMap_append,h.modules,k.modules]
+  refine ⟨fun ok => ok.spec,fun spec => ⟨spec,?_,?_⟩⟩
   · simp only [appendLibrary,List.map_append,h.entries,k.entries]
   intro slot lit update observe body need ready found
   by_cases prior : slot < (programFuncs p).length
@@ -90,7 +88,7 @@ theorem tables {lit : CheckedStaticLiteral} {update observe}
     (fits : need ⟨h.definition.declaredTime⟩ ⟨h.definition.declaredMem⟩) :
     CProgram.Tables ⟨[⟨[h.definition],[cellEntry lit]⟩],0,[cellEntry lit],need⟩
       [lit] (fun _ => 0) := by
-  refine ⟨mkProgramMeetsSpec _ ⟨_,rfl⟩ ?_ ?_ ?_ ?_ ?_,rfl,rfl,?_⟩
+  refine ⟨mkProgramMeetsSpec _ ⟨_,rfl⟩ ?_ ?_ ?_ ?_ ?_,rfl,?_⟩
   · intro f present
     obtain rfl := List.mem_singleton.mp (show f ∈ [h.definition] from present)
     exact h.executable

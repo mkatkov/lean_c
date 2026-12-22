@@ -56,7 +56,7 @@ structure CFunc.VerifiedSteps (ctx : DraftCtx) (c : TableContract lit)
   valid : ∀ s, c.requires () s → Valid lit s
   checked : CContext.Satisfies ctx c writes (runs b (c.requires ()))
     (b.time Write.assignment Observe.expression) (b.cells Write.assignment Observe.expression)
-    ((CFunc.withSteps.{0} b admitted).sourceCharges.get rfl)
+    ((CFunc.withSteps.{0} b admitted).sourceCharges.get rfl 0)
 
 namespace CFunc.VerifiedSteps
 

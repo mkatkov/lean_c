@@ -38,7 +38,7 @@ with `not_costInZero_time_one` as the regression that constant-`1` is
 is degenerate (`gpoly 0 = 1` pointwise, no `funext`): it is recorded as
 *equal* to `O1` (`equalTo`, mutual `BigO` both ways), not strictly above.
 
-**Qualitative ceiling, formalized where possible:** `HALTS`/`BOUNDED`
+**Qualitative ceiling on a supported axis:** `HALTS`/`BOUNDED`
 mean `IsFiniteCost` (`∃ g, BigO cost g` — `Bridge`); every
 `costInClass` promotes via its own rep (`costInClass_to_halts/bounded`),
 which derives the tag-table `True` rows quant→qual. `UNBOUND`/`GROWING`
@@ -50,10 +50,10 @@ stipulated. `UNDECIDABLE`/`UNKNOWN` are `True` (both sides forget).
 **Extended resource model (generic core + per-resource bridge):**
 core (`LeanC/Context.lean`) defines only the generic mechanism —
 `CResource` combine ops, `HasCost` extraction (`cost : R → Nat → Nat`),
-type-keyed `RStore`. Classes live here. The seam is
-`costInClass` (`Complexity/Bridge.lean`): `v` is in `C` iff
-`BigO (cost v) (rep C)`, transporting along `QuantLE` via `BigO.trans`;
-promotion to the qualitative ceiling goes via `costInClass_to_halts` /
+supported axes, and type-keyed `RStore`. The membership rule
+`costInClass` (`Complexity/Bridge.lean`) requires both axis support and
+`BigO (cost v) (rep C)`. It transports along `QuantLE` via `BigO.trans`.
+Promotion to the qualitative ceiling goes via `costInClass_to_halts` /
 `costInClass_to_bounded` (existential forgetting, since `HALTS` has no
 rep). Per-resource composition (`seq` adds time / maxes memory, `branch`
 maxes + `O1` guard) is proved per resource via `BigO.add`/`max_bound` —
@@ -95,7 +95,9 @@ core; new resources add a type + instances + preservation lemmas.
   `grapth` spelling remains as a deprecated alias) is the closed predicate
   for the base tags. Open classes use `can_insert_quant_memberships_to_list`
   for registration checks and the `can_insert_quant_sound_*` predicates
-  for growth evidence about explicit endpoints.
+  for growth evidence about every declared quantitative neighbour.
+  `QuantEdges` retains each marker and its representative. The named
+  endpoints must occur with the same representatives.
 - `costInClass` / `costInZero` / `IsFiniteCost` (`Complexity/Bridge.lean`)
   bridge resource *values* to classes (`BigO (cost v) rep`, mono along
   `QuantLE`; `Zero` pointwise; finite existential).
@@ -114,7 +116,7 @@ core; new resources add a type + instances + preservation lemmas.
    strictness (`StrictQuantBelow`: the reverse `¬ BigO` for each
    quant–quant `<`; qualitative successors need none) and the memberships
    `pred ∈ yourList`, `succ ∈ yourList` — see `ComplexityLinear.lean`
-   (`strict_o1_linear`, `strict_linear_poly2`, `linear_inserted`).
+   (`strict_o1_linear`, `strict_linear_poly2`, `linear_inserted_sound`).
 
 **Layout (this file is a facade; code lives in `LeanC/Complexity/`):**
 - `BigO.lean` — `BigO` def + kit (`refl`/`trans`/`const_le_one`/`add`/`max_bound`).

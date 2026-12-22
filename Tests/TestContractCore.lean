@@ -43,7 +43,7 @@ def behavior (b : Returning lit update observe) (pre : Contents lit → Prop) : 
 input subtype, cost declaration or location summary is supplied by the user. -/
 structure Satisfies (ctx : DraftCtx) (c : Contract lit) (b : Returning lit update observe) : Prop where
   admitted : Admitted b ctx.requiresCost
-  resources : ctx.requiresResources ((CFunc.withSteps.{0} b admitted).sourceCharges.get rfl)
+  resources : ctx.requiresResources ((CFunc.withSteps.{0} b admitted).sourceCharges.get rfl 0)
   domain : ∃ s, c.requires s
   valid : ∀ s, c.requires s → Valid lit s
   ensures : ∀ s, c.requires s → c.ensures s (run b s).result (run b s).final

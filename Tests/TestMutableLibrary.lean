@@ -38,7 +38,7 @@ the whole registry and every initializer. It loses independence. -/
 theorem ambiguous :
     both.Tables [lit,lit] localOwner ∧ localOwner 0 = localOwner 1 ∧
       independent 0 ≠ independent 1 := by
-  refine ⟨⟨joined.spec,rfl,rfl,?_⟩,rfl,Nat.ne_of_lt disjoint.2.2.1⟩
+  refine ⟨⟨joined.spec,rfl,?_⟩,rfl,Nat.ne_of_lt disjoint.2.2.1⟩
   intro slot table u o b need ok found
   have known := joined.lookup found
   have present : table ∈ [lit,lit] := List.mem_of_getElem? known
@@ -55,7 +55,7 @@ theorem unequal_offsets :
       owner 1 = 0 ∧ ¬ p.Tables [lit] id := by
   intro p owner
   have host : TestProgram.demoProg.Tables [] localOwner := by
-    refine ⟨TestProgram.demoProof,rfl,rfl,?_⟩
+    refine ⟨TestProgram.demoProof,rfl,?_⟩
     intro j t u o b need ok found
     have member : CFunc.withSteps b ok ∈ [TestProgram.demoFunc] := List.mem_of_getElem? found
     cases List.mem_singleton.mp member

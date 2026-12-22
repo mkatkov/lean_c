@@ -35,7 +35,7 @@ private theorem count (p : SequentialProcess (Write lit) u) (calls) :
 is uniform in the model's invocation prices because these bodies have
 no nested calls. -/
 theorem price_exact {need} (admitted : Admitted b need) (calls) :
-    ((CFunc.withSteps.{0} b admitted).price .steps (prices calls)).val =
+    ((CFunc.withSteps.{0} b admitted).price .steps 0 (prices calls)).val =
       (destinations b.action).length := by
   obtain ⟨p,r⟩ := b
   cases r with
@@ -45,13 +45,13 @@ theorem price_exact {need} (admitted : Admitted b need) (calls) :
 the admitted body. The caller supplies neither the count nor a log. -/
 def limit (ctx : ScopedDraft scope) (ref : Copy.Callee scope)
     {need} (admitted : Admitted b need) (cap : Nat) :=
-  let amount := (CFunc.withSteps.{0} b admitted).price .steps (prices (fun _ _ => ⟨0⟩))
+  let amount := (CFunc.withSteps.{0} b admitted).price .steps 0 (prices (fun _ _ => ⟨0⟩))
   ctx.limiting (prices (fun _ site => if site.slot = ref.toNat then amount else ⟨0⟩)) countLaw ⟨cap⟩
 
 theorem limit_iff {need} (admitted : Admitted b need) (cap : Nat) :
     Copy.Prepared b ref values index (limit ctx ref admitted cap) ↔
       Copy.Prepared b ref values index ctx ∧ (destinations b.action).length ≤ cap := by
-  let amount := (CFunc.withSteps.{0} b admitted).price .steps (prices (fun _ _ => ⟨0⟩))
+  let amount := (CFunc.withSteps.{0} b admitted).price .steps 0 (prices (fun _ _ => ⟨0⟩))
   let calls := fun (_ : List Type) (site : CallSite) =>
     if site.slot = ref.toNat then amount else ⟨0⟩
   let f := CFunc.withSteps.{0} b admitted
@@ -62,13 +62,13 @@ theorem limit_iff {need} (admitted : Admitted b need) (cap : Nat) :
   constructor
   · intro h
     refine ⟨⟨h.admitted,h.domain,h.valid,h.selected,
-      .derive h.invocation.accepted h.invocation.additional.1,h.accounted.1,
+      .derive h.invocation.accepted h.invocation.additional.1,(fun n => (h.accounted n).1),
       .derive h.resources.accepted h.resources.additional.1⟩,?_⟩
     exact charge ▸ h.invocation.additional.2
   · rintro ⟨h,ok⟩
     have bound := Nat.le_trans (Nat.le_of_eq charge) ok
     refine ⟨h.admitted,h.domain,h.valid,h.selected,
-      .derive h.invocation.accepted ⟨h.invocation.additional,?_⟩,⟨h.accounted,?_⟩,
+      .derive h.invocation.accepted ⟨h.invocation.additional,?_⟩,(fun n => ⟨h.accounted n,?_⟩),
       .derive h.resources.accepted ⟨h.resources.additional,?_⟩⟩
     · exact bound
     · exact Nat.le_of_eq ((price_exact admitted calls).trans charge.symm)

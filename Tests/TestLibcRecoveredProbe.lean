@@ -9,7 +9,7 @@ and the initialized bindings supply operand values in the current memory.
 namespace Tests.LibcRecoveredProbe
 open LeanC LeanC.BoundedScan LeanC.Clight LeanC.Clight.IntegerModel
 open LeanC.Native LeanC.Native.Heap LeanC.Native.Aggregate LeanC.Native.Parameters
-open Tests.LibcLocals Tests.LibcScan Tests.LibcDifference
+open Tests.LibcLocals LeanC.LibcScan LeanC.LibcDifference
 open CompCert4Lean.Cfrontend CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
 open CompCert4Lean.Common.AST (ident)

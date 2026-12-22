@@ -1,5 +1,8 @@
+import LeanC.Contract.Activation
+import LeanC.Contract.Precision
 import LeanC.Contract.BoundedScan
 import LeanC.Contract.SizedCall
+import LeanC.Contract.Traversal
 import LeanC.Contract.Composition
 import LeanC.Contract.Scalar
 import LeanC.Contract.Imports

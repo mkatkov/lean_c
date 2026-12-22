@@ -8,7 +8,7 @@ result is discarded. No hosting program or state change is assumed.
 -/
 namespace Tests.LibcPrice
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.SizedCall
-open LeanC.Tests.LibcLink Tests.LibcRegistry Tests.LibcLimits
+open LeanC.Tests.LibcLink Tests.LibcRegistry LeanC.LibcLimits
 open Examples.CopyIndex (countLaw)
 
 variable (client : CProgram.{0})
@@ -63,6 +63,26 @@ private theorem space_eq (k : Nat) : exprMemFn (source client) k = 4 := by
   have ge : 1 ≤ (BoundedScan.scanCells LibcMemchr.probeExpr).val k := Nat.le_add_right _ _
   change (BoundedScan.scanCells LibcMemchr.probeExpr).val k + 3 = _
   omega
+
+/-- The count argument, standard caps, and load allowance all refer to
+one occurrence of the same search call. -/
+abbrev Search (bindings : IntegerBindings) (n time space cap : Nat) :=
+  Checked (ScopedDraft.empty (callerScope client)) (source client) (site client)
+    body 2 (lengthTerm client) bindings n time space loads countLaw ⟨cap⟩
+
+theorem search_iff (bindings : IntegerBindings) (n time space cap : Nat) :
+    Search client bindings n time space cap ↔
+      count client bindings n ∧ 8 + 10*n ≤ time ∧ 4 ≤ space ∧ n+1 ≤ cap := by
+  unfold Search
+  erw [checked_iff (probe := LibcMemchr.probeExpr) rfl 3 (only_call client),
+    time_eq,space_eq]
+  change (count client bindings n ∧ _ ∧ _ ∧ _ ∧ _ ∧ (cost client n loads).val ≤ cap) ↔ _
+  rw [cost_value]
+  exact ⟨fun h => ⟨h.1,h.2.2.2⟩,fun h => ⟨h.1,.derive trivial trivial,trivial,h.2⟩⟩
+
+theorem checked_search {bindings : IntegerBindings} {n : Nat} (h : count client bindings n) :
+    Search client bindings n (8+10*n) 4 (n+1) :=
+  (search_iff ..).mpr ⟨h,Nat.le_refl _,Nat.le_refl _,Nat.le_refl _⟩
 
 /-- The two integer environments determine the sizes. The outer budget
 checks both standard projections as well as the extra allowance. -/
@@ -123,19 +143,9 @@ theorem repeated {a b : IntegerBindings} {n m : Nat}
     (lengthTerm client).Evaluates a n ∧ (lengthTerm client).Evaluates b m ∧
     (((source client).usage n).seq ((source client).usage m)).Fits (16 + 10*(n+m)) 4 ∧
     (CResource.seqCombine (paths client n) (paths client m)).Fits ⟨n + m + 2⟩ := by
-  have fit := SizedCall.seq_fits (ctx := ScopedDraft.empty (callerScope client))
-    (a := source client) (b := source client) (site := site client) (site' := site client)
-    (one := only_call client) (two := only_call client) (body := body) (body' := body)
-    (needA := fun t m => t.val n ≤ 8 + n * 10 ∧ m.val n ≤ 4)
-    (needB := fun t s => t.val m ≤ 8 + m * 10 ∧ s.val m ≤ 4)
-    (limitA := ⟨n+1⟩) (limitB := ⟨m+1⟩)
-    n m loads countLaw ⟨n+m+2⟩ (caller_paid client n) (caller_paid client m)
-    ((seq_iff client n m _).mpr (Nat.le_refl _))
-  refine ⟨first.2,second.2,fit.1.relax ?_ ?_,fit.2⟩
-  · rw [((source client).standard n).1,((source client).standard m).1,time_eq,time_eq]
-    omega
-  · rw [((source client).standard n).2,((source client).standard m).2,space_eq,space_eq]
-    decide
+  have fit := SizedCall.seq_fits (checked_search client first) (checked_search client second)
+    ⟨n+m+2⟩ ((seq_iff client n m _).mpr (Nat.le_refl _))
+  exact ⟨first.2,second.2,fit.1.relax (by omega) (by decide),fit.2⟩
 
 example : ¬ count client (env client 3) 2 := by
   rw [count_iff client 3 2 (by decide)]
@@ -145,7 +155,37 @@ open LibcRegister
 
 def compareLength : IntegerTerm (ScopedDraft compareScope) (.fixed .u64) := .temp ⟨4,rfl⟩
 
-/-- Substituting the two-load scan uses the same size and call-price rules. -/
+abbrev Comparison (bindings : IntegerBindings) (n cap : Nat) :=
+  Checked (ScopedDraft.empty compareScope) compareCall compareSite
+    (SizedCall.activation LibcLimits.difference 3) 2 compareLength bindings
+    n (8+12*n) 5 loads countLaw ⟨cap⟩
+
+/-- The two-load scan uses the same size and call-price rules. -/
+theorem comparison_iff (n m cap : Nat) (fits : InRange .u64 n) :
+    let args : IntegerBindings := fun j => if j = 4 then some (.u64,n) else none
+    Comparison args m cap ↔ m = n ∧ n*2+1 ≤ cap := by
+  intro args
+  have real : CountAt compareParams compareArg ⟨2,by decide⟩ compareLength args n :=
+    ⟨HEq.rfl,.temp _ rfl fits⟩
+  have price : (useCost compareCall compareSite selections.1
+      (SizedCall.activation LibcLimits.difference 3) m loads).val = m * 2+1 := by
+    change 0 + (0 + (0 + (((BoundedScan.charges LibcLimits.difference m loads).val + 0) + 1))) = _
+    simp [two_buffers]
+  unfold Comparison
+  rw [checked_iff (probe := LibcLimits.difference) rfl 3 selections.1]
+  constructor
+  · rintro ⟨claim,_,_,_,_,charge⟩
+    have eq := argument.unique (m := n) claim real
+    refine ⟨eq,?_⟩
+    rw [← eq,← price]
+    exact charge
+  · rintro ⟨rfl,bound⟩
+    have std := (ScopedDraft.standardAdmits_iff ..).mp (comparePaid m).1.accepted
+    refine ⟨real,.derive trivial trivial,trivial,std.2.1,std.2.2,?_⟩
+    rw [← price] at bound
+    exact bound
+
+/-- Recover the component obligations for the registry substitution test. -/
 theorem compare_iff (n m cap : Nat) (fits : InRange .u64 n) :
     let args : IntegerBindings := fun j => if j = 4 then some (.u64,n) else none
     let c := LibcRegister.limits compareScope compareSite LibcLimits.difference m (8+12*m) 5 cap
@@ -154,25 +194,7 @@ theorem compare_iff (n m cap : Nat) (fits : InRange .u64 n) :
       c.coversCall compareScope compareSite (SizedCall.activation LibcLimits.difference 3 m) ↔
     m = n ∧ n*2+1 ≤ cap := by
   intro args c
-  have real : CountAt compareParams compareArg ⟨2,by decide⟩ compareLength args n :=
-    ⟨HEq.rfl,.temp _ rfl fits⟩
-  have rule := SizedCall.use_iff (ctx :=
-      (ScopedDraft.empty compareScope).requiring (fun w s => w.val m ≤ 8+12*m ∧ s.val m ≤ 5))
-    (a := compareCall) (site := compareSite) (one := selections.1)
-    (probe := LibcLimits.difference) rfl 3 m loads countLaw ⟨cap⟩
-  have price : (useCost compareCall compareSite selections.1
-      (SizedCall.activation LibcLimits.difference 3) m loads).val = m * 2+1 := by
-    change 0 + (0 + (0 + (((BoundedScan.charges LibcLimits.difference m loads).val + 0) + 1))) = _
-    simp [two_buffers]
-  constructor
-  · rintro ⟨claim,paid⟩
-    have eq := claim.unique real
-    refine ⟨eq,?_⟩
-    rw [← eq,← price]
-    exact (rule.mp paid).2.2
-  · rintro ⟨rfl,bound⟩
-    refine ⟨real,rule.mpr ⟨.derive (comparePaid m).1.accepted trivial,trivial,?_⟩⟩
-    rw [← price] at bound
-    exact bound
+  refine Iff.trans ?_ (comparison_iff n m cap fits)
+  exact ⟨fun h => ⟨selections.1,h.1,h.2.1,h.2.2⟩,fun h => ⟨h.count,h.paid,h.covered⟩⟩
 
 end Tests.LibcPrice

@@ -81,12 +81,12 @@ would enforce the test. There is currently no CFunc constructor for the
 temporary heap sequence. The equality with its source cost is a premise. -/
 theorem internal_iff {f : CFunc} {cost : SourceCosts}
     (atSite : (⟨sampleRef.toNat,f.signature,f.declaredTime,f.declaredMem⟩ : CallSite) = site)
-    (defined : f.sourceCharges = some (α := SourceCosts) cost) :
+    (defined : f.sourceCharges = some (α := Nat → SourceCosts) (fun _ => cost)) :
     (∃ price, CExpr.ResourceProof (limited price 0) invocation ∧
       f.Accounted (limited price 0) sampleRef.toNat) ↔ Fits cost := by
-  unfold CFunc.Accounted
+  unfold CFunc.Accounted CFunc.AccountedAt
   rw [defined]
-  simp only [atSite]
+  simp only [atSite,forall_const]
   rfl
 
 /-- The zero-price assumption is accepted for an external leaf. There is
@@ -95,7 +95,7 @@ theorem leaf_gap :
     let c := limited ⟨0⟩ 0
     sampleContract.Accounted c sampleRef.toNat ∧ CExpr.ResourceProof c invocation ∧
       ¬ c.coversCall Examples.NativeVolatile.slots site temporary := by
-  exact ⟨trivial,(nested_iff ⟨0⟩ 0).mpr (by decide),fun h =>
+  exact ⟨(fun _ => trivial),(nested_iff ⟨0⟩ 0).mpr (by decide),fun h =>
     nested_cases.2 ⟨⟨0⟩,(nested_iff ⟨0⟩ 0).mpr (by decide),h⟩⟩
 
 end Source

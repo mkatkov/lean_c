@@ -71,24 +71,21 @@ def SourceRequirement.time (T : Type) [HasQuantRep .time T] : SourceRequirement 
 def SourceRequirement.memory (M : Type) [HasQuantRep .memory M] : SourceRequirement :=
   fun _ m => costInClass (axis := .memory) CellCost M m
 
-/-- Unified spec: the exact closed-form cost function PLUS the `BigO`
-membership for the same function. `exact_eq` ties the resource value
-to `exact`, so `asymp` (a `BigO` about `exact`) transports to
-`costInClass` about the value. Lives in `Type` (not `Prop`) because
-`exact` is data — the concrete bound tiny budgets evaluate. -/
+/-- The growth proof classifies the measured value on a supported axis.
+`exact_eq` transports that proof to the closed form in `CostSpec.asymp`.
+The closed form is the source bound evaluated by device budgets. -/
 structure CostSpec (R : Type 0) [HasCost R] (axis : ResourceAxis)
     (C : Type) [HasQuantRep axis C] (v : R) : Type where
   exact : Nat → Nat
   exact_eq : HasCost.cost v = exact
-  asymp : BigO exact (HasQuantRep.rep (axis := axis) (α := C))
+  toCostInClass : costInClass (axis := axis) R C v
 
-/-- The asymptotic half of a `CostSpec` as a `costInClass` claim. -/
-theorem CostSpec.toCostInClass {R : Type 0} [HasCost R]
+/-- The same envelope holds for the stated closed form. -/
+theorem CostSpec.asymp {R : Type 0} [HasCost R]
     {axis : ResourceAxis} {C : Type} [HasQuantRep axis C] {v : R}
-    (s : CostSpec R axis C v) : costInClass (axis := axis) R C v := by
-  show BigO (HasCost.cost v) _
-  rw [s.exact_eq]
-  exact s.asymp
+    (s : CostSpec R axis C v) : BigO s.exact (HasQuantRep.rep (axis := axis) (α := C)) := by
+  rw [← s.exact_eq]
+  exact (costInClass_iff.mp s.toCostInClass).2
 
 /-- The concrete half: unfold `asymp` to the explicit `c, N₀` inequality
 optimizers evaluate at small `n` (where hidden constants decide
@@ -327,11 +324,11 @@ theorem litMem_in_o1 {α : Type} [IsCType α] (l : CLiteral α) :
 /-- Unified literal specs (exact + `O1` in one value). -/
 def litTimeSpec {α : Type} [IsCType α] (l : CLiteral α) :
     CostSpec StepCost .time TimeComplexity_O1 (litTimeCost l) :=
-  { exact := litTimeFn l, exact_eq := rfl, asymp := litTime_in_o1 l }
+  { exact := litTimeFn l, exact_eq := rfl, toCostInClass := litTime_in_o1 l }
 
 def litMemSpec {α : Type} [IsCType α] (l : CLiteral α) :
     CostSpec CellCost .memory MemoryComplexity_O1 (litMemCost l) :=
-  { exact := litMemFn l, exact_eq := rfl, asymp := litMem_in_o1 l }
+  { exact := litMemFn l, exact_eq := rfl, toCostInClass := litMem_in_o1 l }
 
 /-! ## Expression measurement (stages A–C) -/
 
@@ -613,12 +610,12 @@ theorem exprMem_in_o1 {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
 def exprTimeSpec {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) (h : exprCallsO1Time e) :
     CostSpec StepCost .time TimeComplexity_O1 (exprTimeCost e) :=
-  { exact := exprTimeFn e, exact_eq := rfl, asymp := exprTime_in_o1 e h }
+  { exact := exprTimeFn e, exact_eq := rfl, toCostInClass := exprTime_in_o1 e h }
 
 def exprMemSpec {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
     (e : CExpr Γ α) (h : exprCallsO1Mem e) :
     CostSpec CellCost .memory MemoryComplexity_O1 (exprMemCost e) :=
-  { exact := exprMemFn e, exact_eq := rfl, asymp := exprMem_in_o1 e h }
+  { exact := exprMemFn e, exact_eq := rfl, toCostInClass := exprMem_in_o1 e h }
 
 /-- Budget check for one expression at input size `n` (Fix 2: takes
 `flashCells`/`stackCells` explicitly — no silent `0`). -/
@@ -723,12 +720,12 @@ def assignTimeSpec {rhs : StepCost}
     (h : costInClass (axis := .time) StepCost TimeComplexity_O1 rhs) :
     CostSpec StepCost .time TimeComplexity_O1 (assignTime rhs) :=
   { exact := HasCost.cost (assignTime rhs), exact_eq := rfl,
-    asymp := assignTime_in_o1 h }
+    toCostInClass := assignTime_in_o1 h }
 
 def assignMemSpec {rhs : CellCost}
     (h : costInClass (axis := .memory) CellCost MemoryComplexity_O1 rhs) :
     CostSpec CellCost .memory MemoryComplexity_O1 (assignMem rhs) :=
   { exact := HasCost.cost (assignMem rhs), exact_eq := rfl,
-    asymp := assignMem_in_o1 h }
+    toCostInClass := assignMem_in_o1 h }
 
 end LeanC
