@@ -53,27 +53,27 @@ instance {n : Nat} : CIndex (CFixedIndex n) where
 /-- Fixed array shape with a statically known extent. A global literal
 is initialized with the program. An array field has the lifetime of
 its enclosing object. Bounds alone do not establish a live Clight load. -/
-inductive CGlobalStaticMemoryBlock (α : Type u) [IsPointedCType α] (n:Nat) where
+inductive CGlobalStaticMemoryBlock (α : Type u) [IsCType α] (n:Nat) where
 | mk
-instance (α : Type u) [IsPointedCType α] (n:Nat) :
+instance (α : Type u) [IsCType α] (n:Nat) :
   IsCType (CGlobalStaticMemoryBlock α n) where
   isCType := True
-instance {α : Type u}  [IsPointedCType α] {n:Nat} : CArray (CGlobalStaticMemoryBlock α n) where
+instance {α : Type u}  [IsCType α] {n:Nat} : CArray (CGlobalStaticMemoryBlock α n) where
   isAllocated := True
   isDynamicallyAllocated := False
   within_bounds (β  : Type ) [CIndex β] := CIndex.value β < n
 
 /-- Alternate static array descriptor for scopes using a type-level index. -/
-inductive CArrayType (α : Type u) [IsPointedCType α] : Type (u+1) → Type (u+1) where
+inductive CArrayType (α : Type u) [IsCType α] : Type (u+1) → Type (u+1) where
   | global_static (n : Nat) : CArrayType α (CConstIndex n)
 
-instance {α : Type u} [IsPointedCType α] {n:Type (u+1)} : IsCType (CArrayType α n) where
+instance {α : Type u} [IsCType α] {n:Type (u+1)} : IsCType (CArrayType α n) where
   isCType := True
 
-instance {α:Type u} [IsPointedCType α] {n:Type (u+1)}: CoeOut (CArrayType α n) (CPointerType α) where
+instance {α:Type u} [IsCType α] {n:Type (u+1)}: CoeOut (CArrayType α n) (CPointerType α) where
   coe := fun _ => CPointerType.mk
 
-instance {α : Type u} [IsPointedCType α] {i:Nat} : CArray (CArrayType α (CConstIndex i)) where
+instance {α : Type u} [IsCType α] {i:Nat} : CArray (CArrayType α (CConstIndex i)) where
   isAllocated := True
   isDynamicallyAllocated := False
   within_bounds (γ : Type) [CIndex γ] := CIndex.value γ < i

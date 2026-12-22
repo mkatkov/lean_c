@@ -83,7 +83,7 @@ mutual
 Type class search builds the evidence from the original declaration, recursively. -/
 inductive MemberEncoding : Type → Type 1 where
   | scalar {α : Type} (d : ScalarMemberEncoding α) : MemberEncoding α
-  | array {α : Type} [IsPointedCType α] (d : ScalarMemberEncoding α) (n : Nat) (positive : 0 < n) :
+  | array {α : Type} [IsCType α] (d : ScalarMemberEncoding α) (n : Nat) (positive : 0 < n) :
       MemberEncoding (CGlobalStaticMemoryBlock α n)
   | bits {α : Type} (c : CBitfieldCarrier α) (n : Nat) (padding : Bool) (h : c.widthOK n padding = true) :
       MemberEncoding (@CBitfield α c n padding h)
@@ -97,7 +97,7 @@ end
 attribute [class] MemberEncoding MemberEncodings
 
 instance [d : ScalarMemberEncoding α] : MemberEncoding α := .scalar d
-instance [IsPointedCType α] [d : ScalarMemberEncoding α] (n : Nat) [NeZero n] :
+instance [IsCType α] [d : ScalarMemberEncoding α] (n : Nat) [NeZero n] :
     MemberEncoding (CGlobalStaticMemoryBlock α n) := .array d n (Nat.pos_of_ne_zero (NeZero.ne n))
 instance [c : CBitfieldCarrier α] (n padding) (h : c.widthOK n padding = true) :
     MemberEncoding (CBitfield α n padding h) := .bits c n padding h

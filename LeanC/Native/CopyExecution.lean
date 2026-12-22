@@ -42,7 +42,7 @@ theorem Runs.next (move : ∀ tr last, step1 xi ge s tr last ↔ tr = E0 ∧ las
   · exact space
   · exact space.trans (budget.space _ later)
 
-private theorem enter (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
+theorem enter (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
     step1 xi ge (.State fn (.Sloop body iter) k e le m) tr next ↔
       tr = E0 ∧ next = .State fn body (.Kloop1 body iter k) e le m := by
   constructor
@@ -52,7 +52,7 @@ private theorem enter (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr 
     | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
   · rintro ⟨rfl,rfl⟩; exact .step_loop _ _ _ _ _ _ _
 
-private theorem advance_step (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
+theorem advance_step (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
     step1 xi ge (.State fn .Sskip (.Kloop1 body iter k) e le m) tr next ↔
       tr = E0 ∧ next = .State fn iter (.Kloop2 body iter k) e le m := by
   constructor
@@ -62,7 +62,7 @@ private theorem advance_step (xi : ExternalCalls) (ge : genv) fn body iter k e l
     | step_skip_call _ _ _ _ _ _ call _ => cases call
   · rintro ⟨rfl,rfl⟩; exact .step_skip_or_continue_loop1 _ _ _ _ _ _ _ _ (.inl rfl)
 
-private theorem repeat_step (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
+theorem repeat_step (xi : ExternalCalls) (ge : genv) fn body iter k e le m tr next :
     step1 xi ge (.State fn .Sskip (.Kloop2 body iter k) e le m) tr next ↔
       tr = E0 ∧ next = .State fn (.Sloop body iter) k e le m := by
   constructor

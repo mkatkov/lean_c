@@ -163,20 +163,19 @@ theorem names (ps : List Binding) :
     (formals ps).map Prod.fst = ps.map Binding.id := by
   simp [formals,Function.comp_def]
 
-private theorem separate (alloc : alloc_variables g empty_env initial (formals ps) e m)
-    (unique : (ps.map Binding.id).Nodup) : Separate e := by
-  rw [← names] at unique
+theorem separate {vars} (alloc : alloc_variables g empty_env initial vars e m)
+    (unique : (vars.map Prod.fst).Nodup) : Separate e := by
   intro i j b t u left right
   obtain ⟨x,l,hx⟩ := allocated_index alloc unique left
   obtain ⟨y,r,hy⟩ := allocated_index alloc unique right
   cases frameBlock_injective (hx.symm.trans hy)
   exact (Prod.mk.inj (Option.some.inj (l.symm.trans r))).1
 
-theorem writable (alloc : alloc_variables g empty_env initial (formals ps) e m)
-    (unique : (ps.map Binding.id).Nodup) : WritableSlots e m ps := by
-  rw [← names] at unique
-  intro a member
-  have decl : (a.id,a.type) ∈ formals ps := List.mem_map.mpr ⟨a,member,rfl⟩
+/-- A declared slot is writable before it is initialized. This applies to
+a parameter or to a local that receives its first value in the body. -/
+theorem writable_slot {vars} (alloc : alloc_variables g empty_env initial vars e m)
+    (unique : (vars.map Prod.fst).Nodup) (a : Binding) (decl : (a.id,a.type) ∈ vars) :
+    ∃ b, PTree.get a.id e = some (b,a.type) ∧ Mem.valid_access m a.chunk b .Z0 Writable := by
   obtain ⟨i,atSlot⟩ := List.mem_iff_getElem?.mp decl
   obtain ⟨found,_,range⟩ := allocated_local alloc unique atSlot
   refine ⟨_,found,?_,Static.divisible (Int.dvd_zero _)⟩
@@ -186,6 +185,13 @@ theorem writable (alloc : alloc_variables g empty_env initial (formals ps) e m)
   rw [Layout.plus,show intOfZ .Z0 = 0 from rfl,Int.zero_add] at inside
   rw [a.size g]
   exact inside
+
+theorem writable (alloc : alloc_variables g empty_env initial (formals ps) e m)
+    (unique : (ps.map Binding.id).Nodup) : WritableSlots e m ps := by
+  rw [← names] at unique
+  intro a member
+  have decl : (a.id,a.type) ∈ formals ps := List.mem_map.mpr ⟨a,member,rfl⟩
+  exact writable_slot alloc unique a decl
 
 /-- An initialized parameter frame and its release. The body
 may read every parameter directly. The exit here is for a body with
@@ -199,7 +205,7 @@ structure Frame (g : genv) (ps : List Binding) (initial : mem) (e : env) (m next
 theorem frame_exists (g : genv) (initial : mem) (unique : (ps.map Binding.id).Nodup) :
     ∃ e m next after, Frame g ps initial e m next after := by
   obtain ⟨e,m,allocated⟩ := allocate_frame g empty_env initial (formals ps)
-  obtain ⟨next,init⟩ := bind unique (separate allocated unique) (writable allocated unique) g
+  obtain ⟨next,init⟩ := bind unique (separate allocated (by rw [names]; exact unique)) (writable allocated unique) g
   obtain ⟨after,free⟩ := initialized_frame_releases (initialized := next) allocated
     (by rw [names]; exact unique) (fun b ofs => (init.permission b ofs _ _).mpr)
   exact ⟨e,m,next,after,unique,allocated,init,free⟩

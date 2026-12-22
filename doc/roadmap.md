@@ -1,6 +1,6 @@
 # lean_c roadmap
 
-**The product is portable ISO C source accompanied by its Lean proofs.** The current construction milestone is [expression verification](expression_hardening.md). LeanC delivers a Clight program and implementation proof for supported families. The [experimental printer](#verified-c-printer-in-lean) now emits a complete C file for a restricted signed entry. Its recovery proof exposes a failure to preserve the original transition bound.
+**The product is portable ISO C source accompanied by its Lean proofs.** The current construction milestone is [expression verification](expression_hardening.md). LeanC delivers a Clight program and implementation proof for supported families. The [experimental printer](#verified-c-printer-in-lean) emits a restricted signed entry and two [libc functions](#libc-as-the-first-library-target). Recovery exposes changes in transition counts and frame declarations.
 
 This is the current implementation plan for all stages. One input-dependent Clight program meets the target for its supported fragment. Functional correctness is stated over CompCert evaluation and execution. [Computational complexity belongs to LeanC](ideas.md#computational-complexity-belongs-to-leanc). Derive time, memory and context resources at construction, before lowering. Separate target proofs can bound Clight transitions, newly accessible bytes and events on the same admitted inputs. The retired C99 experiment used a separate interpreter. The P0–P2 documents record how the prototype was built. Later stages below describe goals and acceptance criteria. [Clight implementation](clight.md) · [C99 experiment](scoped_allocation.md)
 
@@ -9,6 +9,33 @@ The primary target is x86-64 Linux using CompCert4Lean in Lean 4.37.0-rc2. The i
 The [historical AArch64 proof review](rocq_lessons.md) records the scope of the retired Rocq build. The [whole-program allocation theorem with volatile inputs and exact path lengths](rocq_lessons.md#the-combined-claim-to-recover-in-lean) remains open in Lean. [Native coverage](expression_hardening.md#retiring-the-rocq-build) · [Proof and printer obligations](program_as_proof_audit.md#carrying-the-program-proof-to-c) · [Coverage and construction audit](expression_hardening.md#what-would-establish-complete-coverage)
 
 See the [eight expression milestones](expression_hardening.md#status-of-the-eight-expression-milestones) for the scope of the current proofs and the remaining work.
+
+## libc as the first library target
+
+Start with the byte operations in `<string.h>`. The first delivery goal is a client that imports a verified `memchr`, calls it on a live slice and uses the returned pointer or handles null. Use `memcmp` to check that the iteration rule also supports two inputs and an integer result. The reference for the external interfaces is the [C11 committee draft, §§7.24.4.1 and 7.24.5.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf). The initial target has eight-bit bytes, signed 32-bit `int` and unsigned 64-bit `size_t`.
+
+**What works.** The two experiments establish library invocations on the x86-64 Linux CompCert4Lean model for fitting slices of live, initialized, nonvolatile U8 allocations. Both handle empty and interior slices, preserve the caller's memory and emit no events. The [joint Clight image](../Tests/TestLibcRegister.lean) exports both routines and proves calls at their original source slots. Their source declarations are still external `CFunc.leaf` entries. The experiment supplies the body proofs separately and has no hosted client entry point.
+
+| Function | Result of the Clight call | Source work | Source cells | Byte load cap | Clight transitions | Parameter bytes |
+|---|---|---:|---:|---:|---:|---:|
+| [memchr](../Tests/TestLibcFunction.lean) | First matching address after conversion of any signed I32 argument to U8, or null. [The caller can still read the byte](../Tests/TestLibcClient.lean). | `10n + 4` | 4 | `n` | ≤ `6n + 7` | 20 |
+| [memcmp](../Tests/TestLibcMemcmp.lean) | [First unequal unsigned byte difference](../Tests/TestLibcScan.lean), or zero. Slices can overlap. | `12n + 4` | 5 | `2n` | ≤ `9n + 7` | 24 |
+
+The source caps include three parameters, a cursor and the return. The [two-buffer construction](../Tests/TestLibcDifference.lean) also reserves a cell for the difference. An insufficient cap blocks delivery. Target transitions run from call state to return state. Dispatch and resumption add two transitions. These are abstract costs, with no hardware timing claim.
+
+**One loop proof.** [Source visits](../LeanC/BoundedScan.lean) and [contract composition](../LeanC/Contract/BoundedScan.lean) justify [one Clight loop](../LeanC/Native/BoundedScan.lean) for all admitted lengths. The [opposite signs example](../Tests/TestLibcCompare.lean) rules out deriving a comparison result from just the cursor and the hit flag. The generalized proof permits the probe to update temporaries under an invariant. Saving a signed result adds exactly three transitions per visited index and avoids reloading either byte.
+
+**Per-call costs.** [The size rule](function_contracts.md#pricing-a-pointer-call-at-its-actual-length) checks the count operand against the activation used to price each call. Two uses of the same search slot at lengths `n` and `m` fit `16 + 10(n + m)` work units, four reusable cells and `n + m + 2` load and dispatch charges. Charging a single flat price for both calls fails this last cap when the lengths differ. That result takes two argument environments. A [single caller](../Tests/TestLibcSequence.lean) now derives the second environment by incrementing the count from `n` to `n + 1`. The assignment adds four work units. Both answers remain available after the second call.
+
+**Recovery from C.** [Lean executes both recovered files](clight.md#library-output-for-memchr-and-memcmp) for all fitting slices, including early exits and exhaustion. The results, silence and preservation of caller memory agree with the original contracts. Under the restricted reader and pinned translator, search takes at most `18n + 18` transitions and 28 newly accessible bytes. Comparison takes at most `23n + 18` transitions and 36 bytes. The original Clight caps remain attached to the delivered images.
+
+**Registration barrier.** [Every current executable body](../Tests/TestLibcBody.lean) has size-independent declared work and memory. No replacement at any slot in a checked program can satisfy the existing linear work declarations. A measured return of zero can satisfy all the comparison price checks while computing the wrong answer. The executable check excludes it.
+
+**Next work**
+
+1. Establish a source body rule for a bounded traversal in `CFunc.Executable`. Tie the actual count to the result, effects and charges of the same body. Test replacement of a provider under that contract and require rejection of the measured zero return. Keep Clight proofs separate.
+2. Derive a checked byte read through a returned `void *` from a live hit and handle null in the source caller. Include the consumer in the source budget. The current consumer proof covers only the Clight expression on a hit.
+3. Connect the restricted C reader to a stated ISO C implementation. Preserve the original delivery obligations and identify which recovered budgets can be proved through a general printer rule. Keep the initialized byte slice requirement explicit.
 
 ## Dependencies and present priority
 
@@ -21,7 +48,7 @@ See the [eight expression milestones](expression_hardening.md#status-of-the-eigh
 | [Statements](#4-statements) and [functions](#5-functions) | Returning table copies, scalar bodies and finite call chains | Derive each next precondition from the actual intermediate state. Extend to declarations, branches, loops and recursive calls with invariants, termination where promised, and composed resource bounds. |
 | [Modules](#6-modules) and [programs](#7-programs-and-emission) | Checked scalar registry composition and [five delivery interfaces](program_as_proof_audit.md#which-proof-can-the-printer-use) | Prove general linking, global initialization and execution from the selected entry. Connect each call to its exact body or explicit external contract. |
 | [Memory](#8-allocation-and-memory-semantics) and [resources](#9-verification-resources-and-publication) | Checked allocation paths, source charges and separate Clight bounds | Compose effects across objects, calls and control flow. Derive peak storage over overlapping lifetimes and retain every context requirement. |
-| [Portable C](#verified-c-printer-in-lean) | Signed entry printed from Clight and recovered through a restricted reader on x86-64 Linux | Account for the two extra Clight transitions, justify the C front end and prove the target assumptions needed for portability. |
+| [Portable C](#verified-c-printer-in-lean) | Restricted readers for the signed entry and two byte scans | Account for the signed entry’s extra transitions and the scans’ changed frames. Justify the C front end and prove the target assumptions needed for portability. |
 
 **Substitution in effectful expressions.** The [pointer substitution rule](../LeanC/Contract/Pointer.lean) derives the next operand's required contents from the first operand's postcondition and frame. The second operand may overwrite the selector because the existing lowering saves the address. Substitution preserves the declared result but can change the joint resource requirement. The [sequence rules](function_contracts.md#proving-a-clause-for-a-sequence) prove when a caller clause can be checked once on the permitted runs and when a joint cap covers both components.
 

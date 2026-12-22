@@ -218,6 +218,48 @@ The initial theorem concerns one configured front end. The portability claim qua
 
 If a target violates a required assumption, exclude it explicitly or prove a portable implementation of the operation. Changing the accepted inputs, observable results or resource requirements requires revisiting the source specification. A successful build with multiple compilers is useful integration evidence. It cannot establish this universal claim.
 
+### Library output for memchr and memcmp
+
+The [search](../Tests/TestLibcFunction.lean) and [comparison](../Tests/TestLibcMemcmp.lean) experiments require source admission at every length before constructing a single function for each routine. The implementation proofs cover the x86-64 Linux CompCert4Lean model. The [shared file producer](../Tests/TestLibcFiles.lean) takes each image paired with its proof. It reads the declarations, [statements](../Tests/TestLibcStatements.lean) and [expressions](../Tests/TestLibcExpressions.lean) from the delivered definition. The external names allow comparison with the host library. Read-only pointee qualifications are supplied separately because the Clight types erase them.
+
+The [restricted reader](../Tests/TestLibcReader.lean) consumes the complete UTF-8 output, resolves identifiers, records parameter qualifiers and builds a Csyntax definition. Its environment assumes C11 LP64 with eight-bit bytes, 32-bit `int`, `size_t` equal to `unsigned long` and no macro substitutions. Lean proves that the pinned `SimplExpr.transl_program` accepts each file under this reader and the recovered public symbol passes the same typed import check. Duplicate names, unbound names and trailing input have rejection tests.
+
+| Emitted file | Delivered temporaries | Frame bytes before translation back from C | Frame bytes after |
+|---|---|---:|---:|
+| [lc_memchr](../Examples/LibcMemchr.c) | U64 cursor | 20 | 28 |
+| [lc_memcmp](../Examples/LibcMemcmp.c) | U64 cursor and I32 difference | 24 | 36 |
+
+The translated functions declare the temporaries as addressable locals. [The frame theorem](../LeanC/Native/FrameExact.lean) proves that every successful `function_entry1` step makes exactly the sum of the declared object sizes newly accessible. It constructs a disjoint list of the allocated byte addresses and proves that binding parameters preserves permissions. Consequently every total return proof for these translated functions needs at least the indicated peak, independent of the input length. This is a Clight permission measure, with no physical stack claim.
+
+[The local assignment proof](../Tests/TestLibcLocals.lean) relates an initialized temporary to its addressable counterpart. A fresh local needs no initial value. If the two right-hand sides compute the same typed datum, the `Sset` and `Sassign` each take one silent step, the assigned value becomes readable and other bindings survive. A two-slot regression checks cursor and difference storage. [The common return rule](../LeanC/Native/PointerReturn.lean) allows updates before release and requires preservation of caller blocks.
+
+**Exact zero-length execution.** [The recovery proof](../Tests/TestLibcRecovery.lean) uses the translated definition selected by the public import. It follows cursor initialization, loop entry, the failed extent test, return and release. For both files the result contract holds exactly when the transition cap is at least 18 and the peak allowance covers the recovered frame. Search returns null and comparison returns zero, silently and with zero retained bytes. Increasing just the peak cannot restore the original seven-transition cap. The proof leaves the unexecuted probe and increment arbitrary.
+
+**All admitted lengths.** [The file theorems](../Tests/TestLibcReplay.lean) identify the entire body of the imported definition by reduction on the bytes. [One loop proof](../Tests/TestLibcWalk.lean) follows the same source `Visits` evidence as the original Clight implementation. The guard and increment reuse the integer proofs for the original cursor. The frame invariant keeps the parameters readable through every store. [The probe proofs](../Tests/TestLibcRecoveredProbe.lean) read the preserved caller bytes, including overlapping comparison inputs. The comparison branch returns the saved difference. Both functions return silently, preserve all caller blocks and release the entire frame.
+
+Let `j` be the zero-based index of the first match or mismatch on an early exit. The counts include call entry and return.
+
+| Recovered function | Early exit at `j` | Exhaustion at `n` | Peak bytes |
+|---|---:|---:|---:|
+| `lc_memchr` | `18j + 21` | `18n + 18` | 28 |
+| `lc_memcmp` | `23j + 26` | `23n + 18` | 36 |
+
+The [budget equivalence](../Tests/TestLibcRecovery.lean) proves necessity and sufficiency for each input under the standard Clight rules. The exhaustion count suffices for any input of that length. The proof covers the restricted reader and pinned translation above. Correspondence with an ISO C implementation's actual front end remains open.
+
+Reproduce the outputs and host checks from the repository root.
+
+```sh
+lake build +Tests.TestLibcBytes +Tests.TestLibcMemcmpBytes +Tests.TestLibcReplay +Tests.TestLibcSequence +Tests.TestLibcBody
+lake env lean --run Tests/TestLibcBytes.lean > /tmp/lc_memchr.c
+lake env lean --run Tests/TestLibcMemcmpBytes.lean > /tmp/lc_memcmp.c
+cmp /tmp/lc_memchr.c Examples/LibcMemchr.c
+cmp /tmp/lc_memcmp.c Examples/LibcMemcmp.c
+python3 -B scripts/check_libc_memchr.py
+python3 -B scripts/check_libc_memcmp.py
+```
+
+The [search checks](../scripts/check_libc_memchr.py) compare exact pointer results. The [comparison checks](../scripts/check_libc_memcmp.py) compare the sign against the host library and the exact difference against a separate byte calculation. Both check final buffer contents. These tests cannot detect all extra reads.
+
 ## Byte promotion and narrowing
 
 For checked U8 operands the [source addition](../LeanC/Clight/Scalar.lean#L170) produces a signed I32. Every possible sum is between 0 and 510. [Certification](../LeanC/Native/Certificate.lean#L88) gives the type and exact Clight value for all matching input states. In [the boundary example](../Examples/NativeAllocation.lean#L73), 255 plus 1 evaluates to 256. The explicit U8 cast yields 0. A specification requiring the original value in the byte needs the [range proof](../LeanC/Native/Coverage.lean#L513) for all admitted inputs, as well as resource admission for the cast. A modulo specification permits wrapping.

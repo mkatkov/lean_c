@@ -16,6 +16,17 @@ open CompCert4Lean.Lib.Maps CompCert4Lean.Lib.Integers
 open CompCert4Lean.Flocq.IEEE754.Binary (binary64_normalize_certificate_proof binary32_normalize_certificate_proof)
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
+/-- A parameter argument and the same datum copied into a fresh
+local undergo the identical representation-preserving conversion. -/
+theorem Binding.self_cast (a : Binding) (m : mem) :
+    Cop.sem_cast a.datum a.type a.type m = some a.datum := by
+  cases a with
+  | mk _ d _ h =>
+    have ok := scalar_cast d h m
+    rw [scalar_unqualified] at ok
+    exact ok
+  | address => rfl
+
 /-- Bind the exact representation read from a scalar object. -/
 theorem Binding.storage_datum (id : ident) (d : ScalarDecl) (z : Int) (range : scalarRange d.kind z) :
     (Binding.input id d (d.fromStorage z range)).datum = scalarDatum d.kind z := by
@@ -35,7 +46,7 @@ theorem Binding.argument_datum (id : ident) (d : ScalarDecl) (x : d.Value) :
 
 variable {g : genv} {e : env} {ps : List Binding} {initial m next after : mem}
 
-private theorem alloc_unique {vars e₀ e' m'} (a : alloc_variables g e₀ initial vars e m)
+theorem alloc_unique {vars e₀ e' m'} (a : alloc_variables g e₀ initial vars e m)
     (b : alloc_variables g e₀ initial vars e' m') : e' = e ∧ m' = m := by
   induction a with
   | nil => cases b; exact ⟨rfl,rfl⟩

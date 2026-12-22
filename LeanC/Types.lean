@@ -76,7 +76,9 @@ instance : CTypeSize CFloatSize where
     | CFloatSize.F64 => 8
 
 
-inductive CTypeQualificationConst (α : Type u) [IsCType α] where
+/-- Applying const to a pointee only produces an object type when the
+underlying type was an object. Qualified void has its own pointer rule. -/
+inductive CTypeQualificationConst (α : Type u) [IsPointedCType α] where
   | mk
 instance  (α : Type u) [IsCType α] :  IsCType (CTypeQualificationConst α) where
   isCType := True
@@ -99,6 +101,11 @@ inductive CVoidType  where
   | mk : CVoidType
 /-- in addition to any c type we can have a pointer to void. -/
 instance : IsPointedCType CVoidType where
+  isPointedCType := True
+
+/-- A pointer to const void can occur in a prototype. Neither void nor
+const void supplies the object evidence required for a dereference. -/
+instance : IsPointedCType (CTypeQualificationConst CVoidType) where
   isPointedCType := True
 
 /-- Void type (α - type qualification) -/

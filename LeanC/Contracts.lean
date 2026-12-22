@@ -1,3 +1,5 @@
+import LeanC.Contract.BoundedScan
+import LeanC.Contract.SizedCall
 import LeanC.Contract.Composition
 import LeanC.Contract.Scalar
 import LeanC.Contract.Imports
