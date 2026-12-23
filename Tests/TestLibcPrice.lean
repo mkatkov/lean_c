@@ -51,12 +51,12 @@ theorem seq_iff (n m cap : Nat) :
   rw [cost_value,cost_value,true_and]
   omega
 
-private theorem time_eq (k : Nat) : exprTimeFn (source client) k = 8 + 10*k := by
+theorem time_eq (k : Nat) : exprTimeFn (source client) k = 8 + 10*k := by
   change 3 + ((BoundedScan.scanWork LibcMemchr.probeExpr).val k + 1) + 1 = _
   rw [exact_work]
   omega
 
-private theorem space_eq (k : Nat) : exprMemFn (source client) k = 4 := by
+theorem space_eq (k : Nat) : exprMemFn (source client) k = 4 := by
   change max 0 (max 0 (max 0 (cells k))) = _
   simp only [Nat.zero_max]
   have le := (LibcMemchr.bounds k).2

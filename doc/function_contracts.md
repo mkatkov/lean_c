@@ -21,6 +21,9 @@ Use [`LeanC.Contracts.Contract I O S L H`](../LeanC/Contract.lean) for inputs, r
 |---|---|---|
 | [Scalar expression over a prototype](../LeanC/Contract/Scalar.lean) | `CExpr.VerifiedScalar ctx c body` | The exact graph of the typed input tuples and results, admission of the expression and an inhabited domain. |
 | [Scalar return](../LeanC/Contract/Scalar.lean) | `CFunc.VerifiedParameters ctx c body` | The expression proof plus admission of the return with one cell per formal. Use `ofPrepared` for an existing checked body. |
+| [Behavioral substitution](../LeanC/Contract/Refinement.lean) | `Contract.Refines` | Keep the same runs, writes and resource proofs when the provider's guarantees imply the caller's requirements. |
+| [Scalar import](../LeanC/Contract/Substitution.lean) | `Contracts.Scalar.Accepts` | Require an executable binding and a verified invocation of the definition at the requested slot. |
+| [Counted import](../LeanC/Contract/Counted.lean) | `Contracts.Counted.Published.invoke` | Bind the saved variables to the live slices and price the invocation at the count in the same frame. |
 | [Registered scalar call](../LeanC/Contract/Scalar.lean) | `CExpr.VerifiedCall` via `Contracts.Scalar.call_iff` | Given exact lookup, publication, linked arguments and matching converted tuples, the remaining obligations are callee price coverage, caller admission, bounds for the entire call and every extension on the selected runs. |
 | [Integer control](../LeanC/Contract/Composition.lean) | `CExpr.VerifiedControl ctx c tree` | Coverage of every required environment, all evaluations of the tree on that domain and the charges of that expression. `Composition.guarded` derives it from the guard and arm contracts. |
 | [Table writes and return](../LeanC/Contract/Table.lean) | `CFunc.VerifiedSteps ctx c body` | Writable storage, valid admitted states, the actual ordered destinations, the return and a frame theorem for locations outside `modifies`. |
@@ -95,6 +98,21 @@ Program admission is separate. [`CFunc.VerifiedParameters.registry`](../LeanC/Co
 
 [Two providers](../Tests/TestImportProviders.lean) independently implement identity directly or with an extra cast. A weaker nonzero guarantee admits a registered constant-two function and cannot establish the same result. [The delivery proof](../Tests/TestImportDelivery.lean) keeps the chosen slots, admitted costs and implementation proof together. For every provider choice the two-call example converts 257 to 1 and exits silently with 1. With no calls, 256 converts to zero and the program returns zero.
 
+### Substitution by behavior
+
+[`offered.Refines required writes`](../LeanC/Contract/Refinement.lean) means that every realization of the offered contract satisfies the required contract on the same runs, with the same write interpretation and derived bounds. The rule `of_permits` checks coverage of requested inputs, inclusion of permitted runs, both numerical bounds and every requested extension. A provider must still establish the offered contract for the actual body. A logical implication alone cannot authorize a call.
+
+The domain matters. `Holds.covers` and `Holds.allowed` together fix the entire publication domain. Consequently refinement of a realized publication preserves that domain. A caller may use fewer inputs. [`VerifiedCall.refine_iff`](../LeanC/Contract/Substitution.lean) retains linkage, price coverage and admission while checking the requested extensions on the selected runs. A provider returning its first byte can return 2 somewhere in its domain. The call on `(1,2)` returns only 1, so the existential extension fails for that call.
+
+[Two executable providers](../Tests/TestProviderBehavior.lean) occupy slot zero in separate checked registries. Both take two U8 values and return U8. Each activation costs two work units and two cells at every size. Extra prices coincide for models charging both parameter reads equally. [The caller proof](../Tests/TestProviderCaller.lean) keeps the typed call expression identical. Given linked and priced arguments, a common resource envelope and hereditary extensions, `accepts_iff` reduces admission to publication at the chosen slot and satisfaction of the precondition on the converted arguments.
+
+| Required result | Returns first byte | Returns second byte |
+|---|---|---|
+| First byte for every input pair | Accepted | Rejected even for an invocation on `(1,1)` |
+| Either input byte | Accepted | Accepted |
+
+[The two delivered Clight programs](../Tests/TestProviderDelivery.lean) use their respective correct contracts. On `(1,2)` the signed entries exit silently with 1 and 2. Each source entry costs five work units and two cells, with three charges for dispatch and the two returns in the extra model. The existing lowering handles both. The [table writer test](../Tests/TestStatefulBinding.lean) also weakens an exact history to its length, retains a dependency extension and rejects a promise of no writes.
+
 ### Computing a client from bindings
 
 A [`Binding p slot c`](../LeanC/Contract/Scalar.lean) carries the registered parameter body, its preparation and publication proofs and a selector. Given an admitted argument tuple, the selector returns an input for that body with exactly those arguments. `Published.hasBinding` proves existence using choice. To compute a client the provider supplies the selector as data. `Binding.transport` preserves it across equal lookups. `Binding.call` uses the original typed call constructor and `Binding.verify` checks its requirements, including additional resources and the restrictions on semantic extensions.
@@ -113,7 +131,7 @@ Two checks are necessary. With a quoted callee price `q`, the caller must fit `q
 
 [The joint image](../Tests/TestLibcRegister.lean) uses the ordinary source lookup and Clight identifier mapping. Slot 0 selects `memcmp` and slot 1 selects `memchr`. Swapping their signatures fails. The [count proofs](../Tests/TestLibcRegisterCount.lean) read the third argument from the same temporary environment consumed by each call. For search and comparison respectively, admission with the stated work and cell caps requires the actual size and an extra allowance of at least `n + 1` and `2n + 1`.
 
-[The successive-call proof](../Tests/TestLibcSequence.lean) runs one Clight statement that searches a prefix of length `n`, increments the same count register and searches the extended slice of length `n + 1`. Write `s = n + (n + 1)`. The source costs through the second return fit `20 + 10s` work, four scratch cells and `s + 2` load and dispatch charges. The target bound is `23 + 6s` transitions, 20 newly accessible bytes and zero retained. An empty prefix can miss while the extension hits. If the first search hits, a separate Clight expression reads and compares both returned bytes. The source caller still needs evidence for conversion from `void *` to a byte pointer and a checked null branch.
+[The successive-call proof](../Tests/TestLibcSequence.lean) runs one Clight statement that searches a prefix of length `n`, increments the same count register and searches the extended slice of length `n + 1`. Write `s = n + (n + 1)`. The source costs through the second return fit `20 + 10s` work, four scratch cells and `s + 2` load and dispatch charges. The target bound is `23 + 6s` transitions, 20 newly accessible bytes and zero retained. An empty prefix can miss while the extension hits. If the first search hits, a separate Clight expression reads and compares both returned bytes. The [guarded source caller](#using-the-returned-pointer) covers a single result. Comparing two saved results still needs a joint source proof.
 
 ### Executable bounded traversals
 
@@ -123,7 +141,25 @@ The registry stores `Option (Nat → SourceCosts)`. For each executable definiti
 
 [The registered call rule](../LeanC/Contract/Traversal.lean) requires exact lookup, agreement with the call site and a checked invocation at the stored count position. It recovers the body's source contract, coverage and the registry price at that length. [The two tests](../Tests/TestLibcActivation.lean) recover `n` and `2n` byte loads from the checked program and identify the lowered functions in the joint image. [The implementation theorem](../LeanC/Native/Traversal.lean) checks each prototype and proves execution on valid inputs in any global environment.
 
-[The substitution test](../Tests/TestLibcBody.lean) rules out two shortcuts. The raw comparison probe costs nine work units even at length zero, where the activation permits four. A measured return of zero passes signature, count, work, memory and extra price checks but fails executable admission. On single bytes 7 and 3 the specified difference is 4. Among today's executable cases the two linear work functions identify their respective traversals. This fact depends on the small set of constructors. A general replacement rule needs the provider's behavioral contract.
+[The substitution test](../Tests/TestLibcBody.lean) rules out two shortcuts. The raw comparison probe costs nine work units even at length zero, where the activation permits four. A measured return of zero passes signature, count, work, memory and extra price checks but fails executable admission. On single bytes 7 and 3 the specified difference is 4. Among today's executable cases the two linear work functions identify their respective traversals. This fact depends on the small set of constructors. The [counted publication rule](../LeanC/Contract/Counted.lean) instead uses exact lookup and refinement of the traversal contract. [Both clients](../Tests/TestCountedSubstitution.lean) retain the first-hit result while weakening the precise visit history to a length cap. The tests reject a comparison promising zero on unequal slices and a search promising no visits on a nonempty slice. The rule covers isolated calls with saved variable arguments.
+
+### Which buffer did the caller pass?
+
+[Argument binding](../LeanC/Contract/Arguments.lean) reads the variable slots of the original typed invocation. A frame gives each slot at most one value. A pointer supplies an allocation generation and a byte offset. The caller supplies the live heap, valid contents and an initialized slice at that address. Within that heap and those contents, `PointerAt.slice_unique` shows that two views of the same operand at equal length agree on every byte. Two operands may refer to overlapping slices.
+
+[`Counted.VerifiedInvocation`](../LeanC/Contract/Counted.lean) ties the published behavior, arguments and existing `SizedCall.Checked` proof to the same call. For search the saved integer also supplies the initial needle. `guarantees` recovers a run at the actual entry and the price, work, scratch and additional resource bounds at the saved count. [The regression](../Tests/TestArgumentBinding.lean) keeps a two-byte search at 28 work units, four cells and three load and dispatch units. Even an identical copy of the bytes in a second live allocation fails admission. An empty slice one past the end succeeds.
+
+[Clight preservation](../LeanC/Native/SavedArguments.lean) relates the source frame to one temporary environment. Under heap realization, a saved pointer matches another live address precisely when the allocation and offset agree. The [linked calls](../Tests/TestArgumentLowering.lean) also require the target memory to agree with the source contents. The proof of `realized_search` constructs that memory and a matching environment for the three live buffers. The search executes in the same environment that excludes the identical copy. Computed operands and effects between argument evaluations remain open.
+
+### Using the returned pointer
+
+[The source caller](../Tests/TestSearchCaller.lean) saves the result of one `memchr` call in `p` and evaluates `!p ? 0 : (int)*(uint8_t *)p`. The [first-hit proof](../LeanC/Contract/SearchResult.lean) uses the required postcondition to identify the returned index. An initialized slice supplies the byte at that offset in the original allocation. The cast alone grants no access.
+
+[The caller contract](../LeanC/Contract/SearchRead.lean) distinguishes the traversal's relative visits from the consumer's absolute offsets in that allocation. A null result selects the literal and the consumer records no read. A hit at index `i` records exactly `[start + i]`. A search for 256 can match a zero byte, so the result integer alone cannot tell which arm ran. A one-past input at length zero is admissible. Treating the one-past address as a hit fails.
+
+[The source budget](../Tests/TestSearchBudget.lean) includes the arguments, one dispatch, the activation and the guarded expression. Its uniform caps are `10n + 15` work, four reusable cells and `n + 2` byte loads and dispatches combined. The existing caller register lies outside the scratch bound. Both arms share the same bound even when the input is empty. The work is in O(n) and the reusable space in O(1).
+
+[The linked statement](../Tests/TestSearchLowering.lean) uses the saved result and the memory after the call. [The branch proof](../LeanC/Native/GuardedRead.lean) shows that the only successor on null assigns a literal. The statement takes at most `6n + 13` Clight transitions and needs at most 20 additional accessible bytes, with zero retained. The proof covers the linked statement on the current target. A stored caller and verified printing of the whole client remain open.
 
 ## From a registered function to a checked expression
 

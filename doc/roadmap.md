@@ -33,10 +33,14 @@ The source caps include three parameters, a cursor and the return. The [two-buff
 
 **Executable registration.** [One traversal constructor](../LeanC/Traversal.lean) derives the signature, count position, work, scratch and additional charges for the two byte probes. The [checked call](../LeanC/Contract/Traversal.lean) relates the evaluated count to that definition. [The lowering proof](../LeanC/Native/Traversal.lean) covers each admitted traversal and uses the original Clight loop. [The comparison regression](../Tests/TestLibcBody.lean) still excludes a measured return of zero even when every price check succeeds.
 
+**Behavioral substitution.** [Contract refinement](function_contracts.md#substitution-by-behavior) applies to scalar, writable table and counted traversal publications. The same scalar caller rejects a provider with the right signature and costs but the wrong result. [Counted clients](../Tests/TestCountedSubstitution.lean) retain the first-hit behavior, a visit cap and charges at the actual argument size. [Saved variable arguments](function_contracts.md#which-buffer-did-the-caller-pass) bind the count, search needle and live byte slices in one frame. A different allocation fails even with identical bytes and costs.
+
+**Using the result.** [A checked caller](function_contracts.md#using-the-returned-pointer) saves one search result, loads the matching byte on a hit and assigns zero on a miss. The uniform caller budget covers `10n + 15` work, four reusable cells and `n + 2` byte loads and dispatches. The [linked statement](../Tests/TestSearchLowering.lean) uses the same register in the guard and the selected arm.
+
 **Next work**
 
-1. Prove substitution for a counted call from a published behavioral contract. Use two providers with identical signatures and bounds but different behavior to check that the caller requires the promised result and effects. Keep the count evidence tied to the evaluated argument.
-2. Derive a checked byte read through a returned `void *` from a live hit and handle null in the source caller. Include the consumer in the source budget. The current consumer proof covers only the Clight expression on a hit.
+1. Carry the checked search and its guarded read into a stored caller. Derive the saved result slot and its type from the caller's scope. Test a different placement of the result slot and reject a stale or overwritten pointer.
+2. Extend argument binding to computed operands. Prove that later operands preserve the earlier values and establish the required slice contents at call entry. Include all operand charges.
 3. Connect the restricted C reader to a stated ISO C implementation. Preserve the original delivery obligations and identify which recovered budgets can be proved through a general printer rule. Keep the initialized byte slice requirement explicit.
 
 ## Dependencies and present priority

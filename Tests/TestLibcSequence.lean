@@ -227,8 +227,9 @@ theorem executes {needle : Int}
     erw [PTree.gso _ _ (show tempId 5 ≠ tempId 6 by decide),
       PTree.gso _ _ (show tempId 5 ≠ tempId countSlot by decide),PTree.gss]
 
-/- A separate target consumer. ValidCast has no void-pointer to byte-pointer
-conversion, so the source bound above ends at the second return. -/
+/- This two-result comparison is a separate target experiment. The
+source bound above ends at the second return. TestSearchCaller checks
+the single-result guarded consumer with its own source budget. -/
 def readAnswer (slot : Nat) :=
   Pointer.loadCode Copy.byte (.Ecast (.Etempvar (tempId slot) voidPtr) (ptrType Copy.byte))
 

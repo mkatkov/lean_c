@@ -2,7 +2,11 @@ import LeanC.Contract.Activation
 import LeanC.Contract.Precision
 import LeanC.Contract.BoundedScan
 import LeanC.Contract.SizedCall
+import LeanC.Contract.Arguments
 import LeanC.Contract.Traversal
+import LeanC.Contract.Counted
+import LeanC.Contract.SearchRead
+import LeanC.Contract.Substitution
 import LeanC.Contract.Composition
 import LeanC.Contract.Scalar
 import LeanC.Contract.Imports

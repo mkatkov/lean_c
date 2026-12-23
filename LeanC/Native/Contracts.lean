@@ -1,5 +1,7 @@
 import LeanC.Native.Contract.Lifetime
 import LeanC.Native.Precision
+import LeanC.Native.SavedArguments
+import LeanC.Native.GuardedRead
 import LeanC.Native.Contract.TableArguments
 import LeanC.Native.Contract.TableRead
 import LeanC.Native.Contract.Pointer

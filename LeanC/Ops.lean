@@ -67,6 +67,7 @@ instance (fmt : BinaryFloatFormat) : UnOpSig CNotOp (CFloatType fmt.size) (CIntT
 instance : UnOpSig CNegOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance : UnOpSig CBnotOp (CIntType sz signed) (PromotedInteger sz signed) where
 instance [IsIntegerType α] : UnOpSig CNotOp α (CIntType .I32 true) where
+instance [IsPointedCType α] : UnOpSig CNotOp (CPointerType α) CInt32Type where
 
 /-! ## Binary operators: one type per op -/
 
@@ -190,6 +191,10 @@ unqualified value to its consumer. -/
 | readChar : ValidCast (CTypeQualificationVolatile (CCharType Unit)) (CCharType Unit)
 | readFloat (fmt : BinaryFloatFormat) :
     ValidCast (CTypeQualificationVolatile (CFloatType fmt.size)) (CFloatType fmt.size)
+/-- Recovery of an integer object pointer. The cast gives no evidence of
+alignment, object lifetime, initialization or permission to dereference. -/
+| fromVoid {sz : CIntSize} {signed : Bool} :
+    ValidCast (CPointerType CVoidType) (CPointerType (CIntType sz signed))
 | promoteU8 : ValidCast CUInt8Type CInt32Type
 | narrowU8 : ValidCast CInt32Type CUInt8Type
 | widen8_16 : ValidCast (CIntType .I8 true) (CIntType .I16 true)

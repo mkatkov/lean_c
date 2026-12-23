@@ -5,8 +5,8 @@ The audit began at `4257853`. The regression proofs below keep the original coun
 | Obligation | Result of the repair |
 |---|---|
 | Source identity | Prepared delivery fixes the source evaluation and the exact assignment. A generic execution certificate still states only its supplied relation. |
-| Input size | An isolated counted invocation checks the count, standard caps and additional price together. General nested size substitution remains open. |
-| Function contracts | Both byte traversals are executable definitions. Checked lookup recovers their bodies and size-dependent prices. General provider substitution remains open. |
+| Input size | For saved variables, the invocation checks live slice identity, count, standard caps and additional price together. General nested size substitution remains open. |
+| Function contracts | Both byte traversals are executable definitions. Checked lookup recovers their bodies and size-dependent prices. Scalar, table and counted publications support behavioral refinement. |
 | Device quantities | Checked programs retain their module pools. Direct scalar returns support optional transition and frame limits. Allocation histories determine peak and retained bytes. |
 | Complexity | The measured resource selects supported axes. Quantitative insertion proofs cover the declared edges. |
 
@@ -32,6 +32,12 @@ The [post-registration audit](../Tests/TestAuditExecutable.lean) separates four 
 | Registered bodies imply a linked program. | `export_boundary` proves the joint registry meets its source specification and lies outside `ScalarRegistry`. [The general lowering theorem](../LeanC/Native/StaticConstruction.lean) supplies a proof per definition. [The joint image proof](../Tests/TestLibcActivation.lean) separately establishes the two exports. A general linker for mixed registries remains open. |
 
 **Structural limit.** The closed traversal family contains search and comparison. A new probe still requires a source interpretation and an implementation proof. The source and target use the same operation index and the same visit semantics. The core function projections still enumerate the body families separately. An unrestricted constructor accepting a price and a proposition would lose the connection to the source. The measured return of zero passes every comparison price check and fails on bytes 7 and 3. Keep this rejection test when changing the interface.
+
+### Equal costs and different behavior
+
+[The same-slot regression](../Tests/TestProviderCaller.lean) establishes equality of the typed call syntax across the two provider registries. Both definitions satisfy the same signature and numerical limits. Only one meets the requirement to return the first argument for every pair. Both meet a weaker promise allowing either byte. The [delivery theorem](../Tests/TestProviderDelivery.lean) distinguishes their actual linked exits on `(1,2)`.
+
+[Contract refinement](function_contracts.md#substitution-by-behavior) preserves the context's checks. Requested extensions must hold on the caller's selected runs. [Counted publications](../LeanC/Contract/Counted.lean) recover behavior through the operation and slice evidence. [Invocation admission](function_contracts.md#which-buffer-did-the-caller-pass) selects each saved variable from the original typed call. The [substitution tests](../Tests/TestArgumentBinding.lean) reject a different allocation with identical bytes, an offset change, a changed needle, exchanged comparison operands and reuse of a freed generation. Overlap and a zero-length slice one past the end pass. The [Clight check](../Tests/TestArgumentLowering.lean) uses one matching temporary environment. The caller still supplies the heap and initialized contents.
 
 ## 2. Calls, sizes and composition
 
@@ -76,13 +82,20 @@ Keep the numerical source functions. For any cap and input size, [some constant 
 
 **What to move into extensions.** Device-specific ticks or cycles, byte layouts, stack and flash belong to a named model. Keep the standard work and reusable-cell derivations in every construction. For each optional measurement, specify the model, units, input domain, admissible initial states and whether the claim is a cap, an attained worst case or equality on each execution. Require source admission before lowering and a separate theorem connecting the selected implementation and its histories to that model. [Rules.measure_bound](../LeanC/Native/CertifiedComplexity.lean#L51) illustrates the required measurement premise. The present tests establish no hardware timing or memory guarantee.
 
+## Using the search result
+
+[The guarded caller](function_contracts.md#using-the-returned-pointer) tests a distinction the integer result cannot express. Returning zero on null performs no consumer read. Returning a matching zero byte performs one read at the saved address. Even an empty one-past slice can safely enter the null branch. The original call budget fails for the full expression. [The linked proof](../Tests/TestSearchCaller.lean) constructs a matching initial memory and argument environment.
+
 ## Next proof
 
-Generalize the [published scalar contract](../LeanC/Contract/Scalar.lean) to counted invocations. Require the selected provider to prove the promised result, effects and bounds at the evaluated size. A useful test is a pair of providers with equal signatures and costs but different results. A correct replacement must preserve the enclosing caller proof without depending on the list of known constructors or on the work formula distinguishing the providers.
+Store the caller as a checked function and recover the typed saved result from that declaration. Demonstrate that the value survives until the consumer uses it. The current linked statement proof supplies the result register explicitly.
 
 ## Reproduce the audit
 
 ```sh
+lake build +Tests.TestSearchCaller
+lake build +Tests.TestArgumentBinding +Tests.TestArgumentLowering
+lake build +Tests.TestProviderDelivery +Tests.TestCountedSubstitution +Tests.TestStatefulBinding
 lake build +Tests.TestAuditConstruction +Tests.TestAuditComposition +Tests.TestAuditDevice +Tests.TestAuditComplexity +Tests.TestAuditPrecision +Tests.TestLibcActivation +Tests.TestAuditExecutable
 lake build
 lake exe test

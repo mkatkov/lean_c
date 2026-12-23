@@ -1,4 +1,4 @@
-import LeanC.Contract.SizedCall
+import LeanC.Native.SavedArguments
 import Tests.TestLibcClient
 
 /-!
@@ -127,67 +127,8 @@ open CompCert4Lean.Common.AST (ident cc_default)
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-/-- A type correspondence for saved arguments. The source declaration
-retains the pointee qualification, which is erased in Clight. This
-relation by itself grants no permission to access any pointee. -/
-inductive Represents : Type → Ctypes.type → Prop where
-  | scalar (d : ScalarDecl) : Represents d.type (scalarExprType d)
-  | pointer : Represents (CPointerType CVoidType) voidPtr
-  | readOnly : Represents (CPointerType (CTypeQualificationConst CVoidType)) voidPtr
-
-/-- Check each source variable at its original slot against one register.
-A nonvariable operand needs an independent evaluation proof. -/
-def variableSlot {scope : List Type} {α : Type} [IsCType α] :
-    CExpr (ScopedDraft scope) α → Option Nat
-  | .var v => some v.toNat
-  | _ => none
-
-def argumentsMatch : List (Type × Option Nat) → List expr → List Ctypes.type → Prop
-  | [], [], [] => True
-  | (a,some i) :: rest, arg :: args, t :: ts =>
-    Represents a t ∧ arg = .Etempvar (tempId i) t ∧ argumentsMatch rest args ts
-  | _, _, _ => False
-
-def variables {ts scope : List Type} (ps : CVarScope ts)
-    (args : (i : Fin ts.length) → @CExpr (ScopedDraft scope) _ (ts.get i) (ps.witnessAt i)) :=
-  List.ofFn fun i => (ts.get i, @variableSlot scope _ (ps.witnessAt i) (args i))
-
-/-- The frame supplies the conversion witness for each actual, including
-the exact block and offset of a pointer. No loads are performed here. -/
-theorem cast (a : Binding) (m : mem) :
-    Cop.sem_cast a.datum a.type a.type m = some a.datum := a.self_cast m
-
-def saved (le : temp_env) : List (Type × Option Nat) → List val → Prop
-  | [], [] => True
-  | (_,some i) :: rest, v :: vs => PTree.get (tempId i) le = some v ∧ saved le rest vs
-  | _, _ => False
-
-/-- This argument rule works for arbitrary slot order and repetition.
-The source variables select the slots. The bindings supply both the types
-and the values used by Clight. -/
-theorem saved_exact {ge : genv} {e : env} {le : temp_env} {m : mem}
-    {vars : List (Type × Option Nat)} {args : List expr}
-    (ps : List Binding) (matchArgs : argumentsMatch vars args (ps.map Binding.type))
-    (held : saved le vars (actuals ps)) :
-    ExactArgs ge e le m args (ps.map Binding.type) (actuals ps) := by
-  induction ps generalizing vars args with
-  | nil =>
-    cases vars with
-    | nil => cases args <;> first | exact ExactArgs.nil | contradiction
-    | cons head tail =>
-      obtain ⟨ty,_|i⟩ := head <;> contradiction
-  | cons a ps ih =>
-    cases vars with
-    | nil => contradiction
-    | cons head tail =>
-      obtain ⟨ty,_|i⟩ := head
-      · contradiction
-      cases args with
-      | nil => contradiction
-      | cons arg args =>
-        obtain ⟨_,eq,more⟩ := matchArgs
-        subst arg
-        exact .cons (temp_exact a.type held.1) (cast a m) (ih more held.2)
+export LeanC.Contracts.Arguments (variableSlot variables)
+export LeanC.Native.SavedArguments (Represents argumentsMatch saved saved_exact)
 
 open LeanC.LibcMemchr LeanC.LibcFunction LeanC.LibcScan LeanC.LibcLimits
 open CompCert4Lean.Common.ExternalCalls (ExternalCalls)

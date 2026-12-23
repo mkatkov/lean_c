@@ -1,4 +1,5 @@
 import LeanC.Contract.TableBinding
+import LeanC.Contract.Substitution
 import LeanC.Library
 import Tests.TestRegisteredContract
 import Tests.TestUnifiedTable
@@ -32,6 +33,30 @@ theorem second : Published other 0 limits contract := shared.mpr replacement
 theorem wrong : ¬ Published bad 0 limits contract := fun h => wrong_rejected (shared.mp h)
 
 variable (h : Published p slot limits contract)
+
+/-- Keep the dependency extension but require only a count of the writes.
+The same provider cannot also promise an empty write footprint. -/
+def counted : TableContract lit := {contract with history := fun r => r.history.length = 2}
+
+theorem write_obligations (pub : Published p slot limits contract) :
+    Published p slot limits counted ∧
+    ¬ Published p slot limits {counted with modifies := fun _ _ _ => False} := by
+  constructor
+  · apply pub.refine
+    refine Contracts.Contract.Refines.of_permits (a := contract) (b := counted)
+      (fun _ _ h => h) ?_ (fun _ => ⟨Nat.le_refl _,Nat.le_refl _⟩) (fun h => h.extensions)
+    rintro r ⟨pre,post,frame,hist⟩
+    have exactWrites : r.history = [middle,dst] := hist
+    exact ⟨pre,post,frame,congrArg List.length exactWrites⟩
+  · intro noWrites
+    obtain ⟨_,_,body,h,found⟩ := pub
+    have other := (CFunc.VerifiedSteps.published_iff (b := body) (ready := h.admitted) found).mp noWrites
+    obtain ⟨s,ok⟩ := h.domain
+    have trace : destinations body.action = [middle,dst] := h.checked.history _ ⟨s,ok,rfl⟩
+    apply other.checked.modifies _ ⟨s,ok,rfl⟩ middle
+    change middle ∈ destinations body.action
+    rw [trace]
+    exact .head _
 
 theorem allowed (i : Input) : contract.requires () i.state := i.valid
 
