@@ -39,7 +39,7 @@ The source caps include three parameters, a cursor and the return. The [two-buff
 
 **Next work**
 
-1. Carry the checked search and its guarded read into a stored caller. Derive the saved result slot and its type from the caller's scope. Test a different placement of the result slot and reject a stale or overwritten pointer.
+1. [The backend audit](backend_boundary.md) proves that every current executable definition has either no parameters or no recorded calls. Generalize source binding and function construction. Store a parameterized scalar caller first, then use the same rule for the guarded search. Test single evaluation, slot lifetime and rejection of stale pointers.
 2. Extend argument binding to computed operands. Prove that later operands preserve the earlier values and establish the required slice contents at call entry. Include all operand charges.
 3. Connect the restricted C reader to a stated ISO C implementation. Preserve the original delivery obligations and identify which recovered budgets can be proved through a general printer rule. Keep the initialized byte slice requirement explicit.
 
