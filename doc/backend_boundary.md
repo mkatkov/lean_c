@@ -189,6 +189,14 @@ The source registry supports the existing search traversal and scalar write-thro
 
 **Next question.** Can the source rule admit an alternative search algorithm from its contract while keeping the same client and lowering proof? Test first-hit behavior on repeated bytes and preserve charges at the actual length. Allocation replacement remains a separate lifetime obligation.
 
+### Changing memory inside a loop
+
+The [counted rule](../LeanC/Contract/Iteration.lean) uses an arbitrary state, event and location type. Coverage follows by induction on the remaining extent. The body runs on the preceding post-state. The termination argument and the [cost fold](../LeanC/Contract/IterationCost.lean) stay in LeanC. At the byte layer the [source move](../LeanC/Contract/MoveDirection.lean) and [record consumer](../LeanC/Contract/RecordSetup.lean) import zero modules under `LeanC.Native` or `CompCert4Lean`. They still import eleven modules under `LeanC.Clight` for LeanC's own models and use the heap vocabulary in the `LeanC.Native.Heap` namespace. A backend must implement those model assumptions or establish a translation.
+
+The [statement proof](../LeanC/Native/Record.lean) supplies all argument preparations, proves that the transferred suffix is still readable and retains the output length across clearing. It also illustrates a remaining cost of changing backends. The proof explicitly places the saved cut and the two cursors in temporaries and proves each survives the intervening assignments. [Changing the cursor and source slots](../Tests/TestNativeIteration.lean) reuses the transfer rule. A general rule for composing separately registered bodies still needs to supply the slot mapping, lifetime and resource evidence at their boundary.
+
+The [scope-sensitive price test](../Tests/TestRecordSetup.lean) counts variable references in the six-slot source setup only. It charges 14 references on a hit and two on a miss. A target which prices all uses of the same physical slots must establish its own bound. For the [individual transfer loops](../LeanC/Native/TransferHistory.lean) the internal assignment history determines the source write log. The composed statement proves agreement on memory and the length, with a silent external trace. Extending the internal history theorem to the entire composition is a separate obligation.
+
 ## Reproduction
 
 Build the proofs and run the tests. The commands using `LEAN_PATH` check source modules with CompCert absent from the search path. Lake still declares the CompCert dependency for the complete build.
@@ -208,6 +216,11 @@ lake env lean Tests/TestCompositionFunction.lean
 lake env lean Tests/TestEffectfulFunction.lean
 LEAN_PATH="$PWD/.lake/build/lib/lean" lean Tests/TestWriterSelection.lean
 lake env lean Tests/TestWriterSelectionLink.lean
+LEAN_PATH="$PWD/.lake/build/lib/lean" lean Tests/TestMoveDirection.lean
+LEAN_PATH="$PWD/.lake/build/lib/lean" lean Tests/TestRecordSetup.lean
+lake env lean Tests/TestNativeIteration.lean
+lake env lean Tests/TestNativeMove.lean
+lake env lean Tests/TestNativeRecord.lean
 ```
 
 To inspect a row of the table, change the second import below.

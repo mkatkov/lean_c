@@ -49,11 +49,30 @@ The source caps include three parameters, a cursor and the return. The [two-buff
 
 **Provider selection by behavior.** [Source selection](function_contracts.md#selecting-a-writer-by-contract) recovers the search and writer bodies from their publications. [Two implementations](../Tests/TestWriterSelectionLink.lean) execute with identical caller code. [The negative cases](../Tests/TestWriterSelection.lean) cover a wrong effect at equal cost, a wider input promise, a forbidden history, a short budget, an underpriced conversion and replacement of a bound slot.
 
-**Next work**
+### Five byte operations and a record consumer
 
-1. Check whether a second search implementation can reuse the [provider selection rule](backend_boundary.md#selecting-providers-by-behavior). The source registry currently has one search algorithm. A client relying on first-hit semantics must reject an implementation that returns a later match.
-2. Transfer saved values through effectful operand evaluation and operations that can change allocation lifetimes. Require evidence for the generation and contents needed at each use. The current binding keeps the allocation live and evaluates integer operands from unchanged formals.
-3. Connect the restricted C reader to a stated ISO C implementation. Preserve the original delivery obligations and identify which recovered budgets can be proved through a general printer rule. Keep the initialized byte slice requirement explicit.
+The library milestone is one checked module exporting `memchr`, `memcmp`, `memset`, `memcpy` and `memmove`, with a separately verified client. Use the same source contracts for direct execution, provider selection and linking. A client should never have to prove a Clight loop. The two read-only functions above already have call and export proofs. The three writers below have **statement proofs** on the x86-64 CompCert4Lean target. Function activation, destination-pointer returns, registration and C output for the writers remain open.
+
+| Verified body | Source work cap | Source cells | Clight transition cap |
+|---|---:|---:|---:|
+| [Fill after conversion to U8](../Tests/TestNativeIteration.lean) | `9n + 2` | 1 | `6n + 6` |
+| [Forward copy of disjoint slices](../Tests/TestByteIteration.lean) | `11n + 2` | 1 | `6n + 6` |
+| [Move with runtime direction selection](../Tests/TestNativeMove.lean) | `25n + 6` | 2 | `12n + 18` |
+| [Consume a delimited record, including argument setup](../Tests/TestNativeRecord.lean) | `21n + 32` | 4 | `12n + 44` |
+
+These are bounds for bodies with inputs in temporaries. The statements acquire no additional accessible bytes. The input is a fitting slice of a live, nonvolatile U8 allocation. A copy needs initialized source bytes. Filling an unknown destination is allowed. Empty slices may start one past the end. The proofs do not cover arbitrary C object representations.
+
+**The general rule.** [Counted iteration](../LeanC/Contract/Iteration.lean) composes a step contract through the actual post-state, proves progress from every admitted entry and records the ordered history. The step proofs establish the invariant. The execution relation has no invariant gate on later steps. [Source pricing](../LeanC/Contract/IterationCost.lean) folds both assignment operands, loop control and the context's extensions. [Tests](../Tests/TestIterationCost.lean) reject a linear bound for a linear-cost call repeated at every index. [Clight execution](../LeanC/Native/Iteration.lean) proves the loop once under a body invariant. The loop code has constant size as the input grows.
+
+**Overlapping writes.** The [transfer proof](../LeanC/Contract/ByteTransfer.lean) identifies exactly when an earlier store might clobber an unread byte. [Actual operands](../LeanC/Contract/ByteIteration.lean) read the current heap. The input snapshot is proof data. To select an order, [scan for the destination among the source addresses](../LeanC/Contract/MoveDirection.lean). A positive hit selects reverse order. Offset zero and a miss both select forward order. [Pointer equality](../LeanC/Native/PointerEquality.lean) uses live interior addresses and allocation identity, avoiding pointer ordering across allocations. [One Clight statement](../LeanC/Native/MoveDirection.lean) handles both orders. For the individual transfer loops, [recorded execution](../LeanC/Native/TransferHistory.lean) identifies each assignment and its successor memory. The enclosing scan and consumer proofs currently expose final memory and external silence.
+
+**The client.** On the first matching byte, move the suffix to the beginning and zero the vacated tail. Return the remaining length. A miss leaves memory unchanged and returns the input length. For example, removing through `7` from `[7,3,3]` gives `[3,3,0]` and length 2. The [source proof](../LeanC/Contract/RecordExecution.lean) composes a live search and both loops at lengths that sum to the input length. This client always moves left. The [three loops and decision](../LeanC/Contract/RecordCost.lean) cost at most `21n + 8` work and two cells. [Preparing the operands](../LeanC/Contract/RecordSetup.lean) adds 24 work units and two cells to the upper bound. The [Clight statement](../LeanC/Native/Record.lean) leaves the answer in temporary 5. It inlines the loops. The source extension charges retain each operation's original scope. An extension pricing physical slots needs a separate correspondence proof.
+
+**Next delivery gates**
+
+1. Admit the state-changing bodies through the existing executable function and publication interfaces. Derive activation and return costs, prove the returned pointer is the original destination and retain the exact provider identity. Find a common bound for all possible partitions when publishing a single resource price. Admission currently checks every cut.
+2. Link all five operations in one image. Build the record consumer from their published contracts and checked calls. Prove that changing a provider preserves the caller exactly when it satisfies the required behavior and budget. Reject a later match, an overwritten unread byte and a stale allocation.
+3. Recover the resulting portable ISO C through the [verified printer](#verified-c-printer-in-lean). State the implementation assumptions and check the behavior and resource bounds on the recovered program.
 
 ## Dependencies and present priority
 
@@ -144,7 +163,7 @@ Run `lake build Tests` to check these results. See [when a function contract is 
 
 **Present.** Pure integer and floating-point control lowers to Clight conditionals and a final temporary assignment. The proof counts the exact path and preserves memory and input bindings. The [branch rule](../LeanC/Native/BranchResources.lean) also covers statements that change memory or make calls. The [retired C99 interpreter](scoped_allocation.md) had separate semantics for control and allocation. [The native heap example](../Examples/NativeHeap.lean) composes actual Clight allocation, assignment, read and release with mandatory bounds and a context-specific event limit. The general assignment record keeps both typed operands. A separate operation witness establishes the state change. A raw declaration still carries no initialization evidence. Counted loops and fuel-indexed cost lemmas exercise resource composition. [Statements](../LeanC/Stmt.lean) · [Processes](../LeanC/Processes.lean) · [Loop costs](../LeanC/Loop.lean)
 
-**Deliver and check.** Extend the existing sequence and return rules beyond table copies. Derive effects on environments, live storage and resources for each assignment. Implement scope entry and exit, declarations and guarded branches. Add loops with invariants and, for total-correctness claims, termination evidence. Check initialization on both branch paths, scope exit, short-circuiting, legal control transfers, and stack/heap accounting across a loop. Demonstrate a guarded array read using the guard's actual index value.
+**Deliver and check.** Extend the existing sequence and return rules beyond table copies. Derive effects on environments, live storage and resources for each assignment. Implement scope entry and exit, declarations and guarded branches. Extend [bounded iteration over changing memory](#five-byte-operations-and-a-record-consumer) to general loops with invariants and termination evidence. Check initialization on both branch paths, scope exit, short-circuiting, legal control transfers, and stack/heap accounting across a loop. Demonstrate a guarded array read using the guard's actual index value.
 
 ## 5. Functions
 

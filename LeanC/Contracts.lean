@@ -5,6 +5,7 @@ import LeanC.Contract.Dependent
 import LeanC.Contract.ContinuationSource
 import LeanC.Contract.Precision
 import LeanC.Contract.BoundedScan
+import LeanC.Contract.Iteration
 import LeanC.Contract.SizedCall
 import LeanC.Contract.Arguments
 import LeanC.Contract.Traversal
