@@ -246,6 +246,7 @@ def CFunc.Body.Chain.linkedIn {α : Type} [IsCType α] {term : CExpr DraftCtx α
   | push prior _ ref _ _ => exact programFindFunc p ref.toNat = some prior.definition
 
 def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
+  | @CFunc.withBinding _ _ _ _ _ proof => proof.Links (programFindFunc p)
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.linkedIn p
   | @CFunc.withComputed _ _ _ _ _ _ proof _ => proof.Linked p
   | _ => True
@@ -253,6 +254,9 @@ def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
 theorem CFunc.linkedIn_of_no_calls {p : CProgram.{u}} {f : CFunc.{u}}
     (none : f.calls = []) : f.linkedIn p := by
   cases f with
+  | withBinding b proof =>
+    change b.calls = [] at none
+    exact fun s used => False.elim (by change s ∈ b.calls at used; simp [none] at used)
   | withCall _ path => cases path; contradiction
   | withComputed proof _ => exact proof.linked_of_no_calls none
   | _ => trivial
@@ -450,7 +454,7 @@ def CFunc.ParameterBody (f : CFunc.{u}) : Prop :=
 /-- Scalar returns with no data globals. Closed bodies can also use
 conditional control. A nonempty frame requires the parameter proof. -/
 def CFunc.ReturnsScalar : CFunc.{u} → Prop
-  | .withParameters _ _ | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ => True
+  | @CFunc.withBinding _ _ _ _ _ (.scalar ..) | .withParameters _ _ | @CFunc.withCall _ _ _ _ _ _ _ _ _ | @CFunc.withComputed _ _ _ _ _ _ _ _ => True
   | f@(@CFunc.withBody _ _ (_ :: _) _ _ _ _) => f.ParameterBody
   | f => f.ClosedExpression
 
@@ -795,11 +799,21 @@ open Clight
 
 /-- The registry form shared by pure expressions and stored calls.
 A separate entry proof must identify a signed result before startup. -/
-structure ScalarRegistry (p : CProgram.{u}) : Prop where
+structure FunctionRegistry (p : CProgram.{u}) (supported : CFunc.{u} → Prop) : Prop where
   spec : ProgramMeetsSpec p
-  bodies : ∀ f ∈ programFuncs p, f.ReturnsScalar
+  bodies : ∀ f ∈ programFuncs p, supported f
   pool : p.pool = []
   modules : ∀ m ∈ p.mods, m.pool = []
+
+abbrev ScalarRegistry (p : CProgram.{u}) := p.FunctionRegistry CFunc.ReturnsScalar
+
+/-- Independent functions and direct calls with no global data. The
+scalar fragment remains the admissible domain for scalar-only exports. -/
+def LibraryBody : CFunc.{u} → Prop
+  | .withWriter _ | .withTraversal .. | @CFunc.withBinding _ _ _ _ _ _ => True
+  | f => f.ReturnsScalar
+
+abbrev LibraryRegistry (p : CProgram.{u}) := p.FunctionRegistry LibraryBody
 
 def addEntry (p : CProgram.{u}) (f : CFunc.{u}) : CProgram.{u} :=
   { p with mods := p.mods ++ [⟨[f],[]⟩], main := (programFuncs p).length }
@@ -834,6 +848,7 @@ private theorem linked_mono {q : CProgram.{u}} {g : CFunc.{u}} (link : g.linkedI
     (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
     g.linkedIn q := by
   cases g with
+  | withBinding _ _ => exact fun s used => keep (link s used)
   | withCall _ path => cases path; exact keep link
   | withComputed proof _ =>
     exact CExpr.ComputesScalar.Linked.mono (proof := proof) (p := p) (q := q) link keep
@@ -850,49 +865,120 @@ theorem append_cost (p : CProgram.{u}) (f : CFunc.{u}) :
   unfold programWorstTime programWorstMem
   simp only [extended,List.foldl_append,List.foldl_cons,List.foldl_nil]
 
-private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
-    (implemented : f.Executable) (scalar : f.ReturnsScalar) (link : f.linkedIn p)
+private theorem extendSpec (h : ProgramMeetsSpec p) (f : CFunc.{u})
+    (implemented : f.Executable) (link : f.linkedIn p)
     (resolve : ∀ site ∈ f.calls, callResolves p site.slot site.signature site.declaredTime site.declaredMem)
     (included : ∀ slot ∈ f.nested, ∃ site ∈ f.calls, site.slot = slot)
     (fits : p.requiresCost ⟨programWorstTime (p.addEntry f)⟩ ⟨programWorstMem (p.addEntry f)⟩) :
-    (p.addEntry f).ScalarRegistry := by
+    ProgramMeetsSpec (p.addEntry f) := by
   have members : ∀ g ∈ programFuncs (p.addEntry f),
       g ∈ programFuncs p ∨ g = f := by
     intro g member
     rwa [extended,List.mem_append,List.mem_singleton] at member
-  refine ⟨mkProgramMeetsSpec _ ⟨_,installed _ _⟩ ?_ ?_ ?_ fits ?_
-    (by simp [addEntry,h.spec.layout]),?_,h.pool,?_⟩
+  refine mkProgramMeetsSpec _ ⟨_,installed _ _⟩ ?_ ?_ ?_ fits ?_
+    (by simp [addEntry,h.layout])
   · intro g member
     rcases members g member with old | rfl
-    · exact h.spec.defined g old
+    · exact h.defined g old
     · exact implemented
   · intro site used
     obtain ⟨g,member,call⟩ := List.mem_flatMap.mp used
     rcases members g member with old | rfl
-    · obtain ⟨_,found,matchSite,_⟩ := h.spec.call_binding old call
+    · obtain ⟨_,found,matchSite,_⟩ := h.call_binding old call
       exact ⟨_,preserved _ found,matchSite⟩
     · obtain ⟨_,found,matchSite⟩ := resolve site call
       exact ⟨_,preserved _ found,matchSite⟩
   · intro slot used
     obtain ⟨g,member,nested⟩ := List.mem_flatMap.mp used
     rcases members g member with old | rfl
-    · obtain ⟨_,found⟩ := h.spec.nestedResolve slot (List.mem_flatMap.mpr ⟨g,old,nested⟩)
+    · obtain ⟨_,found⟩ := h.nestedResolve slot (List.mem_flatMap.mpr ⟨g,old,nested⟩)
       exact ⟨_,preserved _ found⟩
     · obtain ⟨site,call,rfl⟩ := included slot nested
       obtain ⟨_,found,_⟩ := resolve site call
       exact ⟨_,preserved _ found⟩
   · intro g member
     rcases members g member with old | rfl
-    · exact keepLink _ (h.spec.linked _ old)
+    · exact keepLink _ (h.linked _ old)
     · exact keepLink _ link
+
+private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
+    (implemented : f.Executable) (scalar : f.ReturnsScalar) (link : f.linkedIn p)
+    (resolve : ∀ site ∈ f.calls, callResolves p site.slot site.signature site.declaredTime site.declaredMem)
+    (included : ∀ slot ∈ f.nested, ∃ site ∈ f.calls, site.slot = slot)
+    (fits : p.requiresCost ⟨programWorstTime (p.addEntry f)⟩ ⟨programWorstMem (p.addEntry f)⟩) :
+    (p.addEntry f).ScalarRegistry := by
+  refine ⟨extendSpec h.spec f implemented link resolve included fits,?_,h.pool,?_⟩
   · intro g member
-    rcases members g member with old | rfl
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    rcases member with old | rfl
     · exact h.bodies g old
     · exact scalar
   · intro m member
     rcases List.mem_append.mp member with old | new
     · exact h.modules _ old
     · cases List.mem_singleton.mp new; rfl
+
+private theorem preserveEntry (h : ProgramMeetsSpec p)
+    (ext : ProgramMeetsSpec (p.addEntry f)) : ProgramMeetsSpec (p.addFunction f) := by
+  obtain ⟨entry,found⟩ := h.mainExists
+  refine mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.defined ext.callsResolve
+    ext.nestedResolve ext.cost ?_ ext.layout
+  intro g member
+  exact linked_mono (p := p.addEntry f) (ext.linked g member) (fun lookup => lookup)
+
+end ScalarRegistry
+
+/-- Install the checked body. Callers must separately establish that its
+behavior on their own operands meets the required contract. -/
+theorem appendWriteBody {p : CProgram.{u}} (h : ProgramMeetsSpec p) {d : Clight.ScalarDecl}
+    (r : Native.Heap.WriteThrough.Rhs d)
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (.withWriter r))⟩
+      ⟨programWorstMem (p.addFunction (.withWriter r))⟩ := by exact sourceCosts) :
+    ProgramMeetsSpec (p.addFunction (.withWriter r)) :=
+  ScalarRegistry.preserveEntry h (ScalarRegistry.extendSpec h _ .writer trivial
+    (fun _ m => nomatch m) (fun _ m => nomatch m) fits)
+
+theorem appendWriter {p : CProgram.{u}} (h : ProgramMeetsSpec p) (d : Clight.ScalarDecl)
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (.writer d))⟩
+      ⟨programWorstMem (p.addFunction (.writer d))⟩ := by exact sourceCosts) :
+    ProgramMeetsSpec (p.addFunction (.writer d)) :=
+  appendWriteBody h .argument fits
+
+/-- Require the exact provider of every occurrence, including repeats. -/
+theorem appendBinding {p : CProgram.{u}} (h : ProgramMeetsSpec p)
+    {gs ts : List Type} {α : Type} [IsCType α] {body : LocalBinding.Body gs ts α CInt32Type}
+    (proof : CFunc.Binding.{u} body)
+    (found : proof.Links (programFindFunc p))
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (.withBinding body proof))⟩
+      ⟨programWorstMem (p.addFunction (.withBinding body proof))⟩ := by exact sourceCosts) :
+    ProgramMeetsSpec (p.addFunction (.withBinding body proof)) := by
+  apply ScalarRegistry.preserveEntry h
+  refine ScalarRegistry.extendSpec h _ .binding found ?_ ?_ fits
+  · intro site member
+    change site ∈ body.calls at member
+    have shape := proof.inventory site member
+    refine ⟨_,found site member,?_⟩
+    exact ⟨congrArg CallSite.signature shape.symm,congrArg CallSite.declaredTime shape.symm,
+      congrArg CallSite.declaredMem shape.symm⟩
+  · intro slot inner
+    change slot ∈ body.nested at inner
+    cases proof with
+    | scalar b ready =>
+      change slot ∈ exprNested b.invoke ++ exprNested b.continuation.term.expr at inner
+      simp [exprNested_empty _ b.continuation.term.no_calls,CFunc.BoundCall.invoke,
+        exprNested,LocalBinding.argument,exprCalls] at inner
+      obtain ⟨_,⟨_,rfl⟩,bad⟩ := inner
+      contradiction
+    | continued c _ =>
+      rw [c.inventory.2] at inner
+      contradiction
+    | pointer b ready =>
+      have empty : b.body.nested = [] := by cases b with | mk _ _ _ _ use _ => cases use <;> rfl
+      rw [empty] at inner
+      contradiction
+
+namespace ScalarRegistry
+variable {p : CProgram.{u}} {f : CFunc.{u}}
 
 section
 open Native.IntegerCall
@@ -903,11 +989,27 @@ variable {I : Type u} {ks} {vs : I → ParamValues ks} {d : ScalarDecl}
 All installed slots, charges and links are identical in the two registries. -/
 theorem keepEntry (h : p.ScalarRegistry) {f : CFunc.{u}}
     (ext : (p.addEntry f).ScalarRegistry) : (p.addFunction f).ScalarRegistry := by
-  obtain ⟨entry,found⟩ := h.spec.mainExists
-  refine ⟨mkProgramMeetsSpec _ ⟨entry,preserved f found⟩ ext.spec.defined ext.spec.callsResolve
-    ext.spec.nestedResolve ext.spec.cost ?_ ext.spec.layout,ext.bodies,ext.pool,ext.modules⟩
-  intro g member
-  exact linked_mono (p := p.addEntry f) (ext.spec.linked g member) (fun lookup => lookup)
+  exact ⟨preserveEntry h.spec ext.spec,ext.bodies,ext.pool,ext.modules⟩
+
+/-- Store the checked caller as a helper. The call must select the
+provider used to prove the continuation, even when a different definition
+has the same signature and costs. The original entry and budget survive. -/
+theorem appendBinding (h : p.ScalarRegistry) (b : CFunc.BoundCall.{u}) {ctx}
+    (ready : b.Prepared ctx)
+    (found : programFindFunc p b.ref.toNat = some (.withParameters b.provider b.ready))
+    (fits : p.requiresCost ⟨programWorstTime (p.addFunction (.withBinding b.body (.scalar b ready)))⟩
+      ⟨programWorstMem (p.addFunction (.withBinding b.body (.scalar b ready)))⟩ := by exact sourceCosts) :
+    (p.addFunction (.withBinding b.body (.scalar b ready))).ScalarRegistry := by
+  refine ⟨CProgram.appendBinding h.spec (.scalar b ready)
+    ((CFunc.Binding.scalar_links _ _ _).mpr found) fits,?_,h.pool,?_⟩
+  · intro g member
+    change g ∈ programFuncs (p.addEntry _) at member
+    rw [extended,List.mem_append,List.mem_singleton] at member
+    exact member.elim (h.bodies g) (by rintro rfl; trivial)
+  · intro m member
+    rcases List.mem_append.mp member with old | new
+    · exact h.modules _ old
+    · cases List.mem_singleton.mp new; rfl
 
 /-- Both parameter interfaces use the same extension rule. Recheck
 the enclosing requirement even if the added helper is never invoked. -/

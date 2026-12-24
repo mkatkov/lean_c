@@ -1,5 +1,5 @@
 import LeanC.Contract.Counted
-import Tests.TestLibcActivation
+import Tests.TestLibcRegisterSource
 
 /-! These clients ask for first-hit semantics and a cap on the number
 of visits. The stronger published guarantee fixes their exact order too.

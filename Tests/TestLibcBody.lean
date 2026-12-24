@@ -13,10 +13,51 @@ open LeanC LeanC.Clight
 def Stored (f : CFunc.{u}) (op : Traversal) : Prop :=
   ∃ ctx, ∃ ready : op.Ready ctx, f = .withTraversal op ready
 
-/-- Restrict the old obstruction to its original body families. -/
-theorem fixed {f : CFunc.{u}} (ok : f.Executable) (old : ¬ ∃ op, Stored f op) (n : Nat) :
+/-- Forwarded arguments are variables. The scalar provider and the
+continuation both have input-independent costs. -/
+private theorem binding_fixed (b : CFunc.BoundCall.{u}) (n : Nat) :
+    b.body.work.val n = b.body.work.val 0 ∧ b.body.cells.val n = b.body.cells.val 0 := by
+  have work : b.site.declaredTime n = b.site.declaredTime 0 :=
+    congrArg Nat.succ (b.provider.term.scalarCost n).1
+  have cells : b.site.declaredMem n = b.site.declaredMem 0 :=
+    congrArg (· + _) ((b.provider.term.scalarCost n).2.1.trans (b.provider.term.scalarCost 0).2.1.symm)
+  have call : exprTimeFn b.invoke n = exprTimeFn b.invoke 0 ∧
+      exprMemFn b.invoke n = exprMemFn b.invoke 0 := by
+    simp only [CFunc.BoundCall.invoke, LocalBinding.argument, exprTimeFn, exprMemFn, work, cells,
+      and_self]
+  have cont := b.continuation.term.scalarCost
+  let time (i : Nat) := (b.invoke.resource CExpr.work).val i +
+    (b.continuation.term.expr.resource CExpr.work).val i + 1
+  let space (i : Nat) := max ((b.invoke.resource CExpr.scratch).val i)
+    ((b.continuation.term.expr.resource CExpr.scratch).val i) + 1 + b.formals.length
+  change time n = time 0 ∧ space n = space 0
+  unfold time space
+  rw [(b.invoke.standard n).1, (b.invoke.standard 0).1, (b.invoke.standard n).2,
+    (b.invoke.standard 0).2, (b.continuation.term.expr.standard n).1,
+    (b.continuation.term.expr.standard 0).1, (b.continuation.term.expr.standard n).2,
+    (b.continuation.term.expr.standard 0).2, call.1, call.2, (cont n).1, (cont n).2.1, (cont 0).2.1]
+  exact ⟨rfl,rfl⟩
+
+/-- Outside the traversals, any executable provider that fits their
+empty-input budget has fixed bounds. Forwarding the traversal itself
+already exceeds that budget on the empty input. -/
+theorem fixed {f : CFunc.{u}} (ok : f.Executable) (old : ¬ ∃ op, Stored f op)
+    (empty : f.declaredTime 0 ≤ 4) (n : Nat) :
     f.declaredTime n = f.declaredTime 0 ∧ f.declaredMem n = f.declaredMem 0 := by
   cases ok with
+  | @binding _ _ _ _ body proof =>
+    cases proof with
+    | scalar b _ => exact binding_fixed b n
+    | @continued b c _ _ =>
+      change (b.invoke.resource CExpr.work).val 0 + _ + 1 ≤ 4 at empty
+      have head : (b.invoke.resource CExpr.work).val 0 = 8 := rfl
+      omega
+    | pointer b _ =>
+      cases b with
+      | mk _ _ _ _ use _ =>
+        cases use
+        · exact False.elim ((by decide : ¬ 11 ≤ 4) empty)
+        · exact False.elim ((by decide : ¬ 16 ≤ 4) empty)
   | @defined _ _ _ _ _ _ b =>
     exact ⟨(b.constant n).1,(b.constant n).2.trans (b.constant 0).2.symm⟩
   | @parameters _ _ _ _ _ _ b _ =>
@@ -33,6 +74,11 @@ theorem fixed {f : CFunc.{u}} (ok : f.Executable) (old : ¬ ∃ op, Stored f op)
     have costs := Native.Static.Copy.body_costs body
     exact ⟨(costs n).1.trans (costs 0).1.symm,(costs n).2.trans (costs 0).2.symm⟩
 
+  | @writer d r =>
+    change (Native.Heap.WriteThrough.location d |>.resource CExpr.work).val 0 +
+      ((r.expr.resource CExpr.work).val 0 + 1) + ((Native.Heap.WriteThrough.location d).resource CExpr.work).val 0 + 1 ≤ 4 at empty
+    have base : ((Native.Heap.WriteThrough.location d).resource CExpr.work).val 0 = 2 := rfl
+    omega
   | @traversal op ctx ready => exact False.elim (old ⟨op,ctx,ready,rfl⟩)
 
 open Tests.LibcRegister LeanC.BoundedScan
@@ -58,7 +104,8 @@ theorem resolved_traversal {p : CProgram.{u}} (valid : ProgramMeetsSpec p)
     have eq := distinguish other op (congrFun work 1)
     subst other
     exact ⟨_,ready,rfl⟩
-  · have eq := (fixed (valid.definition found) h 1).1
+  · have empty : f.declaredTime 0 ≤ 4 := by rw [work]; cases op <;> decide +kernel
+    have eq := (fixed (valid.definition found) h empty 1).1
     rw [work] at eq
     exact False.elim (grows op eq)
 

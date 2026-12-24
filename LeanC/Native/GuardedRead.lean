@@ -61,6 +61,17 @@ theorem read_exact (held : PTree.get p le = some (ptrValue Copy.byte b i))
   Scan.promote_byte rfl (Scan.load_byte (b := b) (j := i) (cast_exact _ (temp_exact voidPtr held) rfl)
     load) range
 
+theorem test_exact {isNull : Bool} (held : PTree.get p le = some v)
+    (miss : isNull = true → v = Vnullptr)
+    (hit : isNull = false → ∃ b i, v = ptrValue Copy.byte b i ∧
+      Mem.weak_valid_pointer m b (Ptrofs.unsigned (sizeWord (offset Copy.byte i))) = true) :
+    ExactValue ge e le m (test p) (intValue .s32 (truthInt isNull)) := by
+  cases isNull with
+  | true => rw [miss rfl] at held; exact null_test held
+  | false =>
+    obtain ⟨b,i,rfl,weak⟩ := hit rfl
+    exact hit_test held weak
+
 /-- The pointer's weak validity justifies testing it. A successful
 load additionally requires the byte in the current memory. -/
 theorem executes {isNull : Bool} (held : PTree.get p le = some v)
@@ -70,12 +81,10 @@ theorem executes {isNull : Bool} (held : PTree.get p le = some v)
       Mem.loadv .Mint8unsigned m v = some (scalarDatum Copy.byte.kind x) ∧ InRange .u8 x)
     (finish : post E0 (PTree.set dst (intValue .s32 (if isNull then 0 else x)) le) m) :
     Executes standard cost size xi ge fn k e le m (code p dst) post := by
-  have guard : ExactValue ge e le m (test p) (intValue .s32 (truthInt isNull)) := by
-    cases isNull with
-    | true => rw [miss rfl] at held; exact null_test held
-    | false =>
-      obtain ⟨b,i,rfl,weak,_⟩ := hit rfl
-      exact hit_test held weak
+  have guard : ExactValue ge e le m (test p) (intValue .s32 (truthInt isNull)) :=
+    test_exact held miss (fun h => by
+      obtain ⟨b,i,eq,weak,_⟩ := hit h
+      exact ⟨b,i,eq,weak⟩)
   have range : InRange .s32 (truthInt isNull) := by cases isNull <;> decide
   refine Executes.selected (extras := .nil) (guardCost := .nil) (yesCost := .nil) (noCost := .nil)
     (y := pureCosts) (n := pureCosts) (limit := 1)

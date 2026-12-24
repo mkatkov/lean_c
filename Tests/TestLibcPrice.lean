@@ -1,4 +1,4 @@
-import Tests.TestLibcRegister
+import Tests.TestLibcRegisterSource
 
 /-!
 Can two uses of the same declaration take distinct lengths without

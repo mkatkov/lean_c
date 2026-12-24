@@ -1,4 +1,4 @@
-import Tests.TestLibcMemchr
+import Tests.TestLibcScan
 import LeanC.Traversal
 
 /-! Both source probes are the original typed operations. -/

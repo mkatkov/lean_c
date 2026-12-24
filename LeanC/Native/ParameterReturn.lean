@@ -114,13 +114,13 @@ theorem Frame.enter (h : Frame g ps initial e m next after)
       tr = E0 ∧ last = .State f (.Sreturn (some body)) k e (create_undef_temps []) next :=
   h.enterBody ty (.Sreturn (some body)) xi k tr last
 
-theorem exitBody {ty : Ctypes.type} {body : expr} {v out : val}
+theorem exitBody {le : temp_env} {ty : Ctypes.type} {body : expr} {v out : val}
     {action : statement} (params : List (ident × Ctypes.type))
     (release : Mem.free_list next (blocks_of_env g e) = some after)
-    (read : ExactValue g e (create_undef_temps []) next body v)
+    (read : ExactValue g e le next body v)
     (converted : Cop.sem_cast v (typeof body) ty next = some out)
     (xi : ExternalCalls) (k : cont) tr last :
-    step1 xi g (.State (functionBody params ty action) (.Sreturn (some body)) k e (create_undef_temps []) next) tr last ↔
+    step1 xi g (.State (functionBody params ty action) (.Sreturn (some body)) k e le next) tr last ↔
       tr = E0 ∧ last = .Returnstate out (call_cont k) after := by
   constructor
   · intro run
@@ -156,6 +156,73 @@ private theorem advance {xi : ExternalCalls} {s t : state} {P : History → stat
   intro tr last step
   obtain ⟨rfl,rfl⟩ := (edge _ _).mp step
   exact rest
+
+/-- A nested call can advance the block counter. Release the original
+parameter frame in the actual post-call memory. Preservation supplies
+the permissions and the zero-retention bound rules out leaked storage. -/
+theorem Frame.release_after (h : Frame g ps initial e m next after) {changed : mem}
+    (kept : Mem.unchanged_on (fun b _ => ¬Mem.valid_block initial b) next changed)
+    (growth : Extra next changed 0) :
+    ∃ final, Mem.free_list changed (blocks_of_env g e) = some final ∧
+      Extra initial final 0 ∧ Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final := by
+  have unique : ((formals ps).map Prod.fst).Nodup := by rw [names]; exact h.unique
+  obtain ⟨final,free⟩ := fresh_frame_releases (initialized := changed) h.alloc unique (by
+    intro b off fresh perm
+    have p := (h.bound.permission b off _ _).mpr perm
+    exact (kept.unchanged_on_perm _ _ _ _ fresh (Mem.perm_valid_block _ _ _ _ _ p)).mp p)
+  refine ⟨_,free,Extra.released h.alloc unique (h.bound.no_growth.trans growth) free,?_⟩
+  exact frame_release_unchanged h.alloc unique free
+
+/-- The body may invoke another function. Count entry, sequence, resume
+and return around its actual history. The outer frame stays live until
+the result is read in the final temporary environment. -/
+theorem Frame.returnAfter {action : statement} {read : expr} {ty : Ctypes.type}
+    {t : StepCost} {peak : CellCost} {size : Nat} {xi : ExternalCalls} {out : val} {post : mem → Prop}
+    (h : Frame g ps initial e m next after)
+    (run : ∀ fn k, Executes standard (costs t peak CResource.zero) size xi g fn k e
+      (create_undef_temps []) next action (fun tr le changed =>
+        tr = E0 ∧ Mem.unchanged_on (fun b _ => ¬Mem.valid_block initial b) next changed ∧
+        (∀ final, Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final → post final) ∧
+        ∃ raw, ExactValue g e le changed read raw ∧
+          Cop.sem_cast raw (typeof read) ty changed = some out)) :
+    Returns standard (costs ⟨fun n => t.val n + 4⟩
+      ⟨fun n => frameBytes g (formals ps) + peak.val n⟩ CResource.zero) size xi g
+      (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some read)))))
+      (actuals ps) initial (fun tr v final => tr = E0 ∧ v = out ∧
+        post final) := by
+  intro k contEq
+  let ret := statement.Sreturn (some read)
+  let fn := functionBody (formals ps) ty (.Ssequence action ret)
+  let le := create_undef_temps []
+  apply advance (h.enterBody ty (.Ssequence action ret) xi k)
+  apply advance (Main.begin_sequence xi g fn action ret k e le next)
+  apply Total.thenDo (run fn (.Kseq ret k))
+  rintro xs _ ⟨⟨last,changed,rfl,quiet,kept,finish,raw,value,cast⟩,paid⟩
+  have bound := standard_iff.mp paid
+  obtain ⟨final,free,released,same⟩ := h.release_after kept bound.exit
+  have exit := exitBody (action := .Ssequence action ret) (formals ps) free value cast xi k
+  simp only [contEq] at exit
+  apply advance (Main.resume_sequence xi g fn ret k e last changed)
+  apply advance exit
+  refine .done ⟨⟨out,final,rfl,?_,rfl,finish final same⟩,standard_iff.mpr ?_⟩
+  · simp only [events,events_append,quiet]
+    rfl
+  · refine ⟨?_,?_,released⟩
+    · simp only [List.length_cons,List.length_append,List.length_nil]
+      have length := bound.time
+      omega
+    · intro x hx
+      have live := h.space.1
+      have cover : Extra initial next (frameBytes g (formals ps) + peak.val size) :=
+        fun ys distinct all => Nat.le_trans (live ys distinct all) (Nat.le_add_right _ _)
+      simp only [List.mem_cons,List.mem_append,List.not_mem_nil,or_false] at hx
+      rcases hx with rfl|rfl|early|rfl|rfl
+      · exact cover
+      · exact cover
+      · exact live.trans (bound.space x early)
+      · exact fun ys distinct all => Nat.le_trans ((live.trans bound.exit) ys distinct all)
+          (Nat.le_add_right _ _)
+      · exact fun ys distinct all => Nat.le_trans (released ys distinct all) (Nat.zero_le _)
 
 /-- The actual Clight frame is allocated and initialized on entry,
 then freed by return. A context resource sees both transitions and

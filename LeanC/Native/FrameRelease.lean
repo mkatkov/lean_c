@@ -82,17 +82,24 @@ private theorem free_ranges (rs : List (block × Z × Z)) (distinct : (rs.map Pr
 
 /-- Clight releases blocks in environment enumeration order. The allocated
 index theorem proves distinctness independently of this order. -/
-theorem initialized_frame_releases {initialized : mem}
+theorem fresh_frame_releases {initialized : mem}
     (run : alloc_variables ge empty_env m₀ vars e m)
     (unique : (vars.map Prod.fst).Nodup)
-    (kept : ∀ b off, Mem.perm m b off Cur Freeable → Mem.perm initialized b off Cur Freeable) :
+    (kept : ∀ b off, ¬Mem.valid_block m₀ b → Mem.perm m b off Cur Freeable → Mem.perm initialized b off Cur Freeable) :
     ∃ released, Mem.free_list initialized (blocks_of_env ge e) = some released := by
   refine free_ranges _ (blocks_distinct run unique) ?_
   intro b lo hi member
   obtain ⟨⟨i,c,t⟩, item, eq⟩ := List.mem_map.mp member
   cases eq
   obtain ⟨n, slot, rfl⟩ := allocated_index run unique (PTree.elements_complete_proof _ _ _ item)
-  exact fun ofs inside => kept _ _ (((allocated_local run unique slot).2.2 ofs _ _).mpr inside)
+  exact fun ofs inside => kept _ _ (frame_fresh m₀ n) (((allocated_local run unique slot).2.2 ofs _ _).mpr inside)
+
+theorem initialized_frame_releases {initialized : mem}
+    (run : alloc_variables ge empty_env m₀ vars e m)
+    (unique : (vars.map Prod.fst).Nodup)
+    (kept : ∀ b off, Mem.perm m b off Cur Freeable → Mem.perm initialized b off Cur Freeable) :
+    ∃ released, Mem.free_list initialized (blocks_of_env ge e) = some released := by
+  exact fresh_frame_releases run unique (fun b off _ => kept b off)
 
 theorem allocated_frame_releases (run : alloc_variables ge empty_env m₀ vars e m)
     (unique : (vars.map Prod.fst).Nodup) :

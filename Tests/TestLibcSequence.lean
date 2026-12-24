@@ -1,4 +1,4 @@
-import Tests.TestLibcRegisterCount
+import Tests.TestLoweringComposition
 
 /-!
 Does the second invocation see the updated count, and is the first
@@ -123,37 +123,6 @@ private theorem preserved {v : val}
     exact held
   · contradiction
 
-/-- The caller can use each temporary as an operand in the *same*
-final state. On a hit the returned pointer still supports a load there. -/
-def answer (ge : genv) (e : env) (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩)
-    {k : Nat} (bytes : Bytes k) (ids : Blocks) (start : Nat) (needle : Int)
-    (m : mem) (slot : Nat) : Post := fun tr out after =>
-  ∃ v, ExactValue ge e out after (.Etempvar (tempId slot) voidPtr) v ∧
-    LibcClient.result ref bytes ids start needle m tr v after
-
-private theorem survive {mid after : mem} {v w : val} {needle : Int} {ta tb}
-    (fits : start+(n+1) ≤ count.toNat) (range : ∀ i, InRange .u8 (xs i))
-    (world : Realizes h ids m) (agree : Agrees h (LibcBuffer.contents ref xs start) ids m)
-    (first : LibcClient.result ref (shorter xs) ids start needle m ta v mid)
-    (second : LibcClient.result ref xs ids start needle mid tb w after) :
-    LibcClient.result ref (shorter xs) ids start needle m E0 v after ∧
-    LibcClient.result ref xs ids start needle m E0 w after := by
-  have a := first.2.2.1
-  have b := second.2.2.1
-  have same := Mem.unchanged_on_trans _ _ _ _ a
-    (Mem.unchanged_on_implies _ _ _ _ b fun _ _ valid _ =>
-      Mem.valid_block_unchanged_on _ _ _ _ a valid)
-  refine ⟨⟨rfl,first.2.1,same,first.2.2.2.1,?_⟩,⟨rfl,second.2.1,same,second.2.2.2⟩⟩
-  intro hit
-  have loc := located (shorter xs) needle
-  rw [first.2.1]
-  cases eq : memchr (shorter xs) needle with
-  | none => exact (hit (first.2.2.2.1.mpr eq)).elim
-  | some i =>
-    rw [eq] at loc
-    exact (LibcBuffer.load_eq_iff ref (shorter xs) (by omega) (fun j => range j.castSucc)
-      (world.unchanged same) (restrict (agree.unchanged same)) i (convert_range .u8 needle)).mpr loc.1
-
 variable {sc : Nat → ScopedDraft LibcMemchr.slots} {cc : Nat → ScopedDraft pairSlots}
     (s : LibcFunction.Ready sc) (c : LibcDifference.Ready cc)
 
@@ -198,34 +167,39 @@ theorem executes {needle : Int}
   have first := (search s c (xs := shorter xs) (by omega) (fun j => range j.castSucc)
     arg world (restrict agree) visible held xi caller (.Kseq (.Ssequence update (invokeCode 6)) k)
     (tempId 5)).2.2.2
-  refine Resource.Executes.seq (standard_tick n) (atCount first) ?_
-  rintro ta _ mid ⟨v,rfl,a⟩
-  let pre := PTree.set (tempId 5) v le
-  let next := PTree.set (tempId countSlot) (intValue .u64 (n+1 : Nat)) pre
-  have eval := integer_exact value (preserved (v := v) (le := le) small held.2.2.1) ge e mid
-  have step : Resource.Executes standard pureCosts n xi ge caller (.Kseq (invokeCode 6) k)
-      e pre mid update (fun tr out after => tr = E0 ∧ out = next ∧ after = mid) :=
-    Resource.Executes.set eval (standard_tick n _ _ rfl) ⟨rfl,rfl,rfl⟩
-  refine Resource.Executes.seq (standard_tick n) step ?_
-  rintro _ _ _ ⟨rfl,rfl,rfl⟩
-  have fresh := updated (v := v) held
-  have actual := (search_count_iff big fresh (n+1) (n+1+1)).mpr ⟨rfl,Nat.le_refl _⟩
-  have second := (search s c fits range arg (world.unchanged a.2.2.1)
-    (agree.unchanged a.2.2.1) visible fresh xi caller k (tempId 6)).2.2.2
-  refine Total.weaken (atCount (n := n) second) ?_
-  rintro log last ⟨⟨_,after,done,w,rfl,b⟩,cost⟩
-  have both := survive fits range world agree a b
-  refine ⟨⟨_,after,done,initial,?_,source_cost initial actual,?_⟩,cost⟩
-  · have eq : observeLength (PTree.set (tempId 6) w next) countSlot = observeLength next countSlot := by
+  let prepare := PTree.set (tempId countSlot) (intValue .u64 (n+1 : Nat))
+  have keeps (z : val) : PTree.get (tempId 5) (prepare (PTree.set (tempId 5) z le)) = some z := by
+    unfold prepare
+    erw [PTree.gso _ _ (show tempId 5 ≠ tempId countSlot by decide),PTree.gss]
+  refine Total.weaken (LoweringComposition.both_answers (i := 5) (j := 6)
+    (ys := xs) (other := needle) (q := .Ssequence update (invokeCode 6))
+    (right := sequenceCost standard pureCosts pureCosts (callBound (n+1)))
+    (fun out => Accepted (observeLength out countSlot) (n+1)) prepare keeps
+    (by decide) (atCount (n := n) first) ?_) ?_
+  · rintro ta v mid a
+    let pre := PTree.set (tempId 5) v le
+    let next := PTree.set (tempId countSlot) (intValue .u64 (n+1 : Nat)) pre
+    have eval := integer_exact value (preserved (v := v) (le := le) small held.2.2.1) ge e mid
+    have step : Resource.Executes standard pureCosts n xi ge caller (.Kseq (invokeCode 6) k)
+        e pre mid update (fun tr out after => tr = E0 ∧ out = next ∧ after = mid) :=
+      Resource.Executes.set eval (standard_tick n _ _ rfl) ⟨rfl,rfl,rfl⟩
+    refine Resource.Executes.seq (standard_tick n) step ?_
+    rintro _ _ _ ⟨rfl,rfl,rfl⟩
+    have fresh := updated (v := v) held
+    have actual := (search_count_iff big fresh (n+1) (n+1+1)).mpr ⟨rfl,Nat.le_refl _⟩
+    have second := (search s c fits range arg (world.unchanged a.2.2.1)
+      (agree.unchanged a.2.2.1) visible fresh xi caller k (tempId 6)).2.2.2
+    refine Total.weaken (atCount (n := n) second) ?_
+    rintro log last ⟨⟨_,after,done,w,rfl,b⟩,cost⟩
+    refine ⟨⟨_,after,done,w,rfl,b,?_⟩,cost⟩
+    have eq : observeLength (PTree.set (tempId 6) w next) countSlot = observeLength next countSlot := by
       funext i
       unfold observeLength
       erw [PTree.gso _ _ (show tempId countSlot ≠ tempId 6 by decide)]
     rw [eq]
     exact actual
-  · rw [a.1,b.1]
-    refine ⟨⟨v,temp_exact _ ?_,both.1⟩,⟨w,temp_exact _ (PTree.gss _ _ _),both.2⟩⟩
-    erw [PTree.gso _ _ (show tempId 5 ≠ tempId 6 by decide),
-      PTree.gso _ _ (show tempId 5 ≠ tempId countSlot by decide),PTree.gss]
+  · rintro log last ⟨⟨out,after,done,actual,both⟩,cost⟩
+    exact ⟨⟨out,after,done,initial,actual,source_cost initial actual,both⟩,cost⟩
 
 /- This two-result comparison is a separate target experiment. The
 source bound above ends at the second return. TestSearchCaller checks

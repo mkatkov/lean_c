@@ -1,3 +1,5 @@
+import LeanC.Native.Continuation
+import LeanC.Native.Binding
 import LeanC.Native.Traversal
 import LeanC.Native.HeapAssignment
 import LeanC.Native.EffectfulBranch
@@ -1743,6 +1745,13 @@ end CExpr.ComputesScalar
 /-- Each call names the exact prior definition. A registry with all
 of those implementations satisfies the execution premise. -/
 def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
+  | @CFunc.withBinding _ _ _ _ _ proof =>
+    proof.Links (programFindFunc p) ∧
+      match proof with
+      | .scalar b ready => b.Implements (b.lower ready)
+      | .pointer b ready => b.Implements (b.lower ready)
+      | .continued c ready => c.Implements (c.lower ready)
+  | .withWriter r => r.Implements r.implementation
   | .withTraversal op ready => op.Implements (op.lower ready)
   | @CFunc.withCall _ _ _ body n _ _ _ path =>
     path.linkedIn p ∧ ∀ ge, path.Links ge →
@@ -1764,6 +1773,12 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
     f.ExpressionLowering ∨ f.StepsLowering ∨ f.CallLowering p := by
   have link := spec.linked f (List.mem_of_getElem? found)
   cases spec.definition found with
+  | @binding _ _ _ _ body proof =>
+    cases proof with
+    | scalar b ready => exact .inr (.inr ⟨link,b.lowering ready⟩)
+    | pointer b ready => exact .inr (.inr ⟨link,b.lowering ready⟩)
+    | continued c ready => exact .inr (.inr ⟨link,c.lowering ready⟩)
+  | @writer _ r => exact .inr (.inr r.lowering)
   | @traversal op ctx ready => exact .inr (.inr (op.lowering ready))
   | defined => exact .inl (CFunc.Body.lowering _ _)
   | @parameters _ _ _ _ _ _ b ready => exact .inr (.inr (IntegerCall.deliverParameters b ready).property)
@@ -1781,10 +1796,14 @@ def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : functi
     | cons _ _ =>
       have frame : (CFunc.withBody proto body).ParameterBody := closed
       exact IntegerCall.storedFunction frame
+  | withBinding _ proof =>
+    cases proof with
+    | scalar b ready => exact b.lower ready
+    | pointer | continued => exact False.elim closed
   | withParameters b ready => exact (IntegerCall.deliverParameters b ready).val
   | withCall _ path => exact path.fn
   | withComputed _ ready => exact ready.fn
-  | withTraversal | withSteps | measured | leaf => exact False.elim closed
+  | withWriter | withTraversal | withSteps | measured | leaf => exact False.elim closed
 
 open IntegerCall in
 theorem CFunc.ReturnsScalar.scalar_eq {I : Type u} {ks} {vs : I → ParamValues ks}
@@ -1800,33 +1819,93 @@ theorem CFunc.ReturnsScalar.scalar_eq {I : Type u} {ks} {vs : I → ParamValues 
 def CFunc.ClosedExpression.function {f : CFunc} (closed : f.ClosedExpression) : function :=
   closed.scalar.function
 
-namespace CProgram.ScalarRegistry
-variable {p : CProgram.{u}}
+namespace CProgram
 
-/-- Reserve temporary zero for callers. Global identifiers use the same
-positional map as literal pools, one per registry position. -/
-def definitions (h : p.ScalarRegistry) : List (ident × globdef Clight.fundef Ctypes.type) :=
+/-- The linker consumes only definitions selected by the admitted
+source family. There is one positional map for both registry fragments. -/
+def libraryFunction {f : CFunc} (ok : LibraryBody f) : function := by
+  cases f with
+  | withWriter r => exact r.implementation
+  | withTraversal op ready => exact op.lower ready
+  | withBinding _ proof =>
+    cases proof with
+    | scalar b ready => exact b.lower ready
+    | pointer b ready => exact b.lower ready
+    | continued c ready => exact c.lower ready
+  | _ => simp only [LibraryBody] at ok; exact ok.function
+
+namespace FunctionRegistry
+variable {p : CProgram.{u}} {supported : CFunc.{u} → Prop}
+    (h : p.FunctionRegistry supported) (lower : ∀ {f}, supported f → function)
+
+private def entries : List (ident × globdef Clight.fundef Ctypes.type) :=
   List.ofFn fun j : Fin (programFuncs p).length =>
-    (poolId 0 j, .Gfun (.Internal (h.bodies _ (List.get_mem (programFuncs p) j)).function))
+    (poolId 0 j, .Gfun (.Internal (lower (h.bodies _ (List.get_mem (programFuncs p) j)))))
 
-def linked (h : p.ScalarRegistry) : program :=
-  ⟨h.definitions,h.definitions.map Prod.fst,poolId 0 p.main,[],PTree.empty _,rfl⟩
+private def assemble : program :=
+  ⟨h.entries lower,(h.entries lower).map Prod.fst,poolId 0 p.main,[],PTree.empty _,rfl⟩
 
-theorem distinct (h : p.ScalarRegistry) :
-    ((image h.linked).prog_defs.map Prod.fst).Nodup := by
-  change (h.definitions.map Prod.fst).Nodup
-  simp only [definitions,List.map_ofFn,Function.comp_def]
+private theorem unique :
+    ((image (h.assemble lower)).prog_defs.map Prod.fst).Nodup := by
+  change ((h.entries lower).map Prod.fst).Nodup
+  simp only [entries,List.map_ofFn,Function.comp_def]
   apply List.nodup_iff_eq_of_getElem_eq.mpr
   intro i j hi hj same
   rw [List.getElem_ofFn hi,List.getElem_ofFn hj] at same
   exact poolId_injective same
 
+private theorem member {slot : Nat} {f : CFunc.{u}}
+    (found : programFindFunc p slot = some f) :
+    (poolId 0 slot,.Gfun (.Internal (lower (h.bodies f (List.mem_of_getElem? found))))) ∈
+      (image (h.assemble lower)).prog_defs := by
+  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
+  exact List.mem_ofFn.mpr ⟨⟨slot,lt⟩,rfl⟩
+
+private theorem initialized :
+    ∃ m, Genv.init_mem (image (h.assemble lower)) = some m := by
+  apply init_exists
+  intro id v member
+  change (id,.Gvar v) ∈ h.entries lower at member
+  obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
+  cases eq
+
+end FunctionRegistry
+
+namespace LibraryRegistry
+variable {p : CProgram.{u}} (h : p.LibraryRegistry)
+
+def linked := h.assemble libraryFunction
+
+theorem distinct : ((image h.linked).prog_defs.map Prod.fst).Nodup :=
+  h.unique libraryFunction
+
+theorem atSlot {slot : Nat} {f : CFunc.{u}} (found : programFindFunc p slot = some f) :
+    (poolId 0 slot,.Gfun (.Internal (libraryFunction (h.bodies f (List.mem_of_getElem? found))))) ∈
+      (image h.linked).prog_defs :=
+  h.member libraryFunction found
+
+theorem memory : ∃ m, Genv.init_mem (image h.linked) = some m :=
+  h.initialized libraryFunction
+
+end LibraryRegistry
+end CProgram
+
+namespace CProgram.ScalarRegistry
+variable {p : CProgram.{u}}
+
+def definitions (h : p.ScalarRegistry) := h.entries CFunc.ReturnsScalar.function
+
+def linked (h : p.ScalarRegistry) := h.assemble CFunc.ReturnsScalar.function
+
+theorem distinct (h : p.ScalarRegistry) :
+    ((image h.linked).prog_defs.map Prod.fst).Nodup :=
+  h.unique CFunc.ReturnsScalar.function
+
 theorem atSlot (h : p.ScalarRegistry) {slot : Nat} {f : CFunc.{u}}
     (found : programFindFunc p slot = some f) :
     (poolId 0 slot,.Gfun (.Internal (h.bodies f (List.mem_of_getElem? found)).function)) ∈
-      (image h.linked).prog_defs := by
-  obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
-  exact List.mem_ofFn.mpr ⟨⟨slot,lt⟩,rfl⟩
+      (image h.linked).prog_defs :=
+  h.member CFunc.ReturnsScalar.function found
 
 variable {α : Type} [IsCType α] {term : CExpr DraftCtx α} {body : CFunc.Body.{u} [] term}
     {n : Nat} {dt dm : Nat → Nat} {cost : SourceCosts}
@@ -1855,12 +1934,8 @@ theorem links (h : p.ScalarRegistry) (path : body.Chain n dt dm (@cost))
 /-- A registry of functions has an initial memory independently of the
 choice of entry. The exact slot and signed entry type still govern startup. -/
 theorem memory (h : p.ScalarRegistry) :
-    ∃ m, Genv.init_mem (image h.linked) = some m := by
-  apply init_exists
-  intro id v member
-  change (id,.Gvar v) ∈ h.definitions at member
-  obtain ⟨j,eq⟩ := List.mem_ofFn.mp member
-  cases eq
+    ∃ m, Genv.init_mem (image h.linked) = some m :=
+  h.initialized CFunc.ReturnsScalar.function
 
 section
 open IntegerCall Parameters
@@ -2036,7 +2111,7 @@ theorem position (h : p.ScalarRegistry) {j : Nat} {g : CFunc.{u}}
     h.definitions[j]? = some (poolId 0 j,.Gfun (.Internal
       (h.bodies _ (List.mem_of_getElem? found)).function)) := by
   obtain ⟨lt,rfl⟩ := List.getElem?_eq_some_iff.mp found
-  exact List.getElem?_eq_some_iff.mpr ⟨by rw [definitions,List.length_ofFn]; exact lt,
+  exact List.getElem?_eq_some_iff.mpr ⟨by rw [definitions,FunctionRegistry.entries,List.length_ofFn]; exact lt,
     List.getElem_ofFn _⟩
 
 /-- The shared registry compiler preserves the old definitions literally.
@@ -2048,7 +2123,7 @@ private theorem append_image (h : p.ScalarRegistry) {f : CFunc.{u}} (scalar : f.
       List (ident × globdef Clight.fundef Ctypes.type)) := by
   have length : h.definitions.length = (programFuncs p).length := List.length_ofFn
   have size : next.definitions.length = (programFuncs p).length + 1 := by
-    rw [definitions,List.length_ofFn,extension,List.length_append,List.length_singleton]
+    rw [definitions,FunctionRegistry.entries,List.length_ofFn,extension,List.length_append,List.length_singleton]
   apply List.ext_getElem?
   intro j
   rcases Nat.lt_trichotomy j (programFuncs p).length with old | rfl | after
@@ -2486,7 +2561,8 @@ theorem same_code (a : c.Entry) {other : ScopedDraft ((programFuncs p).map CFunc
     (h.registry.append_eq (c.route a.ready) a.registry).trans
       (h.registry.append_eq (next.route d.ready) d.registry).symm
   change a.registry.linked = d.registry.linked
-  unfold ScalarRegistry.linked
+  unfold ScalarRegistry.linked FunctionRegistry.assemble
+  unfold ScalarRegistry.definitions at eq
   rw [eq]
   rfl
 

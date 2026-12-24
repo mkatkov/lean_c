@@ -17,6 +17,21 @@ private theorem activationUsage_fits {ts : List Type} {α : Type} [IsCType α]
   rintro _ _ ⟨_,_,actual,rfl,rfl⟩
   exact ⟨Nat.succ_le_succ (fits actual).1,Nat.add_le_add_right (fits actual).2 _⟩
 
+/-- The invocation and consumer use reusable scratch. A fresh saved
+result and all formals remain reserved across this block. -/
+def LocalBinding.Body.usage {gs ts : List Type} {α : Type} [IsCType α]
+    (b : LocalBinding.Body gs ts α CInt32Type) (n : Nat) : Usage := fun t m =>
+  ∃ w s, b.paths n w s ∧
+    t = w + 1 ∧ m = s + b.saved + ts.length
+
+theorem LocalBinding.Body.usage_fits {gs ts : List Type} {α : Type} [IsCType α]
+    (b : LocalBinding.Body gs ts α CInt32Type) (n : Nat) :
+    (b.usage n).Fits (b.work.val n) (b.cells.val n) := by
+  obtain ⟨⟨w,s,actual⟩,fits⟩ := b.fits n
+  refine ⟨⟨_,_,w,s,actual,rfl,rfl⟩,?_⟩
+  rintro _ _ ⟨_,_,path,rfl,rfl⟩
+  exact ⟨Nat.succ_le_succ (fits path).1,Nat.add_le_add_right (Nat.add_le_add_right (fits path).2 _) _⟩
+
 /-- During an executable return the parameter cells remain live for the
 whole expression. A measured entry describes only the paths of its expression.
 An external entry permits any cost within its explicit contract. -/
@@ -28,6 +43,10 @@ def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
     ∃ a, call.usage n a m ∧ t = a + 1)
   | @CFunc.withComputed _ _ _ _ _ source _ _ => fun t m =>
     ∃ a, source.usage n a m ∧ t = a + 1
+  | @CFunc.withBinding _ _ _ _ b _ => b.usage n
+  | @CFunc.withWriter d r => fun t m => ∃ a b,
+    (((Native.Heap.WriteThrough.location d).assignment r.expr n).seq
+      ((Native.Heap.WriteThrough.location d).usage n)) a b ∧ t = a + 1 ∧ m = b + 2
   | .withTraversal op _ => op.usage n
   | .withSteps body _ => body.usage Native.Static.Write.assignment Native.Static.Observe.expression n
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
@@ -56,6 +75,8 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     refine ⟨⟨t+1,m,t,path,rfl⟩,?_⟩
     rintro _ _ ⟨_,actual,rfl⟩
     exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
+  | withBinding b _ => exact b.usage_fits n
+  | withWriter r => exact r.activation n
   | withTraversal op _ => exact op.usage_fits n
   | withSteps body _ => exact body.bounds Native.Static.Write.assignment Native.Static.Observe.expression n
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)

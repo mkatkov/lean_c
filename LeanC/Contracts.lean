@@ -1,10 +1,15 @@
 import LeanC.Contract.Activation
+import LeanC.Contract.BindingAdmission
+import LeanC.Contract.Complexity
+import LeanC.Contract.Dependent
+import LeanC.Contract.ContinuationSource
 import LeanC.Contract.Precision
 import LeanC.Contract.BoundedScan
 import LeanC.Contract.SizedCall
 import LeanC.Contract.Arguments
 import LeanC.Contract.Traversal
 import LeanC.Contract.Counted
+import LeanC.Contract.Provider
 import LeanC.Contract.SearchRead
 import LeanC.Contract.Substitution
 import LeanC.Contract.Composition

@@ -1,3 +1,4 @@
+import Tests.TestLibcRegister
 import LeanC.Contract.Counted
 import Tests.TestArgumentBinding
 
@@ -23,19 +24,7 @@ variable {n start : Nat} {h : CHeap scalarTarget} {count : Int}
     {ids : Blocks} {m : mem} {e : env} {le : temp_env}
     {w : Contents} {frame : LeanC.Contracts.Arguments.Frame}
 
-/-- A search reads just one slice of the agreed contents. -/
-private theorem slice_agrees (a : LibcDifference.Slice w ref start xs)
-    (agree : Agrees h w ids m) : Agrees h (LibcBuffer.contents ref xs start) ids m := by
-  intro d size r i z known
-  apply agree r i
-  unfold LibcBuffer.contents at known
-  split at known
-  · rename_i inside
-    have atIndex := a.2 ⟨i.val - start,inside.2.2⟩
-    rw [inside.1]
-    simp only [Nat.add_sub_of_le inside.2.1] at atIndex
-    exact atIndex.trans known
-  · contradiction
+export LeanC.Native.SearchBinding (slice_agrees)
 
 abbrev image := linked LibcFunction.ready LibcDifference.ready
 

@@ -1,5 +1,4 @@
-import LeanC.Native.ByteBuffer
-
+import LeanC.Native.SearchBinding
 namespace LeanC.LibcBuffer
 
 open LeanC LeanC.Clight LeanC.Clight.IntegerModel LeanC.Native
@@ -36,32 +35,5 @@ theorem prepared [Nonempty (Fin n)] :
 def readElement [Nonempty (Fin n)] (fits : start + n ≤ count.toNat)
     (range : ∀ i, InRange .u8 (xs i)) :=
   ((prepared ref xs fits range).covered (fun _ => n) .nil).deliver
-
-open CompCert4Lean.Common.Memory CompCert4Lean.Common.Values
-open CompCert4Lean.Common.Globalenvs CompCert4Lean.Common.Events
-
-variable {ids : Blocks} {m : mem}
-theorem address_null (b : block) (result : Option (Fin n)) :
-    address b start result = Vnullptr ↔ result = none := by
-  cases result
-  · exact iff_of_true rfl rfl
-  · constructor <;> intro e <;> cases e
-
-
-include fits range in
-/-- Transfer both matches and earlier mismatches. Comparing the target
-datum requires that the needle has already been converted to a byte. -/
-theorem load_eq_iff (world : Realizes h ids m)
-    (agree : Agrees h (contents ref xs start) ids m) (i : Fin n)
-    {z : Int} (needle : InRange .u8 z) :
-    Mem.loadv .Mint8unsigned m (address (ids ref.id) start (some i)) =
-      some (scalarDatum byte.kind z) ↔ xs i = z := by
-  rw [load ref xs fits world agree i, Option.some.injEq]
-  constructor
-  · intro eq
-    have decoded := congrArg (readBack byte.kind) eq
-    rw [read_back (k := byte.kind) (range i), read_back (k := byte.kind) needle] at decoded
-    exact Option.some.inj decoded
-  · exact congrArg _
 
 end LeanC.LibcBuffer

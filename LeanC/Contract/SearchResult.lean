@@ -1,44 +1,12 @@
 import LeanC.Contract.Counted
+import LeanC.Contract.SearchObservation
 
-/-! A first-hit postcondition determines the returned index even if
-the caller places no conditions on the visit history. At a hit the
-original slice justifies a read in that allocation generation. -/
 namespace LeanC
 open BoundedScan Clight Clight.IntegerModel Native Native.Heap LibcScan
 
-variable {n : Nat}
-
-theorem BoundedScan.First.unique {A : Type} {p : Fin n → Option A} {start : Nat}
-    {x y : Option (Fin n × A)} (a : First p start x) (b : First p start y) : x = y := by
-  rcases x with _ | ⟨i,u⟩ <;> rcases y with _ | ⟨j,v⟩
-  · rfl
-  · exact absurd ((a j b.1).symm.trans b.2.1) (by simp)
-  · exact absurd ((b i a.1).symm.trans a.2.1) (by simp)
-  · rcases Nat.lt_trichotomy i.val j.val with lt|eq|gt
-    · exact absurd ((b.2.2 i a.1 lt).symm.trans a.2.1) (by simp)
-    · obtain rfl := Fin.ext eq
-      rw [Option.some.inj (a.2.1.symm.trans b.2.1)]
-    · exact absurd ((a.2.2 j b.1 gt).symm.trans b.2.1) (by simp)
-
-theorem BoundedScan.First.eq_scan {A : Type} {p : Fin n → Option A}
-    {result : Option (Fin n × A)} (first : First p 0 result) :
-    result = scan p 0 :=
-  first.unique (complete p).spec.2.1
-
-variable {h : CHeap scalarTarget} {w : Contents} {count needle : Int}
+variable {n : Nat} {h : CHeap scalarTarget} {w : Contents} {count needle : Int}
     {ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩}
     {start : Nat} {xs : Bytes n}
-
-/-- A hit selects a strictly in-bounds, initialized byte on the original
-live block. The needle is compared after conversion to unsigned char. -/
-theorem LibcDifference.Slice.read_hit (a : LibcDifference.Slice w ref start xs)
-    {i : Fin n} (hit : memchr xs needle = some i) :
-    start + i.val < count.toNat ∧
-    read? w ref (start + i.val : Nat) = some (convertInt .u8 needle) := by
-  have atHit := located xs needle
-  rw [hit] at atHit
-  have inside := Nat.lt_of_lt_of_le (Nat.add_lt_add_left i.isLt start) a.1
-  exact ⟨inside,read_some.mpr ⟨⟨_,inside⟩,rfl,(a.2 i).trans (congrArg some atHit.1)⟩⟩
 
 namespace Contracts.Counted
 variable {ok : ValidContents h w} {a : LibcDifference.Slice w ref start xs}

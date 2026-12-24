@@ -12,73 +12,8 @@ variable {slots : List Type} {h : CHeap scalarTarget} {w : Contents} {count : In
     {ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩}
     {p : CVarRef (ScopedDraft slots) Traversal.VoidPtr}
 
-/-- Interpretation of the saved slot in the guarded expression. Null
-selects the literal without a memory premise. A present offset selects
-the cast, load and value-preserving U8 promotion. -/
-inductive Eval (w : Contents) (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩)
-    (p : CVarRef (ScopedDraft slots) Traversal.VoidPtr) :
-    CExpr (ScopedDraft slots) CInt32Type → Option Nat → Int → List Nat → Prop where
-  | null : Eval w ref p (expr p) none 0 []
-  | load {i : Nat} {x : Int} (read : read? w ref i = some x) (range : InRange .u8 x) :
-      Eval w ref p (expr p) (some i) x [i]
-
-theorem null_iff {x reads} : Eval w ref p (expr p) none x reads ↔ x = 0 ∧ reads = [] := by
-  constructor
-  · intro ev; cases ev; exact ⟨rfl,rfl⟩
-  · rintro ⟨rfl,rfl⟩; exact .null
-
-theorem load_iff {i : Nat} {x reads} (ok : ValidContents h w) :
-    Eval w ref p (expr p) (some i) x reads ↔ read? w ref i = some x ∧ reads = [i] := by
-  constructor
-  · intro ev; cases ev with | load r => exact ⟨r,rfl⟩
-  · rintro ⟨read,rfl⟩
-    obtain ⟨j,_,known⟩ := read_some.mp read
-    exact .load read (ok ref j known)
-
 variable {n start : Nat} {xs : Bytes n} {needle : Int}
-
-def address (start : Nat) (answer : Option (Fin n)) := answer.map fun i => start + i.val
-
-def value (xs : Bytes n) (needle : Int) : Int :=
-  if memchr xs needle = none then 0 else convertInt .u8 needle
-
-/-- Exact observations of the continuation. A matching zero byte and
-a miss both return zero, but only one of them reads the saved pointer. -/
-theorem eval_iff (ok : ValidContents h w) (a : LibcDifference.Slice w ref start xs)
-    {answer : Option (Fin n)} (returned : answer = memchr xs needle) {x reads} :
-    Eval w ref p (expr p) (address start answer) x reads ↔
-      x = value xs needle ∧ reads = (address start (memchr xs needle)).toList := by
-  subst answer
-  unfold value
-  cases hit : memchr xs needle with
-  | none => exact null_iff
-  | some i =>
-    rw [show address start (some i) = some (start+i.val) from rfl,load_iff ok,(a.read_hit hit).2]
-    simp [eq_comm]
-
 variable {scope : List Type} {call : CExpr (ScopedDraft scope) Traversal.VoidPtr}
-
-/-- Feed the actual answer of the chosen run to the consumer. The
-reference function occurs only in the specification. -/
-def runs (w : Contents) (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩)
-    (start : Nat) (xs : Bytes n) (needle : Int) (p : CVarRef (ScopedDraft slots) Traversal.VoidPtr) :
-    Behavior Unit Int Int (List Nat × List Nat) := fun r =>
-  r.initial = needle ∧ ∃ result,
-    traversals (LibcLoop.inv xs) (LibcLoop.body ref xs start)
-      ⟨(),r.initial,result,r.final,r.history.1⟩ ∧
-    Eval w ref p (expr p) (address start (result.map Prod.fst)) r.result r.history.2
-
-def spec (start : Nat) (xs : Bytes n) (needle : Int)
-    (call : CExpr (ScopedDraft scope) Traversal.VoidPtr)
-    (p : CVarRef (ScopedDraft slots) Traversal.VoidPtr) :
-    Contract Unit Int Int Empty (List Nat × List Nat) where
-  requires _ c := c = needle
-  ensures _ c z t := z = value xs c ∧ t = c
-  modifies _ _ _ := False
-  history r := r.history.1.length ≤ n ∧
-    r.history.2 = (address start (memchr xs r.initial)).toList
-  time := (work call p).val
-  memory := (cells call p).val
 
 variable {ok : ValidContents h w} {a : LibcDifference.Slice w ref start xs}
     {prog : CProgram.{u}} {site : CallSite} {ctx : ScopedDraft scope}

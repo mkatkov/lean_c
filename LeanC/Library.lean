@@ -1,10 +1,30 @@
 import LeanC.Program
+import LeanC.Contract.BindingPrices
 import LeanC.CallStore
 
 /-! Composition of already checked programs. Keep the host entry
 and both program requirements. All stored terms, contracts and function
 slots in those terms stay unchanged. This operation does no relocation. -/
 namespace LeanC
+
+/-- Repricing an installed binding agrees with evaluating its complete
+source body under the actual registry, including the nested activation.
+This holds even when the base model has unrelated default call prices. -/
+theorem ProgramMeetsSpec.bindingPrice {p : CProgram.{u}} (spec : ProgramMeetsSpec p)
+    {R : Type} [CResourceType R] [CResource R] (base : SourceCharges R) (size : Nat)
+    {gs ts : List Type} {α : Type} [IsCType α] {body : LocalBinding.Body gs ts α CInt32Type}
+    {proof : CFunc.Binding.{u} body} {slot : Nat}
+    (found : programFindFunc p slot = some (.withBinding body proof)) :
+    (CFunc.withBinding body proof).price .binding size base =
+      body.chargesAt (spec.prices base) size := by
+  have linked : proof.Links (programFindFunc p) :=
+    spec.linked _ (List.mem_of_getElem? found)
+  apply body.usingProviders_agree proof.activation size base (fun k => (spec.prices base k).invoke)
+  intro s member k scope
+  have lookup := linked s member
+  have actual := spec.lookupPrice base k lookup (spec.definition lookup) scope
+  rw [← proof.inventory s member] at actual
+  exact actual.trans (CFunc.price_exact _ _ _ _ (proof.price s.slot))
 
 variable {p q : CProgram.{u}}
 
@@ -61,6 +81,11 @@ theorem CFunc.Executable.linked_iff {f : CFunc.{u}} (defined : f.Executable)
       | @scalar _ _ _ _ _ a _ => exact a.term.no_calls
     | @withParameters _ _ _ _ _ _ b _ => exact this b.term.no_calls
     | @withSteps _ _ _ b _ _ => exact this b.no_calls
+    | withBinding b proof =>
+      change proof.Links (programFindFunc p) at ok
+      exact ⟨fun next s h => (next s h).trans (ok s h).symm,
+        fun same s h => (same s h).trans (ok s h)⟩
+    | withWriter => exact this rfl
     | withTraversal op _ => apply this; cases op <;> rfl
     | withCall body path =>
       cases path with
@@ -80,6 +105,7 @@ theorem CFunc.ReturnsScalar.linked_iff {f : CFunc.{u}} (scalar : f.ReturnsScalar
   refine CFunc.Executable.linked_iff ?_ ok
   cases f with
   | withBody => exact .defined
+  | withBinding => exact .binding
   | withParameters => exact .parameters
   | withCall => exact .caller
   | withComputed => exact .computed

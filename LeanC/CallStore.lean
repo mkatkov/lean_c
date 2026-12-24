@@ -1,3 +1,4 @@
+import LeanC.Contract.WriteThrough
 import LeanC.IntegerPair
 import LeanC.ScalarStore
 import LeanC.OperationSequence
@@ -265,39 +266,6 @@ theorem Heap.Pointer.no_calls {Γ : Type u} [CContext Γ] {d : ScalarDecl}
 namespace Heap.WriteThrough
 open Aggregate
 
-/-- The body uses ordinary positional references in its own scope.
-The same dereference occurs on both sides of the memory transition. -/
-abbrev slots (d : ScalarDecl) := [CPointerType d.type,d.type]
-abbrev params (d : ScalarDecl) := CVarScope.cons (CPointerType d.type) (.cons d.type .nil)
-abbrev FunctionRef (scope : List Type) (d : ScalarDecl) :=
-  CVarRef (ScopedDraft scope) (CFunctionType (params d) false d.type)
-
-def location (d : ScalarDecl) : CExpr (ScopedDraft (slots d)) d.type :=
-  .deref (.var ⟨0,rfl⟩)
-
-def value (d : ScalarDecl) : CExpr (ScopedDraft (slots d)) d.type := .var ⟨1,rfl⟩
-
-theorem operations (d : ScalarDecl) :
-    CExpr.SequenceProof (CExpr.constantLimits (slots d))
-      (location d) (storeRhs (value d)) (location d) none :=
-  (CExpr.fixedAssignment (fun _ => ⟨rfl,rfl⟩) (fun _ => ⟨rfl,rfl⟩)).seqConstant
-    (CExpr.fixedResources fun _ => ⟨rfl,rfl⟩)
-
-def time (d : ScalarDecl) := (returnTime (operations d).time).val
-def cells (d : ScalarDecl) (n : Nat) := (operations d).cells.val n + (slots d).length
-def charges (d : ScalarDecl) : SourceCosts := SourceCosts.activation (operations d).charges (slots d).length
-
-/-- The contract of the call is justified by the assignment and the
-second read. Parameter cells stay live through both operations. -/
-theorem activation (d : ScalarDecl) (n : Nat) :
-    CExpr.Usage.Fits (fun t m => ∃ a b,
-      (((location d).assignment (value d) n).seq ((location d).usage n)) a b ∧
-      t = a + 1 ∧ m = b + (slots d).length) (time d n) (cells d n) := by
-  obtain ⟨⟨a,b,run⟩,fits⟩ := (operations d).bounds n
-  refine ⟨⟨_,_,a,b,run,rfl,rfl⟩,?_⟩
-  rintro _ _ ⟨_,_,used,rfl,rfl⟩
-  exact ⟨Nat.add_le_add_right (fits used).1 _,Nat.add_le_add_right (fits used).2 _⟩
-
 variable {d : ScalarDecl}
     {p : CVarRef (ScopedDraft scope) (CPointerType d.type)}
     {v : CVarRef (ScopedDraft scope) d.type} {fn : FunctionRef scope d}
@@ -315,19 +283,6 @@ inductive Actuals (scope : List Type) (d : ScalarDecl) (I : Type u) where
       {env : I → IntegerBindings} {value : I → d.Value}
       (path : Pointer d ptr) (first : I → Nat)
       (rhs : CheckedScalarExpr (ScopedDraft scope) env d value .x86_64)
-
-/-- The same two typed argument positions apply when either operand
-itself invokes the writer. -/
-def operands (address : CExpr (ScopedDraft scope) (CPointerType d.type))
-    (scalar : CExpr (ScopedDraft scope) d.type) (i : Fin (slots d).length) :
-    @CExpr (ScopedDraft scope) _ ((slots d).get i) ((params d).witnessAt i) :=
-  match i with
-  | ⟨0,_⟩ => address
-  | ⟨1,_⟩ => scalar
-
-def invokeAt (fn : FunctionRef scope d) (address : CExpr (ScopedDraft scope) (CPointerType d.type))
-    (scalar : CExpr (ScopedDraft scope) d.type) : CExpr (ScopedDraft scope) d.type :=
-  .invoke fn (operands address scalar) (time d) (cells d)
 
 namespace Actuals
 variable (args : Actuals scope d I)
@@ -420,9 +375,6 @@ theorem bounds (fn : FunctionRef scope d) (p : CVarRef (ScopedDraft scope) (CPoi
     (v : CVarRef (ScopedDraft scope) d.type) (n : Nat) :
     time d n = 7 ∧ cells d n = 2 ∧
     exprTimeFn (call fn p v) n = 10 ∧ exprMemFn (call fn p v) n = 2 := ⟨rfl,rfl,rfl,rfl⟩
-
-def site (fn : FunctionRef scope d) : CallSite :=
-  ⟨fn.toNat,CFunctionType (params d) false d.type,time d,cells d⟩
 
 theorem Actuals.call_sites (args : Actuals scope d I) (fn : FunctionRef scope d) :
     exprCalls (args.invoke fn) = [site fn] := by

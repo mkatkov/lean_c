@@ -482,9 +482,9 @@ theorem literal_steps (z : Int) (fits : Fits z) (size : Nat) :
     erw [LeanC.Clight.I32.reify_exact (.literal z valid : LeanC.Clight.I32 DraftCtx) ok.admitted]
     rfl
   have eq : closed.deliver.val = entry (lower (LeanC.Clight.I32.reify a ok.admitted)) := by
-    change closed.linked = _
-    unfold CProgram.ClosedExpressions.linked CProgram.ScalarRegistry.linked CProgram.ScalarRegistry.definitions
-    simp only [p,programFuncs,List.ofFn_succ,List.ofFn_zero,List.map_cons,List.map_nil]
+    change (⟨List.ofFn (fun _ : Fin 1 => _), (List.ofFn (fun _ : Fin 1 => _)).map Prod.fst,
+      _,_,_,_⟩ : Clight.program) = _
+    simp only [List.ofFn_succ,List.ofFn_zero,List.map_cons,List.map_nil]
     rfl
   let file : Printer.File closed := ⟨closed.deliver,_,_,eq.trans (congrArg entry lowered),.literal fits⟩
   obtain ⟨_,_,_,typed,parsed,all⟩ := signed_cost file size

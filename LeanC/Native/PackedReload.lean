@@ -496,7 +496,7 @@ def write (use : field.CarrierAfter other (field.updated raw value) current)
     (checked : CExpr.SequenceProof ctx source left next (storeRhs arg.term.expr))
     (tick : ∀ n, Tick (required extras) (withExtras oneStepCosts ctx.store) n := by exact standard_tick)
     (keeps : Certified.KeepsLimits extras ctx.store := by intro _ _ _ _ ok; exact ok) :=
-  let after := use.write h.covered.domain h.initialized arg checked.second
+  let after := use.write (ctx := ctx) h.covered.domain h.initialized arg checked.second
   Certified.sequence checked (use.start first blocks) (after.assign size extras blocks) (h.coveredAt use)
     (by
       intro i xi ge e le m ready tr mid changed out

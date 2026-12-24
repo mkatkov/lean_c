@@ -396,11 +396,37 @@ private def signatureOf (d : ScalarDecl) : List (ident × Ctypes.type) :=
 private def place (d : ScalarDecl) :=
   Pointer.loadCode d (localPlace (tempId 0) (ptrType d))
 
-private def action (d : ScalarDecl) :=
-  statement.Sassign (place d) (localPlace (tempId 1) (scalarExprType d))
+private def rhsSlot (i : Nat) (k : IntKind) := localPlace (tempId i) (intType k)
 
-private def implementation (d : ScalarDecl) :=
-  storeAndReturn (signatureOf d) (scalarExprType d) (place d) (localPlace (tempId 1) (scalarExprType d))
+def Rhs.code : {d : ScalarDecl} → Rhs d → CompCert4Lean.Cfrontend.Clight.expr
+  | d,.argument => localPlace (tempId 1) (scalarExprType d)
+  | _,.integer t _ _ => lowerIntegerWith rhsSlot t.tree
+
+private theorem Rhs.evaluated {d : ScalarDecl} (r : Rhs d) {z : Int} {g : genv}
+    {e : env} {le : temp_env} {m : mem} (range : scalarRange d.kind z)
+    (arg : ExactValue g e le m (localPlace (tempId 1) (scalarExprType d)) (scalarDatum d.kind z)) :
+    typeof r.code = scalarExprType d ∧
+    ExactValue g e le m r.code (scalarDatum d.kind (r.output z)) := by
+  cases r with
+  | argument => exact ⟨rfl,arg⟩
+  | @integer k t f ev =>
+    have typed (i k) : typeof (rhsSlot i k) = intType k := rfl
+    refine ⟨?_,integer_exact_with (ev z range) typed ?_⟩
+    · rw [code,lowerIntegerWith_type typed,IntegerTerm.tree_kind]
+      rfl
+    · intro i kind x ok
+      unfold input at ok
+      split at ok
+      · rename_i pos
+        subst i
+        cases ok
+        exact arg
+      · contradiction
+
+def Rhs.implementation {d : ScalarDecl} (r : Rhs d) :=
+  storeAndReturn (signatureOf d) (scalarExprType d) (place d) r.code
+
+def implementation (d : ScalarDecl) := (Rhs.argument (d := d)).implementation
 
 def bytes (d : ScalarDecl) := 8 + stride d
 
@@ -464,16 +490,16 @@ theorem Stores.unique {g d b xs is js}
 
 /-- Load the pointer from its local slot on both occasions. The first
 load selects the destination. The second reads the updated heap. -/
-private theorem calleeReturns {d : ScalarDecl} {h : CHeap scalarTarget} {n z : Int}
+private theorem calleeReturns {d : ScalarDecl} (r : Rhs d) {h : CHeap scalarTarget} {n z : Int}
     {ids : Blocks} {m : mem} {contents : Contents} {extras : Rules ctx.rs}
     [Supports (storeFrameHistory (bytes d)) extras ctx.store]
     (world : Realizes h ids m) (agree : Agrees h contents ids m)
     (ref : CDynamicMemoryBlock h ⟨d,n⟩) (cell : Fin n.toNat) (range : scalarRange d.kind z)
     (size : Nat) (xi : ExternalCalls) (g : genv) :
     ReturnsRecorded (required extras) (withExtras (storeFrameCosts (bytes d)) ctx.store) size xi g
-      (.Internal (implementation d)) [ptrValue d (ids ref.id) cell.val,scalarDatum d.kind z] m
-      (fun xs v after => events xs = E0 ∧ v = scalarDatum d.kind z ∧
-        Effect ids ref cell contents z m after ∧ Stores g d (ids ref.id) xs [cell.val]) := by
+      (.Internal r.implementation) [ptrValue d (ids ref.id) cell.val,scalarDatum d.kind z] m
+      (fun xs v after => events xs = E0 ∧ v = scalarDatum d.kind (r.output z) ∧
+        Effect ids ref cell contents (r.output z) m after ∧ Stores g d (ids ref.id) xs [cell.val]) := by
   let ptr := Binding.pointer (tempId 0) d (ids ref.id) (sizeWord (offset d cell.val))
   let arg := Binding.mk (tempId 1) d z range
   let ps := [ptr,arg]
@@ -483,33 +509,56 @@ private theorem calleeReturns {d : ScalarDecl} {h : CHeap scalarTarget} {n z : I
   obtain ⟨e,allocated,entered,_,frame⟩ := frame_exists g m distinct
   have entry := frame.entry_preserves
   have active := world.unchanged entry
+  have fits := r.range range
   obtain ⟨changed,stored,updated,known⟩ :=
-    Agrees.initialize (Agrees.unchanged agree entry) active ref cell range
+    Agrees.initialize (Agrees.unchanged agree entry) active ref cell fits
   have ptrIn : ptr ∈ ps := .head _
   have argIn : arg ∈ ps := .tail _ (.head _)
   have valid := world.valid ref.id ref.id_lt_next
-  have reload : ExactValue g e (create_undef_temps []) changed (place d) (scalarDatum d.kind z) :=
+  have reload : ExactValue g e (create_undef_temps []) changed (place d) (scalarDatum d.kind (r.output z)) :=
     updated.read (known ref cell (ite_eq_left ⟨rfl,rfl⟩))
       (frame.read_after_store valid stored ptrIn _)
   have dest : ExactValue g e (create_undef_temps []) entered
       (localPlace (tempId 0) (ptrType d)) (ptrValue d (ids ref.id) cell.val) :=
     frame.bound.read ptrIn _
-  refine frame.storeReturnsRecorded (ctx := ctx) (extras := extras) (action := action d)
-    (ty := scalarExprType d) (body := place d) (v := scalarDatum d.kind z) (out := scalarDatum d.kind z)
+  obtain ⟨ty,evaluated⟩ := r.evaluated range (frame.bound.read argIn (create_undef_temps []))
+  refine frame.storeReturnsRecorded (ctx := ctx) (extras := extras) (action := .Sassign (place d) r.code)
+    (ty := scalarExprType d) (body := place d) (v := scalarDatum d.kind (r.output z)) (out := scalarDatum d.kind (r.output z))
     (frameSize g d) stored ?_ ?_ ?_ size xi ?_
   · exact reload
-  · exact cast range changed
+  · exact cast fits changed
   · intro k final saved
     refine ⟨rfl,rfl,⟨⟨_,_,entry,stored,saved⟩,updated.kept saved world.valid,
       Agrees.kept known saved (fun j lt _ => world.valid j lt)⟩,?_⟩
     exact .skip trivial (.write (Static.deref_exact (scalarExprType d) dest)
       (active.unsigned ref (Nat.le_of_lt cell.isLt)) stored
       (.skip trivial (.skip trivial (.skip trivial .nil))))
-  · refine assign_step (Static.deref_exact (scalarExprType d) dest)
-      (layout_exact g.genv_cenv d).2.2.2.1 (frame.bound.read argIn _) (cast range entered) ?_ xi
+  · refine assign_step (x := scalarDatum d.kind (r.output z)) (Static.deref_exact (scalarExprType d) dest)
+      (layout_exact g.genv_cenv d).2.2.2.1 evaluated ?_ ?_ xi
+    · rw [ty]; exact cast fits entered
     rw [active.unsigned ref (Nat.le_of_lt cell.isLt)]
     exact stored
 
+
+/-- The same scalar writer implementation is used by the registry and
+the existing checked expression rule. The trace records the actual store. -/
+def Rhs.Implements {d : ScalarDecl} (r : Rhs d) (fn : function) :=
+  ∀ {h : CHeap scalarTarget} {n z : Int} {ids : Blocks} {m : mem} {contents : Contents},
+    Realizes h ids m → Agrees h contents ids m →
+    ∀ (ref : CDynamicMemoryBlock h ⟨d,n⟩) (cell : Fin n.toNat), scalarRange d.kind z →
+    ∀ size xi g, ReturnsRecorded standard (storeFrameCosts (bytes d)) size xi g
+      (.Internal fn) [ptrValue d (ids ref.id) cell.val,scalarDatum d.kind z] m
+      (fun xs v after => events xs = E0 ∧ v = scalarDatum d.kind (r.output z) ∧
+        Effect ids ref cell contents (r.output z) m after ∧ Stores g d (ids ref.id) xs [cell.val])
+
+theorem Rhs.lowering {d : ScalarDecl} (r : Rhs d) : r.Implements r.implementation := by
+  intro h n z ids m contents world agree ref cell range size xi g
+  exact calleeReturns r (ctx := emptyDraft) (extras := .nil) world agree ref cell range size xi g
+
+abbrev Implements (d : ScalarDecl) := (Rhs.argument (d := d)).Implements
+
+theorem lowering (d : ScalarDecl) : Implements d (implementation d) :=
+  Rhs.lowering .argument
 
 variable {d : ScalarDecl} {fn : FunctionRef scope d} {ins : Actuals scope d I}
     {heap : I → CHeap scalarTarget} {len : I → Int}
@@ -542,7 +591,7 @@ private theorem writerDispatch {extras : Rules ctx.rs}
       (fun xs l t => P (events xs) l t ∧ Stores g d (ids addr.id) xs [cell.val]) := by
   rw [invocation_split]
   apply ExecutesRecorded.call tick linked actual
-    (calleeReturns (ctx := ctx) (extras := extras) world agree addr cell range size xi g)
+    (calleeReturns .argument (ctx := ctx) (extras := extras) world agree addr cell range size xi g)
   rintro xs _ _ ⟨silent,rfl,effect,log⟩
   refine ⟨?_,.skip trivial (log.append (.skip trivial .nil))⟩
   rw [events,events_append,silent]

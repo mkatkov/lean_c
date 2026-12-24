@@ -1,3 +1,4 @@
+import Tests.TestLibcRegister
 import Tests.TestLibcPrice
 
 /-!

@@ -166,6 +166,45 @@ theorem checkedImport_return (h : p.ScalarRegistry)
   (h.checkedImport_slot_iff).mpr
     ⟨⟨_,h.bodies _ (List.mem_of_getElem? found),found,registeredReturn callee _⟩,callee.signature⟩
 
+section Binding
+open LeanC.Clight LeanC.Native.Parameters LeanC.Native.Aggregate
+open CompCert4Lean.Common.Memory
+
+/-- The source binding and its exact preparation select the implementation
+at this position. Arguments and result use the caller's prototype. -/
+theorem checkedImport_binding (h : p.ScalarRegistry) (b : CFunc.BoundCall.{u})
+    {ctx} (ready : b.Prepared ctx)
+    (found : programFindFunc p slot = some (.withBinding b.body (.scalar b ready))) :
+    checkedImport h.linked (poolId 0 slot)
+      (.Tfunction (b.ds.map scalarExprType) (intType .s32) cc_default) = some (b.lower ready) :=
+  h.checkedImport_slot_iff.mpr
+    ⟨⟨_,h.bodies _ (List.mem_of_getElem? found),found,rfl⟩,(b.lowering ready).signature⟩
+
+/-- Resolve both the caller and its imported provider in the registry
+containing this binding. The source lookup supplies all linking premises.
+The actual input, result and frame bound come from the same checked body. -/
+theorem bindingAt (h : p.ScalarRegistry) (b : CFunc.BoundCall.{u})
+    {ctx} (ready : b.Prepared ctx)
+    (found : programFindFunc p slot = some (.withBinding b.body (.scalar b ready))) :
+    let ge := globalenv h.linked
+    Resolves ge empty_env (poolId 0 slot) (.Internal (b.lower ready))
+      (b.ds.map scalarExprType) (intType .s32) ∧
+    b.Links ge ∧
+    ∀ i, b.spec.ensures (b.inputs i) () (b.value i) () ∧ ∀ initial xi n,
+      Returns standard b.cost n xi ge (.Internal (b.lower ready))
+        (actuals (frameBindings id (b.inputs i) 0)) initial (fun tr v final =>
+          tr = E0 ∧ v = intValue .s32 (b.value i) ∧
+          Mem.unchanged_on (fun p _ => Mem.valid_block initial p) initial final) := by
+  have provider : programFindFunc p b.ref.toNat = some (.withParameters b.provider b.ready) :=
+    (CFunc.Binding.scalar_links (programFindFunc p) b ready).mp
+      (h.spec.linked _ (List.mem_of_getElem? found))
+  have link : b.Links (globalenv h.linked) :=
+    h.resolveReturn (.scalar b.provider b.ready) b.ref.toNat provider
+  exact ⟨checkedImport_resolves h.distinct (h.checkedImport_binding b ready found) (PTree.gempty _ _),
+    link,fun i => ⟨ready.correct.ensures _ ⟨i,rfl⟩,(b.lowering ready).runs _ link i⟩⟩
+
+end Binding
+
 /-- Shifting an imported slot in an admitted composition preserves
 success, failure and the exact returned definition. Existing calls
 inside the definition keep their original slots. -/

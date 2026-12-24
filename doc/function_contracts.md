@@ -13,6 +13,26 @@ For a sequential computation expected to return, the language semantics defines 
 | `time T(n)` | Bound work on every execution prefix at the input's declared size. State which operations incur work and why indefinitely continuing computation would exceed a finite allowance. |
 | `memory M(n)` | Bound peak storage over the entire computation. To compose calls, track how much remains live on return. State the unit and whether storage present at entry is included. |
 
+## Can one clause specify both complexity bounds?
+
+Yes. [SourceRequirement.complexity](../LeanC/Contract/Complexity.lean) requests both classes in one expression.
+
+```lean
+SourceRequirement.complexity TimeComplexity_linear MemoryComplexity_O1
+```
+
+Lean checks this predicate on the work and peak cells derived from the same construction. The proof is equivalent to having both typed `CostSpec` certificates for those measurements. [The registered search callers](../Tests/TestRegisteredSearch.lean) satisfy this requirement during preparation. Each rejects constant work and a seven-cell allowance. Their original load limits and provider coverage remain in force.
+
+The two measurements compose through [their existing resource instances](../LeanC/Context.lean). Work adds. Reusable scratch takes a maximum. Saved cells that stay live during the next operation must also be charged. The joint classes survive sequencing and reservation of a fixed number of cells. [A size change](../Tests/TestJointComplexity.lean) bounded by a linear function preserves linear work and constant space.
+
+The author can request one `complexity` clause. The public `Contract` retains two numerical bounds for caller pricing and substitution. The theorem `noCellCap` shows why. At any fixed size and for any proposed cell cap, some constant-space charge exceeds it.
+
+[Contracts.bind_iff](../LeanC/Contract/Dependent.lean) transfers the behavioral clauses through the intermediate state and requires a uniform bound at the sizes reached by the continuation. The family supplies the run decomposition and proves any relational extensions on the whole behavior. [Body.paidOfWhole](../LeanC/Contract/BindingAdmission.lean) derives component obligations when smaller costs are admissible and the additional resource requirements pass to the parts of a sequence. Without those laws the constructor still checks every component.
+
+[The two-call client](../Tests/TestRegisteredComposition.lean) combines a joint growth requirement with numerical caps and a load and dispatch budget. The actual registry charge uses each invocation's own argument size. [The linked execution](../Tests/TestCompositionFunction.lean) observes the first saved result after searching a longer prefix.
+
+[The mixed client](../Tests/TestEffectfulComposition.lean) calls two provider definitions in four occurrences. [Its contract](../LeanC/Contract/ContinuationSource.lean) requires a valid slice and a hit for every write. A guarded read of the first hit requires its byte to have the original value at the time of use. Testing for null permits that byte to change. The contract specifies the result and final contents, limits writes to allocation and offset pairs and records search visits, consumer reads and ordered writes in separate lists. The live allocation generation is fixed. One source requirement admits linear work and constant space together. The context also checks the load and dispatch budget against each provider's contribution. [The linked proof](../Tests/TestEffectfulFunction.lean) checks both the returned byte and the updated heap.
+
 ## Construction establishes the contract
 
 Use [`LeanC.Contracts.Contract I O S L H`](../LeanC/Contract.lean) for inputs, results, states, locations and histories of the indicated types. The judgment `CContext.Satisfies` combines the contract proof with the standard and additional resource requirements of the existing `ScopedDraft` context. It can be used to reason about arbitrary observations. For verification, use the family constructors below. They fix the observations, domain evidence and charges from the actual source.
@@ -113,6 +133,26 @@ The domain matters. `Holds.covers` and `Holds.allowed` together fix the entire p
 
 [The two delivered Clight programs](../Tests/TestProviderDelivery.lean) use their respective correct contracts. On `(1,2)` the signed entries exit silently with 1 and 2. Each source entry costs five work units and two cells, with three charges for dispatch and the two returns in the extra model. The existing lowering handles both. The [table writer test](../Tests/TestStatefulBinding.lean) also weakens an exact history to its length, retains a dependency extension and rejects a promise of no writes.
 
+### Selecting a writer by contract
+
+[`Writer.Published`](../LeanC/Contract/Provider.lean) checks the actual stored body at the requested slot. For each live scalar destination it uses `Holds` on the runs of that body restricted to the advertised input domain. `Published.refine` preserves the implementation and requires the new contract on the same runs. `Published.transport` allows a move to another slot if lookup preserves the definition.
+
+For the forwarding requirement, `accepts_iff` reduces selection of a known body to these two proofs.
+
+1. Every representable argument in the domain is stored and returned unchanged. The [writer semantics](../LeanC/Contract/WriteThrough.lean) identify the exact final contents and one write event, including the allocation, element and value.
+2. The actual activation fits the required work and memory limits at every size. A six-unit implementation selected under a seven-unit cap still costs six at the call site.
+
+`Writer.select` extracts the implementation from publication. The [source continuation](../LeanC/Contract/ContinuationSource.lean) consumes the resulting state of the selected provider. A writer specialized to 9 is sound for a client whose argument is always 9. [The test](../Tests/TestWriterSelection.lean) also rejects the proposition that the same definition forwards all bytes. The implementation's integer expression must be defined for every representable operand, even if a particular publication restricts its domain.
+
+| Candidate for a call passing 9 | Work | Cells | Loads | Loads plus conversions | Admitted under a work cap of 7 |
+|---|---:|---:|---:|---:|---|
+| Store the argument | 7 | 2 | 2 | 2 | Yes |
+| Store 9 after an explicit byte cast | 7 | 2 | 2 | 3 | Yes |
+| Store 8 after the same cast | 7 | 2 | 2 | 3 | No |
+| Store literal 9 | 6 | 2 | 2 | 2 | Yes |
+
+The table counts the activation alone. The caller also pays for arguments and dispatch. If the context charges conversions, retaining the original two-unit quote for the cast implementation fails call coverage even with an overall cap of 1,000. The [linked comparison](../Tests/TestWriterSelectionLink.lean) uses the load and dispatch model. Both admitted images use the same caller code and return the original first byte after updating the second.
+
 ### Computing a client from bindings
 
 A [`Binding p slot c`](../LeanC/Contract/Scalar.lean) carries the registered parameter body, its preparation and publication proofs and a selector. Given an admitted argument tuple, the selector returns an input for that body with exactly those arguments. `Published.hasBinding` proves existence using choice. To compute a client the provider supplies the selector as data. `Binding.transport` preserves it across equal lookups. `Binding.call` uses the original typed call constructor and `Binding.verify` checks its requirements, including additional resources and the restrictions on semantic extensions.
@@ -121,7 +161,7 @@ A [`Binding p slot c`](../LeanC/Contract/Scalar.lean) carries the registered par
 
 ### Pricing a pointer call at its actual length
 
-The [memchr registry experiment](../Tests/TestLibcRegistry.lean) connects a qualified source declaration to the [Clight caller proof](../Tests/TestLibcClient.lean) for arguments held in the registers selected by their source variables. The same `n` is the count argument, the slice length and the size used to price the source activation. Including the three variable reads and dispatch, the call fits `10n + 8` work units and four cells. The selected extra resource charges one unit per byte load and one for dispatch.
+The [memchr registry experiment](../Tests/TestLibcRegistrySource.lean) connects a qualified source declaration to the [Clight caller proof](../Tests/TestLibcClient.lean) for arguments held in the registers selected by their source variables. The same `n` is the count argument, the slice length and the size used to price the source activation. Including the three variable reads and dispatch, the call fits `10n + 8` work units and four cells. The selected extra resource charges one unit per byte load and one for dispatch.
 
 Two checks are necessary. With a quoted callee price `q`, the caller must fit `q + 1` in its extra allowance. The source activation must also fit `q`, so `n ≤ q`. The theorem `underquoted` shows that a zero quote can satisfy the ordinary expression proof and the external leaf's `Accounted` predicate at a positive length. Checking `coversCall` against the actual activation rejects it.
 
@@ -153,13 +193,21 @@ The registry stores `Option (Nat → SourceCosts)`. For each executable definiti
 
 ### Using the returned pointer
 
-[The source caller](../Tests/TestSearchCaller.lean) saves the result of one `memchr` call in `p` and evaluates `!p ? 0 : (int)*(uint8_t *)p`. The [first-hit proof](../LeanC/Contract/SearchResult.lean) uses the required postcondition to identify the returned index. An initialized slice supplies the byte at that offset in the original allocation. The cast alone grants no access.
+[The source caller](../Tests/TestSearchSource.lean) saves the result of one `memchr` call in `p` and evaluates `!p ? 0 : (int)*(uint8_t *)p`. The [first-hit proof](../LeanC/Contract/SearchResult.lean) uses the required postcondition to identify the returned index. An initialized slice supplies the byte at that offset in the original allocation. The cast alone grants no access.
 
 [The caller contract](../LeanC/Contract/SearchRead.lean) distinguishes the traversal's relative visits from the consumer's absolute offsets in that allocation. A null result selects the literal and the consumer records no read. A hit at index `i` records exactly `[start + i]`. A search for 256 can match a zero byte, so the result integer alone cannot tell which arm ran. A one-past input at length zero is admissible. Treating the one-past address as a hit fails.
 
 [The source budget](../Tests/TestSearchBudget.lean) includes the arguments, one dispatch, the activation and the guarded expression. Its uniform caps are `10n + 15` work, four reusable cells and `n + 2` byte loads and dispatches combined. The existing caller register lies outside the scratch bound. Both arms share the same bound even when the input is empty. The work is in O(n) and the reusable space in O(1).
 
 [The linked statement](../Tests/TestSearchLowering.lean) uses the saved result and the memory after the call. [The branch proof](../LeanC/Native/GuardedRead.lean) shows that the only successor on null assigns a literal. The statement takes at most `6n + 13` Clight transitions and needs at most 20 additional accessible bytes, with zero retained. The proof covers the linked statement on the current target. A stored caller and verified printing of the whole client remain open.
+
+[The local binding experiment](backend_boundary.md#what-does-binding-buy-us) keeps the pointer in a fresh slot and adds the enclosing return. The same caller now requires eight cells and `10n + 16` work. Replacing the guarded read with a null test removes one possible load. [Both statement proofs](../Tests/TestSearchAgreement.lean) consume the same returned pointer.
+
+[The function tests](../Tests/TestSearchFunction.lean) now obtain the parameters from a fresh frame and run through release and return in a library containing both traversals. The guarded read costs at most `6n + 17` transitions and the null test at most `6n + 16`. Each preserves old memory with at most 40 additional peak bytes and zero retained bytes. The internal read offsets remain source observations.
+
+[Stored bindings](backend_boundary.md#what-survives-registration) retain both clients through source registry lookup. The [linked image](../Tests/TestSearchFunction.lean) derives the executable caller from that same registration. The input length governs its own price and the price of the search activation. One dispatch and up to `n` probe reads are charged in both cases. Only the guarded read reserves the extra consumer load.
+
+[The post-state rule](../LeanC/Contract/LiveBinding.lean) characterizes the evidence needed to reuse the original contract on another valid heap. On a hit both consumers require the same live generation. A guarded read additionally requires the original value at the saved offset. [Changing another byte in the searched slice](../Tests/TestLiveBinding.lean) preserves the result even though the entire original slice no longer agrees. A miss does no load and needs no preserved byte. The theorem accounts for the consumer. An intervening effect must separately justify its transition and costs.
 
 ## From a registered function to a checked expression
 

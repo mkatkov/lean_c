@@ -1,39 +1,53 @@
 import LeanC.Construction
 
+/-- A parameter scope inherits every resource and obligation of the
+calling context, including its source model for additional charges. -/
+def LeanC.ScopedDraft.forParameters {scope : List Type} (ctx : LeanC.ScopedDraft scope)
+    (ts : List Type) : LeanC.ScopedDraft ts :=
+  ⟨ctx.pool,ctx.rs,ctx.store,ctx.requiresCost,ctx.requiresResources,ctx.coversCall⟩
+
 namespace LeanC.CExpr
 
-variable {scope : List Type} {α β : Type} [IsCType α] [IsCType β]
-    {ctx : ScopedDraft scope} {a : CExpr (ScopedDraft scope) α} {b : CExpr (ScopedDraft scope) β}
-    {left right : Option (StoreRhs scope)}
+variable {scope slots : List Type} {α β : Type} [IsCType α] [IsCType β]
+    {ctx : ScopedDraft scope} {a : CExpr (ScopedDraft scope) α} {b : CExpr (ScopedDraft slots) β}
+    {left : Option (StoreRhs scope)} {right : Option (StoreRhs slots)}
 
 /-- The second operation starts after the first. The standard memory
 projection is reusable scratch space. Retained objects require storage
 accounting in addition to this projection. -/
+def sequenceCostIn (a : CExpr (ScopedDraft scope) α) (left : Option (StoreRhs scope))
+    (b : CExpr (ScopedDraft slots) β) (right : Option (StoreRhs slots))
+    {R : Type} [CResourceType R] [CResource R]
+    (charge : {γ : Type} → [IsCType γ] → CExpr (ScopedDraft scope) γ → R)
+    (next : {γ : Type} → [IsCType γ] → CExpr (ScopedDraft slots) γ → R) (store : R) : R :=
+  CResource.seqCombine (a.operationCost left charge store) (b.operationCost right next store)
+
+/-- In an unchanged scope both operations use the same local charge. -/
 def sequenceCost (a : CExpr (ScopedDraft scope) α) (left : Option (StoreRhs scope))
     (b : CExpr (ScopedDraft scope) β) (right : Option (StoreRhs scope))
     {R : Type} [CResourceType R] [CResource R]
     (charge : {γ : Type} → [IsCType γ] → CExpr (ScopedDraft scope) γ → R) (store : R) : R :=
-  CResource.seqCombine (a.operationCost left charge store) (b.operationCost right charge store)
+  sequenceCostIn a left b right charge charge store
 
 /-- Two separate authorizations do not imply that the pair meets the
 same requirement. Check the composed cost before lowering the pair. -/
 structure SequenceProof (ctx : ScopedDraft scope)
     (a : CExpr (ScopedDraft scope) α) (left : Option (StoreRhs scope))
-    (b : CExpr (ScopedDraft scope) β) (right : Option (StoreRhs scope)) : Prop where
+    (b : CExpr (ScopedDraft slots) β) (right : Option (StoreRhs slots)) : Prop where
   first : ResourceProof ctx a left
-  second : ResourceProof ctx b right
-  accepted : ctx.requiresCost (sequenceCost a left b right work ⟨fun _ => 1⟩)
-    (sequenceCost a left b right scratch CResource.zero)
+  second : ResourceProof (ctx.forParameters slots) b right
+  accepted : ctx.requiresCost (sequenceCostIn a left b right work work ⟨fun _ => 1⟩)
+    (sequenceCostIn a left b right scratch scratch CResource.zero)
   additional : ctx.requiresResources
     (SourceCosts.seq (a.operationCharges left) (b.operationCharges right))
 
 /-- Read the derived bounds directly from a checked sequence. The source
 terms, assignment operands and charges come from its indices. -/
 def SequenceProof.time (_h : SequenceProof ctx a left b right) :=
-  sequenceCost a left b right work ⟨fun _ => 1⟩
+  sequenceCostIn a left b right work work ⟨fun _ => 1⟩
 
 def SequenceProof.cells (_h : SequenceProof ctx a left b right) :=
-  sequenceCost a left b right scratch CResource.zero
+  sequenceCostIn a left b right scratch scratch CResource.zero
 
 def SequenceProof.charges (_h : SequenceProof ctx a left b right) : SourceCosts :=
   SourceCosts.seq (a.operationCharges left) (b.operationCharges right)
@@ -42,9 +56,9 @@ theorem SequenceProof.admission (h : SequenceProof ctx a left b right) :
     ctx.requiresCost h.time h.cells ∧ ctx.requiresResources h.charges :=
   ⟨h.accepted,h.additional⟩
 
-theorem ResourceProof.seq (p : ResourceProof ctx a left) (q : ResourceProof ctx b right)
-    (ok : ctx.requiresCost (sequenceCost a left b right work ⟨fun _ => 1⟩)
-      (sequenceCost a left b right scratch CResource.zero) := by exact sourceCosts)
+theorem ResourceProof.seq (p : ResourceProof ctx a left) (q : ResourceProof (ctx.forParameters slots) b right)
+    (ok : ctx.requiresCost (sequenceCostIn a left b right work work ⟨fun _ => 1⟩)
+      (sequenceCostIn a left b right scratch scratch CResource.zero) := by exact sourceCosts)
     (extra : ctx.requiresResources (SourceCosts.seq (a.operationCharges left) (b.operationCharges right))
       := by exact sourceCosts) :
     SequenceProof ctx a left b right := ⟨p,q,ok,extra⟩
@@ -106,7 +120,7 @@ abbrev constantLimits (scope : List Type) :=
   ((ScopedDraft.empty scope).requiring (.time TimeComplexity_O1)).requiring (.memory MemoryComplexity_O1)
 
 theorem ResourceProof.seqConstant (p : ResourceProof (constantLimits scope) a left)
-    (q : ResourceProof (constantLimits scope) b right) :
+    (q : ResourceProof (constantLimits slots) b right) :
     SequenceProof (constantLimits scope) a left b right := by
   refine ⟨p,q,⟨⟨True.intro,?_⟩,?_⟩,trivial⟩
   · obtain ⟨c,n,h⟩ := p.accepted.1.2

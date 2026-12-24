@@ -1,3 +1,4 @@
+import Tests.TestLibcBuffer
 import Tests.TestLibcFunction
 
 /-! Compose the registered call with its caller. On a hit the returned
@@ -15,41 +16,12 @@ open CompCert4Lean.Common.ExternalCalls (ExternalCalls)
 open CompCert4Lean.Flocq.IEEE754.Binary
 attribute [local instance] binary64_normalize_certificate_proof binary32_normalize_certificate_proof
 
-def calleeCost := costs ⟨fun n => 6*n+7⟩ ⟨fun _ => 20⟩ CResource.zero
+export LeanC.Native.SearchBinding.Callee (calleeCost result returnsAt)
 
 variable {ctx : Nat → ScopedDraft LibcMemchr.slots} {p : program}
     {n start : Nat} {h : CHeap scalarTarget} {count : Int}
     (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,count⟩) (xs : Bytes n)
     {c : Int} {ids : Blocks} {m : mem}
-
-def result (ids : Blocks) (start : Nat) (c : Int) (m : mem) : ReturnPost := fun tr v after =>
-  tr = E0 ∧ v = LibcBuffer.address (ids ref.id) start (memchr xs c) ∧
-  Mem.unchanged_on (fun b _ => Mem.valid_block m b) m after ∧
-  (v = Vnullptr ↔ memchr xs c = none) ∧
-  (v ≠ Vnullptr → Mem.loadv .Mint8unsigned after v =
-    some (scalarDatum LibcBuffer.byte.kind (convertInt .u8 c)))
-
-theorem returnsAt (paid : Ready ctx) (ge : genv)
-    (fits : start + n ≤ count.toNat) (range : ∀ i, InRange .u8 (xs i)) (arg : InRange .s32 c)
-    (world : Realizes h ids m) (agree : Agrees h (LibcBuffer.contents ref xs start) ids m)
-    (xi : ExternalCalls) :
-    Returns standard calleeCost n xi ge (.Internal (definition paid))
-      (arguments (ids ref.id) start n c) m (result ref xs ids start c m) := by
-  intro k resume
-  apply Total.weaken (executes ref xs paid fits range arg world agree ge xi k resume)
-  rintro log last ⟨after,eq,silent,_,cost,same⟩
-  refine ⟨⟨_,after,eq,silent,rfl,same,LibcBuffer.address_null _ _,?_⟩,standard_iff.mpr
-    (cost.relax (Nat.add_le_add_right (Scan.steps_le _) 2) (Nat.le_refl _) (Nat.le_refl _))⟩
-  change LibcBuffer.address (ids ref.id) start (memchr xs c) ≠ Vnullptr →
-    Mem.loadv .Mint8unsigned after (LibcBuffer.address (ids ref.id) start (memchr xs c)) = _
-  have first := located xs c
-  cases e : memchr xs c with
-  | none => exact fun ne => (ne rfl).elim
-  | some i =>
-    rw [e] at first
-    intro _
-    exact (LibcBuffer.load_eq_iff ref xs fits range (world.unchanged same)
-      (agree.unchanged same) i (convert_range .u8 c)).mpr first.1
 
 theorem returns (ok : Implements ctx p)
     (fits : start + n ≤ count.toNat) (range : ∀ i, InRange .u8 (xs i)) (arg : InRange .s32 c)

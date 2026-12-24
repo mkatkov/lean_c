@@ -1,4 +1,4 @@
-import LeanC.Traversal
+import LeanC.Contract.Continuation
 import LeanC.Context
 import LeanC.Expr
 import LeanC.CostSpec
@@ -738,9 +738,168 @@ theorem scalar_prepared_iff (ctx : ScopedDraft globals)
 
 end CExpr.ComputesScalar
 
+open Native.Heap
+
+namespace LocalBinding.Body
+variable {gs ts : List Type} {α β : Type} [IsCType α] [IsCType β]
+    (b : Body gs ts α β)
+
+def calls := exprCalls b.first ++
+  b.more.fold (fun e _ => exprCalls e) List.append (exprCalls b.second)
+def nested := exprNested b.first ++
+  b.more.fold (fun e _ => exprNested e) List.append (exprNested b.second)
+
+end LocalBinding.Body
+
+namespace LocalBinding.Pointer
+
+theorem Request.inventory {b : Pointer} {s} (r : Request b s) :
+    exprCalls r.call = [b.site] ∧ exprNested r.call = [] := by
+  have none : (List.ofFn fun i : Fin Traversal.search.formals.length =>
+      @exprCalls (ScopedDraft s) _ (Traversal.search.formals.get i)
+        (Traversal.search.params.witnessAt i) (r.args i)).flatten = [] := by
+    change exprCalls (CExpr.var r.buffer : CExpr (ScopedDraft s) Traversal.ConstVoidPtr) ++
+      (exprCalls r.key.expr ++ (exprCalls r.count.expr ++ [])) = []
+    rw [r.key.no_calls,r.count.no_calls]
+    rfl
+  simp only [call,exprCalls,exprNested,none,slot,List.map_nil]
+  exact ⟨rfl,trivial⟩
+
+theorem Update.inventory {b : Pointer} {s} (u : Update b s) (p : Ref s) :
+    exprCalls (u.call p) = [b.writerSite u.provider.toNat] ∧ exprNested (u.call p) = [] := by
+  have none : (List.ofFn fun i : Fin (WriteThrough.slots LibcBuffer.byte).length =>
+      @exprCalls (ScopedDraft s) _ ((WriteThrough.slots LibcBuffer.byte).get i)
+        ((WriteThrough.params LibcBuffer.byte).witnessAt i)
+        (WriteThrough.operands (d := LibcBuffer.byte) (.cast (.var p) .fromVoid) u.term.expr i)).flatten = [] := by
+    change [] ++ (exprCalls u.term.expr ++ []) = []
+    rw [u.term.no_calls]; rfl
+  simp only [call,exprCalls,exprNested,none,List.map_nil]
+  exact ⟨rfl,trivial⟩
+
+def Uses (b : Pointer) (site : CallSite) :=
+  site = b.site ∨ site.slot ≠ b.ref.toNat ∧ site.slot < b.globals.length ∧ site = b.writerSite site.slot
+
+theorem Continues.inventory {b : Pointer} {s t} {a z : Ref s}
+    {p : Locals s t} {e : CExpr (ScopedDraft t) CInt32Type}
+    (h : Continues b a z p e) :
+    (∀ site ∈ p.fold (fun e _ => exprCalls e) List.append (exprCalls e), b.Uses site) ∧
+    p.fold (fun e _ => exprNested e) List.append (exprNested e) = [] := by
+  induction h with
+  | observe first latest hit =>
+    cases b with | mk _ _ _ _ use _ => cases use <;> cases hit <;> exact ⟨(fun _ h => nomatch h),rfl⟩
+  | save r next ih =>
+    simp only [Locals.fold,r.inventory.1,r.inventory.2]
+    refine ⟨?_,ih.2⟩
+    intro site member
+    exact (List.mem_cons.mp member).elim (fun h => .inl h) (ih.1 site)
+  | store u next ih =>
+    simp only [Locals.fold,u.inventory]
+    refine ⟨?_,ih.2⟩
+    intro site member
+    rcases List.mem_cons.mp member with rfl | tail
+    · exact .inr ⟨u.distinct,u.declared,rfl⟩
+    · exact ih.1 site tail
+
+theorem Block.inventory {b : Pointer} (c : Block b) :
+    (∀ site ∈ c.body.calls, b.Uses site) ∧ c.body.nested = [] := by
+  refine ⟨?_,c.checked.inventory.2⟩
+  intro site member
+  rcases List.mem_cons.mp member with rfl | tail
+  · exact .inl rfl
+  · exact c.checked.inventory.1 _ tail
+
+end LocalBinding.Pointer
+
+/-- A parameterized caller forwards its own formal arguments to a typed
+global. The continuation is a checked expression in the extended scope.
+It has access to the actual result of the prepared provider. -/
+structure CFunc.BoundCall where
+  ds : List ScalarDecl
+  I : Type v
+  inputs : I → ScalarDecl.Arguments ds
+  k : IntKind
+  result : I → Int
+  range : ∀ i, InRange k (result i)
+  limits : ScopedDraft (ds.map ScalarDecl.type)
+  provider : ScalarDecl.Body ds (.integer (.fixed k)) inputs result
+  ready : provider.Prepared limits.forReturn
+  globals : List Type
+  ref : CVarRef (ScopedDraft globals)
+    (CFunctionType (ScalarDecl.parameters ds) false (IntegerDecl.fixed k).type)
+  value : I → Int
+  continuation : CheckedInteger
+    (ScopedDraft ((globals ++ ds.map ScalarDecl.type) ++ [(IntegerDecl.fixed k).type]))
+    (fun i j => if j = (globals ++ ds.map ScalarDecl.type).length then some (k,result i) else none)
+    (.fixed .s32) value
+  spec : Contracts.Contract (ScalarDecl.Arguments ds) Int Unit Empty Unit
+
+namespace CFunc.BoundCall
+variable (b : BoundCall.{v})
+
+abbrev formals := b.ds.map ScalarDecl.type
+abbrev scope := b.globals ++ b.formals
+abbrev params := ScalarDecl.parameters b.ds
+abbrev savedType := (IntegerDecl.fixed b.k).type
+
+def site : CallSite :=
+  ⟨b.ref.toNat,CFunctionType b.params false b.savedType,
+    returnWork b.provider.term.expr,returnCells b.provider.term.expr⟩
+
+def invoke : CExpr (ScopedDraft b.scope) b.savedType :=
+  .invoke (LocalBinding.global b.ref b.formals) (LocalBinding.argument b.globals b.params)
+    b.site.declaredTime b.site.declaredMem
+
+def body : LocalBinding.Body b.globals b.formals b.savedType CInt32Type :=
+  ⟨b.params,b.invoke,.done,b.continuation.term.expr⟩
+
+theorem inventory : b.body.calls = [b.site] := by
+  change exprCalls b.invoke ++ exprCalls b.continuation.term.expr = _
+  rw [b.continuation.term.no_calls,List.append_nil]
+  simp [invoke,exprCalls,LocalBinding.argument,LocalBinding.global,site]
+
+def runs : Contracts.Behavior (ScalarDecl.Arguments b.ds) Int Unit Unit :=
+  fun r => ∃ i, r = ⟨b.inputs i,(),b.value i,(),()⟩
+
+def activation : SourceCosts :=
+  SourceCosts.activation (b.provider.term.expr.operationCharges none) b.formals.length
+
+/-- Check both expressions, the enclosing frame, callee coverage and
+every semantic clause on the same domain of forwarded tuples. -/
+structure Prepared (b : BoundCall.{v}) (ctx : ScopedDraft b.scope) : Prop where
+  paid : b.body.Paid ctx
+  covered : ctx.coversCall b.scope b.site b.activation
+  correct : Contracts.Holds b.spec (fun _ _ => False) b.runs b.body.work b.body.cells
+
+theorem Prepared.source {b : BoundCall.{v}} {ctx} (h : b.Prepared ctx) :
+    CContext.Satisfies ctx b.spec (fun _ _ => False) b.runs b.body.work b.body.cells b.body.charges :=
+  ⟨h.correct,(b.body.accepted h.paid).1,(b.body.accepted h.paid).2⟩
+
+end CFunc.BoundCall
+
+/-- The checked derivation is indexed by the very expressions retained
+by the function. Scope, result type, charges, and inventory come from that
+body in either interpretation. -/
+inductive CFunc.Binding : {gs ts : List Type} → {α : Type} → [IsCType α] →
+    LocalBinding.Body gs ts α CInt32Type → Type (max 2 (v+1)) where
+  | scalar (b : CFunc.BoundCall.{v}) {ctx} (ready : b.Prepared ctx) : Binding b.body
+  | pointer (b : LocalBinding.Pointer) {ctx} (ready : b.Prepared ctx) : Binding b.body
+  | continued {b : LocalBinding.Pointer} (c : b.Block) {ctx} (ready : c.Prepared ctx) : Binding c.body
+
+namespace CFunc.Binding
+variable {gs ts : List Type} {α : Type} [IsCType α] {body : LocalBinding.Body gs ts α CInt32Type}
+
+def activation : Binding.{v} body → Nat → Nat → SourceCosts
+  | .scalar b _ => fun _ _ => b.activation
+  | .pointer .. => fun _ => Traversal.search.price
+  | @Binding.continued b _ _ _ => b.price
+
+end CFunc.Binding
+
 /-- Cost analysis can refer to measured expressions and external contracts.
 Only a definition with a prepared source body is executable. -/
 inductive CFunc where
+| withBinding {gs ts : List Type} {α : Type} [IsCType α]
+    (body : LocalBinding.Body gs ts α CInt32Type) (proof : CFunc.Binding.{v} body) : CFunc
 | withBody {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) {body : CExpr (ScopedDraft ts) α}
     (definition : CFunc.Body.{v} ts body) : CFunc
@@ -756,6 +915,7 @@ inductive CFunc where
 | withSteps {lit : CheckedStaticLiteral} {update observe}
     (body : Returning lit update observe) {need : SourceRequirement}
     (ready : Admitted body need) : CFunc
+| withWriter {d : ScalarDecl} (r : WriteThrough.Rhs d)
 | withTraversal (op : Traversal) {ctx : Nat → ScopedDraft op.scope}
     (ready : op.Ready ctx) : CFunc
 | measured {Γ : Type v} [CContext Γ] {α : Type} [IsCType α]
@@ -767,8 +927,14 @@ inductive CFunc where
 | leaf {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
     (prototype : CFunctionType params false α) (declaredTime declaredMem : Nat → Nat) : CFunc
 
+/-- The original writer is the scalar argument with no transformation. -/
+abbrev CFunc.writer (d : ScalarDecl) : CFunc.{v} := .withWriter (.argument (d := d))
+
 /-- A measured contract cannot supply this witness. -/
 inductive CFunc.Executable : CFunc.{v} → Prop where
+  | binding {gs ts : List Type} {α : Type} [IsCType α]
+      {body : LocalBinding.Body gs ts α CInt32Type} {proof : CFunc.Binding.{v} body} :
+      Executable (.withBinding body proof)
   | defined {α : Type} [IsCType α] {ts : List Type} {params : CVarScope ts}
       {prototype : CFunctionType params false α} {body : CExpr (ScopedDraft ts) α}
       {definition : CFunc.Body.{v} ts body} : Executable (.withBody prototype definition)
@@ -787,10 +953,13 @@ inductive CFunc.Executable : CFunc.{v} → Prop where
       {need : SourceRequirement} {ready : Admitted body need} :
       Executable (.withSteps body ready)
 
+  | writer {d} {r : WriteThrough.Rhs d} : Executable (.withWriter r)
   | traversal {op : Traversal} {ctx : Nat → ScopedDraft op.scope} {ready : op.Ready ctx} :
       Executable (.withTraversal op ready)
 
 def CFunc.parameters : CFunc → List Type
+  | @CFunc.withBinding _ ts _ _ _ _ => ts
+  | @CFunc.withWriter d _ => WriteThrough.slots d
   | .withTraversal op _ => op.formals
   | @CFunc.withBody _ _ ts _ _ _ _ => ts
   | @CFunc.withParameters ds _ _ _ _ _ _ _ => ds.map ScalarDecl.type
@@ -800,6 +969,8 @@ def CFunc.parameters : CFunc → List Type
 
 /-- The existing declaration supplies the exact type for lookup at a call site. -/
 def CFunc.signature : CFunc → Type
+| @CFunc.withBinding _ _ _ _ b _ => CFunctionType b.params false CInt32Type
+| @CFunc.withWriter d _ => CFunctionType (WriteThrough.params d) false d.type
 | .withTraversal op _ => op.signature
 | @CFunc.withBody α _ _ params _ _ _ => CFunctionType params false α
 | @CFunc.withParameters ds _ _ d _ _ _ _ => CFunctionType (ScalarDecl.parameters ds) false d.type
@@ -811,6 +982,8 @@ def CFunc.signature : CFunc → Type
 | @CFunc.leaf α _ _ params _ _ _ => CFunctionType params false α
 
 def CFunc.declaredTime : CFunc → Nat → Nat
+| @CFunc.withBinding _ _ _ _ b _ => b.work.val
+| .withWriter r => r.time
 | .withTraversal op _ => op.work.val
 | @CFunc.withBody _ _ _ _ _ body _ => returnWork body
 | .withParameters b _ => returnWork b.term.expr
@@ -821,6 +994,8 @@ def CFunc.declaredTime : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.declaredMem : CFunc → Nat → Nat
+| @CFunc.withBinding _ _ _ _ b _ => b.cells.val
+| .withWriter r => r.cells
 | .withTraversal op _ => op.cells.val
 | @CFunc.withBody _ _ _ _ _ body _ => returnCells body
 | .withParameters b _ => returnCells b.term.expr
@@ -834,6 +1009,8 @@ def CFunc.declaredMem : CFunc → Nat → Nat
 through the return. The parameterless sequence writes one declared table.
 A leaf has no body from which to derive prices and remains an assumption. -/
 def CFunc.sourceCharges : CFunc → Option (Nat → SourceCosts)
+  | @CFunc.withBinding _ _ _ _ body proof => some (body.usingProviders proof.activation)
+  | .withWriter r => some (fun _ => r.charges)
   | .withTraversal op _ => some op.price
   | @CFunc.withBody _ _ ts _ _ body _ =>
     some (fun _ => (SourceCosts.activation (body.operationCharges none) ts.length))
@@ -848,6 +1025,53 @@ def CFunc.sourceCharges : CFunc → Option (Nat → SourceCosts)
   | @CFunc.measured _ _ _ _ ts _ _ body _ _ _ =>
     some (fun _ => (SourceCosts.activation (fun prices => body.resource (CExpr.localCharge prices)) ts.length))
   | @CFunc.leaf _ _ _ _ _ _ _ => none
+
+namespace CFunc.Binding
+variable {gs ts : List Type} {α : Type} [IsCType α] {body : LocalBinding.Body gs ts α CInt32Type}
+
+/-- The selected definition is checked at every actual site, including
+all occurrences in a suffix. No lookup is requested for unused slots. -/
+def provider : Binding.{v} body → Nat → CFunc.{v}
+  | .scalar b _ => fun _ => .withParameters b.provider b.ready
+  | .pointer b _ => fun _ => .withTraversal .search b.ready
+  | @Binding.continued b _ _ _ => fun slot =>
+    if slot = b.ref.toNat then .withTraversal .search b.ready else .withWriter (b.writers slot).body
+
+theorem price (proof : Binding.{v} body) (slot : Nat) :
+    (proof.provider slot).sourceCharges = some (proof.activation slot) := by
+  cases proof with
+  | scalar | pointer => rfl
+  | @continued b c _ _ =>
+    simp only [provider,activation,LocalBinding.Pointer.price]
+    split <;> rfl
+
+theorem inventory (proof : Binding.{v} body) (s : CallSite) (used : s ∈ body.calls) :
+    let f := proof.provider s.slot
+    s = ⟨s.slot,f.signature,f.declaredTime,f.declaredMem⟩ := by
+  cases proof with
+  | scalar b _ => rw [b.inventory,List.mem_singleton] at used; subst s; rfl
+  | pointer b _ =>
+    cases b with | mk _ _ _ _ use _ => cases use <;> cases List.mem_singleton.mp used <;> rfl
+  | @continued b c _ _ =>
+    rcases c.inventory.1 s used with rfl | ⟨ne,_,eq⟩
+    · simp only [provider,LocalBinding.Pointer.site,ite_true]; rfl
+    · simp only [provider,ite_eq_right ne]; exact eq
+
+def Links (lookup : Nat → Option CFunc.{v}) (proof : Binding.{v} body) : Prop :=
+  ∀ s ∈ body.calls, lookup s.slot = some (proof.provider s.slot)
+
+theorem scalar_links (lookup : Nat → Option CFunc.{v}) (b : CFunc.BoundCall.{v}) {ctx}
+    (ready : b.Prepared ctx) : Links lookup (.scalar b ready) ↔
+      lookup b.ref.toNat = some (.withParameters b.provider b.ready) := by
+  rw [Links,b.inventory,List.forall_mem_singleton]; rfl
+
+theorem pointer_links (lookup : Nat → Option CFunc.{v}) (b : LocalBinding.Pointer) {ctx}
+    (ready : b.Prepared ctx) : Links lookup (.pointer b ready) ↔
+      lookup b.ref.toNat = some (.withTraversal .search b.ready) := by
+  have single : b.body.calls = [b.site] := by cases b with | mk _ _ _ _ use _ => cases use <;> rfl
+  rw [Links,single,List.forall_mem_singleton]; rfl
+
+end CFunc.Binding
 
 /-- For executable definitions the body is available. Price it directly
 under the model for its own scope. An external leaf cannot supply this proof. -/
@@ -946,6 +1170,8 @@ theorem costs (path : body.Chain n dt dm (@cost)) (size : Nat) :
 end CFunc.Body.Chain
 
 def CFunc.bodyTime : CFunc → Nat → Nat
+| @CFunc.withBinding _ _ _ _ b _ => b.blockWork.val
+| .withWriter r => r.operations.time.val
 | .withTraversal op _ => (BoundedScan.scanWork op.expr).val
 | @CFunc.withBody _ _ _ _ _ body _ => exprTimeBound body
 | .withParameters b _ => exprTimeBound b.term.expr
@@ -956,6 +1182,8 @@ def CFunc.bodyTime : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ dt _ => dt
 
 def CFunc.bodyMem : CFunc → Nat → Nat
+| @CFunc.withBinding _ _ _ _ b _ => fun n => b.blockCells.val n + b.saved
+| .withWriter r => r.operations.cells.val
 | .withTraversal op _ => fun n => (BoundedScan.scanCells op.expr).val n + op.saved
 | @CFunc.withBody _ _ _ _ _ body _ => exprMemBound body
 | .withParameters b _ => exprMemBound b.term.expr
@@ -966,6 +1194,8 @@ def CFunc.bodyMem : CFunc → Nat → Nat
 | @CFunc.leaf _ _ _ _ _ _ dm => dm
 
 def CFunc.calls : CFunc → List CallSite
+| @CFunc.withBinding _ _ _ _ b _ => b.calls
+| .withWriter _ => []
 | .withTraversal op _ => exprCalls op.expr
 | @CFunc.withBody _ _ _ _ _ body _ => exprCalls body
 | .withParameters b _ => exprCalls b.term.expr
@@ -976,6 +1206,8 @@ def CFunc.calls : CFunc → List CallSite
 | @CFunc.leaf _ _ _ _ _ _ _ => []
 
 def CFunc.nested : CFunc → List Nat
+| @CFunc.withBinding _ _ _ _ b _ => b.nested
+| .withWriter _ => []
 | .withTraversal op _ => exprNested op.expr
 | @CFunc.withBody _ _ _ _ _ body _ => exprNested body
 | .withParameters b _ => exprNested b.term.expr
@@ -1019,7 +1251,7 @@ theorem CFunc.ClosedExpression.facts {f : CFunc} (h : f.ClosedExpression) :
         change ([] : List Type)[site.slot]? = some _ at bad
         simp at bad
     exact ⟨.defined,none,exprNested_empty e none⟩
-  | withParameters | withCall | withComputed | withSteps | withTraversal | measured | leaf => exact False.elim h
+  | withBinding | withParameters | withCall | withComputed | withSteps | withTraversal | withWriter | measured | leaf => exact False.elim h
 
 
 theorem CFunc.bodyLeDeclared (f : CFunc) :
@@ -1032,7 +1264,7 @@ theorem CFunc.bodyLeDeclared (f : CFunc) :
     exact ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | @CFunc.withComputed _ _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_refl _⟩
   | .withSteps _ _ => ⟨fun _ => Nat.le_refl _,fun _ => Nat.le_refl _⟩
-  | .withTraversal _ _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
+  | @CFunc.withBinding _ _ _ _ _ _ | .withTraversal _ _ | .withWriter _ => ⟨fun _ => Nat.le_succ _,fun _ => Nat.le_add_right _ _⟩
   | @CFunc.measured _ _ _ _ _ _ _ _ _ _ hle => hle
   | @CFunc.leaf _ _ _ _ _ _ _ => ⟨fun _ => Nat.le_refl _, fun _ => Nat.le_refl _⟩
 
