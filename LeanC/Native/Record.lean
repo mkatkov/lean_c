@@ -89,17 +89,21 @@ def post (ref : CDynamicMemoryBlock h ⟨byte,dn⟩) (start : Nat) (xs : Bytes n
 def advanceBy (slot : Nat) :=
   addCode byte (.Etempvar (tempId 0) (ptrType byte)) (Copy.counter (tempId slot))
 
-def clear : statement :=
+def prepareClear (body : statement) : statement :=
   .Ssequence (.Sset (tempId 0) (advanceBy 3))
     (.Ssequence (.Sset (tempId 3) (lowerInteger RecordSetup.cursor.tree))
-      (.Ssequence (.Sset (tempId 2) (lowerInteger RecordSetup.clearValue.tree)) Transfer.fillCode))
+      (.Ssequence (.Sset (tempId 2) (lowerInteger RecordSetup.clearValue.tree)) body))
+
+def clear := prepareClear Transfer.fillCode
 
 def both : statement := .Ssequence (Transfer.transferAt (tempId 5) 4 false) clear
 
-def onHit : statement :=
+def prepareMove (body : statement) : statement :=
   .Ssequence (.Sset (tempId 1) (lowerInteger RecordSetup.cut.tree))
     (.Ssequence (.Sset (tempId 4) (advanceBy 1))
-      (.Ssequence (.Sset (tempId 3) (lowerInteger RecordSetup.keep.tree)) both))
+      (.Ssequence (.Sset (tempId 3) (lowerInteger RecordSetup.keep.tree)) body))
+
+def onHit := prepareMove both
 
 def onMiss : statement := .Sset (tempId 5) (lowerInteger RecordSetup.count.tree)
 
@@ -116,6 +120,38 @@ private theorem advance {a j : Nat}
 
 variable {ctx : ScopedDraft LibcBuffer.scope} {i : Fin n}
 
+/-- The result saved before clearing survives operand preparation. -/
+theorem stageClear {body : statement} {post : Resource.Post} {peak : CellCost} (t : Nat)
+    (s : Slice w ref start xs) (i : Fin n)
+    (root : PTree.get (tempId 0) le = some (ptrValue byte (ids ref.id) start))
+    (cut : PTree.get (tempId 1) le = some (intValue .u64 (i.val+1 : Nat)))
+    (len : PTree.get (tempId 3) le = some (intValue .u64 (remaining i)))
+    (res : PTree.get (tempId 5) le = some (intValue .u64 (remaining i)))
+    (next : ∀ l,
+      PTree.get (tempId 3) l = some (intValue .u64 (i.val+1 : Nat)) →
+      PTree.get (tempId 0) l = some (ptrValue byte (ids ref.id) (start+remaining i)) →
+      PTree.get (tempId 2) l = some (intValue .s32 0) →
+      PTree.get (tempId 5) l = some (intValue .u64 (remaining i)) →
+      Executes standard (costs ⟨fun _ => t⟩ peak CResource.zero) (i.val+1)
+        xi ge fn k e l m body post) :
+    Executes standard (costs ⟨fun _ => t+9⟩ peak CResource.zero) (i.val+1)
+      xi ge fn k e le m (prepareClear body) post := by
+  have bound := s.bound
+  have a := advance (ge := ge) (e := e) (m := m) (ref := ref) (ids := ids)
+    (RecordSetup.keep_eval (by omega) i).range root len
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t+6⟩) a
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t+3⟩)
+    (temp_exact (intType .u64) ((PTree.gso _ _ (by decide : tempId 1 ≠ tempId 0)).trans cut))
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t⟩) (integerLiteral_exact .s32 0)
+  exact next _
+    ((PTree.gso _ _ (by decide : tempId 3 ≠ tempId 2)).trans (PTree.gss _ _ _))
+    ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 2)).trans
+      ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 3)).trans (PTree.gss _ _ _)))
+    (PTree.gss _ _ _)
+    ((PTree.gso _ _ (by decide : tempId 5 ≠ tempId 2)).trans
+      ((PTree.gso _ _ (by decide : tempId 5 ≠ tempId 3)).trans
+        ((PTree.gso _ _ (by decide : tempId 5 ≠ tempId 0)).trans res)))
+
 private theorem runClear {mid : mem} (paid : Admitted ctx n)
     (ok : ValidContents h w) (s : Slice w ref start xs) (arg : InRange .s32 c)
     (found : memchr xs c = some i) (live : Realizes h ids mid)
@@ -127,27 +163,16 @@ private theorem runClear {mid : mem} (paid : Admitted ctx n)
     (res : PTree.get (tempId 5) le = some (intValue .u64 (remaining i))) :
     Executes standard (StatementCost.cost (time.val (i.val+1)+9)) (i.val+1)
       xi ge fn k e le mid clear (post ref start xs c w ids m) := by
-  have bound := s.bound
-  have a := advance (ge := ge) (e := e) (m := mid) (ref := ref) (ids := ids)
-    (RecordSetup.keep_eval (by omega) i).range root len
-  apply StatementCost.setThen (t := ⟨fun _ => time.val (i.val+1)+6⟩) a
-  apply StatementCost.setThen (t := ⟨fun _ => time.val (i.val+1)+3⟩)
-    (temp_exact (intType .u64) ((PTree.gso _ _ (by decide : tempId 1 ≠ tempId 0)).trans cut))
-  apply StatementCost.setThen (t := time) (integerLiteral_exact .s32 0)
+  apply stageClear (time.val (i.val+1)) s i root cut len res
+  intro l count dst zero saved
   let p := movePlan ok s i
   let q := clearPlan s i p.final
   have done := Transfer.runFill (ge := ge) (xi := xi) (fn := fn) (k := k) (e := e)
     (dst := ref) (start := start+remaining i) (n := i.val+1) (c := 0)
-    (le := PTree.set (tempId 2) (intValue .s32 0)
-      (PTree.set (tempId 3) (intValue .u64 (i.val+1 : Nat))
-        (PTree.set (tempId 0) (ptrValue byte (ids ref.id) (start+remaining i)) le)))
-    q.fits (by decide) live moved (p.final_valid ok)
-    ((PTree.gso _ _ (by decide : tempId 3 ≠ tempId 2)).trans (PTree.gss _ _ _))
-    ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 2)).trans
-      ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 3)).trans (PTree.gss _ _ _)))
-    (PTree.gss _ _ _)
+    q.fits (by decide) live moved (p.final_valid ok) count dst zero
   rw [Transfer.bounds_eq] at done
-  apply Total.weaken done
+  apply Total.weaken (StatementCost.reprice (u := ⟨fun _ => time.val (i.val+1)⟩)
+    (N := i.val+1) done (Nat.le_refl _))
   rintro _ _ ⟨⟨out,after,rfl,silent,rfl,world,known,untouched,_⟩,budget⟩
   refine ⟨⟨_,after,rfl,silent,world,frame (partition i) kept untouched,
     fun miss => False.elim (by rw [miss] at found; contradiction),q.final,known,?_,?_⟩,budget⟩
@@ -157,10 +182,7 @@ private theorem runClear {mid : mem} (paid : Admitted ctx n)
     rw [found]
     exact hit ok s found (mid := p.final) rfl rfl
   · rw [found]
-    unfold Copy.remaining
-    simp only [PTree.gso _ _ (by decide : tempId 5 ≠ tempId 1),
-      PTree.gso _ _ (by decide : tempId 5 ≠ tempId 2),PTree.gso _ _ (by decide : tempId 5 ≠ tempId 3)]
-    exact (PTree.gso _ _ (by decide : tempId 5 ≠ tempId 0)).trans res
+    exact (PTree.gso _ _ (by decide : tempId 5 ≠ tempId 1)).trans saved
 
 private theorem runBoth (paid : Admitted ctx n)
     (ok : ValidContents h w) (s : Slice w ref start xs) (arg : InRange .s32 c)
@@ -195,13 +217,20 @@ private theorem runBoth (paid : Admitted ctx n)
     ((PTree.gso _ _ (by decide : tempId 1 ≠ tempId 5)).trans cut)
     ((PTree.gso _ _ (by decide : tempId 3 ≠ tempId 5)).trans len) (PTree.gss _ _ _)
 
-private theorem runHit (paid : Admitted ctx n)
-    (ok : ValidContents h w) (s : Slice w ref start xs) (arg : InRange .s32 c)
-    (found : memchr xs c = some i) (world : Realizes h ids m) (agree : Agrees h w ids m)
+/-- Establish the cut, the suffix address and the retained count
+before any continuation, including one that calls another function. -/
+theorem stageMove {body : statement} {post : Resource.Post} {peak : CellCost} (t : Nat)
+    (s : Slice w ref start xs) (i : Fin n)
     (root : PTree.get (tempId 0) le = some (ptrValue byte (ids ref.id) start))
-    (count : PTree.get (tempId 3) le = some (intValue .u64 n)) :
-    Executes standard (StatementCost.cost (n*6+32)) n xi ge fn k e
-      (Copy.remaining le (tempId 1) i.val) m onHit (post ref start xs c w ids m) := by
+    (count : PTree.get (tempId 3) le = some (intValue .u64 n))
+    (next : ∀ l,
+      PTree.get (tempId 0) l = some (ptrValue byte (ids ref.id) start) →
+      PTree.get (tempId 1) l = some (intValue .u64 (i.val+1 : Nat)) →
+      PTree.get (tempId 3) l = some (intValue .u64 (remaining i)) →
+      PTree.get (tempId 4) l = some (ptrValue byte (ids ref.id) (start+(i.val+1))) →
+      Executes standard (costs ⟨fun _ => t⟩ peak CResource.zero) n xi ge fn k e l m body post) :
+    Executes standard (costs ⟨fun _ => t+9⟩ peak CResource.zero) n xi ge fn k e
+      (Copy.remaining le (tempId 1) i.val) m (prepareMove body) post := by
   have bound := s.bound
   have cut := RecordSetup.cut_eval (by omega) i
   have keep := RecordSetup.keep_eval (by omega) i
@@ -245,17 +274,26 @@ private theorem runHit (paid : Admitted ctx n)
         cases eq
         exact countHeld
       · contradiction
-  apply StatementCost.setThen (t := ⟨fun _ => n*6+29⟩) (integer_exact cut before ge e m)
-  apply StatementCost.setThen (t := ⟨fun _ => n*6+26⟩)
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t+6⟩) (integer_exact cut before ge e m)
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t+3⟩)
     (advance (ref := ref) (ids := ids) cut.range rootHeld cutHeld)
-  apply StatementCost.setThen (t := ⟨fun _ => n*6+23⟩) (integer_exact keep after ge e m)
-  exact runBoth paid ok s arg found world agree
+  apply StatementCost.setThenPeak (t := ⟨fun _ => t⟩) (integer_exact keep after ge e m)
+  exact next _
     ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 3)).trans
       ((PTree.gso _ _ (by decide : tempId 0 ≠ tempId 4)).trans rootHeld))
     ((PTree.gso _ _ (by decide : tempId 1 ≠ tempId 3)).trans
       ((PTree.gso _ _ (by decide : tempId 1 ≠ tempId 4)).trans cutHeld))
     (PTree.gss _ _ _)
     ((PTree.gso _ _ (by decide : tempId 4 ≠ tempId 3)).trans (PTree.gss _ _ _))
+
+private theorem runHit (paid : Admitted ctx n)
+    (ok : ValidContents h w) (s : Slice w ref start xs) (arg : InRange .s32 c)
+    (found : memchr xs c = some i) (world : Realizes h ids m) (agree : Agrees h w ids m)
+    (root : PTree.get (tempId 0) le = some (ptrValue byte (ids ref.id) start))
+    (count : PTree.get (tempId 3) le = some (intValue .u64 n)) :
+    Executes standard (StatementCost.cost (n*6+32)) n xi ge fn k e
+      (Copy.remaining le (tempId 1) i.val) m onHit (post ref start xs c w ids m) := by
+  exact stageMove (n*6+23) s i root count (fun _ => runBoth paid ok s arg found world agree)
 
 private theorem runMiss (paid : Admitted ctx n)
     (ok : ValidContents h w) (s : Slice w ref start xs) (arg : InRange .s32 c)

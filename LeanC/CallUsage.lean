@@ -47,7 +47,7 @@ def CFunc.usage (f : CFunc) (n : Nat) : Usage :=
   | @CFunc.withWriter d r => fun t m => ∃ a b,
     (((Native.Heap.WriteThrough.location d).assignment r.expr n).seq
       ((Native.Heap.WriteThrough.location d).usage n)) a b ∧ t = a + 1 ∧ m = b + 2
-  | .withTraversal op _ => op.usage n
+  | .withProcedure op _ | .withTraversal op _ => op.usage n
   | .withSteps body _ => body.usage Native.Static.Write.assignment Native.Static.Observe.expression n
   | @CFunc.measured _ _ _ _ _ _ _ body _ _ _ => body.usage n
   | @CFunc.leaf _ _ _ _ _ dt dm => fun t m => t ≤ dt n ∧ m ≤ dm n
@@ -77,6 +77,7 @@ theorem CFunc.usage_fits (f : CFunc) (n : Nat) :
     exact ⟨Nat.succ_le_succ (fits actual).1,(fits actual).2⟩
   | withBinding b _ => exact b.usage_fits n
   | withWriter r => exact r.activation n
+  | withProcedure _ proof => exact proof.usage_fits n
   | withTraversal op _ => exact op.usage_fits n
   | withSteps body _ => exact body.bounds Native.Static.Write.assignment Native.Static.Observe.expression n
   | measured _ body _ _ h => exact (body.usage_fits n).relax (h.1 n) (h.2 n)

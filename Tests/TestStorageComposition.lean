@@ -10,6 +10,8 @@ itself retains no cells and uses no extra scratch in this model. -/
 def storageLaw : SourceLaw Storage where
   covers a b := ∀ n, a.peak.val n ≤ b.peak.val n ∧ a.retained.val n ≤ b.retained.val n
   selected := id
+  merge _ _ := ⟨fun _ => ⟨Nat.le_max_left _ _,Nat.le_max_left _ _⟩,
+    fun _ => ⟨Nat.le_max_right _ _,Nat.le_max_right _ _⟩⟩
   refl _ _ := ⟨Nat.le_refl _, Nat.le_refl _⟩
   trans h k n := ⟨Nat.le_trans (h n).1 (k n).1, Nat.le_trans (h n).2 (k n).2⟩
   empty _ _ := ⟨Nat.zero_le _, Nat.zero_le _⟩

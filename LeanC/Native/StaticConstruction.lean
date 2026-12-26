@@ -1,3 +1,5 @@
+import LeanC.Native.Procedure
+import LeanC.Native.Writer
 import LeanC.Native.Continuation
 import LeanC.Native.Binding
 import LeanC.Native.Traversal
@@ -1752,6 +1754,7 @@ def CFunc.CallLowering (p : CProgram.{v}) : CFunc.{v} → Prop
       | .pointer b ready => b.Implements (b.lower ready)
       | .continued c ready => c.Implements (c.lower ready)
   | .withWriter r => r.Implements r.implementation
+  | .withProcedure _ proof => proof.Links (programFindFunc p) ∧ proof.Implements proof.lower
   | .withTraversal op ready => op.Implements (op.lower ready)
   | @CFunc.withCall _ _ _ body n _ _ _ path =>
     path.linkedIn p ∧ ∀ ge, path.Links ge →
@@ -1779,6 +1782,7 @@ theorem ProgramMeetsSpec.body_lowering {p : CProgram.{v}} (spec : ProgramMeetsSp
     | pointer b ready => exact .inr (.inr ⟨link,b.lowering ready⟩)
     | continued c ready => exact .inr (.inr ⟨link,c.lowering ready⟩)
   | @writer _ r => exact .inr (.inr r.lowering)
+  | @procedure _ proof => exact .inr (.inr ⟨link,proof.lowering⟩)
   | @traversal op ctx ready => exact .inr (.inr (op.lowering ready))
   | defined => exact .inl (CFunc.Body.lowering _ _)
   | @parameters _ _ _ _ _ _ b ready => exact .inr (.inr (IntegerCall.deliverParameters b ready).property)
@@ -1803,7 +1807,7 @@ def CFunc.ReturnsScalar.function {f : CFunc} (closed : f.ReturnsScalar) : functi
   | withParameters b ready => exact (IntegerCall.deliverParameters b ready).val
   | withCall _ path => exact path.fn
   | withComputed _ ready => exact ready.fn
-  | withWriter | withTraversal | withSteps | measured | leaf => exact False.elim closed
+  | withWriter | withProcedure | withTraversal | withSteps | measured | leaf => exact False.elim closed
 
 open IntegerCall in
 theorem CFunc.ReturnsScalar.scalar_eq {I : Type u} {ks} {vs : I → ParamValues ks}
@@ -1826,6 +1830,7 @@ source family. There is one positional map for both registry fragments. -/
 def libraryFunction {f : CFunc} (ok : LibraryBody f) : function := by
   cases f with
   | withWriter r => exact r.implementation
+  | withProcedure _ proof => exact proof.lower
   | withTraversal op ready => exact op.lower ready
   | withBinding _ proof =>
     cases proof with

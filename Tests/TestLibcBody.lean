@@ -38,13 +38,28 @@ private theorem binding_fixed (b : CFunc.BoundCall.{u}) (n : Nat) :
     (b.continuation.term.expr.standard 0).2, call.1, call.2, (cont n).1, (cont n).2.1, (cont 0).2.1]
   exact ⟨rfl,rfl⟩
 
-/-- Outside the traversals, any executable provider that fits their
-empty-input budget has fixed bounds. Forwarding the traversal itself
-already exceeds that budget on the empty input. -/
+/-- Matching a traversal requires equality of the empty-input price.
+A fill or copy costs three on empty input and grows with the extent,
+so an upper bound of four no longer implies a constant price. -/
 theorem fixed {f : CFunc.{u}} (ok : f.Executable) (old : ¬ ∃ op, Stored f op)
-    (empty : f.declaredTime 0 ≤ 4) (n : Nat) :
+    (exactPrice : f.declaredTime 0 = 4) (n : Nat) :
     f.declaredTime n = f.declaredTime 0 ∧ f.declaredMem n = f.declaredMem 0 := by
+  have empty := Nat.le_of_eq exactPrice
   cases ok with
+  | @procedure _ proof =>
+    cases proof with
+    | transfer op _ =>
+      change op.work.val 0 = 4 at exactPrice
+      cases op <;> contradiction
+    | threaded d =>
+      cases d with
+      | record =>
+        have bad : 60 = 4 := (RecordClient.cost 0).1.symm.trans exactPrice
+        contradiction
+      | @compose a b _ _ _ p _ _ =>
+        have bad := (p.cost a b 0).1.symm.trans exactPrice
+        unfold Procedure.Pair.overhead at bad
+        omega
   | @binding _ _ _ _ body proof =>
     cases proof with
     | scalar b _ => exact binding_fixed b n
@@ -104,7 +119,7 @@ theorem resolved_traversal {p : CProgram.{u}} (valid : ProgramMeetsSpec p)
     have eq := distinguish other op (congrFun work 1)
     subst other
     exact ⟨_,ready,rfl⟩
-  · have empty : f.declaredTime 0 ≤ 4 := by rw [work]; cases op <;> decide +kernel
+  · have empty : f.declaredTime 0 = 4 := by rw [work]; cases op <;> decide +kernel
     have eq := (fixed (valid.definition found) h empty 1).1
     rw [work] at eq
     exact False.elim (grows op eq)

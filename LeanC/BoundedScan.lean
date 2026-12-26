@@ -164,14 +164,18 @@ def scanUsage (r : Option (Fin n × α)) (tr : List Nat) : Usage :=
 /-- Uniform over all probes. For a given trace this prices exactly one
 evaluation of e per visited position, including its nested calls. Linking
 the meaning of e to the probe is a separate semantic obligation. -/
-theorem scan_fits (v : Visits p 0 r tr) :
+theorem scan_fits_of_length (bound : tr.length ≤ n) :
     (scanUsage e r tr).Fits ((scanWork e).val n) ((scanCells e).val n) := by
-  have fit := visits_fit e n tr.length n v.count.2
+  have fit := visits_fit e n tr.length n bound
   obtain ⟨a,b,path⟩ := fit.1
   refine ⟨⟨_,_,a,b,path,rfl,rfl⟩,?_⟩
   rintro _ _ ⟨x,y,run,rfl,rfl⟩
   exact ⟨Nat.add_le_add (by split <;> decide : (if r.isSome then 1 else 3) ≤ 3) (fit.2 run).1,
     Nat.add_le_add_left (fit.2 run).2 _⟩
+
+theorem scan_fits (v : Visits p 0 r tr) :
+    (scanUsage e r tr).Fits ((scanWork e).val n) ((scanCells e).val n) :=
+  scan_fits_of_length e v.count.2
 
 end Costs
 

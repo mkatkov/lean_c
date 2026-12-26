@@ -52,11 +52,14 @@ variable {h : CHeap scalarTarget} {len len' : Int}
     {other : CDynamicMemoryBlock h ⟨LibcBuffer.byte,len'⟩}
     {start off n : Nat} {c : Int}
 
-/-- A saved const void pointer selects a live byte allocation and may
-be one past its end. The callee requires its own slice evidence. -/
+/-- A saved void pointer selects a live byte allocation and may
+be one past its end. Check the qualification of the actual operand.
+The callee requires its own slice and access evidence. -/
 def PointerAt (frame : Frame) (call : CExpr (ScopedDraft scope) α) (j : Nat)
-    (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,len⟩) (start : Nat) : Prop :=
-  ∃ slot, slotAt call j = some (Traversal.ConstVoidPtr,some slot) ∧
+    (ref : CDynamicMemoryBlock h ⟨LibcBuffer.byte,len⟩) (start : Nat)
+    (writable : Bool := false) : Prop :=
+  ∃ slot, slotAt call j = some
+    ((if writable then Traversal.VoidPtr else Traversal.ConstVoidPtr),some slot) ∧
     frame.pointers slot = some (ref.id,start) ∧ start ≤ len.toNat
 
 def Search (frame : Frame) (call : CExpr (ScopedDraft scope) α)
@@ -73,21 +76,21 @@ def Compare (frame : Frame) (call : CExpr (ScopedDraft scope) α)
 
 /-- Repeated occurrences of a saved variable agree, even across invocations
 with different return types. No separation hypothesis is needed. -/
-theorem PointerAt.agree {β : Type} [IsCType β]
+theorem PointerAt.agree {writable : Bool} {β : Type} [IsCType β]
     {second : CExpr (ScopedDraft scope) β} {i : Nat}
-    (a : PointerAt frame call j ref start) (b : PointerAt frame second i other off)
+    (a : PointerAt frame call j ref start writable) (b : PointerAt frame second i other off writable)
     (same : slotAt call j = slotAt second i) : ref.id = other.id ∧ start = off := by
   obtain ⟨x,ax,px,_⟩ := a
   obtain ⟨y,ay,py,_⟩ := b
   obtain rfl : x = y := Option.some.inj (congrArg Prod.snd (Option.some.inj ((ax.symm.trans same).trans ay)))
   exact Prod.mk.inj (Option.some.inj (px.symm.trans py))
 
-theorem PointerAt.unique (a : PointerAt frame call j ref start)
-    (b : PointerAt frame call j other off) : ref.id = other.id ∧ start = off :=
+theorem PointerAt.unique {writable : Bool} (a : PointerAt frame call j ref start writable)
+    (b : PointerAt frame call j other off writable) : ref.id = other.id ∧ start = off :=
   a.agree b rfl
 
-theorem PointerAt.slice_unique {w : Contents} {xs ys : LibcScan.Bytes n}
-    (a : PointerAt frame call j ref start) (b : PointerAt frame call j other off)
+theorem PointerAt.slice_unique {writable : Bool} {w : Contents} {xs ys : LibcScan.Bytes n}
+    (a : PointerAt frame call j ref start writable) (b : PointerAt frame call j other off writable)
     (sx : LibcDifference.Slice w ref start xs) (sy : LibcDifference.Slice w other off ys) :
     xs = ys := by
   obtain ⟨same,pos⟩ := a.unique b
@@ -163,7 +166,7 @@ theorem IntegerAt.count (bind : IntegerAt frame call j .u64 n) :
   split at actual
   · rename_i h
     obtain ⟨ty,here⟩ := Prod.mk.inj (Option.some.inj actual)
-    simp only [integerTypeAt,SizedCall.argument,dite_eq_left h,SizedCall.CountAt] at same ⊢
+    simp only [integerTypeAt,SizedCall.argument,SizedCall.integerArgument,dite_eq_left h,SizedCall.TermAt] at same ⊢
     rename_i ts ps args dt dm callee
     letI := ps.witnessAt ⟨j,h⟩
     exact count_term (args ⟨j,h⟩) ty same here val range
@@ -176,5 +179,14 @@ theorem Search.count (bind : Search frame call ref start c n) :
 theorem Compare.count (bind : Compare frame call ref start other off n) :
     ∃ term, SizedCall.argument call 2 term frame.integers n :=
   IntegerAt.count bind.2.2.1
+
+/-- The count at this position of the typed invocation selects the
+published charge covered by the caller, independent of the return type. -/
+structure CountedAt (ctx : ScopedDraft scope) (f : Frame) (call : CExpr (ScopedDraft scope) α)
+    (position : Nat) (site : CallSite) (provider : Nat → SourceCosts) (len : Nat) : Prop where
+  single : exprCalls call = [site]
+  count : ∃ term, SizedCall.argument call position term f.integers len
+  paid : CExpr.ResourceProof ctx call
+  covered : ctx.coversCall scope site (provider len)
 
 end LeanC.Contracts.Arguments

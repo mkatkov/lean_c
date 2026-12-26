@@ -266,6 +266,7 @@ instance : CResource (Paths law) where
   zero := single CResource.zero
   seqCombine a b := ⟨fun x => ∃ p q, a.has p ∧ b.has q ∧ x = CResource.seqCombine p q⟩
   branchCombine a b := ⟨fun x => ∃ p, (a.has p ∨ b.has p) ∧ x = law.selected p⟩
+  merge a b := ⟨fun x => a.has x ∨ b.has x⟩
 
 def optional (skip : Bool) (p : Paths law) : Paths law :=
   ⟨fun x => p.has x ∨ (skip = true ∧ x = CResource.zero)⟩

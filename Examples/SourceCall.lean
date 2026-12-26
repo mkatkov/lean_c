@@ -214,6 +214,7 @@ including when a call occurs inside a converted argument. -/
 def eventLaw : SourceLaw EventLimit where
   covers a b := a.count ≤ b.count
   selected := id
+  merge _ _ := ⟨Nat.le_max_left _ _,Nat.le_max_right _ _⟩
   refl _ := Nat.le_refl _
   trans := Nat.le_trans
   empty _ := Nat.zero_le _
@@ -394,6 +395,7 @@ Its rules do not depend on the target frame or instruction sequence. -/
 def countLaw : SourceLaw ExactCount where
   covers a b := a.val ≤ b.val
   selected := id
+  merge _ _ := ⟨Nat.le_max_left _ _,Nat.le_max_right _ _⟩
   refl _ := Nat.le_refl _
   trans := Nat.le_trans
   empty _ := Nat.zero_le _

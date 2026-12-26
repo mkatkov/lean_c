@@ -35,6 +35,7 @@ instance : CResource TimeCost where
   zero := ⟨fun _ => 0⟩
   seqCombine a b := ⟨fun n => a.val n + b.val n⟩
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
+  merge a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
 
 instance : HasCost TimeCost where
   supports axis := axis == .time

@@ -35,57 +35,6 @@ theorem Frame.loadv (h : Frame g ps initial e m next after)
         ((Mem.load_valid_access _ _ _ _ _ original).1 i hi)) original
   exact ⟨keep _ h.entry_preserves,keep _ h.preserves⟩
 
-/-- Temporary declarations change only the initial temporary environment.
-Project onto the existing parameter frame to determine the physical
-allocation and initialized memory. -/
-theorem Frame.enterWithTemps (h : Frame g ps initial e m next after)
-    (params : fn.fn_params = formals ps) (vars : fn.fn_vars = [])
-    (xi : ExternalCalls) (k : cont) tr last :
-    step1 xi g (.Callstate (.Internal fn) (actuals ps) k initial) tr last ↔
-      tr = E0 ∧ last = .State fn fn.fn_body k e (create_undef_temps fn.fn_temps) next := by
-  constructor
-  · intro run
-    cases run with
-    | step_internal_function _ _ _ _ _ _ _ entry =>
-      cases entry with
-      | intro pre distinct alloc bind temps =>
-        rw [params, vars] at distinct alloc
-        rw [params] at bind
-        subst_vars
-        have shadow := (h.enterBody fn.fn_return fn.fn_body xi k _ _).mp
-          (.step_internal_function _ _ _ _ _ _ _ (.intro pre distinct alloc bind rfl))
-        cases shadow.2
-        exact ⟨rfl,rfl⟩
-  · rintro ⟨rfl,rfl⟩
-    refine .step_internal_function _ _ _ _ _ _ _ (.intro m ?_ ?_ ?_ rfl)
-    · apply norepet
-      simpa [params,vars,var_names,names] using h.unique
-    · rw [params,vars,List.append_nil]
-      exact h.alloc
-    · rw [params]
-      exact (h.bound.exact _).mpr rfl
-
-/-- Return evaluates its expression in the final temporary environment,
-converts the result, releases the parameter slots and discards the
-continuations local to this invocation. -/
-theorem exitWithTemps (freeSlots : Mem.free_list next (blocks_of_env g e) = some after)
-    (read : ExactValue g e le next a v)
-    (cast : Cop.sem_cast v (typeof a) fn.fn_return next = some out)
-    (xi : ExternalCalls) (k' : cont) tr last :
-    step1 xi g (.State fn (.Sreturn (some a)) k' e le next) tr last ↔
-      tr = E0 ∧ last = .Returnstate out (call_cont k') after := by
-  constructor
-  · intro run
-    cases run with
-    | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
-    | step_return_1 _ _ _ _ _ _ _ _ _ evaluated converted free =>
-      cases (read _).mp evaluated
-      cases Option.some.inj (cast.symm.trans converted)
-      cases Option.some.inj (freeSlots.symm.trans free)
-      exact ⟨rfl,rfl⟩
-  · rintro ⟨rfl,rfl⟩
-    exact .step_return_1 _ _ _ _ _ _ _ _ _ ((read _).mpr rfl) cast freeSlots
-
 theorem Frame.exitWithTemps (h : Frame g ps initial e m next after)
     (read : ExactValue g e le next a v)
     (cast : Cop.sem_cast v (typeof a) fn.fn_return next = some out)

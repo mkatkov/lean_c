@@ -11,10 +11,11 @@ open Clight
 
 variable {host lib : CProgram.{u}} {slot : Nat} {f : CFunc.{u}}
 
-/-- Search returns a pointer to the input or null. Other currently
-admitted bodies retain a scalar result. -/
+/-- Search can return a matching pointer or null. A transfer returns
+the original destination. Other bodies have scalar results. -/
 def supportedResult (f : CFunc) : Prop :=
-  (∃ ctx, ∃ ready : Traversal.search.Ready ctx, f = .withTraversal .search ready) ∨
+  ((∃ ctx, ∃ ready : Traversal.search.Ready ctx, f = .withTraversal .search ready) ∨
+      (∃ op : MemoryWriter, ∃ ctx, ∃ ready : op.Ready ctx, f = .withTransfer op ready)) ∨
     ∃ (ps : CVarScope f.parameters) (d : ScalarDecl),
       f.signature = CFunctionType ps false d.type
 
@@ -22,9 +23,13 @@ theorem resultOfExecutable (h : f.Executable) : supportedResult f := by
   cases h with
   | @binding _ _ _ _ b => exact .inr ⟨b.params,.integer (.fixed .s32),rfl⟩
   | @writer d _ => exact .inr ⟨Native.Heap.WriteThrough.params d,d,rfl⟩
+  | @procedure _ proof =>
+    cases proof with
+    | @transfer op ctx ready => exact .inl (.inr ⟨op,ctx,ready,rfl⟩)
+    | threaded d => cases d <;> exact .inr ⟨RecordClient.params,.integer (.fixed .u64),rfl⟩
   | @traversal op ctx ready =>
     cases op with
-    | search => exact .inl ⟨ctx,ready,rfl⟩
+    | search => exact .inl (.inl ⟨ctx,ready,rfl⟩)
     | compare => exact .inr ⟨Traversal.compare.params,.integer (.fixed .s32),rfl⟩
   | @defined _ _ _ ps _ _ b =>
     refine .inr ⟨ps,b.decl,?_⟩

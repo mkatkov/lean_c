@@ -86,6 +86,15 @@ theorem CFunc.Executable.linked_iff {f : CFunc.{u}} (defined : f.Executable)
       exact ⟨fun next s h => (next s h).trans (ok s h).symm,
         fun same s h => (same s h).trans (ok s h)⟩
     | withWriter => exact this rfl
+    | withProcedure b proof =>
+      change proof.Links (programFindFunc p) at ok
+      change proof.Links (programFindFunc q) ↔ ∀ s ∈ b.calls, _
+      rw [← proof.inventory.{u}]
+      constructor
+      · intro next s used
+        obtain ⟨dep,h,rfl⟩ := List.mem_map.mp used
+        exact (next dep h).trans (ok dep h).symm
+      · exact fun same dep h => (same _ (List.mem_map.mpr ⟨dep,h,rfl⟩)).trans (ok dep h)
     | withTraversal op _ => apply this; cases op <;> rfl
     | withCall body path =>
       cases path with

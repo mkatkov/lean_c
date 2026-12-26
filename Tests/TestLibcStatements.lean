@@ -1,4 +1,5 @@
 import LeanC.Native.BoundedScan
+import LeanC.Printer.Library
 
 /-!
 Experimental statement printing for delivered Clight bodies. The enclosing
@@ -11,30 +12,11 @@ open LeanC.Native
 open CompCert4Lean.Cfrontend.Clight
 open CompCert4Lean.Common.AST (ident)
 
-def indent (depth : Nat) := String.ofList (List.replicate (2 * depth) ' ')
+export LeanC.Printer.Library (indent)
+open LeanC.Printer.Library (statements)
 
-/-- Use braced blocks for both arms, including an empty arm. A Clight
-continue transfers control to the iteration statement. The corresponding
-C continue would skip that statement, so reject it throughout the tree. -/
-def render (expression : expr → Option String) (temp : ident → Option String)
-    (s : statement) (depth : Nat) : Option String :=
-  match s with
-  | .Sskip => some ""
-  | .Sset slot rhs => do
-    return indent depth ++ (← temp slot) ++ " = " ++ (← expression rhs) ++ ";\n"
-  | .Ssequence first second => do
-    return (← render expression temp first depth) ++ (← render expression temp second depth)
-  | .Sifthenelse guard yes no => do
-    return indent depth ++ "if (" ++ (← expression guard) ++ ") {\n" ++
-      (← render expression temp yes (depth+1)) ++ indent depth ++ "} else {\n" ++
-      (← render expression temp no (depth+1)) ++ indent depth ++ "}\n"
-  | .Sloop body iter => do
-    return indent depth ++ "for (;;) {\n" ++ (← render expression temp body (depth+1)) ++
-      (← render expression temp iter (depth+1)) ++ indent depth ++ "}\n"
-  | .Sreturn none => some (indent depth ++ "return;\n")
-  | .Sreturn (some result) => do
-    return indent depth ++ "return " ++ (← expression result) ++ ";\n"
-  | _ => none
+/-- The scan dialect flattens sequences and has no linked calls. -/
+abbrev render := statements false (fun _ => none)
 
 /-- Define the supported Clight domain independently of the renderer.
 The expression and temporary domains come from the enclosing delivery. -/
@@ -54,28 +36,29 @@ theorem total {E : expr → Prop} {T : ident → Prop} {s : statement}
     (exprs : ∀ x, E x → ∃ text, expression x = some text)
     (temps : ∀ i, T i → ∃ name, temp i = some name) (depth : Nat) :
     ∃ text, render expression temp s depth = some text := by
+  unfold render
   induction printable generalizing depth with
   | skip | ret => exact ⟨_,rfl⟩
   | set named ok =>
     obtain ⟨_,name⟩ := temps _ named
     obtain ⟨_,word⟩ := exprs _ ok
-    simp [render,name,word]
+    simp [statements,name,word]
   | seq _ _ l r =>
     obtain ⟨_,left⟩ := l depth
     obtain ⟨_,right⟩ := r depth
-    simp [render,left,right]
+    simp [statements,left,right]
   | branch ok _ _ l r =>
     obtain ⟨_,word⟩ := exprs _ ok
     obtain ⟨_,left⟩ := l (depth+1)
     obtain ⟨_,right⟩ := r (depth+1)
-    simp [render,word,left,right]
+    simp [statements,word,left,right]
   | loop _ _ l r =>
     obtain ⟨_,left⟩ := l (depth+1)
     obtain ⟨_,right⟩ := r (depth+1)
-    simp [render,left,right]
+    simp [statements,left,right]
   | value ok =>
     obtain ⟨_,word⟩ := exprs _ ok
-    simp [render,word]
+    simp [statements,word]
 
 /-- The loop initializes once, tests the extent before the probe and
 places the increment after the complete branching statement. -/
@@ -104,11 +87,11 @@ theorem scan_spelling {slot : ident} {extent probe hit miss : expr}
       indent (d+1) ++ "}\n" ++
       indent (d+1) ++ name ++ " = " ++ step ++ ";\n" ++
       indent d ++ "}\n") := by
-  simp [Scan.init,Scan.loop,Scan.body,Scan.advance,render,named,initial,guard,check,found,absent,
+  simp [Scan.init,Scan.loop,Scan.body,Scan.advance,render,statements,named,initial,guard,check,found,absent,
     increment,String.append_assoc]
 
 example (expression : expr → Option String) (temp : ident → Option String) (d : Nat) :
     render expression temp (.Sloop (.Ssequence .Sskip .Scontinue) .Sskip) d = none := by
-  simp [render]
+  simp [render,statements]
 
 end Tests.LibcStatements

@@ -246,6 +246,7 @@ def CFunc.Body.Chain.linkedIn {α : Type} [IsCType α] {term : CExpr DraftCtx α
   | push prior _ ref _ _ => exact programFindFunc p ref.toNat = some prior.definition
 
 def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
+  | .withProcedure _ proof => proof.Links (programFindFunc p)
   | @CFunc.withBinding _ _ _ _ _ proof => proof.Links (programFindFunc p)
   | @CFunc.withCall _ _ _ _ _ _ _ _ path => path.linkedIn p
   | @CFunc.withComputed _ _ _ _ _ _ proof _ => proof.Linked p
@@ -254,6 +255,10 @@ def CFunc.linkedIn (p : CProgram.{u}) : CFunc.{u} → Prop
 theorem CFunc.linkedIn_of_no_calls {p : CProgram.{u}} {f : CFunc.{u}}
     (none : f.calls = []) : f.linkedIn p := by
   cases f with
+  | withProcedure b proof =>
+    change b.calls = [] at none
+    rw [← proof.inventory.{u},List.map_eq_nil_iff] at none
+    exact fun dep used => False.elim (List.not_mem_nil (none ▸ used))
   | withBinding b proof =>
     change b.calls = [] at none
     exact fun s used => False.elim (by change s ∈ b.calls at used; simp [none] at used)
@@ -810,7 +815,7 @@ abbrev ScalarRegistry (p : CProgram.{u}) := p.FunctionRegistry CFunc.ReturnsScal
 /-- Independent functions and direct calls with no global data. The
 scalar fragment remains the admissible domain for scalar-only exports. -/
 def LibraryBody : CFunc.{u} → Prop
-  | .withWriter _ | .withTraversal .. | @CFunc.withBinding _ _ _ _ _ _ => True
+  | .withWriter _ | .withProcedure .. | .withTraversal .. | @CFunc.withBinding _ _ _ _ _ _ => True
   | f => f.ReturnsScalar
 
 abbrev LibraryRegistry (p : CProgram.{u}) := p.FunctionRegistry LibraryBody
@@ -848,7 +853,7 @@ private theorem linked_mono {q : CProgram.{u}} {g : CFunc.{u}} (link : g.linkedI
     (keep : ∀ {j f}, programFindFunc p j = some f → programFindFunc q j = some f) :
     g.linkedIn q := by
   cases g with
-  | withBinding _ _ => exact fun s used => keep (link s used)
+  | withProcedure _ _ | withBinding _ _ => exact fun s used => keep (link s used)
   | withCall _ path => cases path; exact keep link
   | withComputed proof _ =>
     exact CExpr.ComputesScalar.Linked.mono (proof := proof) (p := p) (q := q) link keep
@@ -901,18 +906,19 @@ private theorem extendSpec (h : ProgramMeetsSpec p) (f : CFunc.{u})
     · exact keepLink _ (h.linked _ old)
     · exact keepLink _ link
 
-private theorem appendDefinition (h : p.ScalarRegistry) (f : CFunc.{u})
-    (implemented : f.Executable) (scalar : f.ReturnsScalar) (link : f.linkedIn p)
+theorem _root_.LeanC.CProgram.FunctionRegistry.appendDefinition
+    {supported : CFunc.{u} → Prop} (h : p.FunctionRegistry supported) (f : CFunc.{u})
+    (implemented : f.Executable) (supportedBody : supported f) (link : f.linkedIn p)
     (resolve : ∀ site ∈ f.calls, callResolves p site.slot site.signature site.declaredTime site.declaredMem)
     (included : ∀ slot ∈ f.nested, ∃ site ∈ f.calls, site.slot = slot)
     (fits : p.requiresCost ⟨programWorstTime (p.addEntry f)⟩ ⟨programWorstMem (p.addEntry f)⟩) :
-    (p.addEntry f).ScalarRegistry := by
+    (p.addEntry f).FunctionRegistry supported := by
   refine ⟨extendSpec h.spec f implemented link resolve included fits,?_,h.pool,?_⟩
   · intro g member
     rw [extended,List.mem_append,List.mem_singleton] at member
     rcases member with old | rfl
     · exact h.bodies g old
-    · exact scalar
+    · exact supportedBody
   · intro m member
     rcases List.mem_append.mp member with old | new
     · exact h.modules _ old
@@ -927,6 +933,33 @@ private theorem preserveEntry (h : ProgramMeetsSpec p)
   exact linked_mono (p := p.addEntry f) (ext.linked g member) (fun lookup => lookup)
 
 end ScalarRegistry
+
+/-- Install any admitted procedure using the same registry extension
+as other functions. All import checks concern the exact source operands. -/
+theorem LibraryRegistry.appendProcedure {p : CProgram.{u}} (h : p.LibraryRegistry)
+    {b : Procedure} (proof : b.Prepared) (link : proof.Links (programFindFunc p))
+    (fits : p.requiresCost ⟨programWorstTime (p.addEntry (.withProcedure b proof))⟩
+      ⟨programWorstMem (p.addEntry (.withProcedure b proof))⟩) :
+    (p.addEntry (.withProcedure b proof)).LibraryRegistry := by
+  refine FunctionRegistry.appendDefinition h _ .procedure trivial link ?_ ?_ fits
+  · intro s used
+    change s ∈ b.calls at used
+    rw [← proof.inventory.{u}] at used
+    obtain ⟨dep,member,rfl⟩ := List.mem_map.mp used
+    refine ⟨_,link dep member,?_⟩
+    have same := proof.declared member
+    exact ⟨(congrArg CallSite.signature same).symm,
+      (congrArg CallSite.declaredTime same).symm,(congrArg CallSite.declaredMem same).symm⟩
+  · intro j nested
+    cases proof with
+    | transfer op _ => cases op <;> exact False.elim (List.not_mem_nil nested)
+    | threaded d =>
+      cases d with
+      | record => exact False.elim (List.not_mem_nil nested)
+      | @compose a b _ _ _ p _ _ =>
+        change j ∈ (p.body a b).nested at nested
+        rw [p.nested] at nested
+        exact False.elim (List.not_mem_nil nested)
 
 /-- Install the checked body. Callers must separately establish that its
 behavior on their own operands meets the required contract. -/

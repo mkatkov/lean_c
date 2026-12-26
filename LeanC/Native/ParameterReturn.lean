@@ -173,38 +173,96 @@ theorem Frame.release_after (h : Frame g ps initial e m next after) {changed : m
   refine ⟨_,free,Extra.released h.alloc unique (h.bound.no_growth.trans growth) free,?_⟩
   exact frame_release_unchanged h.alloc unique free
 
+section
+variable {fn : function} {le : temp_env} {a : expr} {v out : val}
+
+/-- Temporary declarations change only the initial temporary environment.
+Project onto the existing parameter frame to determine the physical
+allocation and initialized memory. -/
+theorem Frame.enterWithTemps (h : Frame g ps initial e m next after)
+    (params : fn.fn_params = formals ps) (vars : fn.fn_vars = [])
+    (xi : ExternalCalls) (k : cont) tr last :
+    step1 xi g (.Callstate (.Internal fn) (actuals ps) k initial) tr last ↔
+      tr = E0 ∧ last = .State fn fn.fn_body k e (create_undef_temps fn.fn_temps) next := by
+  constructor
+  · intro run
+    cases run with
+    | step_internal_function _ _ _ _ _ _ _ entry =>
+      cases entry with
+      | intro pre distinct alloc bind temps =>
+        rw [params, vars] at distinct alloc
+        rw [params] at bind
+        subst_vars
+        have shadow := (h.enterBody fn.fn_return fn.fn_body xi k _ _).mp
+          (.step_internal_function _ _ _ _ _ _ _ (.intro pre distinct alloc bind rfl))
+        cases shadow.2
+        exact ⟨rfl,rfl⟩
+  · rintro ⟨rfl,rfl⟩
+    refine .step_internal_function _ _ _ _ _ _ _ (.intro m ?_ ?_ ?_ rfl)
+    · apply norepet
+      simpa [params,vars,var_names,names] using h.unique
+    · rw [params,vars,List.append_nil]
+      exact h.alloc
+    · rw [params]
+      exact (h.bound.exact _).mpr rfl
+
+/-- Return evaluates its expression in the final temporary environment,
+converts the result, releases the parameter slots and discards the
+continuations local to this invocation. -/
+theorem exitWithTemps (freeSlots : Mem.free_list next (blocks_of_env g e) = some after)
+    (read : ExactValue g e le next a v)
+    (cast : Cop.sem_cast v (typeof a) fn.fn_return next = some out)
+    (xi : ExternalCalls) (k' : cont) tr last :
+    step1 xi g (.State fn (.Sreturn (some a)) k' e le next) tr last ↔
+      tr = E0 ∧ last = .Returnstate out (call_cont k') after := by
+  constructor
+  · intro run
+    cases run with
+    | step_skip_or_continue_loop1 | step_skip_break_switch => simp_all
+    | step_return_1 _ _ _ _ _ _ _ _ _ evaluated converted free =>
+      cases (read _).mp evaluated
+      cases Option.some.inj (cast.symm.trans converted)
+      cases Option.some.inj (freeSlots.symm.trans free)
+      exact ⟨rfl,rfl⟩
+  · rintro ⟨rfl,rfl⟩
+    exact .step_return_1 _ _ _ _ _ _ _ _ _ ((read _).mpr rfl) cast freeSlots
+
+end
+
 /-- The body may invoke another function. Count entry, sequence, resume
 and return around its actual history. The outer frame stays live until
 the result is read in the final temporary environment. -/
-theorem Frame.returnAfter {action : statement} {read : expr} {ty : Ctypes.type}
-    {t : StepCost} {peak : CellCost} {size : Nat} {xi : ExternalCalls} {out : val} {post : mem → Prop}
+theorem Frame.returnAfterWithTempsPost (temps : List (ident × Ctypes.type))
+    {action : statement} {read : expr} {ty : Ctypes.type}
+    {t : StepCost} {peak : CellCost} {size : Nat} {xi : ExternalCalls} {post : val → mem → Prop}
     (h : Frame g ps initial e m next after)
     (run : ∀ fn k, Executes standard (costs t peak CResource.zero) size xi g fn k e
-      (create_undef_temps []) next action (fun tr le changed =>
+      (create_undef_temps temps) next action (fun tr le changed =>
         tr = E0 ∧ Mem.unchanged_on (fun b _ => ¬Mem.valid_block initial b) next changed ∧
-        (∀ final, Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final → post final) ∧
-        ∃ raw, ExactValue g e le changed read raw ∧
-          Cop.sem_cast raw (typeof read) ty changed = some out)) :
+        ∃ out raw, ExactValue g e le changed read raw ∧
+          Cop.sem_cast raw (typeof read) ty changed = some out ∧
+          ∀ final, Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final →
+            post out final)) :
     Returns standard (costs ⟨fun n => t.val n + 4⟩
       ⟨fun n => frameBytes g (formals ps) + peak.val n⟩ CResource.zero) size xi g
-      (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some read)))))
-      (actuals ps) initial (fun tr v final => tr = E0 ∧ v = out ∧
-        post final) := by
+      (.Internal { functionBody (formals ps) ty (.Ssequence action (.Sreturn (some read))) with
+        fn_temps := temps })
+      (actuals ps) initial (fun tr v final => tr = E0 ∧ post v final) := by
   intro k contEq
   let ret := statement.Sreturn (some read)
-  let fn := functionBody (formals ps) ty (.Ssequence action ret)
-  let le := create_undef_temps []
-  apply advance (h.enterBody ty (.Ssequence action ret) xi k)
+  let fn := { functionBody (formals ps) ty (.Ssequence action ret) with fn_temps := temps }
+  let le := create_undef_temps temps
+  apply advance (h.enterWithTemps (fn := fn) rfl rfl xi k)
   apply advance (Main.begin_sequence xi g fn action ret k e le next)
   apply Total.thenDo (run fn (.Kseq ret k))
-  rintro xs _ ⟨⟨last,changed,rfl,quiet,kept,finish,raw,value,cast⟩,paid⟩
+  rintro xs _ ⟨⟨last,changed,rfl,quiet,kept,out,raw,value,cast,finish⟩,paid⟩
   have bound := standard_iff.mp paid
   obtain ⟨final,free,released,same⟩ := h.release_after kept bound.exit
-  have exit := exitBody (action := .Ssequence action ret) (formals ps) free value cast xi k
+  have exit := exitWithTemps (fn := fn) free value cast xi k
   simp only [contEq] at exit
   apply advance (Main.resume_sequence xi g fn ret k e last changed)
   apply advance exit
-  refine .done ⟨⟨out,final,rfl,?_,rfl,finish final same⟩,standard_iff.mpr ?_⟩
+  refine .done ⟨⟨out,final,rfl,?_,finish final same⟩,standard_iff.mpr ?_⟩
   · simp only [events,events_append,quiet]
     rfl
   · refine ⟨?_,?_,released⟩
@@ -223,6 +281,46 @@ theorem Frame.returnAfter {action : statement} {read : expr} {ty : Ctypes.type}
       · exact fun ys distinct all => Nat.le_trans ((live.trans bound.exit) ys distinct all)
           (Nat.le_add_right _ _)
       · exact fun ys distinct all => Nat.le_trans (released ys distinct all) (Nat.zero_le _)
+
+/-- Specialize the dependent result rule to a fixed return value. -/
+theorem Frame.returnAfterWithTemps (temps : List (ident × Ctypes.type))
+    {action : statement} {read : expr} {ty : Ctypes.type}
+    {t : StepCost} {peak : CellCost} {size : Nat} {xi : ExternalCalls} {out : val} {post : mem → Prop}
+    (h : Frame g ps initial e m next after)
+    (run : ∀ fn k, Executes standard (costs t peak CResource.zero) size xi g fn k e
+      (create_undef_temps temps) next action (fun tr le changed =>
+        tr = E0 ∧ Mem.unchanged_on (fun b _ => ¬Mem.valid_block initial b) next changed ∧
+        (∀ final, Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final → post final) ∧
+        ∃ raw, ExactValue g e le changed read raw ∧
+          Cop.sem_cast raw (typeof read) ty changed = some out)) :
+    Returns standard (costs ⟨fun n => t.val n + 4⟩
+      ⟨fun n => frameBytes g (formals ps) + peak.val n⟩ CResource.zero) size xi g
+      (.Internal { functionBody (formals ps) ty (.Ssequence action (.Sreturn (some read))) with
+        fn_temps := temps })
+      (actuals ps) initial (fun tr v final => tr = E0 ∧ v = out ∧
+        post final) := by
+  apply h.returnAfterWithTempsPost temps (post := fun v final => v = out ∧ post final)
+  intro fn k
+  apply Total.weaken (run fn k)
+  rintro _ _ ⟨⟨le,changed,done,quiet,kept,finish,raw,value,cast⟩,paid⟩
+  exact ⟨⟨le,changed,done,quiet,kept,out,raw,value,cast,
+    fun final same => ⟨rfl,finish final same⟩⟩,paid⟩
+
+theorem Frame.returnAfter {action : statement} {read : expr} {ty : Ctypes.type}
+    {t : StepCost} {peak : CellCost} {size : Nat} {xi : ExternalCalls} {out : val} {post : mem → Prop}
+    (h : Frame g ps initial e m next after)
+    (run : ∀ fn k, Executes standard (costs t peak CResource.zero) size xi g fn k e
+      (create_undef_temps []) next action (fun tr le changed =>
+        tr = E0 ∧ Mem.unchanged_on (fun b _ => ¬Mem.valid_block initial b) next changed ∧
+        (∀ final, Mem.unchanged_on (fun b _ => Mem.valid_block initial b) changed final → post final) ∧
+        ∃ raw, ExactValue g e le changed read raw ∧
+          Cop.sem_cast raw (typeof read) ty changed = some out)) :
+    Returns standard (costs ⟨fun n => t.val n + 4⟩
+      ⟨fun n => frameBytes g (formals ps) + peak.val n⟩ CResource.zero) size xi g
+      (.Internal (functionBody (formals ps) ty (.Ssequence action (.Sreturn (some read)))))
+      (actuals ps) initial (fun tr v final => tr = E0 ∧ v = out ∧
+        post final) :=
+  h.returnAfterWithTemps [] run
 
 /-- The actual Clight frame is allocated and initialized on entry,
 then freed by return. A context resource sees both transitions and

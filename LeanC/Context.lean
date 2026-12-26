@@ -22,6 +22,9 @@ class CResource (R : Type 0) [CResourceType R] where
   zero : R
   seqCombine : R → R → R
   branchCombine : R → R → R
+  /-- A static bound for two possible charges. Models whose branch
+  pays for a decision should override this operation. -/
+  merge : R → R → R := branchCombine
 
 /-- A numeric resource declares which growth axes describe its projection.
 A dimensionless count can support several. These labels alone establish
@@ -41,6 +44,7 @@ instance : CResource StepCost where
   zero := ⟨fun _ => 0⟩
   seqCombine a b := ⟨fun n => a.val n + b.val n⟩
   branchCombine a b := ⟨fun n => Nat.max (a.val n) (b.val n) + 1⟩
+  merge a b := ⟨fun n => Nat.max (a.val n) (b.val n)⟩
 
 instance : HasCost StepCost where
   supports axis := axis == .time
@@ -162,6 +166,9 @@ branch pays for its decision through the model's choice rule. -/
 structure SourceLaw (R : Type) [CResourceType R] [CResource R] where
   covers : R → R → Prop
   selected : R → R
+  /-- Publishing alternatives incurs no additional run-time decision.
+  Only coverage is required. The bound need not be least. -/
+  merge : ∀ a b, covers a (CResource.merge a b) ∧ covers b (CResource.merge a b)
   refl : ∀ a, covers a a
   trans : ∀ {a b c}, covers a b → covers b c → covers a c
   empty : ∀ a, covers CResource.zero a

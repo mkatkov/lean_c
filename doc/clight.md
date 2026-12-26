@@ -85,14 +85,14 @@ The port defines the x86-64 floating-point NaN selection rule, which picks the f
 
 ## Output after Clight
 
-**Required printer theorem, still open.** Implement the [printer and proof in Lean](roadmap.md#verified-c-printer-in-lean). Fix the target, C dialect, preprocessing and header environment, parser, type checker and translation to CompCert4Lean Clight. Call this entire front end `readC`. State the supported subset of delivered Clight programs independently of whether printing succeeds. For each program `P` in that subset and its proved contract `G`, establish
+**Required printer theorem.** The [six-function image](#six-function-library-image) meets this requirement for a restricted direct reader. General coverage remains open. Fix the target, C dialect, preprocessing and header environment, parser, type checker and translation to CompCert4Lean Clight. Call this entire front end `readC`. State the supported subset of delivered Clight programs independently of whether printing succeeds. For each program `P` in that subset and its proved contract `G`, establish
 
 ```text
 Verified(P, G) ∧ PrintableClight(P) →
   ∃ text Q, printC(P) = ok text ∧ readC(text) = ok Q ∧ Verified(Q, G)
 ```
 
-These names specify a goal. No such Lean interface is assumed. The theorem must apply to the actual output bytes and consume them completely. A proof conditional on a successful round trip would allow a printer that always fails. A checker can establish preservation for individual outputs, with a separate coverage proof for the advertised subset.
+These names specify the general goal. The theorem must apply to the actual output bytes and consume them completely. A proof conditional on a successful round trip would allow a printer that always fails. A checker can establish preservation for individual outputs, with a separate coverage proof for the advertised subset.
 
 * Exact recovery of `P` lets the library transport the proof by equality. For changed identifiers or temporaries, prove the correspondence of bindings, public symbols, entry point, layouts, initial data and states. Transport the observations and every promised bound. For example, a change in statement count may invalidate a transition bound even if the return value is unchanged.
 * For a semantic proof, cover every admitted input, establish initialization and safety, and show every execution of `Q` respects the promised result, memory relation, trace and progress or termination of `P`. Preserve any promised converse as well. Keep the separately proved LeanC work and storage model tied to the same computation.
@@ -104,6 +104,24 @@ The [retired output paths](removal_review.md) bypassed the delivered Clight prog
 The first artifact is the Clight AST with its proof. The [pinned CompCert4Lean driver](https://github.com/fanlong/compcert4lean/blob/7bf26a4c66bd06d91c8dae9256e02415c7925c68/CompCert4Lean/Driver/Compiler.lean) exposes `transf_clight_program` from a Clight program to a result containing assembly or a compilation error. Its `print_Clight` hook returns unit. The [port's compiler description](https://github.com/fanlong/compcert4lean) distinguishes executable support from the remaining proof work. To claim a guarantee for machine code, review the pass proofs and the assembler, linker and runtime assumptions.
 
 [CompCert's `-dclight`](https://compcert.org/man/manual003.html) produces a C-like intermediate listing. [CertiRocq](https://zoep.github.io/blog/2026/12/04/certirocq-verified-compiler/) generates C files from Clight with an OCaml printer outside its proof. Both can inform formatting choices. Neither provides the Lean theorem above. A route through Rocq would also require a proof relating the Lean and Rocq trees and their semantics.
+
+### Six-function library image
+
+[MemoryLibrary.delivery](../LeanC/Printer/MemoryDelivery.lean) covers the [linked memory library and record consumer](roadmap.md#five-byte-operations-and-a-record-consumer). Its coverage predicate identifies the admitted image independently of the printer. The [source proof](../LeanC/Contract/MemoryModule.lean) checks the registry, behavioral contracts, caller admission and resources. The [implementation proof](../LeanC/Native/MemoryDelivery.lean) establishes initialization, public typed lookup, and the six call guarantees. Its refinement theorem relates each client return to a source execution, including the same final memory contents. The observed Clight trace is externally silent. The source log of search and write events is a separate observation.
+
+[The printer](../LeanC/Printer/Library.lean) traverses the delivered definitions in order. The interface supplies spellings, parameter and local read-only qualifications. A compound block delimits each pair of sequential statements. The [Lean reader](../LeanC/Printer/LibraryReader.lean) consumes the entire UTF-8 file, parses the declarations and fully parenthesized expressions, checks references and direct calls against the preceding declarations and constructs Clight directly. Parameters remain addressable and unaddressed locals become temporaries. The last public symbol is the designated client. This is a library translation unit with no hosted startup.
+
+The specified front end uses the x86-64 CompCert4Lean target, C11, eight-bit bytes, signed 32-bit `int`, LP64 and a `<stddef.h>` environment defining `size_t` as unsigned long. It assumes ASCII-compatible UTF-8 and no other preprocessing changes to the emitted tokens. The [kernel proof](../LeanC/Printer/MemoryLibrary.lean) recovers the entire delivered program by equality. This preserves the call proofs and their bounds. The theorem is specific to this front end and image. Equivalence to the pinned `SimplExpr` translation, a production compiler, arbitrary ISO C implementations and machine timing remain outside the proof.
+
+The [snapshot test](../Tests/TestPrinterMemorySnapshot.lean) compares the file in the repository with the verified bytes. Run the following commands from the repository root to reproduce the output and compare its behavior with the host library.
+
+```sh
+lake build
+lake env lean --run Tests/TestPrinterMemoryLibrary.lean > /tmp/leanc-memory.c
+cmp Examples/MemoryLibrary.c /tmp/leanc-memory.c
+cc -std=c11 -pedantic-errors -Wall -Wextra -Werror -O2 /tmp/leanc-memory.c scripts/check_memory_library.c -o /tmp/leanc-check
+/tmp/leanc-check
+```
 
 ### First printer input
 

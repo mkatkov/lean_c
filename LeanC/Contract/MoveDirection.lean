@@ -41,9 +41,12 @@ def body (dst : CDynamicMemoryBlock h ⟨byte,dn⟩) (start : Nat)
     Pointer.EvalIn (ByteOffset.bindings r.input) sn.toNat off right b.val u ∧
     r.result = if (dst.id,a.val) = (src.id,b.val) then some () else none
 
-theorem body_iff (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
+/-- Equality probes use a single interior address on the left.
+Only the right argument needs an entire slice of length n. -/
+theorem bodyAt_iff (fits : 0 < n → start < dn.toNat) (source : off+n ≤ sn.toNat)
     (r : Run (Fin n) (Option Unit) Contents Unit) :
     body dst start src off r ↔ r.final = r.initial ∧ r.result = probe dst start src off r.input := by
+  have inside := fits (Nat.zero_lt_of_lt r.input.isLt)
   have a : Pointer.EvalIn (ByteOffset.bindings r.input) dn.toNat start left start 0 :=
     .var (by omega)
   have b : Pointer.EvalIn (ByteOffset.bindings r.input) sn.toNat off right (off+r.input.val) 0 :=
@@ -56,9 +59,14 @@ theorem body_iff (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
     have := r.input.isLt
     exact ⟨same,⟨start,by omega⟩,⟨off+r.input.val,by omega⟩,_,_,a,b,answer⟩
 
+theorem body_iff (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
+    (r : Run (Fin n) (Option Unit) Contents Unit) :
+    body dst start src off r ↔ r.final = r.initial ∧ r.result = probe dst start src off r.input := by
+  exact bodyAt_iff (fun _ => by omega) source r
+
 def inv (_ : Contents) (_ : Nat) := True
 
-theorem search (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
+theorem searchAt (fits : 0 < n → start < dn.toNat) (source : off+n ≤ sn.toNat)
     (paid : BoundedScan.Admitted ctx expr n) :
     CContext.Satisfies ctx (traversalSpec expr inv (fun _ => probe (n := n) dst start src off))
       (fun _ _ => False) (traversals inv (body dst start src off))
@@ -69,13 +77,20 @@ theorem search (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
   refine ⟨paid.body pos,?_⟩
   constructor
   · intro i s _
-    exact ⟨⟨i,s,probe dst start src off i,s,()⟩,(body_iff fits source _).mpr ⟨rfl,rfl⟩,rfl,rfl⟩
+    exact ⟨⟨i,s,probe dst start src off i,s,()⟩,(bodyAt_iff fits source _).mpr ⟨rfl,rfl⟩,rfl,rfl⟩
   · exact fun _ _ => trivial
-  · exact fun r run => ((body_iff fits source r).mp run).symm
+  · exact fun r run => ((bodyAt_iff fits source r).mp run).symm
   · exact fun _ _ _ hit => hit.elim
   · exact fun _ _ => trivial
   · exact fun _ => ⟨Nat.le_refl _,Nat.le_refl _⟩
   · simp [probeSpec]
+
+theorem search (fits : start+n ≤ dn.toNat) (source : off+n ≤ sn.toNat)
+    (paid : BoundedScan.Admitted ctx expr n) :
+    CContext.Satisfies ctx (traversalSpec expr inv (fun _ => probe (n := n) dst start src off))
+      (fun _ _ => False) (traversals inv (body dst start src off))
+      (scanWork expr) (scanCells expr) (BoundedScan.charges expr n) := by
+  exact searchAt (fun _ => by omega) source paid
 
 def backward : Option (Fin n × Unit) → Bool
   | none => false

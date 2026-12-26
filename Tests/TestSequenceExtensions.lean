@@ -22,6 +22,7 @@ instance : CResource Value where
 def law : SourceLaw Value where
   covers x y := x.val ≤ y.val
   selected := id
+  merge _ _ := ⟨Nat.le_max_left _ _,Nat.le_max_right _ _⟩
   refl _ := Nat.le_refl _
   trans := Nat.le_trans
   empty _ := Nat.zero_le _

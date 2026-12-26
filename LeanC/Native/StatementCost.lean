@@ -57,6 +57,28 @@ theorem seq (N : Nat) {P : temp_env → mem → Prop}
   rintro _ l w ⟨rfl,ok⟩
   exact reprice (second l w ok) (Nat.le_refl _)
 
+/-- A temporary assignment and its sequencing transitions preserve
+the peak of the following statement, even if it contains a call. -/
+theorem setThenPeak {a : expr} {x : val} {dst : ident} {size : Nat} {body : statement}
+    {peak : CellCost} (value : ExactValue ge e le m a x)
+    (rest : Executes standard (costs t peak CResource.zero) size xi ge fn k e
+      (PTree.set dst x le) m body post) :
+    Executes standard (costs ⟨fun i => t.val i + 3⟩ peak CResource.zero) size xi ge fn k e le m
+      (.Ssequence (.Sset dst a) body) post := by
+  have first : Executes standard pureCosts size xi ge fn (.Kseq body k) e le m (.Sset dst a)
+      (fun tr l w => tr = E0 ∧ l = PTree.set dst x le ∧ w = m) :=
+    Executes.set value (standard_tick size _ _ rfl) ⟨rfl,rfl,rfl⟩
+  have price : sequenceCost standard pureCosts pureCosts (costs t peak CResource.zero) =
+      costs ⟨fun i => t.val i + 3⟩ peak CResource.zero := by
+    change costs ⟨fun i => 1+(1+(1+t.val i))⟩
+      ⟨fun i => max 0 (0 + max 0 (0 + max 0 (0 + peak.val i)))⟩ CResource.zero = _
+    rw [show (fun i => 1+(1+(1+t.val i))) = (fun i => t.val i + 3) by funext i; omega]
+    simp only [Nat.zero_add,Nat.zero_max]
+  rw [← price]
+  apply Executes.seq (standard_tick size) first
+  rintro _ _ _ ⟨rfl,rfl,rfl⟩
+  exact rest
+
 /-- One evaluated temporary assignment plus both sequence transitions. -/
 theorem setThen {a : expr} {x : val} {dst : ident} {size : Nat} {body : statement}
     (value : ExactValue ge e le m a x)
@@ -64,12 +86,6 @@ theorem setThen {a : expr} {x : val} {dst : ident} {size : Nat} {body : statemen
       (PTree.set dst x le) m body post) :
     Executes standard (cost (t.val size + 3)) size xi ge fn k e le m
       (.Ssequence (.Sset dst a) body) post := by
-  have first : Executes standard (cost 1) size xi ge fn (.Kseq body k) e le m (.Sset dst a)
-      (fun tr l w => tr = E0 ∧ l = PTree.set dst x le ∧ w = m) :=
-    Executes.set value (standard_tick size _ _ rfl) ⟨rfl,rfl,rfl⟩
-  rw [show t.val size + 3 = 1 + t.val size + 2 by omega]
-  apply seq size (r := size) (u := t) (P := fun l w => l = PTree.set dst x le ∧ w = m) first
-  rintro _ _ ⟨rfl,rfl⟩
-  exact rest
+  exact reprice (setThenPeak value rest) (Nat.le_refl _)
 
 end LeanC.Native.StatementCost
